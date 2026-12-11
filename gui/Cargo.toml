@@ -3,6 +3,7 @@ name = "mokoko-gui"
 version = "0.1.0"
 edition = "2021"
 description = "Ghost of 50cr4735 — P2P sesli görüşme (grafik arayüz)"
+license = "MIT"
 
 [[bin]]
 name = "Ghost50cr4735"

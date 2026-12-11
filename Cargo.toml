@@ -2,7 +2,8 @@
 name = "mokoko"
 version = "0.1.0"
 edition = "2021"
-description = "Mokoko — basit, kaliteli, uçtan uca şifreli P2P sesli görüşme"
+description = "Ghost of 50cr4735 — basit, kaliteli, uçtan uca şifreli P2P sesli görüşme"
+license = "MIT"
 
 # Komut satırı sürümü (mokoko-cli.exe). Grafik arayüz gui/ klasöründedir (Ghost50cr4735.exe).
 [[bin]]

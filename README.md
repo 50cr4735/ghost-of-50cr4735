@@ -479,3 +479,12 @@ Ses geri çağırmaları kilitsiz halka tamponlarla çalışır. Bu sayede ağ v
 - **Karşı tarafın sesi kısıksa:** AGC karşı tarafın programında çalışır. Yani **arkadaşınızın da güncel
   `mokoko-cli.exe` ya da `Ghost50cr4735.exe` kullanması gerekir**. Hemen ek ses için kendi tarafınızda `+` ve Enter'a basın.
 - Arkadaşınızın durum satırında mikrofon seviyesi -45 dB'nin altındaysa Windows mikrofon seviyesini artırmalı.
+
+## Lisans
+
+Bu proje **MIT lisansı** ile dağıtılır (ayrıntılar `LICENSE` dosyasında): kodu kullanabilir, değiştirebilir,
+dağıtabilir ve ticari işlerde kullanabilirsin; tek koşul telif ve lisans metnini korumaktır. Yazılım "olduğu gibi"
+verilir, hiçbir garanti yoktur.
+
+Kullanılan üçüncü taraf bileşenlerin kendi lisansları vardır; gürültü bastırma için gömülü DeepFilterNet3'ün
+lisansları `lisanslar/` klasöründedir.
