@@ -21,7 +21,7 @@ const ui = {
   perde: $("perde"), perdeVal: $("perde-val"), tini: $("tini"), tiniVal: $("tini-val"),
   dene: $("dene"), deneSatir: $("dene-satir"), mDene: $("m-dene"), ayarlar: $("ayarlar"),
   tOda: $("t-oda"), tKod: $("t-kod"), odaBolum: $("oda-bolum"), kodBolum: $("kod-bolum"),
-  ad: $("ad"), oda: $("oda"), odaSifre: $("oda-sifre"), zar: $("zar"), goz2: $("goz2"),
+  oda: $("oda"), odaSifre: $("oda-sifre"), zar: $("zar"), goz2: $("goz2"),
   odaHata: $("oda-hata"), katil: $("katil"), kur: $("kur"), davet: $("davet"), torDurum: $("tor-durum"),
   odaKart: $("oda-kart"), odaAd: $("oda-ad"), odaSayi: $("oda-sayi"), sure2: $("sure2"),
   kisiler: $("kisiler"), yalniz: $("yalniz"), davet2: $("davet2"), odaUyari: $("oda-uyari"),
@@ -33,6 +33,7 @@ const ui = {
 
 let myCode = null;
 let inCall = false;
+let kullaniciAdi = ""; // giriş ekranında yazılan ad (her yerde bu kullanılır)
 let pollTimer = 0;
 let minimized = false;
 let meterMik = 0, meterHop = 0;
@@ -161,12 +162,8 @@ function setPrivacy(g) {
   setHidden(ui.tKod, g);
   setHidden(ui.kur, !g);
   if (g && mode === "kod") setMode("oda");
-  if (g) {
-    // Ghost'ta önceki normal oturumdan kalan ad/oda alanlara gelmesin
-    ui.ad.value = ""; ui.oda.value = "";
-  } else {
-    ui.ad.value = store.get("ad", ""); ui.oda.value = store.get("oda", "");
-  }
+  // Ghost'ta önceki normal oturumdan kalan oda adı alana gelmesin
+  ui.oda.value = g ? "" : store.get("oda", "");
 }
 $("m-normal").addEventListener("click", () => setPrivacy(false));
 $("m-ghost").addEventListener("click", () => setPrivacy(true));
@@ -235,7 +232,7 @@ function setMode(m) {
 function showRoomError(msg, el) {
   ui.odaHata.textContent = msg;
   ui.odaHata.hidden = !msg;
-  for (const f of [ui.ad, ui.oda, ui.odaSifre]) f.removeAttribute("aria-invalid");
+  for (const f of [ui.oda, ui.odaSifre]) f.removeAttribute("aria-invalid");
   if (el) { el.setAttribute("aria-invalid", "true"); el.focus(); }
 }
 
@@ -280,14 +277,11 @@ async function joinRoom(kur) {
   kur = kur === true;
   const oda = ui.oda.value.trim();
   const sifre = ui.odaSifre.value;
-  const ad = ui.ad.value.trim();
-  if (!ad) return showRoomError("Adını yaz — odadakiler seni bu adla görecek.", ui.ad);
+  const ad = kullaniciAdi;
+  if (!ad) { showIntro(); return introErr("Önce bir kullanıcı adı yaz — odadakiler seni bu adla görür."); }
   if (!oda) return showRoomError("Oda adını yaz (ya da 🎲 ile rastgele üret).", ui.oda);
   showRoomError("");
-  if (!ghost) {
-    store.set("ad", ad);
-    store.set("oda", oda);
-  }
+  if (!ghost) store.set("oda", oda);
   saveSettings();
   const btn = kur ? ui.kur : ui.katil;
   const label = btn.lastElementChild.textContent;
@@ -734,6 +728,7 @@ async function setTesting(on) {
 // ── Görüşme ──────────────────────────────────────────────────
 function enterCall(b) {
   inCall = true;
+  $("profil").disabled = true;
   testing = false; // arka uç denemeyi görüşme başlarken kapatır
   ui.dene.setAttribute("aria-pressed", "false");
   ui.dene.lastElementChild.textContent = "Sesimi dene";
@@ -783,6 +778,7 @@ function enterCall(b) {
 
 async function leaveCall() {
   inCall = false;
+  $("profil").disabled = false;
   clearTimeout(pollTimer);
   ui.bitir.disabled = true;
   try { await invoke("bitir"); } catch {}
@@ -1197,7 +1193,7 @@ ui.goz2.addEventListener("click", () => {
   ui.goz2.querySelector("use").setAttribute("href", show ? "#i-eye-off" : "#i-eye");
   ui.goz2.title = show ? "Parolayı gizle" : "Parolayı göster";
 });
-for (const el of [ui.ad, ui.oda, ui.odaSifre]) {
+for (const el of [ui.oda, ui.odaSifre]) {
   el.addEventListener("keydown", (e) => { if (e.key === "Enter" && !ui.katil.disabled) joinRoom(); });
   el.addEventListener("input", () => { el.removeAttribute("aria-invalid"); ui.odaHata.hidden = true; });
 }
@@ -1298,11 +1294,22 @@ intro.video.addEventListener("ended", introTitle);
 intro.video.addEventListener("error", introTitle);
 
 function focusSetup() {
-  (mode === "oda" ? (ui.ad.value ? (ui.oda.value ? ui.odaSifre : ui.oda) : ui.ad) : ui.hedef).focus();
+  (mode === "oda" ? (ui.oda.value ? ui.odaSifre : ui.oda) : ui.hedef).focus();
+}
+function syncProfil() { putRaw($("profil-ad"), kullaniciAdi); }
+function introErr(msg) {
+  const el = $("g-hata");
+  put(el, msg);
+  setHidden(el, !msg);
+  if (msg) { intro.ad.setAttribute("aria-invalid", "true"); intro.ad.focus(); }
+  else intro.ad.removeAttribute("aria-invalid");
 }
 function showIntro() {
-  if (inCall || !intro.el.hidden) return;
-  intro.ad.value = ui.ad.value;
+  if (inCall) return toast("Görüşme sürerken giriş ekranına dönülemez", "warn");
+  if (!intro.el.hidden && !intro.el.classList.contains("leaving")) return;
+  clearTimeout(introTimer);
+  intro.ad.value = kullaniciAdi;
+  introErr("");
   intro.el.classList.remove("leaving");
   setHidden(intro.el, false);
   document.body.classList.add("intro-acik");
@@ -1312,8 +1319,11 @@ function showIntro() {
 let introTimer = 0;
 function closeIntro() {
   const ad = intro.ad.value.trim();
-  ui.ad.value = ad;
-  if (!ghost) store.set("ad", ad); // Ghost'ta ad bu bilgisayara kaydedilmez
+  if (!ad) return introErr("Önce bir kullanıcı adı yaz — odadakiler seni bu adla görür.");
+  introErr("");
+  kullaniciAdi = ad;
+  store.set("ad", ad);
+  syncProfil();
   intro.el.classList.add("leaving");
   intro.video.pause();
   clearTimeout(introTimer);
@@ -1323,19 +1333,92 @@ function closeIntro() {
 }
 intro.devam.addEventListener("click", closeIntro);
 intro.ad.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); closeIntro(); } });
+intro.ad.addEventListener("input", () => { if (!$("g-hata").hidden) introErr(""); });
+$("profil").addEventListener("click", showIntro);
 $("g-github").addEventListener("click", () => invoke("github_ac").catch(() => toast("GitHub açılamadı", "warn")));
 $("marka").addEventListener("click", showIntro);
 $("marka").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showIntro(); } });
+
+// ── Güncelleme (giriş ekranı): GitHub'daki son sürümü denetler, varsa indirip kurar ──
+// Kendiliğinden denetlemez: GitHub'a istek yalnızca düğmeye basınca gider (gizlilik; Ghost kullananlar için önemli).
+const gun = { yazi: $("g-guncel-yazi"), btn: $("g-guncel-btn") };
+let gunAdim = "denetle"; // düğmenin yapacağı iş: denetle | guncelle | sayfa
+let gunSayfa = "";
+let gunTimer = 0;
+function gunYaz(text, kind = "") {
+  put(gun.yazi, text);
+  if ((gun.yazi.dataset.kind || "") !== kind) gun.yazi.dataset.kind = kind;
+  gun.yazi.title = gun.yazi.textContent;
+}
+function gunBtn(adim, label, primary = false) {
+  gunAdim = adim;
+  setHidden(gun.btn, !adim);
+  if (!adim) return;
+  put(gun.btn, label);
+  gun.btn.classList.toggle("primary", primary);
+  gun.btn.disabled = false;
+}
+async function gunDenetle() {
+  gun.btn.disabled = true;
+  gunYaz("Denetleniyor…");
+  try {
+    const d = await invoke("guncelleme_denetle");
+    if (!d.son) { gunYaz(`Henüz yayımlanmış sürüm yok (${d.simdiki})`); gunBtn("denetle", "Tekrar dene"); }
+    else if (!d.yeni) { gunYaz(`En son sürümü kullanıyorsun (${d.simdiki})`, "ok"); gunBtn("denetle", "Tekrar dene"); }
+    else {
+      gunYaz(`Yeni sürüm var: ${d.son}`, "new");
+      gunSayfa = d.sayfa || "";
+      if (d.indirilebilir) gunBtn("guncelle", "Güncelle", true);
+      else gunBtn(gunSayfa ? "sayfa" : "denetle", gunSayfa ? "Sayfayı aç" : "Tekrar dene");
+    }
+  } catch (e) {
+    gunYaz(`Denetlenemedi: ${e}`, "err");
+    gunBtn("denetle", "Tekrar dene");
+  }
+}
+async function gunKur() {
+  gun.btn.disabled = true;
+  try {
+    await invoke("guncelle");
+  } catch (e) {
+    gunYaz(`Güncellenemedi: ${e}`, "err");
+    return gunBtn("denetle", "Tekrar dene");
+  }
+  setHidden(gun.btn, true);
+  clearInterval(gunTimer);
+  gunTimer = setInterval(async () => {
+    let p;
+    try { p = await invoke("guncelleme_ilerleme"); } catch { return; }
+    if (p.durum === "iniyor") {
+      const yuzde = p.toplam ? Math.min(99, Math.floor((p.inen / p.toplam) * 100)) : 0;
+      gunYaz(`İndiriliyor… ${i18n.pct(yuzde)}`, "new");
+    } else if (p.durum === "bitti") {
+      clearInterval(gunTimer);
+      gunYaz("Güncellendi, yeniden başlatılıyor…", "ok");
+    } else if (p.durum === "hata") {
+      clearInterval(gunTimer);
+      gunYaz(`Güncellenemedi: ${p.hata || ""}`, "err");
+      gunBtn("denetle", "Tekrar dene");
+    }
+  }, 300);
+}
+gun.btn.addEventListener("click", () => {
+  if (gunAdim === "guncelle") gunKur();
+  else if (gunAdim === "sayfa") invoke("guncelleme_sayfasi").catch(() => toast("GitHub açılamadı", "warn"));
+  else gunDenetle();
+});
+invoke("surum").then((s) => gunYaz(`Sürüm ${s}`)).catch(() => gunYaz(""));
 
 // ── Başlangıç ────────────────────────────────────────────────
 ui.bitrate.value = store.get("bitrate", "40");
 ui.gurultu.checked = store.get("gurultu", true);
 ui.agc.checked = store.get("agc", true);
 setVolume(store.get("ses", 100), false);
-ui.ad.value = store.get("ad", "");
+kullaniciAdi = String(store.get("ad", "") || "").trim();
+syncProfil();
 ui.oda.value = store.get("oda", "");
 setMode(mode);
-intro.ad.value = ui.ad.value;
+intro.ad.value = kullaniciAdi;
 document.body.classList.add("intro-acik");
 intro.ad.focus();
 playIntro();

@@ -52,8 +52,17 @@ The interface files are embedded in the exe, so it can be sent as a single file.
 with Windows 10/11 (Chromium isn't bundled, which keeps it small and light). Node.js isn't needed.
 
 **Start screen:** every launch opens with a short intro animation (the stone bust turning into the ghost,
-ending on the "GHOST OF 50cr4735" title), your username, language selection with flags and a link to this GitHub
-page. Click the logo at the top to come back to it (outside a call).
+ending on the "GHOST OF 50cr4735" title), your username, language selection with flags, an update check and a link
+to this GitHub page. The name and language are asked only here; to change them, press the **← flag + name** button
+at the top (outside a call).
+
+**Updates:** *Check for updates* on the start screen asks GitHub for the latest release. If it's newer and has a
+`Ghost50cr4735.exe` file, *Update* downloads it (HTTPS, only from this repository's releases; size and file type are
+checked), puts it in place of the running exe and restarts the app. GitHub is contacted **only when you press the
+button**, never automatically. If the app sits in a folder you can't write to (e.g. Program Files), it says so.
+
+To publish a new version: raise `version` in `gui/Cargo.toml` (and `gui/tauri.conf.json`), build, then create a
+GitHub release tagged like `v0.2.0` and attach `target\release\Ghost50cr4735.exe` with exactly that name.
 
 **Keeps running in the background:** closing the window doesn't quit the app; it keeps running in the notification
 area (bottom right, under the **^** arrow if Windows hides the icon), and a call in progress continues. Click the

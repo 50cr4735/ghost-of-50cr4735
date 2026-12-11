@@ -3838,6 +3838,7 @@ dependencies = [
  "mokoko",
  "rfd",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "windows 0.62.2",

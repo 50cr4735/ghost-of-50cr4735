@@ -51,8 +51,18 @@ Arayüz dosyaları exe'nin içine gömülüdür; tek dosya olarak gönderilebili
 WebView2'yi kullanır (Chromium'u paketlemez, bu yüzden küçük ve hafiftir). Node.js gerekmez.
 
 **Giriş ekranı:** her açılışta kısa bir açılış animasyonu (taş büstün hayalete dönüşmesi, sonunda
-"GHOST OF 50cr4735" yazısı), kullanıcı adın, bayraklı dil seçimi ve bu GitHub sayfasının bağlantısı gelir. Görüşme
-dışında üstteki logoya tıklayınca giriş ekranına dönülür.
+"GHOST OF 50cr4735" yazısı), kullanıcı adın, bayraklı dil seçimi, güncelleme denetimi ve bu GitHub sayfasının
+bağlantısı gelir. Ad ve dil yalnızca burada sorulur; değiştirmek için görüşme dışında üstteki **← bayrak + ad**
+düğmesine bas.
+
+**Güncelleme:** giriş ekranındaki *Güncellemeleri denetle* GitHub'daki son sürümü sorar. Daha yeniyse ve içinde
+`Ghost50cr4735.exe` dosyası varsa *Güncelle* onu indirir (HTTPS, yalnızca bu deponun sürümlerinden; boyut ve dosya
+türü denetlenir), çalışan exe'nin yerine koyar ve uygulamayı yeniden başlatır. GitHub'a **yalnızca düğmeye
+basınca** gidilir, kendiliğinden hiç gidilmez. Uygulama yazma izni olmayan bir klasördeyse (ör. Program Files) bunu söyler.
+
+Yeni sürüm yayımlamak için: `gui/Cargo.toml`'daki (ve `gui/tauri.conf.json`'daki) `version`'ı artır, derle; sonra
+GitHub'da `v0.2.0` gibi etiketli bir sürüm (Release) oluşturup `target\release\Ghost50cr4735.exe` dosyasını tam bu
+adla ekle.
 
 **Arka planda çalışmaya devam eder:** pencereyi kapatmak uygulamayı kapatmaz; uygulama sağ alttaki simge alanında
 (Windows simgeyi gizlerse **^** okunun altında) çalışmaya devam eder, süren görüşme kesilmez. Simgeye tıklayınca

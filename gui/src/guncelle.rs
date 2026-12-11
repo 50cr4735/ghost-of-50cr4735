@@ -1,0 +1,257 @@
+//! Güncelleme: GitHub'daki son sürümü denetler; yeni sürümün exe'si varsa indirip
+//! çalışan exe'nin yerine koyar ve uygulamayı yeniden başlatır.
+//!
+//! İstekler Windows'un kendi `curl.exe`'siyle yapılır (Windows 10 1803 ve sonrası; ek kütüphane yok).
+//! GitHub'a yalnızca kullanıcı "Güncellemeleri denetle"ye basınca gidilir.
+
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager};
+
+const SAYFA: &str = "https://github.com/50cr4735/ghost-of-50cr4735/releases";
+const API: &str = "https://api.github.com/repos/50cr4735/ghost-of-50cr4735/releases/latest";
+/// İndirmeye yalnızca bu deponun sürüm dosyalarından izin verilir.
+const INDIRME_ONEK: &str = "https://github.com/50cr4735/ghost-of-50cr4735/releases/download/";
+/// Sürüme eklenmiş olması gereken dosyanın adı.
+const VARLIK: &str = "Ghost50cr4735.exe";
+pub const SURUM: &str = env!("CARGO_PKG_VERSION");
+
+/// Yalnızca yerel deneme için: `GHOST50_GUNCELLEME_TEST=http://127.0.0.1:PORT` verilirse
+/// sürüm bilgisi `PORT/latest`'ten, dosya `PORT/download/…`'dan alınır. Başka adres kabul edilmez.
+fn kaynak() -> (String, String) {
+    match std::env::var("GHOST50_GUNCELLEME_TEST") {
+        Ok(t) if t.starts_with("http://127.0.0.1:") && !t.contains('@') => {
+            let t = t.trim_end_matches('/');
+            (format!("{t}/latest"), format!("{t}/download/"))
+        }
+        _ => (API.into(), INDIRME_ONEK.into()),
+    }
+}
+
+#[derive(Serialize)]
+pub struct Denetim {
+    simdiki: &'static str,
+    /// GitHub'daki son sürüm (hiç sürüm yayımlanmadıysa yok)
+    son: Option<String>,
+    yeni: bool,
+    sayfa: Option<String>,
+    /// Yeni sürümde indirilebilir exe var mı
+    indirilebilir: bool,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Ilerleme {
+    /// "yok" | "iniyor" | "bitti" | "hata"
+    durum: &'static str,
+    inen: u64,
+    toplam: u64,
+    hata: Option<String>,
+}
+
+struct Bekleyen {
+    adres: String,
+    boyut: u64,
+}
+
+static BEKLEYEN: Mutex<Option<Bekleyen>> = Mutex::new(None);
+static ILERLEME: Mutex<Ilerleme> = Mutex::new(Ilerleme { durum: "yok", inen: 0, toplam: 0, hata: None });
+
+fn curl() -> Command {
+    let kok = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let mut c = Command::new(kok.join("System32").join("curl.exe"));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    c.args(["-sS", "-L", "--proto", "=https,http", "-H", "User-Agent: Ghost50cr4735"]);
+    c
+}
+
+/// "1.2.3" → [1, 2, 3] ("v" öneki ve "-beta" gibi ekler yok sayılır).
+fn parcalar(s: &str) -> Vec<u64> {
+    s.trim().trim_start_matches(['v', 'V']).split(['-', '+']).next().unwrap_or("")
+        .split('.')
+        .map(|p| p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0))
+        .collect()
+}
+
+fn daha_yeni(a: &str, b: &str) -> bool {
+    let (mut x, mut y) = (parcalar(a), parcalar(b));
+    let n = x.len().max(y.len());
+    x.resize(n, 0);
+    y.resize(n, 0);
+    x > y
+}
+
+fn denetle() -> Result<Denetim, String> {
+    let (api, onek) = kaynak();
+    let out = curl()
+        .args(["--max-time", "20", "-H", "Accept: application/vnd.github+json", "-w", "\n%{http_code}"])
+        .arg(&api)
+        .output()
+        .map_err(|_| "GitHub'a bağlanılamadı".to_string())?;
+    if !out.status.success() {
+        return Err("GitHub'a bağlanılamadı".into());
+    }
+    let metin = String::from_utf8_lossy(&out.stdout);
+    let (govde, kod) = metin.rsplit_once('\n').unwrap_or((&metin, ""));
+    match kod.trim() {
+        "200" => {}
+        // Depoda henüz yayımlanmış sürüm yok
+        "404" => {
+            return Ok(Denetim { simdiki: SURUM, son: None, yeni: false, sayfa: None, indirilebilir: false });
+        }
+        k => return Err(format!("GitHub yanıtı: {k}")),
+    }
+    let v: serde_json::Value = serde_json::from_str(govde).map_err(|_| "GitHub yanıtı okunamadı".to_string())?;
+    let etiket = v["tag_name"].as_str().ok_or("GitHub yanıtı okunamadı")?;
+    let son = etiket.trim_start_matches(['v', 'V']).to_string();
+    let yeni = daha_yeni(&son, SURUM);
+    let varlik = v["assets"].as_array().and_then(|a| {
+        a.iter().find(|x| x["name"].as_str() == Some(VARLIK)).and_then(|x| {
+            let adres = x["browser_download_url"].as_str()?;
+            adres.starts_with(&onek).then(|| Bekleyen { adres: adres.to_string(), boyut: x["size"].as_u64().unwrap_or(0) })
+        })
+    });
+    let indirilebilir = yeni && varlik.is_some();
+    *BEKLEYEN.lock().unwrap() = if yeni { varlik } else { None };
+    Ok(Denetim {
+        simdiki: SURUM,
+        son: Some(son),
+        yeni,
+        sayfa: v["html_url"].as_str().filter(|u| u.starts_with("https://github.com/")).map(String::from),
+        indirilebilir,
+    })
+}
+
+#[tauri::command]
+pub fn surum() -> &'static str {
+    SURUM
+}
+
+#[tauri::command]
+pub async fn guncelleme_denetle() -> Result<Denetim, String> {
+    tauri::async_runtime::spawn_blocking(denetle).await.map_err(|e| e.to_string())?
+}
+
+/// Yeni sürüm indirilemiyorsa sürümler sayfasını tarayıcıda açar.
+#[tauri::command]
+pub fn guncelleme_sayfasi() -> Result<(), String> {
+    Command::new("explorer").arg(SAYFA).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn yeni_yol(exe: &Path) -> PathBuf {
+    exe.with_extension("exe.yeni")
+}
+fn eski_yol(exe: &Path) -> PathBuf {
+    exe.with_extension("exe.eski")
+}
+
+#[tauri::command]
+pub fn guncelleme_ilerleme() -> Ilerleme {
+    let mut p = ILERLEME.lock().unwrap().clone();
+    if p.durum == "iniyor" {
+        if let Ok(exe) = std::env::current_exe() {
+            p.inen = std::fs::metadata(yeni_yol(&exe)).map(|m| m.len()).unwrap_or(0);
+        }
+    }
+    p
+}
+
+fn ilerleme(durum: &'static str, toplam: u64, hata: Option<String>) {
+    *ILERLEME.lock().unwrap() = Ilerleme { durum, inen: 0, toplam, hata };
+}
+
+/// İndirip yerine koyar ve yeniden başlatır (arka planda; durum `guncelleme_ilerleme` ile izlenir).
+#[tauri::command]
+pub fn guncelle(app: AppHandle) -> Result<(), String> {
+    if app.state::<crate::AppState>().inner.lock().unwrap().engine.is_some() {
+        return Err("Görüşme sürerken güncellenemez".into());
+    }
+    if ILERLEME.lock().unwrap().durum == "iniyor" {
+        return Ok(());
+    }
+    let b = BEKLEYEN.lock().unwrap().take().ok_or("Önce güncellemeleri denetle")?;
+    ilerleme("iniyor", b.boyut, None);
+    std::thread::spawn(move || match indir_ve_kur(&b) {
+        Ok(exe) => {
+            ilerleme("bitti", b.boyut, None);
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            // Yeni exe, bu süreç kapanana kadar bekleyip açılır (tek kopya kuralı yüzünden).
+            let mut c = Command::new(&exe);
+            c.args(["--bekle", &std::process::id().to_string()]);
+            if std::env::args().any(|a| a == "--coklu") {
+                c.arg("--coklu");
+            }
+            let _ = c.spawn();
+            crate::cik(&app);
+        }
+        Err(e) => ilerleme("hata", b.boyut, Some(e)),
+    });
+    Ok(())
+}
+
+fn indir_ve_kur(b: &Bekleyen) -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let yeni = yeni_yol(&exe);
+    let eski = eski_yol(&exe);
+    let _ = std::fs::remove_file(&yeni);
+    let ok = curl()
+        .args(["-f", "--max-time", "1800", "-o"])
+        .arg(&yeni)
+        .arg(&b.adres)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !ok {
+        let _ = std::fs::remove_file(&yeni);
+        return Err("Güncelleme indirilemedi".into());
+    }
+    // Basit doğrulama: boyut GitHub'ın söylediğiyle aynı ve dosya bir Windows programı (MZ).
+    let boyut = std::fs::metadata(&yeni).map(|m| m.len()).unwrap_or(0);
+    let mut bas = [0u8; 2];
+    let mz = std::fs::File::open(&yeni).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut bas)).is_ok() && &bas == b"MZ";
+    if !mz || boyut < 1 << 20 || (b.boyut > 0 && boyut != b.boyut) {
+        let _ = std::fs::remove_file(&yeni);
+        return Err("İndirilen dosya bozuk".into());
+    }
+    // Çalışan exe silinemez ama adı değiştirilebilir: eskisi kenara, yenisi yerine.
+    let _ = std::fs::remove_file(&eski);
+    if std::fs::rename(&exe, &eski).is_err() {
+        let _ = std::fs::remove_file(&yeni);
+        return Err("Uygulama dosyası değiştirilemedi (bu klasöre yazma izni yok)".into());
+    }
+    if std::fs::rename(&yeni, &exe).is_err() {
+        let _ = std::fs::rename(&eski, &exe);
+        let _ = std::fs::remove_file(&yeni);
+        return Err("Uygulama dosyası değiştirilemedi (bu klasöre yazma izni yok)".into());
+    }
+    Ok(exe)
+}
+
+/// Açılışta: önceki güncellemeden kalan dosyaları siler.
+pub fn artiklari_sil() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::fs::remove_file(eski_yol(&exe));
+        let _ = std::fs::remove_file(yeni_yol(&exe));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn surum_karsilastirma() {
+        assert!(daha_yeni("0.2.0", "0.1.0"));
+        assert!(daha_yeni("v1.0", "0.9.9"));
+        assert!(daha_yeni("0.1.10", "0.1.9"));
+        assert!(!daha_yeni("0.1.0", "0.1.0"));
+        assert!(!daha_yeni("v0.1.0", "0.1"));
+        assert!(!daha_yeni("0.0.9", "0.1.0"));
+        assert!(daha_yeni("0.2.0-beta", "0.1.0"));
+    }
+}

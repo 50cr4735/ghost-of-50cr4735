@@ -22,6 +22,29 @@
     "Hata": ["Error", "Fehler", "Ошибка"],
     "Ghost modu açık": ["Ghost mode is on", "Ghost-Modus ist an", "Режим Ghost включён"],
     "Dil": ["Language", "Sprache", "Язык"],
+    "Giriş ekranına dön (ad ve dil)": ["Back to the start screen (name and language)", "Zurück zum Startbildschirm (Name und Sprache)", "Вернуться на начальный экран (имя и язык)"],
+    "Görüşme sürerken giriş ekranına dönülemez": ["You can't go back to the start screen during a call", "Während eines Gesprächs geht es nicht zurück zum Startbildschirm", "Во время звонка нельзя вернуться на начальный экран"],
+    "Önce bir kullanıcı adı yaz — odadakiler seni bu adla görür.": ["Enter a username first — others in the room see you by this name.", "Gib zuerst einen Benutzernamen ein — so sehen dich die anderen im Raum.", "Сначала введи имя пользователя — под ним тебя видят в комнате."],
+    "Sürüm {0}": ["Version {0}", "Version {0}", "Версия {0}"],
+    "Sürüm denetleniyor…": ["Checking version…", "Version wird geprüft…", "Проверка версии…"],
+    "Güncellemeleri denetle": ["Check for updates", "Nach Updates suchen", "Проверить обновления"],
+    "Denetleniyor…": ["Checking…", "Wird geprüft…", "Проверка…"],
+    "En son sürümü kullanıyorsun ({0})": ["You're on the latest version ({0})", "Du nutzt die neueste Version ({0})", "У тебя последняя версия ({0})"],
+    "Henüz yayımlanmış sürüm yok ({0})": ["No release published yet ({0})", "Noch keine Version veröffentlicht ({0})", "Опубликованных версий пока нет ({0})"],
+    "Yeni sürüm var: {0}": ["New version available: {0}", "Neue Version verfügbar: {0}", "Доступна новая версия: {0}"],
+    "Güncelle": ["Update", "Aktualisieren", "Обновить"],
+    "Sayfayı aç": ["Open page", "Seite öffnen", "Открыть страницу"],
+    "Tekrar dene": ["Try again", "Erneut versuchen", "Повторить"],
+    "İndiriliyor… {0}": ["Downloading… {0}", "Wird heruntergeladen… {0}", "Загрузка… {0}"],
+    "Güncellendi, yeniden başlatılıyor…": ["Updated, restarting…", "Aktualisiert, wird neu gestartet…", "Обновлено, перезапуск…"],
+    "Denetlenemedi: {0}": ["Couldn't check: {0}", "Prüfung fehlgeschlagen: {0}", "Не удалось проверить: {0}"],
+    "Güncellenemedi: {0}": ["Couldn't update: {0}", "Aktualisierung fehlgeschlagen: {0}", "Не удалось обновить: {0}"],
+    "GitHub'a bağlanılamadı": ["Couldn't connect to GitHub", "Keine Verbindung zu GitHub", "Не удалось подключиться к GitHub"],
+    "İndirilen dosya bozuk": ["The downloaded file is corrupt", "Die heruntergeladene Datei ist beschädigt", "Загруженный файл повреждён"],
+    "Güncelleme indirilemedi": ["Couldn't download the update", "Update konnte nicht heruntergeladen werden", "Не удалось загрузить обновление"],
+    "Uygulama dosyası değiştirilemedi (bu klasöre yazma izni yok)": ["Couldn't replace the app file (no write permission in this folder)", "Die App-Datei konnte nicht ersetzt werden (keine Schreibrechte in diesem Ordner)", "Не удалось заменить файл приложения (нет прав на запись в эту папку)"],
+    "Görüşme sürerken güncellenemez": ["Can't update during a call", "Während eines Gesprächs kann nicht aktualisiert werden", "Во время звонка обновление невозможно"],
+    "Önce güncellemeleri denetle": ["Check for updates first", "Zuerst nach Updates suchen", "Сначала проверь обновления"],
     "Giriş ekranı": ["Start screen", "Startbildschirm", "Начальный экран"],
     "Giriş ekranına dön": ["Back to the start screen", "Zurück zum Startbildschirm", "Вернуться на начальный экран"],
     "Kullanıcı adın": ["Your username", "Dein Benutzername", "Твоё имя пользователя"],
@@ -45,10 +68,10 @@
       "Safety code in the people list: compare it out loud with the other person; if it matches, nobody is in the middle",
       "Sicherheitscode in der Personenliste: Vergleicht ihn laut miteinander; stimmt er überein, sitzt niemand dazwischen",
       "Код безопасности в списке участников: сравните его вслух; если совпадает, посредника нет"],
-    "Oda adın, adın ve kişi ses ayarları bu bilgisayara kaydedilmez": [
-      "Your room name, your name and per-person volume settings aren't saved on this computer",
-      "Raumname, dein Name und die Lautstärke pro Person werden nicht auf diesem Computer gespeichert",
-      "Название комнаты, твоё имя и громкость участников не сохраняются на этом компьютере"],
+    "Oda adın ve kişi ses ayarları bu bilgisayara kaydedilmez (kullanıcı adın giriş ekranında kaydedilir)": [
+      "Your room name and per-person volume settings aren't saved on this computer (your username is saved on the start screen)",
+      "Raumname und Lautstärke pro Person werden nicht auf diesem Computer gespeichert (dein Benutzername wird auf dem Startbildschirm gespeichert)",
+      "Название комнаты и громкость участников не сохраняются на этом компьютере (имя пользователя сохраняется на начальном экране)"],
     "Gelen dosyalar ve yapıştırdığın görseller geçici klasörde durur, görüşme bitince silinir (saklamak istediğini görüşme sırasında başka yere kopyala)": [
       "Received files and images you paste stay in a temporary folder and are deleted when the call ends (copy anything you want to keep elsewhere during the call)",
       "Empfangene Dateien und eingefügte Bilder liegen in einem temporären Ordner und werden nach dem Anruf gelöscht (kopiere, was du behalten willst, noch während des Anrufs woandershin)",
@@ -611,13 +634,11 @@
     document.dispatchEvent(new CustomEvent("dil", { detail: l }));
   }
 
-  // ── Dil menüsü (üst çubuk) ────────────────────────────────────────────────
+  // ── Dil seçimi (giriş ekranı) ────────────────────────────────────────────────
   function syncMenu() {
-    const kod = document.getElementById("dil-kod");
-    if (kod) kod.textContent = lang.toUpperCase();
     const bayrak = document.getElementById("dil-bayrak");
     if (bayrak) bayrak.src = "img/bayrak/" + lang + ".svg";
-    for (const b of document.querySelectorAll("#dil-menu [data-dil], #g-diller [data-dil]")) b.setAttribute("aria-checked", String(b.dataset.dil === lang));
+    for (const b of document.querySelectorAll("#g-diller [data-dil]")) b.setAttribute("aria-checked", String(b.dataset.dil === lang));
   }
   function initMenu() {
     // Giriş ekranındaki bayraklı dil düğmeleri
@@ -629,23 +650,6 @@
         if (b) setLang(b.dataset.dil);
       });
     }
-    const btn = document.getElementById("dil-btn"), menu = document.getElementById("dil-menu");
-    if (!btn || !menu) return;
-    for (const b of menu.querySelectorAll("[data-dil]")) b.setAttribute("translate", "no");
-    const close = () => { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); };
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      menu.hidden = !menu.hidden;
-      btn.setAttribute("aria-expanded", String(!menu.hidden));
-    });
-    menu.addEventListener("click", (e) => {
-      const b = e.target.closest("[data-dil]");
-      if (!b) return;
-      close();
-      setLang(b.dataset.dil);
-    });
-    document.addEventListener("click", (e) => { if (!menu.hidden && !e.target.closest(".lang")) close(); });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
   }
 
   // Başka pencerede (izleme penceresi) dil değişince buna da uygula.

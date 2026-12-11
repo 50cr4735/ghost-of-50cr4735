@@ -16,6 +16,7 @@ use std::net::UdpSocket;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
 
+mod guncelle;
 mod yayin;
 
 /// Arayüzün seçili dili (0 Türkçe, 1 English, 2 Deutsch, 3 Русский): pencere ve dosya seçme başlıkları için.
@@ -886,6 +887,7 @@ fn eski_izleri_sil() {
         }
     }
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join("Ghost50cr4735").join("gonderilen"));
+    guncelle::artiklari_sil();
 }
 
 // ── Sistem tepsisi: pencere kapatılınca uygulama arka planda çalışmaya devam eder ──
@@ -973,6 +975,18 @@ mod tek {
         Ikinci,
     }
 
+    /// Güncellemeden sonra: eski sürüm kapanana kadar (en fazla 15 sn) bekler.
+    pub fn surec_bitsin(pid: u32) {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+        if let Ok(h) = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+            unsafe {
+                WaitForSingleObject(h, 15_000);
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+
     pub fn baslat() -> Option<Durum> {
         // Oturuma özel (Local\) adlı olay: aynı kullanıcının ikinci kopyası bunu açar ve tetikler.
         let h = unsafe { CreateEventW(None, false, false, w!("Local\\Ghost50cr4735-goster")) }.ok()?;
@@ -993,6 +1007,14 @@ mod tek {
 }
 
 fn main() {
+    // Güncelleme sonrası açılış: önce eski sürümün kapanmasını bekle.
+    #[cfg(windows)]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(pid) = args.iter().position(|a| a == "--bekle").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) {
+            tek::surec_bitsin(pid);
+        }
+    }
     #[cfg(windows)]
     let tek = if std::env::args().any(|a| a == "--coklu") { None } else { tek::baslat() };
     #[cfg(windows)]
@@ -1044,6 +1066,11 @@ fn main() {
             dene,
             panoya_kopyala,
             github_ac,
+            guncelle::surum,
+            guncelle::guncelleme_denetle,
+            guncelle::guncelleme_ilerleme,
+            guncelle::guncelleme_sayfasi,
+            guncelle::guncelle,
             yayin::ekranlar,
             yayin::yayin_baslat,
             yayin::yayin_durdur,
