@@ -1,490 +1,524 @@
-# Ghost of 50cr4735 — Rust ile P2P sesli görüşme
+# Ghost of 50cr4735: peer-to-peer voice calls in Rust
 
-*Stream • Voice • Ghost Mode.* (Önceki adı: Mokoko.)
+**English** | [Türkçe](README.tr.md)
 
-Sunucusuz, bilgisayarlar arasında doğrudan (UDP) çalışan bir görüşme programı:
-**8 kişiye kadar oda** ya da bağlantı koduyla bire bir görüşme; görüşme içinde **yazışma** (görsel ve dosya
-paylaşımı dahil) ve **4K 120 FPS'ye kadar ekran paylaşımı**. İki mod vardır: **Normal** (performans ve kalite)
-ve **Ghost** (en üst düzey gizlilik: her şey Tor ağından geçer; aşağıya bakın).
-Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
+*Stream • Voice • Ghost Mode.* (Formerly known as Mokoko.)
 
-| Özellik | Ne işe yarar |
+A serverless calling app that connects computers directly over UDP. It has **rooms of up to 8 people** and
+one-to-one calls by connection code. During a call you can **chat** (images and files included) and
+**share your screen at up to 4K 120 FPS**. There are two modes: **Normal** for performance and quality, and
+**Ghost** for maximum privacy, where everything goes through the Tor network (see below).
+The app is kept simple, but the parts that decide call quality are all there:
+
+| Feature | What it does |
 |---|---|
-| **Opus** (48 kHz, tam bant, 20 ms, VBR, karmaşıklık 10) | Telefon kalitesinin çok üstünde, düşük bant genişliği (~40 kbps ses, yedekle birlikte ~80 kbps) |
-| **DeepFilterNet3 gürültü bastırma** (işlemcide, 10 ms gecikme) | Klavye ve fare tıkırtıları dahil fan, trafik, uğultu gibi tüm arka plan seslerini siler; konuşmaya dokunmaz. Açılamazsa RNNoise'a düşer |
-| **Otomatik kazanç (AGC) + sınırlayıcı** | Kısık mikrofonlarda konuşmayı standart seviyeye (~-18 dBFS) yükseltir. Yalnızca konuşurken uyarlanır, gürültüyü şişirmez, asla kırpmaz |
-| **Uyarlanabilir jitter tamponu** | Sırası karışan/gecikmeli paketleri düzene sokar; ağ kötüleşince tamponu büyütür, düzelince küçültür |
-| **Paket yedekleme** | Her paket bir önceki karenin kopyasını da taşır: tek paket kayıpları **tam kaliteyle** kurtarılır |
-| **Kendi PLC'miz** (perde tekrarı) | Ardışık kayıplarda son sesin perde periyodu tekrarlanıp yumuşakça kısılır, gerçek sese geçişte yumuşak geçiş (crossfade) yapılır. Tık/patlama olmaz |
-| **Saat kayması düzeltmesi** | İki ses kartının saatleri farklıysa gecikme zamanla birikmez |
-| **Ses değiştirici** (18 efekt) | Anime kızı, robot, cyborg, iblis, telsiz, mağara… Görüşme sırasında anında değiştirilebilir; değişmiş sesi karşı taraf duyar |
-| **Odalar (8 kişiye kadar)** | Aynı oda adını ve parolayı yazan herkes aynı görüşmede. Herkes herkesi doğrudan duyar; doğrudan bağlanamayan iki kişinin sesi odadaki başka bir üye üzerinden otomatik aktarılır |
-| **Sohbet** | Yazılı mesajlar, görseller (sohbette önizlemeli) ve 8 GB'a kadar dosyalar; doğrudan kişiden kişiye, uçtan uca şifreli, SHA-256 ile doğrulanarak |
-| **Ekran paylaşımı** (720p30 – 4K60) | Ekran kartında yakalama + donanım H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
-| **ChaCha20-Poly1305 + ileri gizlilik** | Parola Argon2id ile anahtara çevrilir; ses, sohbet, dosya ve görüntü her görüşmeye özel, düzenli yenilenen anahtarlarla şifrelenir; güvenlik koduyla araya giren olup olmadığı görülür |
-| **Ping/RTT, kayıp istatistiği** | 5 saniyede bir bağlantı durumu |
-| **Saf Rust** | CMake veya C derleyicisi gerekmez (Opus için `unsafe-libopus` kullanıldı) |
+| **Opus** (48 kHz, fullband, 20 ms, VBR, complexity 10) | Far better than phone quality at low bandwidth (~40 kbps voice, ~80 kbps with redundancy) |
+| **DeepFilterNet3 noise suppression** (CPU, 10 ms latency) | Removes background noise such as fans, traffic, hum, and keyboard and mouse clicks, without touching speech. Falls back to RNNoise if it can't start |
+| **Automatic gain control (AGC) + limiter** | Raises quiet microphones to a standard level (~-18 dBFS). It adapts only while you speak, doesn't pump up noise, and never clips |
+| **Adaptive jitter buffer** | Reorders late or out-of-order packets. It grows when the network gets worse and shrinks when it recovers |
+| **Packet redundancy** | Each packet also carries a copy of the previous frame, so single packet losses are recovered at **full quality** |
+| **Custom PLC** (pitch repetition) | During consecutive losses, the last pitch period is repeated and gently faded out, then crossfaded back into real audio. No clicks or pops |
+| **Clock drift correction** | Latency doesn't build up over time when two sound cards run at slightly different clock rates |
+| **Voice changer** (18 effects) | Anime girl, robot, cyborg, demon, walkie-talkie, cave… Switch instantly during a call; the other side hears the changed voice |
+| **Rooms (up to 8 people)** | Everyone who enters the same room name and password ends up in the same call. Everyone hears everyone directly; if two people can't connect directly, their audio is relayed automatically through another member |
+| **Chat** | Text messages, images (previewed in the chat) and files up to 8 GB, sent person to person, end-to-end encrypted and verified with SHA-256 |
+| **Screen sharing** (720p30 to 4K60) | GPU capture + hardware H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), hardware decoding for viewers. Can include computer audio |
+| **ChaCha20-Poly1305 + forward secrecy** | The password is turned into a key with Argon2id. Voice, chat, files and video are encrypted with per-call keys that are renewed regularly. A safety code shows whether anyone is in the middle |
+| **4 languages** | The interface is available in Turkish, English, German and Russian (globe button at the top). Defaults to the Windows language |
+| **Ping/RTT and loss statistics** | Connection status every 5 seconds |
+| **Pure Rust** | No CMake or C compiler needed (`unsafe-libopus` is used for Opus) |
 
-Kayıp olmayan bir ağda ağızdan kulağa gecikme yaklaşık **60–100 ms** olur.
+On a lossless network, mouth-to-ear latency is about **60–100 ms**.
 
-## Derleme
+## Building
 
 ```powershell
 cargo build --release
 ```
 
-Çıktı: `target\release\mokoko-cli.exe` (komut satırı sürümü). Tek dosya (~3 MB), **kurulum gerektirmez**. C çalışma zamanı içine
-gömülü olduğundan karşı tarafta Visual C++ vb. bir şey kurulu olması gerekmez. Bu dosyayı arkadaşınıza gönderin.
+Output: `target\release\mokoko-cli.exe`, the command-line version. It's a single file (~3 MB) and **needs no
+installation**. The C runtime is linked in, so the other person doesn't need Visual C++ or anything else installed.
+Send this file to your friend.
 
-### Grafik arayüz (Tauri)
+### Graphical interface (Tauri)
 
 ```powershell
 cargo build --release -p mokoko-gui
 ```
 
-Çıktı: `target\release\Ghost50cr4735.exe` (komut satırı sürümü `mokoko-cli.exe` ayrı kalır). Koyu temalı pencere uygulamasıdır; bağlantı kodunu gösterir, kopyalama
-düğmesi, ses seviyesi göstergeleri, susturma, ses düzeyi kaydırıcısı ve bağlantı istatistikleri vardır.
-Arayüz dosyaları exe'nin içine gömülüdür; tek dosya olarak gönderilebilir. Windows 10/11'de hazır bulunan
-WebView2'yi kullanır (Chromium'u paketlemez, bu yüzden küçük ve hafiftir). Node.js gerekmez.
+Output: `target\release\Ghost50cr4735.exe` (the command-line `mokoko-cli.exe` stays separate). It's a dark-themed
+window app with the connection code, a copy button, level meters, mute, a volume slider and connection statistics.
+The interface files are embedded in the exe, so it can be sent as a single file. It uses WebView2, which comes
+with Windows 10/11 (Chromium isn't bundled, which keeps it small and light). Node.js isn't needed.
 
-`.\paketle.ps1` derleyip `dagitim\Ghost50cr4735\` klasörünü (exe'ler + `lisanslar\`) hazırlar; klasörü zip'leyip gönder.
-Yalnızca `Ghost50cr4735.exe` gönderilmesi de yeterlidir.
+`.\paketle.ps1` builds everything and prepares the `dagitim\Ghost50cr4735\` folder (exes + `lisanslar\`); zip the
+folder and send it. Sending only `Ghost50cr4735.exe` is also enough.
 
-Kaynak kullanımına dikkat edilen noktalar:
-- Arayüz framework'süz düz HTML/CSS/JS, sistem fontu, satır içi SVG simgeler: hiçbir şey indirilmez.
-- Durum yalnızca görüşmedeyken sorgulanır (bağlıyken 5, beklerken 2 kez/sn). Pencere simge durumuna
-  küçültülünce veya gizlenince sorgulama **tamamen durur**. Sayfaya yalnızca değişen değerler yazılır
-  (aynı metni yeniden yazmak bile tarayıcıya gereksiz stil/boyama işi yaptırır).
-- Animasyonlar yalnızca `transform`/`opacity` ile yapılır (ekran kartında birleştirilir), bulanıklık efekti yoktur.
-- WebView2 hafif modda açılır: GPU hızlandırma, arka plan ağ trafiği, çeviri/SmartScreen/eklenti gibi tarayıcı
-  özellikleri kapalıdır, JavaScript motoru `lite-mode`'dadır. GPU ve ağ servisleri ayrı süreç yerine ana
-  WebView2 sürecinde çalışır (iki süreç ve ~20 MB daha az; ayrı GPU süreci boştayken bile CPU harcıyordu).
-- Ölçülen (8 çekirdekli dizüstü, özel bellek, uygulama + tüm WebView2 süreçleri):
+Resource usage was a design goal:
+- The interface is plain HTML/CSS/JS with no framework, the system font and inline SVG icons. Nothing is downloaded.
+- Status is polled only during a call (5 times a second when connected, 2 while waiting). Polling **stops
+  completely** when the window is minimized or hidden. Only changed values are written to the page (even
+  rewriting the same text makes the browser do needless style and paint work).
+- Animations use only `transform`/`opacity` (composited on the GPU), and there are no blur effects.
+- WebView2 starts in a lightweight mode: GPU acceleration, background network traffic and browser features such
+  as translation, SmartScreen and extensions are off, and the JavaScript engine runs in `lite-mode`. The GPU and
+  network services run inside the main WebView2 process instead of separate ones (two fewer processes and
+  ~20 MB less; the separate GPU process used CPU even when idle).
+- Measured (8-core laptop, private memory, app + all WebView2 processes):
 
-  | Durum | Bellek | CPU (tüm çekirdeklerin) |
+  | State | Memory | CPU (of all cores) |
   |---|---|---|
-  | Açılış ekranı, boşta | ~84 MB | ~%0.1 |
-  | Görüşmede, pencere açık | ~95–100 MB | ~%2 |
-  | Görüşmede, simge durumunda | ~94 MB | ~%1.1–1.5 (neredeyse tamamı ses işleme) |
+  | Start screen, idle | ~84 MB | ~0.1% |
+  | In a call, window open | ~95–100 MB | ~2% |
+  | In a call, minimized | ~94 MB | ~1.1–1.5% (almost all of it audio processing) |
 
-  Ses motorunun kendisi ~9 MB'tır ve uzun görüşmede sabit kalır. Pencere ~0.3 sn'de açılır, bağlantı kodu ~1 sn'de hazır olur.
-- Klavye: **M** sustur, **+ / -** ses düzeyi, **E** sıradaki ses efekti (**Shift+E** öncekine).
-- Ses efektleri bir çekirdeğin %0.1–0.8'ini kullanır (perde araması SIMD'e uygun yazıldı, pencere fonksiyonu
-  tablodan okunur, çok katmanlı efektlerde perde bir kez aranıp paylaşılır, sessizlikte "denormal" sayı
-  yavaşlaması kapatılır).
+  The audio engine itself takes ~9 MB and stays flat during long calls. The window opens in ~0.3 s and the
+  connection code is ready in ~1 s.
+- Keyboard: **M** mute, **+ / -** volume, **E** next voice effect (**Shift+E** previous).
+- Voice effects use 0.1–0.8% of one core (the pitch search is written to be SIMD-friendly, window functions come
+  from a table, layered effects share one pitch search, and "denormal" number slowdowns are disabled in silence).
 
 
-## Ses efektleri
+## Voice effects
 
-Sesini görüşmede değiştirebilirsin; efekt kendi bilgisayarında uygulanır, arkadaşın yalnızca değişmiş sesi duyar.
-Arkadaşının da aynı sürümü kullanması **gerekmez** (gelen ses normal ses gibi çözülür).
+You can change your voice during a call. The effect is applied on your own computer, so your friend only hears
+the changed voice. Your friend **doesn't need** the same version (incoming audio is decoded like normal audio).
 
-**Arayüzde:** *Ses efekti* kartından bir efekte tıkla. Görüşmeden önce **Sesimi dene** ile kendi sesini
-efektle birlikte geri dinleyebilirsin (kulaklık tak). Görüşmede kart kontrollerin altında durur; **E** tuşu sıradaki efekte geçer.
+**In the app:** click an effect in the *Voice effect* card. Before a call, **Test my voice** plays your own voice
+back with the effect (wear headphones). During a call the card sits below the controls, and **E** switches to the
+next effect.
 
-| Efekt | Ne yapar |
+| Effect | What it does |
 |---|---|
-| 🎙️ Orijinal | Hiçbir değişiklik yok, ek gecikme yok |
-| 🌸 Anime kızı | ~360 Hz genç kız perdesi, hareketli (abartılı) tonlama, kısa ses yolu, yumuşak parlak tını |
-| 👩 Kadın | ~205 Hz, kadın ses yolu tınısı |
-| 👨 Erkek | ~108 Hz, erkek ses yolu tınısı |
-| 🧒 Çocuk | ~285 Hz, küçük ağız/gırtlak |
-| 🐿️ Sincap | ~520 Hz, çizgi film sesi |
-| 🗿 Dev | ~66 Hz, büyük ses yolu, hafif hırıltı, geniş oda |
-| 😈 İblis | ~55 Hz alt oktav hırlaması + ikinci kalın katman, bozulma, karanlık yankı |
-| 🦾 Cyborg | Kendi sesin + perdeni izleyen sentez (vocoder) sesi, metalik tını |
-| 🤖 Robot | Klasik konuşan robot: ağız şeklin korunur, ses kaynağı 105 Hz sabit sentez sesi |
-| 👽 Uzaylı | Titreşen ince perde, halka modülasyonu, koro |
-| 👻 Hayalet | Fısıltı (gerçek nefes sesi) + titreyen pes katman, soğuk uzun yankı |
-| 👴 Yaşlı | Titrek (5.5 Hz), düzensiz, nefesli ses |
-| 📻 Telsiz | Dar bant, bozulma, konuşurken parazit, bitince "kşşt" susturucu sesi |
-| 🏔️ Mağara | Kaya yansıması + uzun mağara yankısı |
-| 🎶 Koro | Kendi sesin + soprano, bas ve eşlikçi katmanlar, koro salonu yankısı |
-| 👾 8-bit | Perdeni notaya yuvarlayan kare dalga sentez, düşük çözünürlük |
-| 🎛️ Özel | Perde (−12..+12) ve tınıyı (−8..+8 yarım ton) kendin ayarla |
+| 🎙️ Original | No change, no added latency |
+| 🌸 Anime girl | ~360 Hz young girl pitch, lively (exaggerated) intonation, short vocal tract, soft bright timbre |
+| 👩 Woman | ~205 Hz, female vocal tract timbre |
+| 👨 Man | ~108 Hz, male vocal tract timbre |
+| 🧒 Child | ~285 Hz, small mouth and throat |
+| 🐿️ Chipmunk | ~520 Hz, cartoon voice |
+| 🗿 Giant | ~66 Hz, large vocal tract, slight growl, wide room |
+| 😈 Demon | ~55 Hz sub-octave growl + a second deep layer, distortion, dark reverb |
+| 🦾 Cyborg | Your own voice + a synthesized (vocoder) voice that follows your pitch, metallic timbre |
+| 🤖 Robot | Classic talking robot: your mouth shapes are kept, the source is a fixed 105 Hz synth tone |
+| 👽 Alien | Wobbling high pitch, ring modulation, chorus |
+| 👻 Phantom | Whisper (real breath noise) + a trembling low layer, cold long reverb |
+| 👴 Elder | Shaky (5.5 Hz), irregular, breathy voice |
+| 📻 Walkie-talkie | Narrow band, distortion, static while talking, a "kssht" squelch at the end |
+| 🏔️ Cave | Rock reflections + long cave reverb |
+| 🎶 Choir | Your own voice + soprano, bass and backing layers, choir hall reverb |
+| 👾 8-bit | Square-wave synth that snaps your pitch to notes, low resolution |
+| 🎛️ Custom | Set pitch (−12..+12) and timbre (−8..+8 semitones) yourself |
 
-- **İnsan sesleri** (anime, kadın, erkek, çocuk, sincap, dev, iblis) sabit yarım ton kaydırmaz: konuşanın
-  kendi ortalama perdesini birkaç saniyede öğrenir ve sesi **hedef perdeye** taşır; tını da konuşanın ses yolu
-  boyuna göre ayarlanır. Böylece kalın bir erkek sesi de, ince bir kadın sesi de aynı anime kızı sesine ulaşır
-  (eskiden erkek sesi anime efektinde ~160 Hz'de kalıyordu, şimdi ~330–360 Hz).
-- Perde kaydırma TD-PSOLA ile yapılır ve taneler **gırtlak darbelerine hizalanır** (eskiden rastgele konumdan
-  kesiliyordu, bu da sesi pürüzlü/boğuk yapıyordu). Bu efektler sese **~43 ms** gecikme ekler.
-- Robot, 8-bit, cyborg ve fısıltı katmanları LPC ses kodlayıcıyla (vocoder) yapılır: ağız şekli her 10 ms'de
-  çıkarılır, ses kaynağı yapay bir kaynakla değiştirilir; "s", "ş" gibi sesler gürültüyle seslendirilir.
-- Yankılar 8 hatlı FDN yankısıdır (metalik çınlama yok). Tüm efektlerin ses yüksekliği orijinale eşitlenmiştir.
-- Her efekt bir çekirdeğin %0.1–0.8'ini kullanır.
+- **Human voices** (anime girl, woman, man, child, chipmunk, giant, demon) don't shift by a fixed number of
+  semitones. They learn the speaker's own average pitch within a few seconds and move the voice to a **target
+  pitch**; timbre is adjusted to the speaker's vocal tract length too. So a deep male voice and a high female
+  voice both reach the same anime girl voice (a male voice used to stay at ~160 Hz with the anime effect, now it
+  reaches ~330–360 Hz).
+- Pitch shifting uses TD-PSOLA, with grains **aligned to glottal pulses** (they used to be cut at random
+  positions, which made the voice rough and muffled). These effects add **~43 ms** of latency.
+- The robot, 8-bit, cyborg and whisper layers use an LPC vocoder: the mouth shape is extracted every 10 ms and the
+  source is replaced with a synthetic one; sounds like "s" and "sh" are voiced with noise.
+- Reverbs are 8-line FDN reverbs (no metallic ringing). All effects are loudness-matched to the original.
+- Each effect uses 0.1–0.8% of one core.
 
-**Komut satırında:** `--efekt anime` (ya da `-e robot`), özel ayar için `--efekt ozel --perde 5 --tini 2`.
-Görüşme sırasında **e + Enter** sıradaki efekte geçer, efekt adını yazıp Enter'a basmak (ör. `iblis`) doğrudan seçer.
+**On the command line:** `--efekt anime` (or `-e robot`); for custom settings `--efekt ozel --perde 5 --tini 2`.
+During a call **e + Enter** switches to the next effect, and typing an effect name and pressing Enter
+(e.g. `iblis`) selects it directly.
 
-## Modlar: Normal ve Ghost
+## Modes: Normal and Ghost
 
-Kurulum ekranının üstünde mod seçilir. **Normal** bugüne kadarki gibi en iyi hızı ve kaliteyi hedefler.
-**Ghost** her kararda gizliliği seçer (gecikme ve kalite kaybını kabul ederek). Seçim kaydedilmez; uygulama hep
-Normal açılır. **Ghost odaları normal odalardan ayrıdır:** aynı ad ve parolayla bile buluşmak için herkes
-Ghost'u seçmeli. Ghost'ta yalnızca oda vardır (bağlantı kodu IP adresini içerdiği için kapalıdır).
+The mode is chosen at the top of the setup screen. **Normal** aims for the best speed and quality, as before.
+**Ghost** picks privacy in every decision, accepting more latency and lower quality. The choice isn't saved; the
+app always opens in Normal. **Ghost rooms are separate from normal rooms:** everyone must choose Ghost to meet,
+even with the same name and password. Ghost has rooms only (the connection code is disabled because it contains
+your IP address).
 
 | | Normal | Ghost |
 |---|---|---|
-| Parola → anahtar (Argon2id) | 64 MB, ~0,1 sn | 256 MB, ~0,6 sn |
-| Görüşmeye özel anahtarların yenilenmesi | 30 dakikada bir | 2 dakikada bir |
-| Güvenlik kodu | Kişinin üzerine gelince | Kişi listesinde görünür |
-| Ad, oda adı, kişi ses ayarları | Bilgisayara kaydedilir | Kaydedilmez |
-| Bağlantı | Doğrudan (UDP), gerekirse odadaki biri aktarır | **Tor ağı** (gizli .onion adresi) |
-| IP adresin kimde görünür | Odadakiler, buluşma sunucusu | **Kimsede** |
-| Buluşma sunucusu (MQTT), STUN | Kullanılır | **Kullanılmaz** |
-| Ses gecikmesi (gidiş-dönüş) | ~20–80 ms | ~300–700 ms |
-| Ekran paylaşımı | 4K 120 FPS'ye kadar | 720p 30 FPS, ~0,5–1,5 Mbps |
-| Ses paketleri | Değişken boyut (en iyi kalite) | **Sabit boyut** (48 kbps'ye kadar) |
-| Sahte trafik (sabit hızlı dolgu) | — | **Var**: konuşma/sessizlik trafikten okunmaz |
-| Gelen dosyalar, yapıştırılan görseller | İndirilenler'e kaydedilir | Geçici klasörde; görüşme bitince **silinir** |
+| Password → key (Argon2id) | 64 MB, ~0.1 s | 256 MB, ~0.6 s |
+| Renewal of per-call keys | Every 30 minutes | Every 2 minutes |
+| Safety code | On hover over a person | Shown in the people list |
+| Name, room name, per-person volume | Saved on the computer | Not saved |
+| Connection | Direct (UDP), relayed by a room member if needed | **Tor network** (hidden .onion address) |
+| Who sees your IP address | Room members, the meeting server | **Nobody** |
+| Meeting server (MQTT), STUN | Used | **Not used** |
+| Voice latency (round trip) | ~20–80 ms | ~300–700 ms |
+| Screen sharing | Up to 4K 120 FPS | 720p 30 FPS, ~0.5–1.5 Mbps |
+| Voice packets | Variable size (best quality) | **Fixed size** (up to 48 kbps) |
+| Cover traffic (constant-rate padding) | — | **Yes**: speech and silence can't be told apart from the traffic |
+| Received files, pasted images | Saved to Downloads | Kept in a temporary folder and **deleted** when the call ends |
 
-### Ghost odası nasıl kurulur
+### Setting up a Ghost room
 
-1. Herkes üstten **Ghost**'u seçer, adını, oda adını ve parolayı yazar. Davet metnini güvenli bir yoldan gönderin.
-2. **Bir kişi "Odayı kur"a basar.** Diğerleri **"Odaya katıl"**a basar. Oda, kuran kişi açık kaldıkça vardır;
-   kuran ayrılırsa diğerleri bekler ve oda yeniden kurulunca kendiliğinden bağlanır.
-3. İlk bağlantı Tor yüzünden 10–60 saniye sürebilir. Odanın kartında Tor durumu yazar.
+1. Everyone selects **Ghost** at the top and enters their name, the room name and the password. Send the invite
+   text over a secure channel.
+2. **One person presses "Create room".** The others press **"Join room"**. The room exists as long as its creator
+   stays online; if the creator leaves, the others wait and reconnect automatically once the room is created again.
+3. Because of Tor, the first connection can take 10–60 seconds. The room card shows the Tor status.
 
-**Nasıl çalışıyor:** Oda adı + paroladan (Argon2id) bir anahtar, ondan da odanın gizli **.onion adresi** türetilir.
-Kuran kişi bu adreste bir Tor gizli hizmeti açar (Tor Projesi'nin resmî Rust uygulaması **Arti** ile, programın
-içinde; ayrıca Tor Browser gerekmez). Katılanlar Tor üzerinden bu adrese bağlanır. Her bağlantı 6 Tor düğümünden
-geçer: kuran kişi katılanların, katılanlar kuranın IP adresini **hiç öğrenmez**; internet sağlayıcın yalnızca
-Tor kullandığını görür, kiminle konuştuğunu göremez. Kuran kişi diğerlerinin paketlerini birbirine iletir.
-Görüşme motorunun kendi şifrelemesi (aşağıda) Tor şifrelemesinin içinde aynen durur. Motor yalnızca
-bilgisayarın içine (127.0.0.1) bağlıdır: Tor'u atlayıp internete tek paket bile gönderemez. Tor'un geçici
-dosyaları oda kapanınca silinir, anahtarlar yalnızca bellekte tutulur. Program çöker ya da bilgisayar kapanırsa
-kalan geçici klasörler programın bir sonraki açılışında silinir.
+**How it works:** a key is derived from the room name + password (Argon2id), and the room's hidden **.onion
+address** is derived from that key. The creator opens a Tor onion service at that address using **Arti**, the Tor
+Project's official Rust implementation, built into the app (Tor Browser isn't needed). Joiners connect to that
+address over Tor. Each connection passes through 6 Tor relays: the creator **never learns** the joiners' IP
+addresses and the joiners never learn the creator's; your internet provider only sees that you use Tor, not who
+you talk to. The creator forwards the others' packets to each other. The call engine's own encryption (below)
+stays intact inside Tor's encryption. The engine is bound only to the local machine (127.0.0.1), so it can't send
+a single packet to the internet by bypassing Tor. Tor's temporary files are deleted when the room closes, and keys
+are kept only in memory. If the app crashes or the computer shuts down, leftover temporary folders are deleted
+the next time the app starts.
 
-**Trafik gizleme (sahte trafik ve sabit boyutlu paketler):**
-- Tor'un ağa çıkan her paketi zaten **aynı boyuttadır** (514 baytlık hücre). Ghost'ta ses de sabit bit hızıyla
-  (CBR) kodlanır: her ses paketi aynı boyuttadır; değişken boyut, konuşmanın ne zaman (hatta kabaca ne)
-  olduğunu ele verebilirdi.
-- Her Tor bağlantısı **sabit hızda** gönderir: her 20 ms'de tam olarak aynı sayıda hücre gider; gerçek veri
-  azsa geri kalanı **dolgudur** (sahte trafik). Gerçek Tor ağında ölçüldü: konuşurken de susarken de saniyede
-  tam 50 hücre (24 400 bayt) gitti. Konuşma, sessizlik, mesaj yazma trafikten ayırt edilemez.
-- Hız yalnızca ekran paylaşımı ya da dosya gönderimi gibi büyük işlerde **basamaklarla** (1, 2, 4 … 32 hücre)
-  artar ve en az 10 saniye öyle kalır. Yani gözlemci "büyük bir şey gönderiliyor" diyebilir, ama ne olduğunu ve
-  kısa olayları (bir mesaj, bir görsel) göremez. Bedeli: görüşme boyunca kişi başına en az ~200 kbit/s
-  (saatte ~90 MB) trafik.
+**Traffic hiding (cover traffic and fixed-size packets):**
+- Every packet Tor puts on the network is already **the same size** (a 514-byte cell). In Ghost, audio is also
+  encoded at a constant bit rate (CBR), so every voice packet is the same size; variable sizes could reveal when
+  someone speaks (and even roughly what).
+- Each Tor connection sends at a **constant rate**: exactly the same number of cells goes out every 20 ms, and if
+  there's little real data the rest is **padding** (cover traffic). Measured on the real Tor network: exactly 50
+  cells (24,400 bytes) per second were sent both while talking and while silent. Talking, silence and typing
+  can't be told apart from the traffic.
+- The rate rises **in steps** (1, 2, 4 … 32 cells) only for large jobs such as screen sharing or file transfers,
+  and stays there for at least 10 seconds. An observer can tell that "something big is being sent", but not
+  what, and can't see short events (a message, an image). The cost: at least ~200 kbit/s per person
+  (~90 MB per hour) for the whole call.
 
-**Sınırlar (dürüstçe):**
-- **Odadakiler birbirine güvenmeli.** Parolayı bilen herkes görüşmeyi duyar; IP adresini göremez ama sesini tanır.
-- **Sesin, yazdıkların ve paylaştığın ekran seni ele verebilir.** Tor yalnızca ağ adresini gizler.
-- **Tor'un engellendiği ağlarda** (bazı ülkelerde, okul/iş ağlarında) bağlantı kurulamayabilir. Köprü (bridge)
-  desteği henüz yok.
-- **Bağlantı anı ve süresi:** Sabit hızlı trafik konuşmayı gizler, ama görüşmenin ne zaman başlayıp bittiği
-  gizlenemez. Hem senin hem karşı tarafın internet bağlantısını aynı anda izleyebilen çok güçlü bir gözlemci,
-  başlama/bitme anlarını ve ekran paylaşımı gibi büyük işlerin başladığı anı eşleştirmeyi deneyebilir.
-- **Dosyayı dışarıda açmak iz bırakır:** Gelen bir dosyayı ya da görseli Windows'ta (Fotoğraflar, Gezgin) açarsan
-  Windows "son kullanılanlar" listesine ve kendi önbelleğine kaydedebilir. Sohbetteki görsel önizlemesi ise
-  yalnızca bellekte tutulur.
-- Bilgisayarın kendisi ele geçirilmişse (virüs, ekran kaydı) hiçbir mod korumaz.
+**Limits (honestly):**
+- **Room members must trust each other.** Anyone who knows the password hears the call; they can't see your IP
+  address, but they can recognize your voice.
+- **Your voice, what you type and the screen you share can identify you.** Tor only hides your network address.
+- **On networks that block Tor** (in some countries, school or work networks) the connection may fail. Bridge
+  support isn't there yet.
+- **Connection time and duration:** constant-rate traffic hides the conversation, but not when the call starts
+  and ends. A very powerful observer who can watch both your connection and the other side's at the same time
+  could try to match start/end times and the moment a large job such as screen sharing begins.
+- **Opening a file outside the app leaves traces:** if you open a received file or image in Windows (Photos,
+  Explorer), Windows may record it in its "recent items" list and its own cache. The image preview in the chat
+  is kept only in memory.
+- If the computer itself is compromised (malware, screen recording), no mode can protect you.
 
-### Şifreleme nasıl çalışıyor (iki modda da)
+### How encryption works (in both modes)
 
-- **Parola → oda anahtarı:** Argon2id (bellek-zor). Ekran kartlarıyla saniyede milyarlarca parola denemek mümkün
-  olmaz. Oda adı tuz olarak kullanılır; mod da anahtara katılır.
-- **Oda anahtarı yalnızca el sıkışmayı korur** (ping/pong/ayrılma) ve buluşma duyurularını.
-- **İleri gizlilik:** Her kişi görüşme başında rastgele bir X25519 anahtar çifti üretir (diske yazılmaz).
-  Ses, sohbet, dosya ve görüntü her kişinin rastgele **gönderici anahtarıyla** (ChaCha20-Poly1305) şifrelenir.
-  Gönderici anahtarı her karşı tarafa, iki kişinin X25519 ortak sırrından HKDF ile türetilen anahtarla sarılarak
-  iletilir ve düzenli yenilenir; eskileri bellekten silinir. Biri bütün trafiği kaydetse ve görüşmeden sonra
-  parolayı öğrense bile kayıtları **çözemez**. Oda anahtarıyla gelen içerik paketleri reddedilir.
-- **Güvenlik kodu:** İki kişinin geçici açık anahtarlarından hesaplanan 12 haneli kod (ör. `791 457 178 341`).
-  Arkadaşınla sesli karşılaştır: aynıysa aranızda parolayı bilip araya giren (ortadaki adam) yok.
-  Farklıysa görüşmeyi bitirin.
-- Ayrıntılar: `src/keyring.rs`, `src/crypto.rs`.
+- **Password → room key:** Argon2id (memory-hard), so trying billions of passwords per second on graphics cards
+  isn't possible. The room name is used as the salt, and the mode is mixed into the key as well.
+- **The room key only protects the handshake** (ping/pong/leave) and the meeting announcements.
+- **Forward secrecy:** at the start of a call each person generates a random X25519 key pair (never written to
+  disk). Voice, chat, files and video are encrypted with each person's random **sender key**
+  (ChaCha20-Poly1305). The sender key is sent to each peer wrapped in a key derived with HKDF from the two
+  people's X25519 shared secret, and it is renewed regularly; old keys are wiped from memory. Even if someone
+  records all traffic and learns the password after the call, they **can't decrypt** the recordings. Content
+  packets that arrive under the room key are rejected.
+- **Safety code:** a 12-digit code computed from both people's temporary public keys (e.g. `791 457 178 341`).
+  Compare it out loud with your friend: if it matches, nobody who knows the password is sitting in the middle
+  (man-in-the-middle). If it differs, end the call.
+- Details: `src/keyring.rs`, `src/crypto.rs`.
 
-## Odada görüşme (8 kişiye kadar)
+## Room calls (up to 8 people)
 
-1. Herkes **kulaklık taksın** ve `Ghost50cr4735.exe`'yi açsın. **Oda** sekmesi açık gelir.
-2. Biriniz **Adın**, **Oda adı** ve **Oda parolası** alanlarını doldursun. 🎲 düğmesi rastgele bir oda adı ve
-   güçlü bir parola üretir. *Davet metnini kopyala* ile oda adını ve parolayı WhatsApp vb. ile gönderin.
-3. Herkes **aynı oda adını ve aynı parolayı** yazıp **Odaya katıl**'a bassın. Kod alışverişi yok.
-4. Odadakiler listede görünür: kim bağlı, gecikmesi, kim konuşuyor (yeşil halka). Her kişinin sesini
-   kendi kaydırıcısıyla ayrı ayarlayabilirsin; ayar o kişinin adıyla hatırlanır.
+1. Everyone **puts on headphones** and opens `Ghost50cr4735.exe`. The **Room** tab is open by default.
+2. One of you fills in **Your name**, **Room name** and **Room password**. The 🎲 button generates a random room
+   name and a strong password. Use *Copy invite text* to send the room name and password over WhatsApp or similar.
+3. Everyone enters **the same room name and the same password** and presses **Join room**. No codes to exchange.
+4. Room members appear in the list: who is connected, their latency, who is speaking (green ring). You can set
+   each person's volume with their own slider; the setting is remembered under that person's name.
 
-Komut satırında: `mokoko-cli.exe --oda valheim-ekibi --sifre "parola" --ad Ayşe` (ya da hiçbir şey vermeden
-açın, oda adını, parolayı ve adınızı sorar).
+On the command line: `mokoko-cli.exe --oda valheim-crew --sifre "password" --ad Alice` (or start it with no
+arguments and it asks for the room name, password and your name).
 
-Oda doluysa (8/8) katılmaya çalışan kişi *"Oda dolu"* uyarısı alır. Aynı adı yazan ama parolası farklı olan
-biri **başka bir odaya** düşer (parola oda anahtarının parçasıdır). Odadakiler onu hiç görmez.
+If the room is full (8/8), the person trying to join gets a *"The room is full"* warning. Someone who enters the
+same name but a different password ends up in **a different room** (the password is part of the room key).
+Room members never see them.
 
-### Oda nasıl çalışıyor?
+### How does a room work?
 
-- **Buluşma:** Odadakiler birbirinin adresini herkese açık MQTT sunucuları (broker.emqx.io, broker.hivemq.com,
-  test.mosquitto.org; TCP 1883) üzerinden öğrenir. Her kişi 5 saniyede bir adreslerini (internet, yerel ağ)
-  **oda anahtarıyla şifreleyip** yayınlar. Konu adı da oda adı ve paroladan türetilmiş bir özettir.
-  Sunucular oda adını, parolayı, kimin kim olduğunu ya da adresleri göremez; yalnızca şifreli küçük
-  mesajların gidip geldiğini görür. **Ses bu sunuculardan geçmez.** Üç sunucudan biri çalışıyorsa yeterli.
-- **Ses:** Herkes sesini bir kez kodlar ve odadaki herkese doğrudan UDP ile gönderir (UDP hole punching,
-  bire bir görüşmedekiyle aynı). Kişi başı ~80–110 kbps, 8 kişilik dolu odada yükleme ~0,8 Mbps.
-  Her kişinin kendi jitter tamponu ve çözücüsü vardır; sesler karıştırılıp sınırlayıcıdan geçer.
-- **Aktarma:** İki kişi arasında doğrudan yol kurulamazsa (ör. ikisi de simetrik NAT), ikisine de bağlı başka
-  bir üye paketlerini aktarır. Listede *"… üzerinden"* yazar. Aktaran kişi odanın üyesi olduğu için aktardığı
-  sesi çözebilir (zaten odadaki herkes herkesin sesini duyar); oda dışındakiler (sunucular, modemler) çözemez.
-- **Ayrılma:** *Bitir* herkese "ayrıldım" der ve duyuruyu siler. Program çökerse odadakiler ~20 sn sonra
-  o kişiyi listeden düşürür.
+- **Meeting:** room members learn each other's addresses through public MQTT servers (broker.emqx.io,
+  broker.hivemq.com, test.mosquitto.org; TCP 1883). Every 5 seconds each person publishes their addresses
+  (internet, local network) **encrypted with the room key**. The topic name is also a hash derived from the room
+  name and password. The servers can't see the room name, the password, who is who, or the addresses; they only
+  see small encrypted messages going back and forth. **Audio never passes through these servers.** One working
+  server out of three is enough.
+- **Audio:** everyone encodes their voice once and sends it directly over UDP to everyone in the room (UDP hole
+  punching, same as in one-to-one calls). ~80–110 kbps per person; in a full room of 8 the upload is ~0.8 Mbps.
+  Each person has their own jitter buffer and decoder; voices are mixed and passed through a limiter.
+- **Relaying:** if two people can't connect directly (e.g. both behind symmetric NAT), another member connected to
+  both relays their packets. The list shows *"via …"*. Because the relaying person is a room member, they can
+  decrypt the audio they relay (everyone in the room hears everyone anyway); outsiders (servers, routers) can't.
+- **Leaving:** *End* tells everyone "I left" and removes the announcement. If the app crashes, the others drop that
+  person from the list after ~20 s.
 
-## Sohbet (yazışma, görsel ve dosya)
+## Chat (text, images and files)
 
-Görüşme ekranının üstündeki **Sohbet** sekmesi. Odadaysan herkese, bire bir görüşmedeysen karşı tarafa gider.
+The **Chat** tab at the top of the call screen. In a room, messages go to everyone; in a one-to-one call, to the
+other person.
 
-- **Enter** gönderir, **Shift+Enter** alt satır. Gönderdiğin mesajın altında “gönderiliyor” → “✓ iletildi” yazar.
-- **Dosya/görsel:** 📎 düğmesi, dosyaları pencereye **sürükleyip bırakmak** ya da görseli **Ctrl+V** ile yapıştırmak.
-  Dosya başına en fazla 8 GB.
-- **Görseller** (25 MB'a kadar) kendiliğinden iner ve sohbette görünür; tıklayınca açılır. Diğer dosyalar için
-  **İndir** düğmesine basılır, böylece kimse istemediği büyük bir dosyayı indirmek zorunda kalmaz.
-- İnenler `İndirilenler\Ghost of 50cr4735` klasörüne kaydedilir. Her dosya SHA-256 ile doğrulanır; bozuk inen dosya kaydedilmez.
-- Güvenlik: program dosyaları (`.exe`, `.bat`, `.ps1`, `.msi`…) uygulamadan **açılmaz**, yalnızca klasörde gösterilir.
-- Mesajlar hiçbir yere kaydedilmez; görüşme bitince ekrandan da silinir.
+- **Enter** sends, **Shift+Enter** adds a new line. Below your message it says "sending" → "✓ delivered".
+- **Files/images:** the 📎 button, **drag and drop** files onto the window, or paste an image with **Ctrl+V**.
+  Up to 8 GB per file.
+- **Images** (up to 25 MB) download automatically and appear in the chat; click to open. For other files you press
+  **Download**, so nobody is forced to download a large file they don't want.
+- Downloads are saved to the `Downloads\Ghost of 50cr4735` folder. Every file is verified with SHA-256; a corrupted
+  download isn't saved.
+- Safety: program files (`.exe`, `.bat`, `.ps1`, `.msi`…) are **not opened** from the app, only shown in their folder.
+- Messages are never stored anywhere; when the call ends they disappear from the screen too.
 
-**Nasıl çalışıyor?** Mesajlar ses paketleriyle aynı şifreli UDP yolundan gider. Her mesaj onaylanır, onay gelmezse
-600 ms'de bir yeniden gönderilir (30 sn'ye kadar), çift gelenler ayıklanır. Dosyayı **alan taraf ister**: parçalar
-(1150 bayt) bir pencere içinde istenir, kayıplar yeniden istenir. Pencere TCP gibi büyüyüp küçülür ve gecikme artmaya
-başlayınca (LEDBAT benzeri) yavaşlar. Böylece büyük bir dosya inerken bile konuşmalar takılmaz. %10 kayıplı test
-ağında 3 MB ~3 saniyede iner. Gönderen dosyayı diskten okur, belleğe almaz.
+**How does it work?** Messages travel over the same encrypted UDP path as the audio. Every message is
+acknowledged; without an acknowledgement it's resent every 600 ms (for up to 30 s), and duplicates are filtered
+out. For files **the receiver pulls**: chunks (1150 bytes) are requested within a window, and lost chunks are
+requested again. The window grows and shrinks like TCP and slows down as soon as latency starts rising
+(LEDBAT-like), so conversations don't stutter even while a large file downloads. On a test network with 10% loss
+a 3 MB file arrives in ~3 seconds. The sender reads the file from disk and doesn't load it into memory.
 
-## Ekran paylaşımı (4K 120 FPS'ye kadar)
+## Screen sharing (up to 4K 120 FPS)
 
-Görüşme ekranında **Ekran paylaşımı → Ekranını paylaş**: ekranı, çözünürlüğü ve kare hızını (30/60/120 FPS) seç, istersen **bilgisayar sesini de
-paylaş**'ı aç ve **Paylaşmaya başla**'ya bas. Diğerlerinin listesinde *“… ekranını paylaşıyor”* ve **İzle** düğmesi
-çıkar. İzle'ye basan kişide yayın **ayrı bir pencerede** açılır: çift tıkla ya da **F** ile tam ekran, **M** ile yayın
-sesini kapat, kaydırıcıyla yayın sesini ayarla.
+On the call screen, **Screen sharing → Share your screen**: pick the screen, resolution and frame rate
+(30/60/120 FPS), optionally turn on **Also share computer audio**, and press **Start sharing**. The others see
+*"… is sharing their screen"* with a **Watch** button. Pressing Watch opens the stream **in a separate window**:
+double-click or press **F** for full screen, **M** to mute the stream audio, and use the slider to set its volume.
 
-İzleyici başına en fazla:
+Maximum per viewer:
 
-| Çözünürlük | 30 FPS | 60 FPS | 120 FPS |
+| Resolution | 30 FPS | 60 FPS | 120 FPS |
 |---|---|---|---|
-| 720p | 3 Mbps | 4,5 Mbps | 7 Mbps |
+| 720p | 3 Mbps | 4.5 Mbps | 7 Mbps |
 | 1080p | 6 Mbps | 9 Mbps | 14 Mbps |
 | 2K (1440p) | 10 Mbps | 16 Mbps | 25 Mbps |
 | 4K (2160p) | 18 Mbps | 28 Mbps | 45 Mbps |
 
-- **Kare hızı ekranın yenileme hızını geçemez** (60 Hz ekranda 120 FPS seçilemez). 120 FPS'nin farkını yalnızca
-  120 Hz ve üstü ekranı olan izleyiciler görür. Ekran kartı 120 FPS kodlayamıyorsa yayın 60 FPS ile başlar ve
-  uygulama bunu söyler. 4K 120 FPS'yi her izleyicinin ekran kartı çözemeyebilir; takılırsa 60 FPS seçin.
+- **The frame rate can't exceed the screen's refresh rate** (120 FPS can't be selected on a 60 Hz screen). Only
+  viewers with a 120 Hz or faster screen see the difference at 120 FPS. If the graphics card can't encode 120 FPS,
+  sharing starts at 60 FPS and the app says so. Not every viewer's graphics card can decode 4K at 120 FPS; if it
+  stutters, choose 60 FPS.
+- **The video can't be larger than the screen's own resolution.** With a 1080p screen, 1440p/4K can't be selected
+  (the list shows this). A 4K stream needs a 4K screen. If a lower quality is chosen, the image is scaled down on
+  the graphics card.
+- **Upload speed:** since there's no server, the streamer sends to each viewer separately. A 1080p60 stream
+  watched by 3 people needs ~27 Mbps of upload; 4K60 watched by 3 people needs ~84 Mbps. The stream starts at
+  8 Mbps and rises as the network allows; if your internet can't keep up, quality (bit rate) drops automatically
+  and comes back when the connection recovers.
+- **Streaming doesn't hurt your voice:** the bit rate reacts not only to loss but also to **latency**. Home routers
+  buffer hundreds of milliseconds before dropping packets when the line is full; **voice** going over the same
+  line then waits in that queue and stutters "as if the ping were high". Now the stream rate is lowered as soon
+  as a queue starts building on the path, so the line never fills. (Test: 12 Mbps line + a router with a 1 s
+  buffer, 4K60 stream: the voice round trip stayed at a median of ~20 ms.)
+- **Video isn't relayed through another member.** If a viewer can't connect directly to the streamer (some
+  routers), no video arrives and the window says so; voice and chat continue through the relay. Video used to
+  go through the relaying member's internet and ruin their audio. File transfers are also limited to ~1.5 Mbps
+  per relay. Video is sent only to people who pressed **Watch**; if nobody is watching, nothing is encoded at all
+  (the graphics card stays idle).
+- **Computer audio:** everything playing on the computer (games, videos, music) goes into the stream, **except the
+  voices from the call** (the app's own audio isn't captured, so there's no echo). Requires Windows 10 2004 or
+  later. Viewers hear the stream audio mixed with the call and can set its volume separately in the window.
+- **If Task Manager shows 0% GPU:** by default Task Manager's GPU graph shows the "3D" engine. Video encoding and
+  decoding run on separate engines: click the graph title and choose **Video Encode** or **Video Decode** (on Intel
+  cards encoding also shows up in the "Video Decode" graph). Decoding on the viewer side appears under the
+  **Microsoft Edge WebView2** process, not this app. The viewer window's top bar shows where decoding happens
+  ("graphics card" or "CPU"). Measured on this computer while encoding 1080p120: Video Decode engine ~35%,
+  Video Processing ~16%, 3D only ~4%.
+- Latency on a good network is about 100–200 ms. If there's loss, missing chunks are requested again; if they
+  can't be recovered, the viewer asks for a keyframe and the picture recovers after a short pause (corrupted or
+  green frames are never shown).
 
-- **Görüntü ekranın kendi çözünürlüğünden büyük olamaz.** 1080p bir ekranla 1440p/4K seçilemez (liste bunu
-  gösterir). 4K yayın için 4K bir ekran gerekir. Daha küçük kalite seçilirse görüntü ekran kartında küçültülür.
-- **Yükleme hızı:** Sunucu olmadığı için yayıncı her izleyiciye ayrı gönderir. 1080p60 yayını 3 kişi izliyorsa
-  ~27 Mbps, 4K60'ı 3 kişi izliyorsa ~84 Mbps yükleme gerekir. Yayın 8 Mbps ile başlar, ağ elverdikçe yükselir;
-  internet yetmezse kalite (bit hızı) kendiliğinden düşer, bağlantı düzelince geri çıkar.
-- **Yayın sesi bozmaz:** Bit hızı yalnızca kayba değil **gecikmeye** de bakılarak ayarlanır. Ev modemleri hat
-  dolunca paketleri atmadan önce yüzlerce ms biriktirir; o zaman aynı hattan giden **konuşma sesi** de bu
-  kuyrukta bekler ve “ping yüksekmiş gibi” takılır. Artık yol üzerinde kuyruk birikmeye başlar başlamaz yayın
-  hızı düşürülür, hat dolmaz. (Test: 12 Mbps hat + 1 sn tamponlu modem, 4K60 yayın: konuşmanın gidiş-dönüş
-  süresi ortanca ~20 ms kaldı.)
-- **Görüntü başka bir üye üzerinden aktarılmaz.** İzleyici yayıncıya doğrudan bağlanamıyorsa (bazı modemler),
-  görüntü gelmez ve pencere bunu söyler; ses/sohbet aracı üzerinden sürer. Eskiden görüntü aracı üyenin
-  internetinden geçiyordu ve onun sesini bozuyordu. Dosya aktarımı da aracı başına ~1,5 Mbps ile sınırlı. Yalnızca **İzle**'ye basmış kişilere gönderilir; kimse izlemiyorsa
-  hiç kodlama yapılmaz (ekran kartı boşta kalır).
-- **Bilgisayar sesi:** Bilgisayarda çalan her şey (oyun, video, müzik) yayına girer, **görüşmedeki konuşmalar
-  hariç** (uygulamanın kendi sesi yakalanmaz, yankı olmaz). Windows 10 2004 ya da üstü gerekir.
-  İzleyicide yayın sesi konuşmalarla karışır; pencerede ayrıca ayarlanır.
-- **Görev Yöneticisi'nde GPU %0 görünüyorsa:** Görev Yöneticisi ekran kartı grafiğinde varsayılan olarak “3D”
-  motorunu gösterir. Görüntü kodlama/çözme ayrı motorlarda yapılır: grafik başlığına tıklayıp **Video Encode**
-  ya da **Video Decode** seçin (Intel kartlarda kodlama da “Video Decode” grafiğinde görünür). İzleyicideki
-  çözme bu uygulamada değil **Microsoft Edge WebView2** işleminde görünür. İzleme penceresinin üst çubuğu çözmenin
-  nerede yapıldığını yazar (“ekran kartı” ya da “işlemci”). Bu bilgisayarda 1080p120 kodlarken ölçülen:
-  Video Decode motoru ~%35, Video Processing ~%16, 3D yalnızca ~%4.
-- Gecikme iyi bir ağda yaklaşık 100–200 ms. Kayıp olursa eksik parçalar yeniden istenir; kurtarılamazsa izleyici
-  bir anahtar kare ister ve görüntü kısa bir duraklamayla toparlanır (bozuk/yeşil görüntü gösterilmez).
+**How does it work?** Windows Graphics Capture grabs the screen (mouse cursor included) into graphics memory →
+the Direct3D 11 video processor converts it to NV12 and scales it → a **hardware H.264** encoder via Media
+Foundation (low latency, no B-frames; peak-constrained VBR on Intel, because Quick Sync ignores bit rate changes
+in CBR mode) → each frame is split into 1120-byte chunks and sent at evenly spaced intervals at 1.25× the bit rate
+(pacing, bursts of at most ~5 ms). The image never goes through the CPU. Each chunk carries its send time; every
+250 ms the viewer reports loss and how much extra delay it sees compared to the path's minimum (queuing delay).
+The streamer sets the bit rate for the worst viewer (lower it if the queue exceeds 60 ms, raise it slowly below
+35 ms with no loss). Missing chunks are requested with NACKs. The viewer window decodes frames on the graphics card
+with WebView2's **WebCodecs** decoder. Unlike the main window, it runs in a separate WebView2 environment with the
+GPU enabled. Computer audio is captured with WASAPI *process loopback* (excluding the app's own process tree),
+encoded with Opus (96 kbps) and sent only to viewers.
 
-**Nasıl çalışıyor?** Windows Graphics Capture ekranı (fare imleci dahil) ekran kartı belleğine yakalar →
-Direct3D 11 video işlemcisi görüntüyü NV12'ye çevirip ölçekler → Media Foundation üzerinden **donanım H.264**
-kodlayıcı (düşük gecikme, B karesiz; Intel'de tepe sınırlı değişken bit hızı, çünkü Quick Sync sabit bit hızı
-kipinde hız değişikliğini uygulamıyor) → kare 1120 baytlık parçalara bölünür ve bit hızının 1,25 katıyla
-düzgün aralıklarla (pacing, en fazla ~5 ms'lik yığın) gönderilir. Görüntü hiç işlemciye inmez. Her parçada
-gönderim anı vardır; izleyici yolun en kısa gecikmesine göre ne kadar fazladan beklendiğini (kuyruk gecikmesi)
-ve kaybı 250 ms'de bir bildirir; yayıncı en kötü izleyiciye göre bit hızını ayarlar (kuyruk 60 ms'yi geçerse
-düşür, 35 ms'nin altında ve kayıp yoksa yavaşça artır). Eksik parçalar NACK ile istenir.
-İzleme penceresi kareleri WebView2'nin **WebCodecs** çözücüsüyle ekran kartında çözer. Bu pencere, ana pencereden
-farklı olarak ekran kartı açık ayrı bir WebView2 ortamında çalışır. Bilgisayar sesi WASAPI *process loopback*
-(uygulamanın işlem ağacı hariç) ile alınır, Opus (96 kbps) ile kodlanıp yalnızca izleyenlere gider.
+Measured on this computer: Intel Iris Xe (Quick Sync) encoding 1920×1080 at 60 and 120 FPS (355/355 frames
+delivered at 120 FPS), ~0.6 s to start a stream; Quick Sync also accepts 2560×1440 and 3840×2160 at 120 FPS.
 
-Bu bilgisayarda ölçülen: Intel Iris Xe (Quick Sync) ile 1920×1080 60 ve 120 FPS kodlama (120 FPS'de 355/355
-kare iletildi), yayına başlama ~0,6 sn; Quick Sync 2560×1440 ve 3840×2160 120 FPS'yi de kabul ediyor.
+## One-to-one calls (by connection code, the old way)
 
-## Bire bir görüşme (bağlantı koduyla, eski usul)
+The **Connection code** tab in the app. It doesn't use a meeting server, only STUN.
 
-Arayüzde **Bağlantı kodu** sekmesi. Buluşma sunucusu kullanmaz, yalnızca STUN.
-
-1. İkiniz de **kulaklık takın** ve `Ghost50cr4735.exe`'ye **çift tıklayın**. (Aşağıdaki adımlar komut satırı sürümü
-   `mokoko-cli.exe` için yazıldı; arayüzde aynısını düğmelerle yaparsınız: kodu kopyala, arkadaşının kodunu ve parolayı yaz, *Bağlan*.)
-   (Windows "tanınmayan uygulama" derse: *Ek bilgi → Yine de çalıştır*.)
-2. Program internet adresinizi bulur ve size bir **bağlantı kodu** gösterir:
+1. Both of you **put on headphones** and **double-click** `Ghost50cr4735.exe`. (The steps below are written for
+   the command-line version `mokoko-cli.exe`; in the app you do the same with buttons: copy your code, enter your
+   friend's code and the password, *Connect*.)
+   (If Windows says "unrecognized app": *More info → Run anyway*.)
+2. The app finds your internet address and shows you a **connection code**. The command-line version prints it
+   in Turkish:
    ```
      ┌────────────────────────────────────────────────┐
      │  SENİN BAĞLANTI KODUN:  188.132.140.189:30636  │
      └────────────────────────────────────────────────┘
      (Panoya kopyalandı — arkadaşına yapıştırıp gönder.)
    ```
-3. Kodlarınızı birbirinize gönderin (WhatsApp, SMS…). Kod zaten panoda, sadece yapıştırın.
-4. Programa **arkadaşınızın** kodunu yapıştırıp Enter'a basın.
-5. Bir **ortak parola** yazın. İkiniz de aynı parolayı yazmalısınız. Ses bununla uçtan uca şifrelenir.
-6. Birkaç saniye içinde `✅ Bağlantı kuruldu` yazar. Konuşabilirsiniz.
+   ("Your connection code" … "Copied to the clipboard, paste it to your friend.")
+3. Send each other your codes (WhatsApp, SMS…). Your code is already on the clipboard, just paste it.
+4. Paste **your friend's** code into the app and press Enter.
+5. Enter a **shared password**. You both have to enter the same one; the audio is end-to-end encrypted with it.
+6. Within a few seconds it says `✅ Bağlantı kuruldu` (Connected). You can talk.
 
-Windows Güvenlik Duvarı izin isterse **İzin ver** deyin.
+If Windows Firewall asks for permission, choose **Allow**.
 
-Görüşme sırasında:
-- **Enter**: mikrofonu sustur / aç
-- **+ ve Enter**: hoparlör sesini artır (`+++` üç kademe), **- ve Enter**: azalt
-- **e + Enter**: sıradaki ses efekti (ya da efekt adı + Enter, ör. `robot`)
-- **q + Enter**: çıkış
+During the call (command line):
+- **Enter**: mute / unmute the microphone
+- **+ and Enter**: raise speaker volume (`+++` for three steps), **- and Enter**: lower it
+- **e + Enter**: next voice effect (or an effect name + Enter, e.g. `robot`)
+- **q + Enter**: quit
 
-**Önemli:**
-- Program açık kalırken kodunuz değişmez. **Programı kapatıp açarsanız kod değişebilir**, o zaman yeniden paylaşın.
-- Program her iki kodu da girmenizi bekler. İkiniz de birbirinin kodunu girene kadar bağlantı kurulmaz. Bu normaldir.
+**Important:**
+- Your code doesn't change while the app is open. **If you close and reopen the app, the code may change**;
+  share it again then.
+- The app waits until both codes are entered. No connection is made until each of you has entered the other's
+  code. This is normal.
 
-### Nasıl çalışıyor?
+### How does it work?
 
-Program açılışta herkese açık STUN sunucularına (Google, Cloudflare) sorarak modeminizin sizi internete
-hangi adres:port ile çıkardığını öğrenir. Bu sunucular yalnızca adresinizi söyler, **ses onlardan geçmez**.
-Kodları girdikten sonra iki program aynı anda birbirine paket gönderir. Böylece iki modem de bu trafiği
-"içeriden başlatılmış" sayıp geçirir (**UDP hole punching**). Ses doğrudan iki bilgisayar arasında akar.
+At startup the app asks public STUN servers (Google, Cloudflare) which address:port your router uses for you on
+the internet. These servers only tell you your address; **audio never passes through them**. After the codes are
+entered, both apps send packets to each other at the same time, so both routers treat the traffic as "started
+from inside" and let it through (**UDP hole punching**). Audio flows directly between the two computers.
 
-Program açılışta ağınızın buna uygun olup olmadığını da söyler:
-- `✅ Uygun`: doğrudan bağlantı büyük ihtimalle kurulur (çoğu ev interneti).
-- `⚠ simetrik NAT`: modeminiz ya da operatörünüz her hedefe farklı port veriyor. Arkadaşınızın ağı
-  uygunsa yine çalışabilir. İkinizde de böyleyse doğrudan bağlantı kurulamaz.
+At startup the app also tells you whether your network is suitable:
+- `✅ Uygun` (suitable): a direct connection will most likely work (most home internet).
+- `⚠ simetrik NAT` (symmetric NAT): your router or provider gives a different port for each destination. It may
+  still work if your friend's network is suitable. If both of you have this, a direct connection isn't possible.
 
-### Bağlanamazsanız
+### If you can't connect
 
-| Durum | Çözüm |
+| Situation | Fix |
 |---|---|
-| İkiniz de kodu girdiniz ama 20–30 sn'de bağlanmadı | İkiniz de programı kapatıp açın ve **yeni** kodları paylaşın |
-| Biriniz telefonun mobil verisine (hotspot) bağlı | Mobil operatörler genelde simetrik NAT/CGNAT kullanır. Ev Wi-Fi'ından deneyin |
-| Açılışta `⚠ simetrik NAT` çıkıyor | O kişinin modeminde UDP portunu yönlendirin (aşağıda) |
+| You both entered the codes but nothing connected in 20–30 s | Both of you restart the app and share the **new** codes |
+| One of you is on mobile data (hotspot) | Mobile carriers usually use symmetric NAT/CGNAT. Try home Wi-Fi |
+| Startup shows `⚠ simetrik NAT` | Forward a UDP port on that person's router (below) |
 
-**Port yönlendirme (son çare):** Modem arayüzünden (genelde `192.168.1.1`) UDP **5000** portunu kendi
-bilgisayarınıza yönlendirin. Arkadaşınız sizin kodunuzdaki IP'yi `:5000` ile girer
-(ör. `188.132.140.189:5000`). Siz de onun kodunu normal şekilde girersiniz.
+**Port forwarding (last resort):** in your router's settings (usually `192.168.1.1`), forward UDP port **5000** to
+your computer. Your friend enters the IP from your code with `:5000` (e.g. `188.132.140.189:5000`). You enter
+their code as usual.
 
-## Kendi kendine test
-
-```powershell
-.\target\release\mokoko-cli.exe --test --sifre deneme --kayip 15
-```
-
-Sesiniz kodlanır, şifrelenir, ağdan geçip size geri çalınır. `--kayip 15` paketlerin %15'ini bilerek düşürür.
-
-## Komut satırı kullanımı (isteğe bağlı)
-
-Kod ve parolayı komut satırından da verebilirsiniz:
+## Self-test
 
 ```powershell
-mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "ortak-parola"
+.\target\release\mokoko-cli.exe --test --sifre test --kayip 15
 ```
 
-### Tüm seçenekler
+Your voice is encoded, encrypted, sent through the network stack and played back to you. `--kayip 15` drops 15%
+of the packets on purpose.
 
-| Seçenek | Varsayılan | Açıklama |
+## Command-line usage (optional)
+
+The command-line version's messages and option names are in Turkish. You can pass the code and password directly:
+
+```powershell
+mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "shared-password"
+```
+
+### All options
+
+| Option | Default | Description |
 |---|---|---|
-| `-o, --oda` | — | Oda adı (8 kişiye kadar). Parola `--sifre` ile |
-| `-a, --ad` | — | Odada diğerlerine görünen adın |
-| `-p, --port` | 5000 (doluysa rastgele) | Yerel UDP portu |
-| `-k, --hedef` | — | Karşı taraf `IP:PORT`. Verilmezse etkileşimli mod açılır |
-| `-s, --sifre` | — | Ortak parola (verilmezse etkileşimli modda sorulur) |
-| `-b, --bitrate` | 40 | kbps. 24 iyi, 32–48 çok iyi, 64+ müzik için |
-| `-g, --gecikme` | 60 | Başlangıç jitter tamponu (ms). Kendini ayarlar |
-| `--gurultu-kapali` | — | Gürültü bastırmayı (DeepFilterNet3) kapatır (ör. müzik çalarken) |
-| `--agc-kapali` | — | Otomatik mikrofon kazancını kapatır |
-| `--ses` | 100 | Hoparlör ses düzeyi (%), 0–800 |
-| `--giris`, `--cikis` | varsayılan | Cihaz adının bir parçası, ör. `--giris "USB"` |
-| `--cihazlar` | — | Ses cihazlarını listeler |
-| `-e, --efekt` | orijinal | Ses efekti: `orijinal, anime, kadin, erkek, cocuk, sincap, dev, iblis, cyborg, robot, uzayli, hayalet, yasli, telsiz, magara, koro, retro, ozel` |
-| `--perde`, `--tini` | 0 | `ozel` efektinde perde (−12..12) ve tını (−8..8), yarım ton |
-| `--test` | — | Yankı testi (kendi kendine) |
-| `--kayip` | 0 | Test için yapay paket kaybı yüzdesi |
+| `-o, --oda` | — | Room name (up to 8 people). Password with `--sifre` |
+| `-a, --ad` | — | Your name as shown to others in the room |
+| `-p, --port` | 5000 (random if taken) | Local UDP port |
+| `-k, --hedef` | — | The other side's `IP:PORT`. Interactive mode if omitted |
+| `-s, --sifre` | — | Shared password (asked in interactive mode if omitted) |
+| `-b, --bitrate` | 40 | kbps. 24 is good, 32–48 very good, 64+ for music |
+| `-g, --gecikme` | 60 | Initial jitter buffer (ms). Adjusts itself |
+| `--gurultu-kapali` | — | Turns off noise suppression (DeepFilterNet3), e.g. while playing music |
+| `--agc-kapali` | — | Turns off automatic microphone gain |
+| `--ses` | 100 | Speaker volume (%), 0–800 |
+| `--giris`, `--cikis` | default | Part of the input/output device name, e.g. `--giris "USB"` |
+| `--cihazlar` | — | Lists audio devices |
+| `-e, --efekt` | orijinal | Voice effect: `orijinal, anime, kadin, erkek, cocuk, sincap, dev, iblis, cyborg, robot, uzayli, hayalet, yasli, telsiz, magara, koro, retro, ozel` |
+| `--perde`, `--tini` | 0 | Pitch (−12..12) and timbre (−8..8) for the `ozel` (custom) effect, in semitones |
+| `--test` | — | Echo test (talk to yourself) |
+| `--kayip` | 0 | Artificial packet loss percentage, for testing |
 
-## Mimari
+## Architecture
 
 ```
-Mikrofon ─► halka tampon ─► 48 kHz'e dönüştür ─► DeepFilterNet3 ─► AGC ─► ses efekti / YZ sesi ─► Opus kodla ─► [şifrele] ─► UDP, odadaki herkese ──┐
-                                                                                                       │
-Hoparlör ◄─ halka tampon ◄─ cihaz hızına dönüştür ◄─ karıştır ◄─ kişi başına: Opus çöz / PLC ◄─ jitter ◄─ [çöz] ◄┘
+Mic ─► ring buffer ─► resample to 48 kHz ─► DeepFilterNet3 ─► AGC ─► voice effect ─► Opus encode ─► [encrypt] ─► UDP to everyone in the room ──┐
+                                                                                                                                               │
+Speaker ◄─ ring buffer ◄─ resample to device rate ◄─ mix ◄─ per person: Opus decode / PLC ◄─ jitter ◄─ [decrypt] ◄─────────────────────────────┘
 ```
 
-Paketler (şifrelemenin içinde) `[tür:1][gönderen kimliği:8][…]` biçimindedir. Türler: 1 ses, 2 ping
-(adı ve doğrudan ulaşabildiği kişileri taşır), 3 pong, 4 aktar, 5 aktarıldı, 6 ayrıldım; sohbet: 7 mesaj,
-8 mesaj onayı, 9 dosya parçası isteği, 10 dosya parçası, 11 dosya artık yok; ekran paylaşımı: 21 yayının bilgisayar
-sesi, 22 yayın bilgisi, 23 izliyorum/bıraktım, 24 görüntü parçası (gönderim anıyla), 25 eksik parça isteği
-(NACK), 26 kayıp + kuyruk gecikmesi bildirimi / anahtar kare isteği. (16–20 önceki yayın biçimiydi; artık
-kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilmedikleri türleri yok sayar.
+Packets (inside the encryption) look like `[type:1][sender id:8][…]`. Types: 1 audio, 2 ping (carries the name
+and the people it can reach directly), 3 pong, 4 relay, 5 relayed, 6 left; chat: 7 message, 8 message
+acknowledgement, 9 file chunk request, 10 file chunk, 11 file no longer available; screen sharing: 21 stream
+computer audio, 22 stream info, 23 watching/stopped watching, 24 video chunk (with send time), 25 missing chunk
+request (NACK), 26 loss + queuing delay report / keyframe request. (16–20 were the previous streaming format;
+they're no longer used, and streams can't be shared with old versions.) Old versions ignore types they don't know.
 
-- `src/engine.rs`: ses motoru (kişi tablosu, mesh gönderim, aktarma, kişi başı jitter/çözücü, karıştırma, istatistikler). CLI ve arayüz bunu kullanır
-- `src/room.rs`: oda — anahtar türetme, buluşma, "oda dolu" denetimi, adres duyurusu
-- `src/signal.rs`: elle yazılmış küçük MQTT 3.1.1 istemcisi (buluşma; üç sunucuya birden bağlanır)
-- `src/chat.rs`: sohbet — güvenilir mesajlar (onay/yeniden gönderme), alıcı güdümlü dosya aktarımı, SHA-256 doğrulama
-- `src/video/`: ekran paylaşımı — `transport.rs` (parçalama, hızlı gönderim, NACK, bit hızı denetimi, sıralı teslim),
-  `gpu.rs` (ekranlar, Direct3D 11, NV12 dönüşümü), `capture.rs` (Windows Graphics Capture), `encoder.rs`
-  (Media Foundation donanım H.264), `pipeline.rs` (yakala → dönüştür → kodla → gönder), `loopback.rs` (bilgisayar sesi),
-  `mod.rs` (`VideoHub`: kim yayında, kim izliyor)
-- `src/main.rs`: komut satırı sürümü
-- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/yayin.rs` ekran paylaşımı komutları, `ui/` HTML/CSS/JS;
-  `ui/izle.*` yayın izleme penceresi)
-- `src/audio.rs`: mikrofon/hoparlör (cpal, WASAPI), mono dönüşüm
-- `src/codec.rs`: Opus kodlayıcı/çözücü ayarları
-- `src/jitter.rs`: uyarlanabilir jitter tamponu, yedekten kurtarma
-- `src/plc.rs`: paket kaybı gizleme (perde tekrarı + yumuşak geçişler)
-- `src/agc.rs`: otomatik kazanç kontrolü ve yumuşak sınırlayıcı
-- `src/voice/`: ses değiştirici — `psola.rs` (darbe hizalı, hedef perdeli TD-PSOLA), `pitch.rs` (perde bulucu),
-  `vocoder.rs` (LPC ses kodlayıcı: robot, 8-bit, fısıltı), `fx.rs` (filtre, FDN yankı, telsiz susturucusu…), `mod.rs` (efekt tarifleri)
-- `src/denoise.rs`: DeepFilterNet3 gürültü bastırma (lisansı `lisanslar/` klasöründe)
-- `paketle.ps1`: derleyip gönderilecek klasörü hazırlar
-- `src/resample.rs`: kübik örnekleme hızı dönüştürücü
-- `src/crypto.rs`: parola → anahtar, oda adı + parola → ses / buluşma anahtarı ve konu, ChaCha20-Poly1305
-- `src/keyring.rs`: görüşmeye özel anahtarlar (X25519 + HKDF, gönderici anahtarları, yenileme), güvenlik kodu
-- `src/stun.rs`: dış adres bulma (STUN) ve NAT türü tespiti
+- `src/engine.rs`: audio engine (peer table, mesh sending, relaying, per-person jitter buffer and decoder, mixing, statistics). Used by both the CLI and the app
+- `src/room.rs`: rooms: key derivation, meeting, "room full" check, address announcements
+- `src/signal.rs`: a small hand-written MQTT 3.1.1 client (meeting; connects to three servers at once)
+- `src/chat.rs`: chat: reliable messages (acknowledgements/resends), receiver-driven file transfer, SHA-256 verification
+- `src/tor.rs`: Ghost mode: Tor (Arti) onion service and client, local UDP bridge, constant-rate padding
+- `src/video/`: screen sharing: `transport.rs` (chunking, paced sending, NACK, bit rate control, in-order delivery),
+  `gpu.rs` (screens, Direct3D 11, NV12 conversion), `capture.rs` (Windows Graphics Capture), `encoder.rs`
+  (Media Foundation hardware H.264), `pipeline.rs` (capture → convert → encode → send), `loopback.rs` (computer audio),
+  `mod.rs` (`VideoHub`: who is streaming, who is watching)
+- `src/main.rs`: the command-line version
+- `gui/`: the Tauri app (`src/main.rs` commands, `src/yayin.rs` screen sharing commands, `ui/` HTML/CSS/JS;
+  `ui/izle.*` the stream viewer window, `ui/i18n.js` translations)
+- `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono conversion
+- `src/codec.rs`: Opus encoder/decoder settings
+- `src/jitter.rs`: adaptive jitter buffer, recovery from redundancy
+- `src/plc.rs`: packet loss concealment (pitch repetition + smooth transitions)
+- `src/agc.rs`: automatic gain control and soft limiter
+- `src/voice/`: voice changer: `psola.rs` (pulse-aligned TD-PSOLA with target pitch), `pitch.rs` (pitch detector),
+  `vocoder.rs` (LPC vocoder: robot, 8-bit, whisper), `fx.rs` (filters, FDN reverb, walkie-talkie squelch…), `mod.rs` (effect recipes)
+- `src/denoise.rs`: DeepFilterNet3 noise suppression (its licenses are in the `lisanslar/` folder)
+- `paketle.ps1`: builds and prepares the folder to send
+- `src/resample.rs`: cubic sample rate converter
+- `src/crypto.rs`: password → key, room name + password → audio/meeting keys and topic, ChaCha20-Poly1305
+- `src/keyring.rs`: per-call keys (X25519 + HKDF, sender keys, renewal), safety code
+- `src/stun.rs`: public address discovery (STUN) and NAT type detection
 
-Ses geri çağırmaları kilitsiz halka tamponlarla çalışır. Bu sayede ağ veya kodlama yavaşlasa da ses takılmaz.
+Audio callbacks use lock-free ring buffers, so the audio doesn't stutter even if the network or encoding slows down.
 
-## Bilinen sınırlamalar
+## Known limitations
 
-- **Yankı giderme (AEC) yok.** Hoparlörle konuşursanız karşı taraf kendi sesini duyabilir. **Kulaklık kullanın.**
-- Parolasız modda paketler şifrelenmez. İnternet üzerinden her zaman `--sifre` kullanın.
-  Parola Argon2id ile türetilir (deneme başına 64 MB / Ghost'ta 256 MB bellek), yine de kısa ve tahmin
-  edilebilir parolalar seçmeyin: parolayı bilen herkes odaya girebilir.
-- Oda en fazla 8 kişidir. Herkes herkese ayrı gönderdiği için (mesh) yükleme hızı kişi sayısıyla artar
-  (8 kişide ~0,8 Mbps, ev interneti için sorun değil).
-- Ekran paylaşımında da yayıncı her izleyiciye ayrı gönderir: yüksek kalitede birden çok izleyici, yüksek
-  yükleme hızı ister (yukarıdaki tablo). Ekran paylaşımı yalnızca Windows'ta ve donanım H.264 kodlayıcısı olan
-  ekran kartlarında (son ~10 yılın Intel/NVIDIA/AMD kartları) çalışır. Tek bir pencere değil, bütün ekran paylaşılır.
-- Odada buluşma için TCP 1883 (MQTT) dışarı açık olmalı. Bazı kurum/okul ağları bunu engeller; o zaman
-  *Bağlantı kodu* sekmesi çalışır. Buluşma sunucuları ücretsiz, herkese açık hizmetlerdir; kapanırlarsa
-  yalnızca oda modu etkilenir.
-- `unsafe-libopus`'un (libopus'un C'den Rust'a otomatik çevirisi) **yerleşik PLC ve FEC'i hatalıdır**:
-  kayıp karede sinyali tam ölçeğe fırlatıp hoparlörde patlamaya yol açıyordu (ölçüldü). Bu yüzden bu iki
-  özellik kapalı. Yerine uygulama düzeyinde yedekleme ve `src/plc.rs`'deki kendi gizleyicimiz kullanılıyor.
+- **No echo cancellation (AEC).** If you talk over speakers, the other side may hear themselves. **Use headphones.**
+- Without a password, packets aren't encrypted. Always use `--sifre` over the internet. The password is derived
+  with Argon2id (64 MB of memory per attempt, 256 MB in Ghost), but still don't pick short or guessable passwords:
+  anyone who knows the password can join the room.
+- A room holds at most 8 people. Because everyone sends to everyone separately (mesh), upload grows with the number
+  of people (~0.8 Mbps with 8 people, fine for home internet).
+- In screen sharing the streamer also sends to each viewer separately: several viewers at high quality need a fast
+  upload (see the table above). Screen sharing works only on Windows and on graphics cards with a hardware H.264
+  encoder (Intel/NVIDIA/AMD cards from roughly the last 10 years). The whole screen is shared, not a single window.
+- Meeting in a room needs outgoing TCP 1883 (MQTT). Some corporate/school networks block it; the *Connection code*
+  tab works then. The meeting servers are free public services; if they shut down, only room mode is affected.
+- The **built-in PLC and FEC of `unsafe-libopus`** (an automatic C-to-Rust translation of libopus) **are buggy**:
+  on a lost frame they threw the signal to full scale and caused pops in the speaker (measured). So both are
+  turned off; packet redundancy at the application level and our own concealer in `src/plc.rs` are used instead.
 
-## Durum satırı
+## Status line
+
+The command-line version prints a status line every 5 seconds (in Turkish):
 
 ```
 📶 RTT 32 ms | kayıp %3.1 (yedekten kurtarılan 41, tahmin edilen 2) | geç 0 | tampon 60 ms (hedef 60 ms) | boşalma 0
    🎤 mikrofonun -34 dB | otomatik kazanç +16 dB | 🔊 hoparlör %100
 ```
 
-- **yedekten kurtarılan**: kaybolan ama bir sonraki paketteki kopyadan kayıpsız geri getirilen kareler
-- **tahmin edilen**: art arda kaybolduğu için PLC ile doldurulan kareler
-- **geç**: jitter tamponuna yetişemeyen paketler. Artıyorsa tampon kendini büyütür
-- **boşalma**: hoparlöre zamanında ses yetişmediği an sayısı. Sürekli artıyorsa bilgisayar fazla yükte demektir
-- **mikrofonun … dB**: konuşurken mikrofonunuzun ham seviyesi. -45 dB'nin altındaysa Windows'ta
-  *Ayarlar → Sistem → Ses → Giriş* altından mikrofon seviyesini artırın. AGC en fazla +30 dB yükseltebilir.
-- **otomatik kazanç**: AGC'nin şu an uyguladığı yükseltme
+- **kayıp** (loss): share of packets lost
+- **yedekten kurtarılan** (recovered from redundancy): lost frames restored losslessly from the copy in the next packet
+- **tahmin edilen** (concealed): frames filled in by PLC because several were lost in a row
+- **geç** (late): packets that arrived too late for the jitter buffer. If it keeps rising, the buffer grows by itself
+- **tampon / hedef** (buffer / target): current and target jitter buffer size
+- **boşalma** (underruns): times audio didn't reach the speaker in time. If it keeps rising, the computer is overloaded
+- **mikrofonun … dB** (your microphone): the raw level of your microphone while speaking. If it's below -45 dB,
+  raise the microphone level in Windows under *Settings → System → Sound → Input*. AGC can add at most +30 dB.
+- **otomatik kazanç** (automatic gain): the boost AGC is applying right now
 
-### Ses az geliyorsa
+### If the volume is low
 
-- **Karşı tarafın sesi kısıksa:** AGC karşı tarafın programında çalışır. Yani **arkadaşınızın da güncel
-  `mokoko-cli.exe` ya da `Ghost50cr4735.exe` kullanması gerekir**. Hemen ek ses için kendi tarafınızda `+` ve Enter'a basın.
-- Arkadaşınızın durum satırında mikrofon seviyesi -45 dB'nin altındaysa Windows mikrofon seviyesini artırmalı.
+- **If the other side sounds quiet:** AGC runs in the other person's app. So **your friend also needs an up-to-date
+  `mokoko-cli.exe` or `Ghost50cr4735.exe`**. For an immediate boost, press `+` and Enter on your side.
+- If the microphone level in your friend's status line is below -45 dB, they should raise their Windows
+  microphone level.
 
-## Lisans
+## License
 
-Bu proje **MIT lisansı** ile dağıtılır (ayrıntılar `LICENSE` dosyasında): kodu kullanabilir, değiştirebilir,
-dağıtabilir ve ticari işlerde kullanabilirsin; tek koşul telif ve lisans metnini korumaktır. Yazılım "olduğu gibi"
-verilir, hiçbir garanti yoktur.
+This project is released under the **MIT License** (see the `LICENSE` file): you may use, modify and distribute the
+code, including commercially, as long as the copyright notice and license text are kept. The software is provided
+"as is", without any warranty.
 
-Kullanılan üçüncü taraf bileşenlerin kendi lisansları vardır; gürültü bastırma için gömülü DeepFilterNet3'ün
-lisansları `lisanslar/` klasöründedir.
+Third-party components have their own licenses; the licenses of the embedded DeepFilterNet3 noise suppression are
+in the `lisanslar/` folder.
