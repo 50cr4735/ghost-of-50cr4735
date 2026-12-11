@@ -15,7 +15,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 object IDs, which actions/checkout can't fetch; a plain clone can.
+      - name: Get the source code
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "${GITHUB_REF_NAME}" "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git log -1 --format='%H %s'
 
       - name: Check that the tag matches the app version
         shell: bash
