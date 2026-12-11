@@ -1,6 +1,6 @@
 [package]
 name = "mokoko"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 description = "Ghost of 50cr4735 — basit, kaliteli, uçtan uca şifreli P2P sesli görüşme"
 license = "MIT"
