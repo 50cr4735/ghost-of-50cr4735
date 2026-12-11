@@ -53,7 +53,7 @@ with Windows 10/11 (Chromium isn't bundled, which keeps it small and light). Nod
 
 **Start screen:** every launch opens with a short intro animation (the stone bust turning into the ghost,
 ending on the "GHOST OF 50cr4735" title), your username, language selection with flags, an update check and a link
-to this GitHub page. The name and language are asked only here; to change them, press the **← flag + name** button
+to this GitHub page. The name and language are asked only here; to change them, press the **← Back** button
 at the top (outside a call).
 
 **Updates:** *Check for updates* on the start screen asks GitHub for the latest release. If it's newer and has a

@@ -52,7 +52,7 @@ WebView2'yi kullanır (Chromium'u paketlemez, bu yüzden küçük ve hafiftir). 
 
 **Giriş ekranı:** her açılışta kısa bir açılış animasyonu (taş büstün hayalete dönüşmesi, sonunda
 "GHOST OF 50cr4735" yazısı), kullanıcı adın, bayraklı dil seçimi, güncelleme denetimi ve bu GitHub sayfasının
-bağlantısı gelir. Ad ve dil yalnızca burada sorulur; değiştirmek için görüşme dışında üstteki **← bayrak + ad**
+bağlantısı gelir. Ad ve dil yalnızca burada sorulur; değiştirmek için görüşme dışında üstteki **← Geri**
 düğmesine bas.
 
 **Güncelleme:** giriş ekranındaki *Güncellemeleri denetle* GitHub'daki son sürümü sorar. Daha yeniyse ve içinde

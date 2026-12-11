@@ -1296,7 +1296,11 @@ intro.video.addEventListener("error", introTitle);
 function focusSetup() {
   (mode === "oda" ? (ui.oda.value ? ui.odaSifre : ui.oda) : ui.hedef).focus();
 }
-function syncProfil() { putRaw($("profil-ad"), kullaniciAdi); }
+function syncProfil() {
+  const b = $("marka-ad");
+  putRaw(b, kullaniciAdi || "50cr4735");
+  b.title = b.textContent;
+}
 function introErr(msg) {
   const el = $("g-hata");
   put(el, msg);

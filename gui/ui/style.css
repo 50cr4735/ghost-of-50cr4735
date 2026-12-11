@@ -574,3 +574,7 @@ body.intro-acik { overflow: hidden; }
   background: rgba(0, 240, 255, .08); color: #bdf8ff; font-size: 12px; font-weight: 600; }
 .mini-btn:hover:not(:disabled) { background: rgba(0, 240, 255, .16); }
 .mini-btn.primary { background: var(--grad); color: #071311; border-color: transparent; }
+.top .brand { max-width: 100%; min-width: 0; }
+.top .brand .ad { min-width: 0; }
+.top .brand .ad b { min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.profile-btn { padding: 0 13px 0 10px; }

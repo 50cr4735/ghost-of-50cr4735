@@ -45,6 +45,7 @@
     "Uygulama dosyası değiştirilemedi (bu klasöre yazma izni yok)": ["Couldn't replace the app file (no write permission in this folder)", "Die App-Datei konnte nicht ersetzt werden (keine Schreibrechte in diesem Ordner)", "Не удалось заменить файл приложения (нет прав на запись в эту папку)"],
     "Görüşme sürerken güncellenemez": ["Can't update during a call", "Während eines Gesprächs kann nicht aktualisiert werden", "Во время звонка обновление невозможно"],
     "Önce güncellemeleri denetle": ["Check for updates first", "Zuerst nach Updates suchen", "Сначала проверь обновления"],
+    "Geri": ["Back", "Zurück", "Назад"],
     "Giriş ekranı": ["Start screen", "Startbildschirm", "Начальный экран"],
     "Giriş ekranına dön": ["Back to the start screen", "Zurück zum Startbildschirm", "Вернуться на начальный экран"],
     "Kullanıcı adın": ["Your username", "Dein Benutzername", "Твоё имя пользователя"],
@@ -636,8 +637,6 @@
 
   // ── Dil seçimi (giriş ekranı) ────────────────────────────────────────────────
   function syncMenu() {
-    const bayrak = document.getElementById("dil-bayrak");
-    if (bayrak) bayrak.src = "img/bayrak/" + lang + ".svg";
     for (const b of document.querySelectorAll("#g-diller [data-dil]")) b.setAttribute("aria-checked", String(b.dataset.dil === lang));
   }
   function initMenu() {
