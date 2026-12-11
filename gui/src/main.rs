@@ -14,9 +14,10 @@ use mokoko::voice::{Preset, VoiceSettings};
 use mokoko::{audio, stun};
 use std::net::UdpSocket;
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 mod guncelle;
+mod sesler;
 mod yayin;
 
 /// Arayüzün seçili dili (0 Türkçe, 1 English, 2 Deutsch, 3 Русский): pencere ve dosya seçme başlıkları için.
@@ -293,7 +294,7 @@ async fn baglan(app: AppHandle, hedef: String, sifre: String, ayarlar: Ayarlar) 
             }
         };
 
-        let sink = event_sink(&st.events);
+        let sink = event_sink(&st.events, false);
         let cfg = call_config(ayarlar);
         let security = if sifre.is_empty() { Security::Plain } else { Security::Password(sifre) };
         let session = Session { name: String::new(), security, targets: peer.into_iter().collect() };
@@ -308,7 +309,7 @@ async fn baglan(app: AppHandle, hedef: String, sifre: String, ayarlar: Ayarlar) 
         };
         let mut g = st.inner.lock().unwrap();
         g.prepared = None; // STUN canlı tutma durur; soket motorda yaşamaya devam eder.
-        g.chat = Some(Arc::new(Chat::start(eng.net(), chat::default_dir())));
+        g.chat = Some(Arc::new(sesler::sohbet(Chat::start(eng.net(), chat::default_dir()))));
         st.yayin.lock().unwrap().baslat(&eng);
         g.engine = Some(Arc::new(eng));
         Ok(bilgi)
@@ -316,13 +317,20 @@ async fn baglan(app: AppHandle, hedef: String, sifre: String, ayarlar: Ayarlar) 
     .await
 }
 
-fn event_sink(events: &Arc<Mutex<Vec<Olay>>>) -> EventSink {
+/// `oda`: odada mı (katılma/ayrılma sesi) yoksa bire bir mi (bağlanma/kopma sesi).
+fn event_sink(events: &Arc<Mutex<Vec<Olay>>>, oda: bool) -> EventSink {
     let events = events.clone();
     events.lock().unwrap().clear();
     Arc::new(move |e| {
         let o = match e {
-            Event::PeerJoined { name, .. } => Olay { tur: "katildi", mesaj: name },
-            Event::PeerLeft { name, .. } => Olay { tur: "ayrildi", mesaj: name },
+            Event::PeerJoined { name, .. } => {
+                sesler::katildi(oda);
+                Olay { tur: "katildi", mesaj: name }
+            }
+            Event::PeerLeft { name, .. } => {
+                sesler::ayrildi(oda);
+                Olay { tur: "ayrildi", mesaj: name }
+            }
             Event::Warning(w) => Olay { tur: "uyari", mesaj: w },
         };
         let mut v = events.lock().unwrap();
@@ -383,7 +391,7 @@ async fn odaya_katil(
         } else {
             (public, ka)
         };
-        let sink = event_sink(&st.events);
+        let sink = event_sink(&st.events, true);
         let room = Room::join(
             socket,
             JoinParams { room: &oda, password: &sifre, name: &ad, public, keepalive_server: ka },
@@ -401,7 +409,7 @@ async fn odaya_katil(
         };
         let mut g = st.inner.lock().unwrap();
         g.prepared = None;
-        g.chat = Some(Arc::new(Chat::start(eng.net(), chat::default_dir())));
+        g.chat = Some(Arc::new(sesler::sohbet(Chat::start(eng.net(), chat::default_dir()))));
         st.yayin.lock().unwrap().baslat(&eng);
         g.engine = Some(eng);
         g.room = Some(Arc::new(room));
@@ -432,7 +440,7 @@ fn ghost_oda(app: &AppHandle, oda: &str, sifre: &str, ad: &str, ayarlar: Ayarlar
     cfg.jitter_ms = cfg.jitter_ms.max(250);
     let ad = if ad.trim().is_empty() { "Misafir" } else { ad.trim() };
     let sess = Session { name: ad.into(), security: Security::RoomKey(keys.audio), targets: vec![] };
-    let eng = Arc::new(Engine::start(socket, sess, cfg, event_sink(&st.events))?);
+    let eng = Arc::new(Engine::start(socket, sess, cfg, event_sink(&st.events, true))?);
     let w = Arc::downgrade(&eng);
     let tor = mokoko::tor::TorRoom::start(
         &keys.onion,
@@ -466,7 +474,7 @@ fn ghost_oda(app: &AppHandle, oda: &str, sifre: &str, ad: &str, ayarlar: Ayarlar
     // İnen dosyalar İndirilenler'e değil, görüşme bitince silinen geçici klasöre
     let gd = std::env::temp_dir().join(format!("g50-ghost-{:016x}", u64::from_be_bytes(mokoko::keyring::random_bytes::<8>())));
     let mut g = st.inner.lock().unwrap();
-    g.chat = Some(Arc::new(Chat::start(eng.net(), gd.join("inen"))));
+    g.chat = Some(Arc::new(sesler::sohbet(Chat::start(eng.net(), gd.join("inen")))));
     g.ghost_dir = Some(gd);
     st.yayin.lock().unwrap().baslat(&eng);
     g.engine = Some(eng);
@@ -913,6 +921,8 @@ fn pencereyi_goster(app: &AppHandle) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        // WebView2 gizlenip gösterilince sayfaya haber vermez: giriş müziği ve yoklama bunu bilsin.
+        let _ = w.emit("pencere-gorunur", true);
     }
 }
 
@@ -1066,6 +1076,9 @@ fn main() {
             dene,
             panoya_kopyala,
             github_ac,
+            sesler::ses_cal,
+            sesler::ses_ayar,
+            sesler::sohbet_gorunuyor,
             guncelle::surum,
             guncelle::guncelleme_denetle,
             guncelle::guncelleme_ilerleme,
@@ -1089,6 +1102,7 @@ fn main() {
                 {
                     api.prevent_close();
                     let _ = w.hide();
+                    let _ = w.emit("pencere-gorunur", false);
                 }
             }
             if let tauri::WindowEvent::Destroyed = e {

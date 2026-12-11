@@ -73,6 +73,12 @@ ending on the "GHOST OF 50cr4735" title), your username, language selection with
 to this GitHub page. The name and language are asked only here; to change them, press the **← Back** button
 at the top (outside a call).
 
+**Sounds:** the start screen's music keeps playing as long as you stay on it (after the intro the calm part loops
+seamlessly; it pauses while the window is hidden). Short sounds mark joining and leaving, new messages, muting and
+unmuting, and switching modes (Ghost has its own eerie one). They're generated in code, play through the selected
+headphones during a call and are heard even when the window is in the tray. The message sound is skipped while the
+chat is in front of you. The 🔊 button on the start screen mutes the music; *Audio settings* has switches for both.
+
 **Updates:** *Check for updates* on the start screen asks GitHub for the latest release. If it's newer and has a
 `Ghost50cr4735.exe` file, *Update* downloads it (HTTPS, only from this repository's releases; size and file type are
 checked), puts it in place of the running exe and restarts the app. GitHub is contacted **only when you press the
@@ -499,6 +505,7 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/jitter.rs`: adaptive jitter buffer, recovery from redundancy
 - `src/plc.rs`: packet loss concealment (pitch repetition + smooth transitions)
 - `src/agc.rs`: automatic gain control and soft limiter
+- `src/cue.rs`: app sounds (notification sounds generated in code, mixed into the call's speaker output)
 - `src/voice/`: voice changer: `psola.rs` (pulse-aligned TD-PSOLA with target pitch), `pitch.rs` (pitch detector),
   `vocoder.rs` (LPC vocoder: robot, 8-bit, whisper), `fx.rs` (filters, FDN reverb, walkie-talkie squelch…), `mod.rs` (effect recipes)
 - `src/denoise.rs`: DeepFilterNet3 noise suppression (its licenses are in the `lisanslar/` folder)

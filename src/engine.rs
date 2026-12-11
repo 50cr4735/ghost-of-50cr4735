@@ -1598,6 +1598,8 @@ fn receiver_loop(s: Arc<Shared>) {
 
 /// Her kişinin jitter tamponu → Opus çözme / PLC → kişi ses düzeyi → karıştır → hoparlör
 fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, out_rate: u32) {
+    // Bu döngü yaşadıkça uygulama sesleri (katılma, mesaj...) bu hoparlöre karışır.
+    let _cues = crate::cue::ActiveGuard::new();
     let mut rs = Resampler::new(SAMPLE_RATE, out_rate);
     // (kişi, yayın sesi mi) → çözücü
     let mut decs: HashMap<(u64, bool), (Decoder, Concealer)> = HashMap::new();
@@ -1668,7 +1670,12 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, out_rate: u32)
             let target_vol = load_f32(&s.volume);
             for (i, x) in mix.iter_mut().enumerate() {
                 let v = vol + (target_vol - vol) * (i as f32 + 1.0) / FRAME as f32;
-                *x = agc::soft_limit(*x * v);
+                *x *= v;
+            }
+            // Uygulama sesleri: hoparlör kısıksa onlar da kısık, ama %100'ün üstüne çıkmaz.
+            crate::cue::mix_into(&mut mix, target_vol.min(1.0));
+            for x in mix.iter_mut() {
+                *x = agc::soft_limit(*x);
             }
             vol = target_vol;
             store_f32(&s.speaker_now, rms(&mix));

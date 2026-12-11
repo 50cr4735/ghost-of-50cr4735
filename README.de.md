@@ -75,6 +75,13 @@ Geist und endet auf dem Titel „GHOST OF 50cr4735“), deinem Benutzernamen, de
 Update-Prüfung und einem Link zu dieser GitHub-Seite. Name und Sprache werden nur hier abgefragt; um sie zu ändern,
 drücke oben den Knopf **← Zurück** (außerhalb eines Anrufs).
 
+**Töne:** Die Musik des Startbildschirms läuft, solange du dort bleibst (nach dem Intro läuft der ruhige Teil nahtlos
+in Schleife; bei ausgeblendetem Fenster pausiert sie). Kurze Töne begleiten Beitreten und Verlassen, neue
+Nachrichten, Stummschalten und Modiwechsel (Ghost hat einen eigenen, unheimlichen Ton). Sie werden im Code erzeugt,
+laufen im Anruf über die gewählten Kopfhörer und sind auch zu hören, wenn das Fenster im Infobereich ist. Ist der
+Chat vor dir, bleibt der Nachrichtenton aus. Der 🔊-Knopf auf dem Startbildschirm schaltet die Musik stumm; in den
+*Audioeinstellungen* gibt es Schalter für beides.
+
 **Updates:** *Nach Updates suchen* auf dem Startbildschirm fragt GitHub nach der neuesten Version. Ist sie neuer und
 enthält sie eine Datei `Ghost50cr4735.exe`, lädt *Aktualisieren* sie herunter (HTTPS, nur aus den Releases dieses
 Repositorys; Größe und Dateityp werden geprüft), setzt sie an die Stelle der laufenden exe und startet die App neu.
@@ -528,6 +535,7 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/jitter.rs`: adaptiver Jitter-Puffer, Wiederherstellung aus der Redundanz
 - `src/plc.rs`: Verschleierung von Paketverlusten (Tonhöhenwiederholung + weiche Übergänge)
 - `src/agc.rs`: automatische Verstärkungsregelung und weicher Limiter
+- `src/cue.rs`: App-Töne (im Code erzeugte Benachrichtigungstöne, in die Lautsprecherausgabe des Anrufs gemischt)
 - `src/voice/`: Stimmverzerrer: `psola.rs` (impulsausgerichtetes TD-PSOLA mit Zieltonhöhe), `pitch.rs` (Tonhöhendetektor),
   `vocoder.rs` (LPC-Vocoder: Roboter, 8-Bit, Flüstern), `fx.rs` (Filter, FDN-Hall, Walkie-Talkie-Squelch…), `mod.rs` (Effektrezepte)
 - `src/denoise.rs`: DeepFilterNet3-Rauschunterdrückung (ihre Lizenzen liegen im Ordner `lisanslar/`)

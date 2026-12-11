@@ -1,0 +1,87 @@
+//! Uygulama sesleri: katılma/ayrılma/mesaj gibi olaylarda ve arayüzden istenince çalar.
+//!
+//! Görüşme sürerken ses, görüşmenin hoparlör karışımına eklenir (seçili kulaklıktan çıkar ve pencere
+//! tepsideyken de duyulur). Görüşme yokken kısa bir hoparlör akışı açılıp kapanır.
+
+use mokoko::chat::Chat;
+use mokoko::cue::{self, Cue};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Bildirim sesleri açık mı (arayüzdeki ayar)
+static ACIK: AtomicBool = AtomicBool::new(true);
+/// Sohbet şu an ekranda mı (görünüyorsa mesaj sesi çalmaz)
+static SOHBET_GORUNUYOR: AtomicBool = AtomicBool::new(false);
+/// Görüşme dışında çalarken kullanılacak çıkış cihazı
+static CIKIS: Mutex<Option<String>> = Mutex::new(None);
+/// Aynı ses art arda gelince (ör. odaya girince herkes için "katıldı") üst üste binmesin
+static SON: Mutex<Vec<(Cue, Instant)>> = Mutex::new(Vec::new());
+/// Görüşme dışında aynı anda açık hoparlör akışı sayısı
+static TEK_BASINA: AtomicUsize = AtomicUsize::new(0);
+
+pub fn cal(c: Cue) {
+    if !ACIK.load(Ordering::Relaxed) {
+        return;
+    }
+    {
+        let mut son = SON.lock().unwrap();
+        let now = Instant::now();
+        son.retain(|(_, t)| now.duration_since(*t) < Duration::from_millis(400));
+        if son.iter().any(|(k, _)| *k == c) {
+            return;
+        }
+        son.push((c, now));
+    }
+    let pcm = cue::samples(c);
+    if cue::enqueue(pcm.clone()) {
+        return;
+    }
+    if TEK_BASINA.fetch_add(1, Ordering::Relaxed) >= 2 {
+        TEK_BASINA.fetch_sub(1, Ordering::Relaxed);
+        return;
+    }
+    let cihaz = CIKIS.lock().unwrap().clone();
+    std::thread::spawn(move || {
+        if let Err(e) = cue::play_standalone(&pcm, cihaz.as_deref()) {
+            eprintln!("Uygulama sesi çalınamadı: {e}");
+        }
+        TEK_BASINA.fetch_sub(1, Ordering::Relaxed);
+    });
+}
+
+/// Motor olayları: odada katılma/ayrılma; bire bir görüşmede bağlanma/kopma.
+pub fn katildi(oda: bool) {
+    cal(if oda { Cue::Katildi } else { Cue::Baglandi });
+}
+pub fn ayrildi(oda: bool) {
+    cal(if oda { Cue::Ayrildi } else { Cue::Koptu });
+}
+
+/// Sohbete "mesaj geldi" sesini bağlar.
+pub fn sohbet(c: Chat) -> Chat {
+    c.set_on_incoming(Arc::new(|| {
+        if !SOHBET_GORUNUYOR.load(Ordering::Relaxed) {
+            cal(Cue::Mesaj);
+        }
+    }));
+    c
+}
+
+#[tauri::command]
+pub fn ses_cal(ad: String) -> Result<(), String> {
+    let c = Cue::from_name(&ad).ok_or_else(|| format!("Bilinmeyen ses: {ad}"))?;
+    cal(c);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn ses_ayar(acik: bool, cikis: Option<String>) {
+    ACIK.store(acik, Ordering::Relaxed);
+    *CIKIS.lock().unwrap() = cikis.filter(|s| !s.is_empty());
+}
+
+#[tauri::command]
+pub fn sohbet_gorunuyor(acik: bool) {
+    SOHBET_GORUNUYOR.store(acik, Ordering::Relaxed);
+}

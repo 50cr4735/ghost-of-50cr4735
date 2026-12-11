@@ -190,6 +190,8 @@ struct Inner {
     running: AtomicBool,
     dir: PathBuf,
     jobs: Mutex<Option<mpsc::Sender<Job>>>,
+    /// Başkasından mesaj ya da dosya gelince çağrılır (bildirim sesi için)
+    on_incoming: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 pub struct Chat {
@@ -319,6 +321,7 @@ impl Chat {
             running: AtomicBool::new(true),
             dir,
             jobs: Mutex::new(Some(tx)),
+            on_incoming: Mutex::new(None),
         });
         let w = Arc::downgrade(&inner);
         let h = move |f: fn(&Arc<Inner>, u64, &[u8])| {
@@ -502,6 +505,11 @@ impl Chat {
         }
     }
 
+    /// Başkasından mesaj ya da dosya geldiğinde çağrılacak işlev.
+    pub fn set_on_incoming(&self, f: Arc<dyn Fn() + Send + Sync>) {
+        *self.inner.on_incoming.lock().unwrap() = Some(f);
+    }
+
     pub fn stop(&self) {
         let i = &self.inner;
         if !i.running.swap(false, Ordering::Relaxed) {
@@ -533,6 +541,13 @@ impl Inner {
         let mut st = self.st.lock().unwrap();
         let sira = st.log.last().map_or(1, |m| m.sira + 1);
         st.log.push(Mesaj { sira, kimden: format!("{from:016x}"), ad: ad.to_string(), benim, zaman, metin, dosya });
+        drop(st);
+        if !benim {
+            let f = self.on_incoming.lock().unwrap().clone();
+            if let Some(f) = f {
+                f();
+            }
+        }
         sira
     }
 

@@ -36,6 +36,9 @@ let inCall = false;
 let kullaniciAdi = ""; // giriş ekranında yazılan ad (her yerde bu kullanılır)
 let pollTimer = 0;
 let minimized = false;
+// Pencere tepsiye gizlendi mi (WebView2 bunu sayfaya bildirmez; Rust "pencere-gorunur" olayıyla söyler)
+let pencereGizli = false;
+const gorunmuyor = () => minimized || pencereGizli || document.hidden;
 let meterMik = 0, meterHop = 0;
 let wasConnected = false;
 let testing = false;
@@ -165,8 +168,8 @@ function setPrivacy(g) {
   // Ghost'ta önceki normal oturumdan kalan oda adı alana gelmesin
   ui.oda.value = g ? "" : store.get("oda", "");
 }
-$("m-normal").addEventListener("click", () => setPrivacy(false));
-$("m-ghost").addEventListener("click", () => setPrivacy(true));
+$("m-normal").addEventListener("click", () => { if (ghost) sfx("normal"); setPrivacy(false); });
+$("m-ghost").addEventListener("click", () => { if (!ghost) sfx("ghost"); setPrivacy(true); });
 
 function settings() {
   return {
@@ -414,6 +417,7 @@ const chat = { sira: 0, tab: false, unread: 0, last: null, files: new Map(), tic
 
 function setCallTab(sohbet) {
   chat.tab = sohbet;
+  chatGorunur();
   ui.gorusme.classList.toggle("chat-mode", sohbet);
   ui.tGorusme.setAttribute("aria-selected", String(!sohbet));
   ui.tSohbet.setAttribute("aria-selected", String(sohbet));
@@ -773,6 +777,8 @@ function enterCall(b) {
   setChip("busy", inRoom ? "Odada" : "Bağlanıyor");
   if (!b.sifreli) toast("Parola girmediğin için görüşme şifresiz.", "warn");
   else if (inRoom) toast(t("“{0}” odasına katıldın.", b.oda));
+  if (inRoom) sfx("baglandi");
+  chatGorunur();
   schedule(0);
 }
 
@@ -782,6 +788,8 @@ async function leaveCall() {
   clearTimeout(pollTimer);
   ui.bitir.disabled = true;
   try { await invoke("bitir"); } catch {}
+  sfx("bitti");
+  chatGorunur();
   ui.bitir.disabled = false;
   room = null;
   clearPeople();
@@ -797,7 +805,7 @@ async function leaveCall() {
 
 function schedule(ms) {
   clearTimeout(pollTimer);
-  if ((!inCall && !testing) || minimized || document.hidden) return; // görünmüyorsa hiç sorgulama
+  if ((!inCall && !testing) || gorunmuyor()) return; // görünmüyorsa hiç sorgulama
   pollTimer = setTimeout(poll, ms);
 }
 
@@ -1141,6 +1149,7 @@ function setVolume(v, send = true) {
 async function toggleMute() {
   const next = ui.mute.getAttribute("aria-pressed") !== "true";
   syncMute(next);
+  sfx(next ? "sustur" : "ac");
   try { await invoke("sustur", { sessiz: next }); } catch {}
 }
 
@@ -1258,12 +1267,22 @@ document.addEventListener("contextmenu", (e) => {
 });
 
 // Pencere gizlenince / simge durumuna küçülünce sorgulamayı tamamen durdur.
-document.addEventListener("visibilitychange", () => schedule(0));
+document.addEventListener("visibilitychange", () => { schedule(0); chatGorunur(); muzikGorunurluk(); });
+window.addEventListener("focus", chatGorunur);
+try {
+  window.__TAURI__.event.listen("pencere-gorunur", (e) => {
+    pencereGizli = !e.payload;
+    schedule(0);
+    chatGorunur();
+    muzikGorunurluk();
+  });
+} catch {}
+window.addEventListener("blur", chatGorunur);
 try {
   const win = window.__TAURI__.window.getCurrentWindow();
   win.onResized(async () => {
     const m = await win.isMinimized().catch(() => false);
-    if (m !== minimized) { minimized = m; schedule(0); }
+    if (m !== minimized) { minimized = m; schedule(0); chatGorunur(); muzikGorunurluk(); }
   });
 } catch {}
 
@@ -1287,6 +1306,7 @@ function playIntro() {
   try { v.currentTime = 0; } catch {}
   const p = v.play();
   if (p) p.catch(introTitle);
+  muzikBaslat();
 }
 // Videodaki eski yazı kutusunun belirdiği anda (~4. sn) bizim başlığımız gelir. Video bitince son karede durur.
 intro.video.addEventListener("timeupdate", () => { if (intro.video.currentTime >= 3.95) introTitle(); });
@@ -1330,6 +1350,7 @@ function closeIntro() {
   syncProfil();
   intro.el.classList.add("leaving");
   intro.video.pause();
+  muzikDur();
   clearTimeout(introTimer);
   introTimer = setTimeout(() => setHidden(intro.el, true), 260);
   document.body.classList.remove("intro-acik");
@@ -1342,6 +1363,135 @@ $("profil").addEventListener("click", showIntro);
 $("g-github").addEventListener("click", () => invoke("github_ac").catch(() => toast("GitHub açılamadı", "warn")));
 $("marka").addEventListener("click", showIntro);
 $("marka").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showIntro(); } });
+
+// ── Uygulama sesleri ─────────────────────────────────────────
+// Bildirim sesleri Rust'ta üretilip çalınır: görüşmede seçili kulaklıktan, pencere tepsideyken bile.
+// (Katılma/ayrılma/mesaj sesleri doğrudan Rust'taki olaylardan çalar; buradakiler düğmelerin sesleri.)
+const efekt = { acik: store.get("efektSes", true) };
+function sfx(ad) {
+  if (efekt.acik) invoke("ses_cal", { ad }).catch(() => {});
+}
+function sesAyar() {
+  invoke("ses_ayar", { acik: efekt.acik, cikis: ui.cikis.value || null }).catch(() => {});
+}
+// Sohbet ekranda ve pencere öndeyse mesaj sesi çalmaz (zaten görüyorsun).
+let sohbetGorunurSon = null;
+function chatGorunur() {
+  const v = inCall && chat.tab && !gorunmuyor() && document.hasFocus();
+  if (v === sohbetGorunurSon) return;
+  sohbetGorunurSon = v;
+  invoke("sohbet_gorunuyor", { acik: v }).catch(() => {});
+}
+
+// Giriş müziği: videonun kendi film müziği. Video sessiz oynar; müzik Web Audio ile videoyla aynı anda
+// başlar, video bitince (~10 sn) sakin bölüm (5,0–9,5 sn) uçları birbirine yumuşakça karıştırılmış bir
+// döngü olarak, giriş ekranında kalındığı sürece kesintisiz çalar. Pencere gizlenince duraklar.
+const muzik = { ctx: null, buf: null, loop: null, gain: null, src: [], yukleme: null, token: 0, acik: store.get("muzik", true) };
+const MUZIK_A = 5.0, MUZIK_B = 9.5, MUZIK_XF = 0.5, MUZIK_SES = 0.8;
+function muzikDongu(ctx, b) {
+  const sr = b.sampleRate, a = Math.round(MUZIK_A * sr), e = Math.round(MUZIK_B * sr), f = Math.round(MUZIK_XF * sr);
+  const n = e - a;
+  const out = ctx.createBuffer(b.numberOfChannels, n, sr);
+  for (let c = 0; c < b.numberOfChannels; c++) {
+    const x = b.getChannelData(c), y = out.getChannelData(c);
+    y.set(x.subarray(a, e));
+    // Döngünün başı, bitişin devamıyla (e..e+f) eşit güçte karışır: dönüş noktasında tık ya da boşluk olmaz.
+    for (let i = 0; i < f; i++) {
+      const th = (i / f) * Math.PI / 2;
+      y[i] = x[a + i] * Math.sin(th) + (x[e + i] || 0) * Math.cos(th);
+    }
+  }
+  return out;
+}
+function muzikYukle() {
+  if (!muzik.yukleme) {
+    muzik.yukleme = (async () => {
+      muzik.ctx = muzik.ctx || new AudioContext({ latencyHint: "playback" });
+      const data = await (await fetch("img/giris.mp4")).arrayBuffer();
+      muzik.buf = await muzik.ctx.decodeAudioData(data);
+      muzik.loop = muzikDongu(muzik.ctx, muzik.buf);
+    })();
+    muzik.yukleme.catch(() => { muzik.yukleme = null; });
+  }
+  return muzik.yukleme;
+}
+const introGorunur = () => !intro.el.hidden && !intro.el.classList.contains("leaving");
+async function muzikBaslat() {
+  muzikDur(0);
+  if (!muzik.acik || !introGorunur()) return;
+  const token = muzik.token;
+  try { await muzikYukle(); } catch { return; }
+  if (token !== muzik.token || !muzik.acik || !introGorunur()) return;
+  const ctx = muzik.ctx;
+  if (gorunmuyor()) await ctx.suspend().catch(() => {});
+  else if (ctx.state !== "running") await ctx.resume().catch(() => {});
+  if (token !== muzik.token) return;
+  // Video nerede ise müzik oradan: ilk açılışta çözme süresi kadar gecikse de görüntüyle aynı yerde olur.
+  const off = intro.video.ended ? MUZIK_B : Math.min(intro.video.currentTime || 0, MUZIK_B);
+  const g = ctx.createGain();
+  g.connect(ctx.destination);
+  const t0 = ctx.currentTime + 0.03;
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(MUZIK_SES, t0 + (off > 0.25 ? 0.6 : 0.02));
+  const src = [];
+  if (off < MUZIK_B - 0.05) {
+    const s = ctx.createBufferSource();
+    s.buffer = muzik.buf;
+    s.connect(g);
+    s.start(t0, off, MUZIK_B - off);
+    src.push(s);
+  }
+  const l = ctx.createBufferSource();
+  l.buffer = muzik.loop;
+  l.loop = true;
+  l.connect(g);
+  l.start(t0 + Math.max(0, MUZIK_B - off)); // örnek hassasiyetinde: girişin bittiği anda döngü başlar
+  src.push(l);
+  muzik.gain = g;
+  muzik.src = src;
+}
+function muzikDur(fade = 0.4) {
+  muzik.token++;
+  const g = muzik.gain, src = muzik.src;
+  muzik.gain = null;
+  muzik.src = [];
+  if (!g) return;
+  const t = muzik.ctx.currentTime;
+  g.gain.cancelScheduledValues(t);
+  g.gain.setValueAtTime(g.gain.value, t);
+  g.gain.linearRampToValueAtTime(0, t + fade);
+  for (const s of src) { try { s.stop(t + fade + 0.05); } catch {} }
+}
+function muzikGorunurluk() {
+  if (!muzik.ctx || !muzik.gain) return;
+  if (gorunmuyor()) muzik.ctx.suspend().catch(() => {});
+  else muzik.ctx.resume().catch(() => {});
+}
+function muzikDugme() {
+  const acik = muzik.acik;
+  $("muzik").checked = acik;
+  const b = $("g-muzik");
+  b.setAttribute("aria-pressed", String(acik));
+  b.title = tx(acik ? "Giriş müziğini kapat" : "Giriş müziğini aç");
+  b.querySelector("use").setAttribute("href", acik ? "#i-volume" : "#i-volume-off");
+}
+function muzikAyarla(acik) {
+  muzik.acik = acik;
+  store.set("muzik", acik);
+  muzikDugme();
+  if (acik) muzikBaslat();
+  else muzikDur();
+}
+$("g-muzik").addEventListener("click", () => muzikAyarla(!muzik.acik));
+$("muzik").addEventListener("change", (e) => muzikAyarla(e.target.checked));
+$("efekt-ses").checked = efekt.acik;
+$("efekt-ses").addEventListener("change", (e) => {
+  efekt.acik = e.target.checked;
+  store.set("efektSes", efekt.acik);
+  sesAyar();
+});
+ui.cikis.addEventListener("change", sesAyar);
+document.addEventListener("dil", muzikDugme);
 
 // ── Güncelleme (giriş ekranı): GitHub'daki son sürümü denetler, varsa indirip kurar ──
 // Kendiliğinden denetlemez: GitHub'a istek yalnızca düğmeye basınca gider (gizlilik; Ghost kullananlar için önemli).
@@ -1425,7 +1575,8 @@ setMode(mode);
 intro.ad.value = kullaniciAdi;
 document.body.classList.add("intro-acik");
 intro.ad.focus();
+muzikDugme();
 playIntro();
 prepare();
-loadDevices();
+loadDevices().then(sesAyar);
 loadEffects();

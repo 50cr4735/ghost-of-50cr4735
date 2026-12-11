@@ -19,11 +19,11 @@
         "center": true,
         "theme": "Dark",
         "backgroundColor": "#0c121e",
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,StorageServiceOutOfProcess --enable-features=NetworkServiceInProcess2 --in-process-gpu --disable-background-networking --disable-component-update --disable-sync --disable-extensions --no-pings --js-flags=--lite-mode --disable-gpu"
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,StorageServiceOutOfProcess --enable-features=NetworkServiceInProcess2 --in-process-gpu --disable-background-networking --disable-component-update --disable-sync --disable-extensions --no-pings --js-flags=--lite-mode --disable-gpu --autoplay-policy=no-user-gesture-required"
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
   "bundle": {

@@ -72,6 +72,12 @@ WebView2'yi kullanır (Chromium'u paketlemez, bu yüzden küçük ve hafiftir). 
 bağlantısı gelir. Ad ve dil yalnızca burada sorulur; değiştirmek için görüşme dışında üstteki **← Geri**
 düğmesine bas.
 
+**Sesler:** giriş ekranının müziği orada kaldığın sürece çalar (açılıştan sonra sakin bölüm kesintisiz döner;
+pencere gizliyken durur). Katılma ve ayrılma, yeni mesaj, mikrofonu kapatıp açma ve mod değiştirme kısa seslerle
+duyulur (Ghost'un kendine özgü ürpertici bir sesi var). Sesler kodla üretilir, görüşmede seçili kulaklıktan çıkar ve
+pencere tepsideyken de duyulur. Sohbet önündeyken mesaj sesi çalmaz. Giriş ekranındaki 🔊 düğmesi müziği kapatır;
+*Ses ayarları*'nda ikisi için de anahtar var.
+
 **Güncelleme:** giriş ekranındaki *Güncellemeleri denetle* GitHub'daki son sürümü sorar. Daha yeniyse ve içinde
 `Ghost50cr4735.exe` dosyası varsa *Güncelle* onu indirir (HTTPS, yalnızca bu deponun sürümlerinden; boyut ve dosya
 türü denetlenir), çalışan exe'nin yerine koyar ve uygulamayı yeniden başlatır. GitHub'a **yalnızca düğmeye
@@ -473,6 +479,7 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/jitter.rs`: uyarlanabilir jitter tamponu, yedekten kurtarma
 - `src/plc.rs`: paket kaybı gizleme (perde tekrarı + yumuşak geçişler)
 - `src/agc.rs`: otomatik kazanç kontrolü ve yumuşak sınırlayıcı
+- `src/cue.rs`: uygulama sesleri (kodla üretilen bildirim sesleri; görüşmenin hoparlör karışımına eklenir)
 - `src/voice/`: ses değiştirici — `psola.rs` (darbe hizalı, hedef perdeli TD-PSOLA), `pitch.rs` (perde bulucu),
   `vocoder.rs` (LPC ses kodlayıcı: robot, 8-bit, fısıltı), `fx.rs` (filtre, FDN yankı, telsiz susturucusu…), `mod.rs` (efekt tarifleri)
 - `src/denoise.rs`: DeepFilterNet3 gürültü bastırma (lisansı `lisanslar/` klasöründe)

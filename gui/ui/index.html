@@ -29,6 +29,7 @@
     <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M3.5 15v-3a8.5 8.5 0 0 1 17 0v3"/><rect x="3" y="14" width="4.5" height="7" rx="1.8"/><rect x="16.5" y="14" width="4.5" height="7" rx="1.8"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
     <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18.5 6a8.5 8.5 0 0 1 0 12"/></symbol>
+    <symbol id="i-volume-off" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14a6.5 6.5 0 0 1 3 6"/></symbol>
     <symbol id="i-dice" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="8.5" cy="8.5" r=".6"/><circle cx="15.5" cy="8.5" r=".6"/><circle cx="12" cy="12" r=".6"/><circle cx="8.5" cy="15.5" r=".6"/><circle cx="15.5" cy="15.5" r=".6"/></symbol>
@@ -54,6 +55,7 @@
     <div class="intro-hero">
       <video id="g-video" src="img/giris.mp4" muted playsinline preload="auto" disablepictureinpicture disableremoteplayback aria-hidden="true"></video>
       <div id="g-baslik" class="intro-title" translate="no"><span>GHOST OF</span><b>50cr4735</b></div>
+      <button id="g-muzik" class="intro-sound" type="button" aria-pressed="true" title="Giriş müziğini kapat"><svg><use href="#i-volume"/></svg></button>
     </div>
     <div class="intro-body">
       <label class="field">
@@ -206,6 +208,8 @@
           </label>
           <label class="toggle"><input type="checkbox" id="gurultu" checked><span class="sw"></span><span class="t">Gürültü bastırma<small>Fan, klavye, trafik sesini temizler</small></span></label>
           <label class="toggle"><input type="checkbox" id="agc" checked><span class="sw"></span><span class="t">Otomatik ses yükseltme<small>Kısık mikrofonu normal seviyeye çıkarır</small></span></label>
+          <label class="toggle"><input type="checkbox" id="efekt-ses" checked><span class="sw"></span><span class="t">Bildirim sesleri<small>Katılma, ayrılma, mesaj, mikrofon ve mod sesleri</small></span></label>
+          <label class="toggle"><input type="checkbox" id="muzik" checked><span class="sw"></span><span class="t">Giriş ekranı müziği<small>Giriş ekranında kaldıkça çalar</small></span></label>
         </div>
       </details>
 

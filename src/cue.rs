@@ -1,0 +1,405 @@
+//! Uygulama sesleri (bildirim efektleri): katılma, ayrılma, mesaj, mikrofon, Ghost...
+//!
+//! Hepsi kod içinde sentezlenir (dosya yok, 48 kHz mono). Görüşme sürerken sesler motorun hoparlör
+//! karışımına eklenir: seçili çıkış cihazından, görüşmeyle aynı yoldan çıkarlar. Görüşme yokken
+//! çağıran taraf (arayüz) onları kısa ömürlü bir hoparlör akışıyla çalar.
+
+use std::f32::consts::PI;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+pub const SR: f32 = 48_000.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cue {
+    /// Biri odaya katıldı
+    Katildi,
+    /// Biri odadan ayrıldı
+    Ayrildi,
+    /// Sen odaya katıldın / bire bir bağlantı kuruldu
+    Baglandi,
+    /// Görüşmeyi bitirdin
+    Bitti,
+    /// Bire bir görüşmede bağlantı koptu
+    Koptu,
+    /// Yeni mesaj ya da dosya
+    Mesaj,
+    /// Mikrofon kapandı
+    Sustur,
+    /// Mikrofon açıldı
+    Ac,
+    /// Normal moda geçildi
+    Normal,
+    /// Ghost moduna geçildi
+    Ghost,
+}
+
+const HEPSI: [Cue; 10] = [
+    Cue::Katildi,
+    Cue::Ayrildi,
+    Cue::Baglandi,
+    Cue::Bitti,
+    Cue::Koptu,
+    Cue::Mesaj,
+    Cue::Sustur,
+    Cue::Ac,
+    Cue::Normal,
+    Cue::Ghost,
+];
+
+impl Cue {
+    pub fn from_name(s: &str) -> Option<Cue> {
+        Some(match s {
+            "katildi" => Cue::Katildi,
+            "ayrildi" => Cue::Ayrildi,
+            "baglandi" => Cue::Baglandi,
+            "bitti" => Cue::Bitti,
+            "koptu" => Cue::Koptu,
+            "mesaj" => Cue::Mesaj,
+            "sustur" => Cue::Sustur,
+            "ac" => Cue::Ac,
+            "normal" => Cue::Normal,
+            "ghost" => Cue::Ghost,
+            _ => return None,
+        })
+    }
+    fn index(self) -> usize {
+        HEPSI.iter().position(|c| *c == self).unwrap_or(0)
+    }
+}
+
+/// Sesin örnekleri (ilk istendiğinde bir kez üretilir).
+pub fn samples(c: Cue) -> Arc<[f32]> {
+    static CACHE: [OnceLock<Arc<[f32]>>; 10] = [const { OnceLock::new() }; 10];
+    CACHE[c.index()].get_or_init(|| render(c).into()).clone()
+}
+
+// ── Motorun hoparlör karışımına eklenen sesler ─────────────────────────────
+
+struct Playing {
+    pcm: Arc<[f32]>,
+    pos: usize,
+}
+
+static QUEUE: Mutex<Vec<Playing>> = Mutex::new(Vec::new());
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+/// Şu an hoparlöre ses yazan bir görüşme (ya da ses denemesi) var mı?
+pub fn engine_active() -> bool {
+    ACTIVE.load(Ordering::Relaxed) > 0
+}
+
+/// Sesi görüşmenin hoparlör karışımına ekler. Görüşme yoksa `false` döner (çağıran kendisi çalmalı).
+pub fn enqueue(pcm: Arc<[f32]>) -> bool {
+    if !engine_active() {
+        return false;
+    }
+    let mut q = QUEUE.lock().unwrap();
+    if q.len() < 8 {
+        q.push(Playing { pcm, pos: 0 });
+    }
+    true
+}
+
+/// Hoparlör döngüsü yaşadığı sürece tutulur.
+pub struct ActiveGuard(());
+
+impl ActiveGuard {
+    pub fn new() -> ActiveGuard {
+        if ACTIVE.fetch_add(1, Ordering::Relaxed) == 0 {
+            QUEUE.lock().unwrap().clear(); // önceki görüşmeden kalan yarım sesler çalmasın
+        }
+        ActiveGuard(())
+    }
+}
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        ACTIVE.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// 48 kHz'lik bir kareye sırada bekleyen sesleri ekler (`gain` ile çarparak).
+pub fn mix_into(buf: &mut [f32], gain: f32) {
+    let Ok(mut q) = QUEUE.try_lock() else { return }; // ses iş parçacığı hiç beklemesin
+    if q.is_empty() {
+        return;
+    }
+    for p in q.iter_mut() {
+        let n = (p.pcm.len() - p.pos).min(buf.len());
+        for (b, s) in buf[..n].iter_mut().zip(&p.pcm[p.pos..p.pos + n]) {
+            *b += s * gain;
+        }
+        p.pos += n;
+    }
+    q.retain(|p| p.pos < p.pcm.len());
+}
+
+/// Görüşme yokken sesi kısa ömürlü bir hoparlör akışıyla çalar (bitene kadar bekler).
+/// `device` seçili çıkış cihazının adı; bulunamazsa varsayılan cihaz kullanılır.
+pub fn play_standalone(pcm: &[f32], device: Option<&str>) -> Result<(), String> {
+    use cpal::traits::StreamTrait;
+    use ringbuf::traits::{Producer, Split};
+    // Cihaz hızı akış açılınca belli olur: 192 kHz'e kadar yetecek yer ayır.
+    let (mut prod, cons) = ringbuf::HeapRb::<f32>::new(pcm.len() * 4 + 8192).split();
+    let (stream, rate, _) = match crate::audio::start_output(device, cons) {
+        Ok(v) => v,
+        Err(e) if device.is_some() => {
+            let (mut p2, c2) = ringbuf::HeapRb::<f32>::new(pcm.len() * 4 + 8192).split();
+            let v = crate::audio::start_output(None, c2).map_err(|_| e)?;
+            std::mem::swap(&mut prod, &mut p2);
+            v
+        }
+        Err(e) => return Err(e),
+    };
+    let mut out = Vec::with_capacity(pcm.len() * rate as usize / 48_000 + 64);
+    crate::resample::Resampler::new(SR as u32, rate).process(pcm, &mut out);
+    prod.push_slice(&out);
+    stream.play().map_err(|e| e.to_string())?;
+    std::thread::sleep(std::time::Duration::from_millis(out.len() as u64 * 1000 / rate.max(1) as u64 + 150));
+    drop(stream);
+    Ok(())
+}
+
+// ── Sentez ─────────────────────────────────────────────────────────────────
+
+fn buf(secs: f32) -> Vec<f32> {
+    vec![0.0; (secs * SR) as usize]
+}
+
+/// Yumuşak, hafif parlak bir nota: `at` sn'de başlar, `dur` sn sürer.
+fn note(out: &mut [f32], at: f32, f: f32, dur: f32, amp: f32, bright: f32) {
+    let s0 = (at * SR) as usize;
+    let n = (dur * SR) as usize;
+    let tau = dur / 3.2;
+    let mut ph = 0f32;
+    for i in 0..n {
+        let Some(o) = out.get_mut(s0 + i) else { break };
+        let t = i as f32 / SR;
+        let atk = (t / 0.006).min(1.0);
+        let end = ((dur - t) / 0.012).clamp(0.0, 1.0);
+        let e = atk * (-t / tau).exp() * end;
+        ph += 2.0 * PI * f / SR;
+        let v = ph.sin() + bright * (0.3 * (2.0 * ph).sin() + 0.12 * (3.0 * ph).sin());
+        *o += v * e * amp;
+    }
+}
+
+/// Zil (FM): ince, çabuk sönen bir "ding".
+fn bell(out: &mut [f32], at: f32, f: f32, dur: f32, amp: f32) {
+    let s0 = (at * SR) as usize;
+    let n = (dur * SR) as usize;
+    let (mut pc, mut pm) = (0f32, 0f32);
+    for i in 0..n {
+        let Some(o) = out.get_mut(s0 + i) else { break };
+        let t = i as f32 / SR;
+        let e = (t / 0.003).min(1.0) * (-t / (dur / 4.0)).exp() * ((dur - t) / 0.02).clamp(0.0, 1.0);
+        let idx = 2.2 * (-t / 0.08).exp() + 0.3;
+        pm += 2.0 * PI * f * 3.5 / SR;
+        pc += 2.0 * PI * f / SR;
+        *o += (pc + idx * pm.sin()).sin() * e * amp;
+    }
+}
+
+struct Lcg(u32);
+impl Lcg {
+    fn next(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.0 >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0
+    }
+}
+
+/// Basit Schroeder yankısı (4 tarak + 2 tüm geçiren). Ghost sesinin "boş koridor" kuyruğu.
+fn reverb(x: &mut [f32], wet: f32, fb: f32) {
+    let combs = [1557usize, 1617, 1491, 1422].map(|n| n * 109 / 100);
+    let mut out = vec![0f32; x.len()];
+    for &d in &combs {
+        let mut line = vec![0f32; d];
+        let (mut i, mut lp) = (0usize, 0f32);
+        for (k, s) in x.iter().enumerate() {
+            let y = line[i];
+            lp = y * 0.6 + lp * 0.4; // tizleri yavaşça söndür
+            line[i] = s + lp * fb;
+            out[k] += y * 0.25;
+            i = (i + 1) % d;
+        }
+    }
+    for d in [245usize, 605] {
+        let mut line = vec![0f32; d];
+        let mut i = 0;
+        for v in out.iter_mut() {
+            let b = line[i];
+            let y = -*v * 0.5 + b;
+            line[i] = *v + b * 0.5;
+            *v = y;
+            i = (i + 1) % d;
+        }
+    }
+    for (s, w) in x.iter_mut().zip(&out) {
+        *s = *s * (1.0 - 0.3 * wet) + w * wet;
+    }
+}
+
+/// Ghost: rüzgâr gibi süpürülen nefes + aşağı kayan, titreyen bir hayalet uğultusu, uzun soğuk yankı.
+fn ghost() -> Vec<f32> {
+    let mut x = buf(3.2);
+    // 1) Süpürülen gürültü (bant geçiren, merkez 250 → 1800 → 450 Hz)
+    let mut rng = Lcg(0x6A09_E667);
+    let (mut low, mut band) = (0f32, 0f32);
+    let n_wind = (1.5 * SR) as usize;
+    for i in 0..n_wind {
+        let t = i as f32 / SR;
+        let fc = if t < 0.45 { 250.0 * (1800.0f32 / 250.0).powf(t / 0.45) } else { 1800.0 * (450.0f32 / 1800.0).powf(((t - 0.45) / 1.05).min(1.0)) };
+        let f = 2.0 * (PI * fc / SR).sin();
+        let q = 0.35;
+        let high = rng.next() - low - q * band;
+        band += f * high;
+        low += f * band;
+        let e = (t / 0.35).min(1.0).powi(2) * (1.0 - ((t - 0.35).max(0.0) / 1.15)).clamp(0.0, 1.0);
+        x[i] += band * e * 0.33;
+    }
+    // 2) Hayalet uğultusu: 740 → 440 Hz kayan, gittikçe titreyen iki yakın ses (vuru) + alt oktav + beşli
+    let n_wail = (2.1 * SR) as usize;
+    let s0 = (0.12 * SR) as usize;
+    let mut ph = [0f32; 4];
+    for i in 0..n_wail {
+        let t = i as f32 / SR;
+        let base = 740.0 * (440.0f32 / 740.0).powf((t / 1.7).min(1.0));
+        let vib = 1.0 + (0.004 + 0.014 * (t / 1.5).min(1.0)) * (2.0 * PI * 5.2 * t).sin();
+        let f = base * vib;
+        for (p, m) in ph.iter_mut().zip([1.0, 1.007, 0.5, 1.5]) {
+            *p += 2.0 * PI * f * m / SR;
+        }
+        let e = (t / 0.3).min(1.0) * if t < 0.7 { 1.0 } else { (-(t - 0.7) / 0.45).exp() };
+        let v = ph[0].sin() * 0.5 + ph[1].sin() * 0.5 + ph[2].sin() * 0.35 + ph[3].sin() * 0.12;
+        if let Some(o) = x.get_mut(s0 + i) {
+            *o += v * e * 0.16;
+        }
+    }
+    reverb(&mut x, 0.55, 0.86);
+    x
+}
+
+fn render(c: Cue) -> Vec<f32> {
+    let mut x = match c {
+        Cue::Katildi => {
+            let mut x = buf(0.45);
+            note(&mut x, 0.0, 587.33, 0.16, 0.22, 0.6);
+            note(&mut x, 0.085, 880.0, 0.32, 0.22, 0.6);
+            x
+        }
+        Cue::Ayrildi => {
+            let mut x = buf(0.45);
+            note(&mut x, 0.0, 880.0, 0.16, 0.2, 0.6);
+            note(&mut x, 0.085, 587.33, 0.34, 0.2, 0.6);
+            x
+        }
+        Cue::Baglandi => {
+            let mut x = buf(0.85);
+            for (i, f) in [523.25, 659.25, 783.99].iter().enumerate() {
+                note(&mut x, i as f32 * 0.085, *f, 0.22, 0.17, 0.5);
+            }
+            note(&mut x, 0.255, 1046.5, 0.55, 0.17, 0.5);
+            x
+        }
+        Cue::Bitti => {
+            let mut x = buf(0.75);
+            note(&mut x, 0.0, 783.99, 0.2, 0.17, 0.5);
+            note(&mut x, 0.1, 659.25, 0.2, 0.17, 0.5);
+            note(&mut x, 0.2, 523.25, 0.5, 0.17, 0.5);
+            x
+        }
+        Cue::Koptu => {
+            let mut x = buf(0.7);
+            note(&mut x, 0.0, 440.0, 0.24, 0.2, 0.9);
+            note(&mut x, 0.0, 443.0, 0.24, 0.08, 0.0);
+            note(&mut x, 0.16, 349.23, 0.5, 0.2, 0.9);
+            note(&mut x, 0.16, 351.5, 0.5, 0.08, 0.0);
+            x
+        }
+        Cue::Mesaj => {
+            let mut x = buf(0.7);
+            note(&mut x, 0.0, 987.77, 0.08, 0.08, 0.3);
+            bell(&mut x, 0.05, 1318.5, 0.6, 0.16);
+            x
+        }
+        Cue::Sustur => {
+            let mut x = buf(0.2);
+            note(&mut x, 0.0, 660.0, 0.07, 0.16, 0.5);
+            note(&mut x, 0.06, 440.0, 0.12, 0.16, 0.5);
+            x
+        }
+        Cue::Ac => {
+            let mut x = buf(0.2);
+            note(&mut x, 0.0, 440.0, 0.07, 0.16, 0.5);
+            note(&mut x, 0.06, 660.0, 0.12, 0.16, 0.5);
+            x
+        }
+        Cue::Normal => {
+            let mut x = buf(0.3);
+            note(&mut x, 0.0, 1046.5, 0.09, 0.12, 0.3);
+            note(&mut x, 0.05, 1567.98, 0.2, 0.1, 0.3);
+            x
+        }
+        Cue::Ghost => ghost(),
+    };
+    // Tepe ~-9 dBFS: görüşmedeki seslerin (≈-18 dBFS) biraz üstünde ama rahatsız etmeyecek kadar
+    let target = if c == Cue::Ghost { 0.42 } else { 0.35 };
+    let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+    if peak > 0.0 {
+        let g = target / peak;
+        x.iter_mut().for_each(|v| *v *= g);
+    }
+    // Son 30 ms'de sıfıra in (yankı kuyruğu kesilirken tık olmasın)
+    let n = x.len();
+    let fade = ((0.03 * SR) as usize).min(n);
+    for (k, v) in x[n - fade..].iter_mut().enumerate() {
+        *v *= 1.0 - (k + 1) as f32 / fade as f32;
+    }
+    x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hepsi_uretilir_ve_kirpmaz() {
+        for c in HEPSI {
+            let x = samples(c);
+            assert!(x.len() > 4000, "{c:?}");
+            let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+            assert!(peak > 0.3 && peak <= 0.43, "{c:?} {peak}");
+            assert!(x.iter().all(|v| v.is_finite()));
+            // Sonu sessiz bitsin (tık yok)
+            assert!(x[x.len() - 1].abs() < 0.01, "{c:?} {}", x[x.len() - 1]);
+        }
+        assert_eq!(Cue::from_name("ghost"), Some(Cue::Ghost));
+        assert_eq!(Cue::from_name("yok"), None);
+    }
+
+    #[test]
+    fn kuyruk_yalnizca_gorusmede_calisir() {
+        assert!(!enqueue(samples(Cue::Ac)));
+        let g = ActiveGuard::new();
+        assert!(enqueue(samples(Cue::Ac)));
+        let mut b = vec![0f32; 960];
+        mix_into(&mut b, 1.0);
+        assert!(b.iter().any(|v| v.abs() > 0.01));
+        drop(g);
+        assert!(!engine_active());
+    }
+}
+
+#[cfg(test)]
+mod elle {
+    /// Elle dinleme: `cargo test --release -p mokoko cue::elle -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn hoparlorde_cal() {
+        for c in super::HEPSI {
+            println!("{c:?}");
+            super::play_standalone(&super::samples(c), None).unwrap();
+        }
+    }
+}
