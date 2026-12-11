@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Ghost of 50cr4735</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Tek bir SVG simge sayfası: her simge bir kez tanımlanır, <use> ile çağrılır -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="g-accent" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#00f0ff"/><stop offset="1" stop-color="#00d2b4"/>
+      </linearGradient>
+    </defs>
+    <symbol id="i-logo" viewBox="0 0 24 24"><g fill="url(#g-accent)"><rect x="1.9" y="9" width="2.6" height="6" rx="1.3"/><rect x="6.3" y="6.5" width="2.6" height="11" rx="1.3"/><rect x="10.7" y="3.5" width="2.6" height="17" rx="1.3"/><rect x="15.1" y="6.5" width="2.6" height="11" rx="1.3"/><rect x="19.5" y="9" width="2.6" height="6" rx="1.3"/></g></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.6 5.6A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16 16 0 0 1-2.7 3.5M6.6 6.6C3.9 8.4 2.5 12 2.5 12S6 18.5 12 18.5c1.8 0 3.3-.6 4.6-1.4M3 3l18 18M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/></symbol>
+    <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M15 9.3V5.5a3 3 0 0 0-5.8-1M9 9v2.5a3 3 0 0 0 4.9 2.3M19 11a7 7 0 0 1-1.1 3.8M5 11a7 7 0 0 0 11.3 5.5M12 18v3.5M3 3l18 18"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 6.8-1.2"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M21 15.5v3a2 2 0 0 1-2.2 2 19 19 0 0 1-8.3-3 18.6 18.6 0 0 1-5.7-5.7 19 19 0 0 1-3-8.3A2 2 0 0 1 3.8 1.5h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L7.8 9.2a15 15 0 0 0 5.7 5.7l1.2-1.2a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.5 2z"/></symbol>
+    <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M3.5 15v-3a8.5 8.5 0 0 1 17 0v3"/><rect x="3" y="14" width="4.5" height="7" rx="1.8"/><rect x="16.5" y="14" width="4.5" height="7" rx="1.8"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18.5 6a8.5 8.5 0 0 1 0 12"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14a6.5 6.5 0 0 1 3 6"/></symbol>
+    <symbol id="i-dice" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="8.5" cy="8.5" r=".6"/><circle cx="15.5" cy="8.5" r=".6"/><circle cx="12" cy="12" r=".6"/><circle cx="8.5" cy="15.5" r=".6"/><circle cx="15.5" cy="15.5" r=".6"/></symbol>
+    <symbol id="i-screen" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8.5 21h7M12 17v4"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20.5 12a8 8 0 0 1-11.6 7.1L3.5 20.5l1.4-5A8 8 0 1 1 20.5 12z"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20 11.5-8.2 8.2a5.3 5.3 0 0 1-7.5-7.5l8.5-8.5a3.5 3.5 0 0 1 5 5l-8.5 8.5a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 10.5 13.5M21 3l-6.5 18-4-7.5-7.5-4z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M13.5 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-11z"/><path d="M13.5 2.5v6h6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3.5v12M7 11l5 5 5-5M4.5 20.5h15"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 19V7.5A1.5 1.5 0 0 1 5.5 6H10"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-wand" viewBox="0 0 24 24"><path d="M4 20 14.5 9.5M12.5 7.5l2-2 4 4-2 2zM8.5 2.8l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8L6 5.3l1.8-.7zM19 13.5l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></symbol>
+  </svg>
+
+  <header class="top">
+    <div class="brand"><img class="logo" src="img/logo.png" alt=""><span class="ad" translate="no"><small>Ghost of</small><b>50cr4735</b></span></div>
+    <div class="top-right">
+      <div id="ghost-rozet" class="ghost-badge" hidden title="Ghost modu açık"><img src="img/ghost.png" alt=""></div>
+      <div class="lang">
+        <button id="dil-btn" class="lang-btn" type="button" title="Dil" aria-haspopup="menu" aria-expanded="false"><svg><use href="#i-globe"/></svg><span id="dil-kod">TR</span></button>
+        <div id="dil-menu" class="lang-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" data-dil="tr">Türkçe</button>
+          <button type="button" role="menuitemradio" data-dil="en">English</button>
+          <button type="button" role="menuitemradio" data-dil="de">Deutsch</button>
+          <button type="button" role="menuitemradio" data-dil="ru">Русский</button>
+        </div>
+      </div>
+      <div id="chip" class="chip" data-kind="wait"><i></i><span>Hazırlanıyor</span></div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ───────────── Kurulum ───────────── -->
+    <section id="kurulum" class="view">
+      <div class="modes" role="radiogroup" aria-label="Mod">
+        <button id="m-normal" class="mode" role="radio" aria-checked="true" type="button">
+          <img src="img/logo.png" alt=""><span><b>Normal</b><small>Performans ve kalite</small></span>
+        </button>
+        <button id="m-ghost" class="mode" role="radio" aria-checked="false" type="button">
+          <img src="img/ghost.png" alt=""><span><b>Ghost</b><small>En üst düzey gizlilik</small></span>
+        </button>
+      </div>
+      <div id="ghost-not" class="card ghost-note" hidden>
+        <p class="gn-title">Ghost modu</p>
+        <ul class="gn-list">
+          <li class="on">Parola Argon2id ile türetilir (256 MB, parola denemek çok pahalı)</li>
+          <li class="on">Her görüşmeye özel anahtarlar; 2 dakikada bir yenilenir (görüşme bitince parola ele geçse bile kayıtlar çözülemez)</li>
+          <li class="on">Kişi listesinde güvenlik kodu: karşı tarafla sesli karşılaştırın, aynıysa araya giren yok</li>
+          <li class="on">Oda adın, adın ve kişi ses ayarları bu bilgisayara kaydedilmez</li>
+          <li class="on">Gelen dosyalar ve yapıştırdığın görseller geçici klasörde durur, görüşme bitince silinir (saklamak istediğini görüşme sırasında başka yere kopyala)</li>
+          <li class="on">Sahte trafik: ses sabit boyutlu paketlerle gider ve Tor'a hep aynı hızda veri akar; konuşup konuşmadığın, yazıp yazmadığın trafikten anlaşılmaz</li>
+          <li class="on">Tüm trafik Tor ağından geçer: IP adresini odadakiler dahil kimse görmez; buluşma sunucusu kullanılmaz</li>
+          <li class="on">Oda, ad ve paroladan türetilen gizli bir .onion adresidir; adres bilinmeden bulunamaz</li>
+        </ul>
+        <p class="gn-small" data-i18n>Bir kişi <b>Odayı kur</b>'a basar, diğerleri aynı ad ve parolayla <b>Odaya katıl</b>'a. Oda, kuran kişi açık kaldıkça vardır. Tor yüzünden ses biraz gecikir (yaklaşık yarım saniye) ve ekran paylaşımı yavaştır. Ghost odaları normal odalardan ayrıdır.</p>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Görüşme türü">
+        <button id="t-oda" role="tab" aria-selected="true" type="button"><svg><use href="#i-users"/></svg>Oda <small>8 kişiye kadar</small></button>
+        <button id="t-kod" role="tab" aria-selected="false" type="button"><svg><use href="#i-phone"/></svg>Bağlantı kodu <small>bire bir</small></button>
+      </div>
+
+      <div id="oda-bolum" class="card form">
+        <label class="field">
+          <span>Adın</span>
+          <input id="ad" maxlength="40" placeholder="Odadakiler seni bu adla görür" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>Oda adı</span>
+          <div class="pw">
+            <input id="oda" maxlength="64" placeholder="ör. valheim-ekibi" autocomplete="off" spellcheck="false">
+            <button id="zar" class="icon-btn ghost" type="button" title="Rastgele oda adı üret"><svg><use href="#i-dice"/></svg></button>
+          </div>
+        </label>
+        <label class="field">
+          <span>Oda parolası</span>
+          <div class="pw">
+            <input id="oda-sifre" type="password" placeholder="Odadaki herkes aynısını yazar" autocomplete="off">
+            <button id="goz2" class="icon-btn ghost" type="button" title="Parolayı göster"><svg><use href="#i-eye"/></svg></button>
+          </div>
+        </label>
+        <p id="oda-hata" class="err" hidden></p>
+        <button id="kur" class="btn primary" disabled hidden><svg><use href="#i-users"/></svg><span>Odayı kur</span></button>
+        <button id="katil" class="btn primary" disabled><svg><use href="#i-users"/></svg><span>Odaya katıl</span></button>
+        <button id="davet" class="btn link" type="button">Davet metnini kopyala (oda adı + parola)</button>
+      </div>
+
+      <div id="kod-bolum" class="stack" hidden>
+      <div class="card code-card">
+        <div class="label">Bağlantı kodun</div>
+        <div class="code-row">
+          <code id="kod" class="code skeleton" translate="no">000.000.000.000:00000</code>
+          <button id="kopyala" class="icon-btn" title="Kodu kopyala" disabled>
+            <svg><use href="#i-copy"/></svg>
+          </button>
+        </div>
+        <div id="nat" class="nat" data-kind="wait"><i></i><span>İnternet adresin bulunuyor…</span></div>
+      </div>
+
+      <div class="card form">
+        <label class="field">
+          <span>Arkadaşının kodu</span>
+          <input id="hedef" class="mono" placeholder="85.102.33.4:51234" spellcheck="false" autocomplete="off" inputmode="url">
+        </label>
+        <label class="field">
+          <span>Ortak parola</span>
+          <div class="pw">
+            <input id="sifre" type="password" placeholder="İkiniz de aynısını yazın" autocomplete="off">
+            <button id="goz" class="icon-btn ghost" type="button" title="Parolayı göster"><svg><use href="#i-eye"/></svg></button>
+          </div>
+        </label>
+        <p id="hata" class="err" hidden></p>
+        <button id="baglan" class="btn primary" disabled><svg><use href="#i-phone"/></svg><span>Bağlan</span></button>
+        <button id="bekle" class="btn link" disabled>Kod girmeden gelen bağlantıyı bekle</button>
+      </div>
+      </div>
+
+      <details class="card settings voice" id="ses-kart">
+        <summary><svg><use href="#i-wand"/></svg><span>Ses efekti</span><b id="efekt-secili" class="fx-now"></b><svg class="chev"><use href="#i-chevron"/></svg></summary>
+        <div class="settings-body">
+          <div id="efektler" class="fx-grid" role="radiogroup" aria-label="Ses efekti"></div>
+          <div id="ozel" class="fx-custom" hidden>
+            <label class="fx-slider"><span>Perde <b id="perde-val" class="mono">0</b></span><input type="range" id="perde" min="-12" max="12" step="1" value="0" aria-label="Perde"></label>
+            <label class="fx-slider"><span>Tını <b id="tini-val" class="mono">0</b></span><input type="range" id="tini" min="-8" max="8" step="0.5" value="0" aria-label="Tını"></label>
+          </div>
+          <div id="dene-satir" class="fx-try">
+            <button id="dene" class="btn soft" aria-pressed="false"><svg><use href="#i-headphones"/></svg><span>Sesimi dene</span></button>
+            <div class="bar"><i id="m-dene"></i></div>
+          </div>
+          <p class="fx-note">Efektler sese ~35 ms gecikme ekler. Görüşme sırasında da değiştirebilirsin.</p>
+        </div>
+      </details>
+
+      <details class="card settings" id="ayarlar">
+        <summary><svg><use href="#i-sliders"/></svg><span>Ses ayarları</span><svg class="chev"><use href="#i-chevron"/></svg></summary>
+        <div class="settings-body">
+          <label class="field"><span>Mikrofon</span><select id="giris"></select></label>
+          <label class="field"><span>Hoparlör / kulaklık</span><select id="cikis"></select></label>
+          <label class="field"><span>Ses kalitesi</span>
+            <select id="bitrate">
+              <option value="24">Ekonomik · 24 kbps</option>
+              <option value="32">İyi · 32 kbps</option>
+              <option value="40" selected>Çok iyi · 40 kbps</option>
+              <option value="64">Stüdyo · 64 kbps</option>
+            </select>
+          </label>
+          <label class="toggle"><input type="checkbox" id="gurultu" checked><span class="sw"></span><span class="t">Gürültü bastırma<small>Fan, klavye, trafik sesini temizler</small></span></label>
+          <label class="toggle"><input type="checkbox" id="agc" checked><span class="sw"></span><span class="t">Otomatik ses yükseltme<small>Kısık mikrofonu normal seviyeye çıkarır</small></span></label>
+        </div>
+      </details>
+
+      <p class="hint"><svg><use href="#i-headphones"/></svg>Kulaklık kullanın — hoparlörden konuşursanız yankı olur.</p>
+    </section>
+
+    <!-- ───────────── Görüşme ───────────── -->
+    <section id="gorusme" class="view" hidden>
+      <div class="tabs call-tabs" role="tablist" aria-label="Görüşme ekranı">
+        <button id="t-gorusme" role="tab" aria-selected="true" type="button"><svg><use href="#i-users"/></svg><span id="t-gorusme-ad">Oda</span></button>
+        <button id="t-sohbet" role="tab" aria-selected="false" type="button"><svg><use href="#i-chat"/></svg>Sohbet<b id="okunmamis" class="unread" hidden>0</b></button>
+      </div>
+
+      <div id="sohbet-kart" class="card chat" hidden>
+        <div id="mesajlar" class="msgs" aria-live="polite">
+          <p id="sohbet-bos" class="chat-empty">Henüz mesaj yok. Yazdıkların, gönderdiğin görseller ve dosyalar yalnızca bu görüşmedekilere gider; kimse kaydetmez.</p>
+        </div>
+        <div class="composer">
+          <button id="ekle" class="icon-btn" type="button" title="Dosya ya da görsel gönder"><svg><use href="#i-clip"/></svg></button>
+          <textarea id="yazi" rows="1" maxlength="4000" placeholder="Mesaj yaz…" spellcheck="true"></textarea>
+          <button id="gonder" class="icon-btn send" type="button" title="Gönder (Enter)"><svg><use href="#i-send"/></svg></button>
+        </div>
+        <p class="chat-hint">Enter gönderir, Shift+Enter alt satır. Dosyaları pencereye sürükleyebilir, görselleri yapıştırabilirsin (Ctrl+V).</p>
+      </div>
+      <div id="birak" class="drop" hidden><svg><use href="#i-download"/></svg><span>Sohbete göndermek için bırak</span></div>
+
+      <div id="oda-kart" class="card room in-call" hidden>
+        <div class="room-head">
+          <div class="room-title">
+            <div class="label">Oda</div>
+            <div id="oda-ad" class="room-name" translate="no">—</div>
+          </div>
+          <div class="room-meta">
+            <span id="oda-sayi" class="count mono" title="Odadaki kişi sayısı">1/8</span>
+            <span id="sure2" class="timer mono">00:00</span>
+          </div>
+        </div>
+        <p id="tor-durum" class="tor-status" hidden></p>
+        <ul id="kisiler" class="people" aria-label="Odadakiler"></ul>
+        <div id="yalniz" class="alone">
+          <p data-i18n>Odada şimdilik yalnızsın. Arkadaşlarına <b>oda adını</b> ve <b>parolayı</b> gönder; aynısını yazan herkes buraya katılır.</p>
+          <button id="davet2" class="btn soft" type="button"><svg><use href="#i-copy"/></svg><span>Davet metnini kopyala</span></button>
+        </div>
+        <p id="oda-uyari" class="warn" hidden>Oda sunucularıyla bağlantı koptu; odadakilerle konuşmaya devam edebilirsin ama yeni gelenler seni şu an bulamaz. Yeniden bağlanılıyor…</p>
+      </div>
+
+      <div class="card peer in-call" id="kisi-kart">
+        <div class="avatar" id="avatar"><svg><use href="#i-user"/></svg></div>
+        <div class="peer-info">
+          <div id="p-durum" class="peer-state">Bağlanıyor…</div>
+          <div id="p-adres" class="muted mono" translate="no">—</div>
+        </div>
+        <div id="sure" class="timer mono">00:00</div>
+      </div>
+
+      <div id="bekleme" class="card waiting in-call">
+        <p id="bekleme-metin" data-i18n>Arkadaşının da <b>senin kodunu</b> girip bağlanması bekleniyor.</p>
+        <div class="code-row small">
+          <code id="kod2" class="code" translate="no">—</code>
+          <button id="kopyala2" class="icon-btn" title="Kodu kopyala"><svg><use href="#i-copy"/></svg></button>
+        </div>
+        <ul id="ipuclari" class="tips" hidden>
+          <li>İkiniz de birbirinin kodunu girmelisiniz.</li>
+          <li>Program kapanıp açıldıysa kodlar değişir; yeni kodları paylaşın.</li>
+          <li data-i18n>Windows Güvenlik Duvarı sorduysa <b>İzin ver</b> deyin.</li>
+          <li>Mobil veri (hotspot) yerine ev Wi-Fi'ı deneyin.</li>
+        </ul>
+      </div>
+
+      <div id="yayin-kart" class="card share in-call">
+        <div class="share-head"><svg><use href="#i-screen"/></svg><span>Ekran paylaşımı</span></div>
+        <ul id="yayinlar" class="streams" aria-label="Ekranını paylaşanlar" hidden></ul>
+        <button id="paylas" class="btn soft" type="button"><svg><use href="#i-screen"/></svg><span>Ekranını paylaş</span></button>
+        <div id="paylas-form" class="share-form" hidden>
+          <label class="field"><span>Ekran</span><select id="y-ekran"></select></label>
+          <div class="share-row">
+            <label class="field"><span>Çözünürlük</span><select id="y-kalite"></select></label>
+            <label class="field"><span>Kare hızı</span><select id="y-fps"></select></label>
+          </div>
+          <label class="toggle"><input type="checkbox" id="y-ses" checked><span class="sw"></span><span class="t">Bilgisayar sesini de paylaş<small>Oyun, video, müzik… Görüşmedeki konuşmalar yayına girmez.</small></span></label>
+          <p id="y-not" class="fx-note"></p>
+          <div class="share-btns">
+            <button id="y-baslat" class="btn primary" type="button"><svg><use href="#i-play"/></svg><span>Paylaşmaya başla</span></button>
+            <button id="y-vazgec" class="btn link" type="button">Vazgeç</button>
+          </div>
+        </div>
+        <div id="yayin-acik" class="share-live" hidden>
+          <div class="live-row"><span class="rec"></span><b>Ekranını paylaşıyorsun</b><span id="y-izleyici" class="muted"></span></div>
+          <div id="y-bilgi" class="muted mono">—</div>
+          <div class="bar slim"><i id="m-yayin-ses"></i></div>
+          <button id="y-durdur" class="btn danger stop" type="button"><span>Paylaşımı durdur</span></button>
+        </div>
+      </div>
+
+      <div class="card meters in-call">
+        <div class="meter"><span>Sen</span><div class="bar"><i id="m-mik"></i></div></div>
+        <div class="meter"><span id="m-hop-ad">Arkadaşın</span><div class="bar"><i id="m-hop" class="alt"></i></div></div>
+      </div>
+
+      <div class="controls card">
+        <button id="mute" class="round" title="Mikrofonu sustur (M)" aria-pressed="false">
+          <svg class="on"><use href="#i-mic"/></svg><svg class="off"><use href="#i-mic-off"/></svg>
+        </button>
+        <div class="vol">
+          <div class="vol-head"><span><svg><use href="#i-volume"/></svg>Ses düzeyi</span><span id="vol-val" class="mono">%100</span></div>
+          <input type="range" id="vol" min="0" max="300" step="5" value="100" aria-label="Ses düzeyi">
+        </div>
+      </div>
+
+      <div class="stats in-call">
+        <div><b id="s-rtt">–</b><span>Gecikme</span></div>
+        <div><b id="s-kayip">–</b><span>Kayıp</span></div>
+        <div><b id="s-kurt">–</b><span>Kurtarılan</span></div>
+        <div><b id="s-mik">–</b><span>Mikrofon</span></div>
+      </div>
+      <p id="mik-uyari" class="warn in-call" hidden data-i18n>Mikrofonun çok kısık. Windows'ta <b>Ayarlar → Ses → Giriş</b> seviyesini artır.</p>
+
+      <div class="footer-row">
+        <div id="rozet" class="badge"><svg><use href="#i-lock"/></svg><span>Uçtan uca şifreli</span></div>
+        <button id="bitir" class="btn danger"><svg><use href="#i-phone"/></svg><span>Bitir</span></button>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

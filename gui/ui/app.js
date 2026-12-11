@@ -1,0 +1,1294 @@
+// Ghost of 50cr4735 — arayüz mantığı. Framework yok; arka uçla yalnızca Tauri komutlarıyla konuşur.
+// Kaynak dostu: durum yalnızca görüşmedeyken ve pencere görünürken sorgulanır.
+"use strict";
+
+const { invoke } = window.__TAURI__.core;
+const $ = (id) => document.getElementById(id);
+
+const ui = {
+  chip: $("chip"), kurulum: $("kurulum"), gorusme: $("gorusme"),
+  kod: $("kod"), kopyala: $("kopyala"), nat: $("nat"),
+  hedef: $("hedef"), sifre: $("sifre"), goz: $("goz"),
+  baglan: $("baglan"), bekle: $("bekle"), hata: $("hata"),
+  giris: $("giris"), cikis: $("cikis"), bitrate: $("bitrate"), gurultu: $("gurultu"), agc: $("agc"),
+  avatar: $("avatar"), pDurum: $("p-durum"), pAdres: $("p-adres"), sure: $("sure"),
+  bekleme: $("bekleme"), beklemeMetin: $("bekleme-metin"), kod2: $("kod2"), kopyala2: $("kopyala2"), ipuclari: $("ipuclari"),
+  mMik: $("m-mik"), mHop: $("m-hop"),
+  mute: $("mute"), vol: $("vol"), volVal: $("vol-val"),
+  sRtt: $("s-rtt"), sKayip: $("s-kayip"), sKurt: $("s-kurt"), sMik: $("s-mik"), mikUyari: $("mik-uyari"),
+  rozet: $("rozet"), bitir: $("bitir"), toast: $("toast"),
+  sesKart: $("ses-kart"), efektler: $("efektler"), efektSecili: $("efekt-secili"), ozel: $("ozel"),
+  perde: $("perde"), perdeVal: $("perde-val"), tini: $("tini"), tiniVal: $("tini-val"),
+  dene: $("dene"), deneSatir: $("dene-satir"), mDene: $("m-dene"), ayarlar: $("ayarlar"),
+  tOda: $("t-oda"), tKod: $("t-kod"), odaBolum: $("oda-bolum"), kodBolum: $("kod-bolum"),
+  ad: $("ad"), oda: $("oda"), odaSifre: $("oda-sifre"), zar: $("zar"), goz2: $("goz2"),
+  odaHata: $("oda-hata"), katil: $("katil"), kur: $("kur"), davet: $("davet"), torDurum: $("tor-durum"),
+  odaKart: $("oda-kart"), odaAd: $("oda-ad"), odaSayi: $("oda-sayi"), sure2: $("sure2"),
+  kisiler: $("kisiler"), yalniz: $("yalniz"), davet2: $("davet2"), odaUyari: $("oda-uyari"),
+  kisiKart: $("kisi-kart"), mHopAd: $("m-hop-ad"),
+  tGorusme: $("t-gorusme"), tGorusmeAd: $("t-gorusme-ad"), tSohbet: $("t-sohbet"), okunmamis: $("okunmamis"),
+  sohbetKart: $("sohbet-kart"), mesajlar: $("mesajlar"), sohbetBos: $("sohbet-bos"),
+  ekle: $("ekle"), yazi: $("yazi"), gonder: $("gonder"), birak: $("birak"),
+};
+
+let myCode = null;
+let inCall = false;
+let pollTimer = 0;
+let minimized = false;
+let meterMik = 0, meterHop = 0;
+let wasConnected = false;
+let testing = false;
+let meterDene = 0;
+let fxList = [];
+let mode = store_get_mode();
+let room = null; // { ad, sifre, en_fazla } — odadaysak
+const rows = new Map(); // kimlik → { li, av, name, state, vol, meter }
+const beklemeVarsayilan = ui.beklemeMetin.innerHTML;
+
+// ── Yardımcılar ──────────────────────────────────────────────
+function store_get_mode() {
+  try { return JSON.parse(localStorage.getItem("mokoko.mod")) === "kod" ? "kod" : "oda"; } catch { return "oda"; }
+}
+const store = {
+  get: (k, d) => { try { const v = localStorage.getItem("mokoko." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set: (k, v) => { try { localStorage.setItem("mokoko." + k, JSON.stringify(v)); } catch {} },
+};
+
+function setChip(kind, text) {
+  if (ui.chip.dataset.kind !== kind) ui.chip.dataset.kind = kind;
+  put(ui.chip.lastElementChild, text);
+}
+
+let toastTimer = 0;
+function toast(msg, kind = "", raw = false) {
+  // raw: sohbet mesajı gibi kullanıcı yazısı, çevrilmez
+  if (raw) ui.toast.setAttribute("translate", "no"); else ui.toast.removeAttribute("translate");
+  ui.toast.textContent = msg;
+  ui.toast.className = "toast " + kind;
+  ui.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (ui.toast.hidden = true), 4200);
+}
+
+function showError(msg) {
+  ui.hata.textContent = msg;
+  ui.hata.hidden = !msg;
+}
+
+function fmtTime(ms) {
+  const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  const p = (n) => String(n).padStart(2, "0");
+  return h ? `${h}:${p(m)}:${p(r)}` : `${p(m)}:${p(r)}`;
+}
+
+// RMS (0..1) → gösterge (0..1), -60 dB ile 0 dB arası
+const level = (rms) => Math.min(1, Math.max(0, (20 * Math.log10(rms + 1e-9) + 60) / 60));
+
+async function copyCode(btn) {
+  if (!myCode) return;
+  let ok = false;
+  try { await navigator.clipboard.writeText(myCode); ok = true; } catch {}
+  if (!ok) { try { ok = await invoke("panoya_kopyala", { metin: myCode }); } catch {} }
+  if (ok) {
+    const use = btn.querySelector("use");
+    btn.classList.add("done"); use.setAttribute("href", "#i-check");
+    setTimeout(() => { btn.classList.remove("done"); use.setAttribute("href", "#i-copy"); }, 1600);
+    toast("Kod kopyalandı — arkadaşına gönder.");
+  }
+}
+
+// ── Kurulum ──────────────────────────────────────────────────
+async function prepare() {
+  setChip("busy", "Hazırlanıyor");
+  myCode = null;
+  ui.kod.textContent = "000.000.000.000:00000";
+  ui.kod.classList.add("skeleton");
+  ui.kopyala.disabled = ui.baglan.disabled = ui.bekle.disabled = ui.katil.disabled = ui.kur.disabled = true;
+  ui.nat.dataset.kind = "wait";
+  ui.nat.lastElementChild.textContent = "İnternet adresin bulunuyor…";
+  try {
+    const h = await invoke("hazirla");
+    myCode = h.kod;
+    ui.kod.classList.remove("skeleton");
+    ui.kod.textContent = h.kod || "bulunamadı";
+    ui.kopyala.disabled = !h.kod;
+    const nat = {
+      uygun: ["ok", "Ağın uygun — doğrudan bağlantı büyük ihtimalle kurulur."],
+      simetrik: ["warn", "Ağın zorlu (simetrik NAT). Arkadaşının ağı uygunsa yine çalışabilir."],
+      bilinmiyor: ["warn", "Ağ türü belirlenemedi."],
+      yok: ["err", "İnternet adresi bulunamadı. Aynı ağdaysanız yerel IP ile bağlanın."],
+    }[h.nat];
+    ui.nat.dataset.kind = nat[0];
+    ui.nat.lastElementChild.textContent = nat[1];
+    setChip(h.kod ? "ok" : "warn", h.kod ? "Hazır" : "Sınırlı");
+  } catch (e) {
+    ui.kod.classList.remove("skeleton");
+    ui.kod.textContent = "—";
+    ui.nat.dataset.kind = "err";
+    ui.nat.lastElementChild.textContent = String(e);
+    setChip("err", "Hata");
+  }
+  ui.baglan.disabled = ui.bekle.disabled = ui.katil.disabled = ui.kur.disabled = false;
+}
+
+async function loadDevices() {
+  try {
+    const c = await invoke("cihazlar");
+    const fill = (sel, names, def, saved) => {
+      sel.replaceChildren();
+      const o = new Option(def ? `Varsayılan (${def})` : "Varsayılan", "");
+      sel.add(o);
+      for (const n of names) sel.add(new Option(n, n));
+      sel.value = names.includes(saved) ? saved : "";
+    };
+    fill(ui.giris, c.girisler, c.varsayilan_giris, store.get("giris", ""));
+    fill(ui.cikis, c.cikislar, c.varsayilan_cikis, store.get("cikis", ""));
+  } catch (e) {
+    toast("Ses cihazları okunamadı: " + e, "warn");
+  }
+}
+
+// ── Mod: Normal (performans) / Ghost (gizlilik). Seçim kaydedilmez; uygulama hep Normal başlar. ──
+let ghost = false;
+function setPrivacy(g) {
+  ghost = g;
+  $("m-normal").setAttribute("aria-checked", String(!g));
+  $("m-ghost").setAttribute("aria-checked", String(g));
+  document.body.classList.toggle("ghost", g);
+  setHidden($("ghost-not"), !g);
+  setHidden($("ghost-rozet"), !g);
+  // Ghost'ta yalnızca oda (Tor); bağlantı kodu IP adresini açığa vurur
+  setHidden(ui.tKod, g);
+  setHidden(ui.kur, !g);
+  if (g && mode === "kod") setMode("oda");
+  if (g) {
+    // Ghost'ta önceki normal oturumdan kalan ad/oda alanlara gelmesin
+    ui.ad.value = ""; ui.oda.value = "";
+  } else {
+    ui.ad.value = store.get("ad", ""); ui.oda.value = store.get("oda", "");
+  }
+}
+$("m-normal").addEventListener("click", () => setPrivacy(false));
+$("m-ghost").addEventListener("click", () => setPrivacy(true));
+
+function settings() {
+  return {
+    ghost,
+    giris: ui.giris.value || null,
+    cikis: ui.cikis.value || null,
+    bitrate: Number(ui.bitrate.value),
+    gurultu: ui.gurultu.checked,
+    agc: ui.agc.checked,
+    ses: Number(ui.vol.value) / 100,
+    ...fx,
+  };
+}
+
+function saveSettings() {
+  store.set("giris", ui.giris.value);
+  store.set("cikis", ui.cikis.value);
+  store.set("bitrate", ui.bitrate.value);
+  store.set("gurultu", ui.gurultu.checked);
+  store.set("agc", ui.agc.checked);
+}
+
+async function connect(waitOnly) {
+  showError("");
+  ui.hedef.removeAttribute("aria-invalid");
+  const hedef = waitOnly ? "" : ui.hedef.value.trim();
+  if (!waitOnly && !hedef) {
+    ui.hedef.setAttribute("aria-invalid", "true");
+    ui.hedef.focus();
+    return showError("Arkadaşının bağlantı kodunu yapıştır.");
+  }
+  if (!waitOnly && myCode && hedef.replace(/\s/g, "") === myCode) {
+    ui.hedef.setAttribute("aria-invalid", "true");
+    return showError("Bu senin kendi kodun; arkadaşınınkini gir.");
+  }
+  const btn = waitOnly ? ui.bekle : ui.baglan;
+  ui.baglan.disabled = ui.bekle.disabled = true;
+  btn.classList.add("loading");
+  saveSettings();
+  try {
+    const b = await invoke("baglan", { hedef, sifre: ui.sifre.value, ayarlar: settings() });
+    enterCall(b);
+  } catch (e) {
+    showError(String(e));
+    if (String(e).includes("Kod")) ui.hedef.setAttribute("aria-invalid", "true");
+  } finally {
+    btn.classList.remove("loading");
+    ui.baglan.disabled = ui.bekle.disabled = false;
+  }
+}
+
+// ── Oda ──────────────────────────────────────────────────────
+function setMode(m) {
+  if (ghost && m === "kod") m = "oda";
+  mode = m;
+  store.set("mod", m);
+  ui.tOda.setAttribute("aria-selected", String(m === "oda"));
+  ui.tKod.setAttribute("aria-selected", String(m === "kod"));
+  ui.odaBolum.hidden = m !== "oda";
+  ui.kodBolum.hidden = m !== "kod";
+}
+
+function showRoomError(msg, el) {
+  ui.odaHata.textContent = msg;
+  ui.odaHata.hidden = !msg;
+  for (const f of [ui.ad, ui.oda, ui.odaSifre]) f.removeAttribute("aria-invalid");
+  if (el) { el.setAttribute("aria-invalid", "true"); el.focus(); }
+}
+
+const SIFAT = ["mavi", "kizil", "yesil", "mor", "altin", "gumus", "sessiz", "hizli", "cesur", "neseli", "gizli", "buzlu", "sicak", "uykulu", "parlak"];
+const ISIM = ["kartal", "tilki", "kurt", "baykus", "ayi", "yunus", "sahin", "panda", "kaplan", "geyik", "vasak", "turna", "ejder", "pelikan", "kunduz"];
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+function randomRoom() {
+  ui.oda.value = `${pick(SIFAT)}-${pick(ISIM)}-${10 + Math.floor(Math.random() * 90)}`;
+  if (!ui.odaSifre.value) {
+    const abc = "abcdefghjkmnpqrstuvwxyz23456789";
+    const r = crypto.getRandomValues(new Uint32Array(8));
+    ui.odaSifre.value = Array.from(r, (x) => abc[x % abc.length]).join("");
+    ui.odaSifre.type = "text";
+    ui.goz2.querySelector("use").setAttribute("href", "#i-eye-off");
+  }
+  showRoomError("");
+}
+
+async function copyText(text, btn, msg) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch {}
+  if (!ok) { try { ok = await invoke("panoya_kopyala", { metin: text }); } catch {} }
+  if (ok) {
+    toast(msg);
+    if (btn) { btn.classList.add("done"); setTimeout(() => btn.classList.remove("done"), 1600); }
+  } else toast("Panoya kopyalanamadı.", "warn");
+}
+
+function inviteText(oda, sifre) {
+  if (ghost) return t("Ghost of 50cr4735 — Ghost odama gel!\nOda adı: {0}\nParola: {1}\n(Uygulamayı aç → üstte \"Ghost\" modunu seç → bu oda adını ve parolayı yaz → \"Odaya katıl\". Bağlantı Tor üzerinden olur, ilk seferde 10–60 sn sürebilir.)\nBu mesajı güvenli bir yoldan gönder ve okuduktan sonra sil.", oda, sifre);
+  return t("Ghost of 50cr4735 odama gel!\nOda adı: {0}\nParola: {1}\n(Ghost of 50cr4735 uygulamasını aç → \"Oda\" → bu oda adını ve parolayı yaz → \"Odaya katıl\")", oda, sifre);
+}
+
+function copyInvite(btn) {
+  const oda = room ? room.ad : ui.oda.value.trim();
+  const sifre = room ? room.sifre : ui.odaSifre.value;
+  if (!oda) return showRoomError("Önce bir oda adı yaz (ya da 🎲 ile üret).", ui.oda);
+  copyText(inviteText(oda, sifre), btn, "Davet kopyalandı — arkadaşlarına gönder.");
+}
+
+async function joinRoom(kur) {
+  kur = kur === true;
+  const oda = ui.oda.value.trim();
+  const sifre = ui.odaSifre.value;
+  const ad = ui.ad.value.trim();
+  if (!ad) return showRoomError("Adını yaz — odadakiler seni bu adla görecek.", ui.ad);
+  if (!oda) return showRoomError("Oda adını yaz (ya da 🎲 ile rastgele üret).", ui.oda);
+  showRoomError("");
+  if (!ghost) {
+    store.set("ad", ad);
+    store.set("oda", oda);
+  }
+  saveSettings();
+  const btn = kur ? ui.kur : ui.katil;
+  const label = btn.lastElementChild.textContent;
+  ui.katil.disabled = ui.kur.disabled = true;
+  btn.classList.add("loading");
+  btn.lastElementChild.textContent = ghost ? "Hazırlanıyor" : "Odaya bağlanılıyor";
+  try {
+    const b = await invoke("odaya_katil", { oda, sifre, ad, ayarlar: settings(), kur: ghost ? kur : null });
+    room = { ad: b.oda, sifre, en_fazla: b.en_fazla, benim: ad };
+    enterCall(b);
+    if (!sifre) toast("Parola boş: oda adını bilen herkes katılabilir.", "warn");
+  } catch (e) {
+    showRoomError(String(e), String(e).includes("Oda adı") ? ui.oda : null);
+  } finally {
+    btn.classList.remove("loading");
+    btn.lastElementChild.textContent = label;
+    ui.katil.disabled = ui.kur.disabled = false;
+  }
+}
+
+// Adın baş harfleri ve addan türetilen sabit bir renk.
+function initials(name) {
+  const w = name.trim().split(/\s+/).filter(Boolean);
+  const s = w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || "?").slice(0, 2);
+  return s.toLocaleUpperCase("tr");
+}
+function hue(name) {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  return h % 360;
+}
+
+function makeRow(id, me) {
+  const li = document.createElement("li");
+  li.className = "person" + (me ? " me" : "");
+  const av = document.createElement("div"); av.className = "avatar"; av.setAttribute("translate", "no");
+  const info = document.createElement("div"); info.className = "p-info";
+  const name = document.createElement("div"); name.className = "p-name"; name.setAttribute("translate", "no");
+  const state = document.createElement("div"); state.className = "p-state";
+  const code = document.createElement("div"); code.className = "p-code mono"; code.hidden = true;
+  info.append(name, state, code);
+  const vol = document.createElement("input");
+  vol.type = "range"; vol.min = "0"; vol.max = "300"; vol.step = "5"; vol.value = "100"; vol.className = "p-vol";
+  vol.style.setProperty("--p", "33.3%");
+  li.append(av, info, vol);
+  const row = { li, av, name, state, code, vol, meter: 0, ad: "", sent: false };
+  if (!me) {
+    vol.addEventListener("input", () => {
+      const v = Number(vol.value);
+      vol.style.setProperty("--p", (v / 300) * 100 + "%");
+      vol.title = t("{0} ses düzeyi: %{1}", row.ad, v);
+      if (!ghost) store.set("kisi-ses." + row.ad, v);
+      invoke("kisi_ses", { id, deger: v / 100 }).catch(() => {});
+    });
+  }
+  return row;
+}
+
+function setRowName(row, ad, etiket = ad) {
+  if (row.ad === ad && row.name.textContent === etiket) return;
+  row.ad = ad;
+  putRaw(row.name, etiket);
+  putRaw(row.av, initials(ad));
+  row.av.style.setProperty("--h", hue(ad));
+}
+
+const DURUM_METNI = { baglaniyor: "Bağlanıyor…", bagli: "Bağlı", aktarmali: "Bağlı", koptu: "Bağlantı koptu" };
+
+function renderPeople(d) {
+  // Önce ben, sonra diğerleri (geliş sırasıyla).
+  let me = rows.get("ben");
+  if (!me) { me = makeRow("ben", true); rows.set("ben", me); ui.kisiler.append(me.li); }
+  const benim = (room && room.benim) || t("Sen");
+  setRowName(me, benim, t("{0} (sen)", benim));
+  put(me.state, d.sessiz ? "Mikrofonun kapalı" : "Sen");
+  me.li.dataset.durum = "bagli";
+  me.meter = d.sessiz ? 0 : Math.max(level(d.mik_anlik), me.meter * 0.72);
+  me.av.classList.toggle("talking", me.meter > 0.45);
+
+  const seen = new Set(["ben"]);
+  for (const k of d.kisiler) {
+    seen.add(k.id);
+    let r = rows.get(k.id);
+    if (!r) { r = makeRow(k.id, false); rows.set(k.id, r); ui.kisiler.append(r.li); }
+    setRowName(r, k.ad);
+    if (!r.sent) {
+      // Bu kişi için daha önce ayarlanmış ses düzeyi
+      r.sent = true;
+      const v = ghost ? 100 : Number(store.get("kisi-ses." + k.ad, 100));
+      r.vol.value = v;
+      r.vol.style.setProperty("--p", (v / 300) * 100 + "%");
+      r.vol.title = t("{0} ses düzeyi: %{1}", k.ad, v);
+      if (v !== 100) invoke("kisi_ses", { id: k.id, deger: v / 100 }).catch(() => {});
+    }
+    if (r.li.dataset.durum !== k.durum) r.li.dataset.durum = k.durum;
+    let st = tx(DURUM_METNI[k.durum] || k.durum);
+    if (k.durum === "bagli" || k.durum === "aktarmali") {
+      st += " · " + t("{0} ms", k.rtt);
+      if (k.kayip >= 2) st += " · " + t("kayıp %{0}", k.kayip.toFixed(0));
+      if (k.durum === "aktarmali") st += " · " + t("{0} üzerinden", k.uzerinden || t("başka üye"));
+    }
+    putRaw(r.state, st);
+    // Güvenlik kodu: Ghost'ta görünür, normalde fareyle üzerine gelince
+    const kod = k.guvenlik ? `Güvenlik kodu: ${k.guvenlik}` : "";
+    put(r.code, kod);
+    setHidden(r.code, !(ghost && k.guvenlik));
+    const ipucu = kod ? tx(kod + " — karşı tarafta da aynı olmalı") : "";
+    if (r.li.title !== ipucu) r.li.title = ipucu;
+    r.meter = Math.max(level(k.seviye), r.meter * 0.72);
+    r.av.classList.toggle("talking", (k.durum === "bagli" || k.durum === "aktarmali") && r.meter > 0.45);
+  }
+  for (const [id, r] of rows) {
+    if (!seen.has(id)) { r.li.remove(); rows.delete(id); }
+  }
+  put(ui.odaSayi, `${d.kisiler.length + 1}/${d.en_fazla}`);
+  setHidden(ui.yalniz, d.kisiler.length > 0);
+  setHidden(ui.odaUyari, d.sunucu > 0);
+  put(ui.torDurum, d.tor || "");
+  setHidden(ui.torDurum, !d.tor);
+  put(ui.sure2, fmtTime(d.bekleme_ms));
+}
+
+function clearPeople() {
+  for (const r of rows.values()) r.li.remove();
+  rows.clear();
+}
+
+// ── Sohbet ───────────────────────────────────────────────────
+const chat = { sira: 0, tab: false, unread: 0, last: null, files: new Map(), ticks: new Map(), busy: false };
+
+function setCallTab(sohbet) {
+  chat.tab = sohbet;
+  ui.gorusme.classList.toggle("chat-mode", sohbet);
+  ui.tGorusme.setAttribute("aria-selected", String(!sohbet));
+  ui.tSohbet.setAttribute("aria-selected", String(sohbet));
+  ui.sohbetKart.hidden = !sohbet;
+  if (sohbet) {
+    chat.unread = 0;
+    ui.okunmamis.hidden = true;
+    scrollChat(true);
+    ui.yazi.focus();
+  }
+}
+
+function resetChat() {
+  chat.sira = 0; chat.unread = 0; chat.last = null;
+  chat.files.clear(); chat.ticks.clear();
+  for (const el of [...ui.mesajlar.querySelectorAll(".msg")]) el.remove();
+  for (const u of chatUrls) URL.revokeObjectURL(u);
+  chatUrls.length = 0;
+  ui.sohbetBos.hidden = false;
+  ui.okunmamis.hidden = true;
+  ui.yazi.value = "";
+  growInput();
+  setCallTab(false);
+}
+const chatUrls = [];
+
+function fmtSize(b) {
+  const u = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return (i ? b.toLocaleString(i18n.locale(), { maximumFractionDigits: b < 10 ? 1 : 0 }) : b) + " " + u[i];
+}
+const fmtClock = (ms) => new Date(ms).toLocaleTimeString(i18n.locale(), { hour: "2-digit", minute: "2-digit" });
+
+function nearBottom() {
+  const m = ui.mesajlar;
+  return m.scrollHeight - m.scrollTop - m.clientHeight < 80;
+}
+function scrollChat(force) {
+  if (force || nearBottom()) ui.mesajlar.scrollTop = ui.mesajlar.scrollHeight;
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function iconBtn(icon, title, onClick) {
+  const b = el("button", "icon-btn");
+  b.type = "button"; b.title = t(title);
+  b.innerHTML = `<svg><use href="#${icon}"/></svg>`;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function addMessage(m) {
+  const stick = nearBottom();
+  const box = el("div", "msg " + (m.benim ? "mine" : "theirs"));
+  const cont = chat.last && chat.last.kimden === m.kimden && m.zaman - chat.last.zaman < 120000;
+  if (cont) box.classList.add("cont");
+  chat.last = m;
+  const meta = el("div", "meta");
+  if (!m.benim) {
+    const b = el("b", "", m.ad);
+    b.setAttribute("translate", "no");
+    b.style.setProperty("--h", hue(m.ad));
+    meta.append(b);
+  }
+  meta.append(el("time", "", fmtClock(m.zaman)));
+  box.append(meta);
+  if (m.metin !== null) {
+    const bub = el("div", "bubble", m.metin);
+    bub.setAttribute("translate", "no"); // kullanıcının yazdığı, çevrilmez
+    box.append(bub);
+  } else if (m.dosya) {
+    box.append(fileCard(m.dosya));
+  }
+  if (m.benim && m.metin !== null) {
+    const tk = el("span", "tick", t("gönderiliyor"));
+    tk.dataset.d = "gonderiliyor";
+    chat.ticks.set(m.sira, tk);
+    box.append(tk);
+  }
+  ui.sohbetBos.hidden = true;
+  ui.mesajlar.append(box);
+  scrollChat(stick || m.benim);
+  if (!m.benim && (!chat.tab || document.hidden)) {
+    chat.unread++;
+    ui.okunmamis.textContent = chat.unread > 99 ? "99+" : String(chat.unread);
+    ui.okunmamis.hidden = false;
+    if (!chat.tab) toast(`${m.ad}: ${m.metin !== null ? m.metin.slice(0, 70) : "📎 " + m.dosya.ad}`, "", true);
+  }
+}
+
+function fileCard(f) {
+  const card = el("div", "file");
+  const row = el("div", "file-row");
+  row.innerHTML = `<svg><use href="#i-file"/></svg>`;
+  const info = el("div", "fi");
+  const name = el("div", "fname", f.ad);
+  name.title = f.ad;
+  name.setAttribute("translate", "no");
+  const sub = el("div", "fsub", fmtSize(f.boyut));
+  info.append(name, sub);
+  const btns = el("div", "fbtns");
+  row.append(info, btns);
+  const bar = el("div", "bar");
+  const fill = el("i");
+  bar.append(fill);
+  bar.hidden = true;
+  card.append(row, bar);
+  chat.files.set(f.id, { f, card, sub, btns, bar, fill, durum: null, img: false });
+  return card;
+}
+
+const DOSYA_DURUM = {
+  hazirlaniyor: "hazırlanıyor…", sunuluyor: "gönderildi", teklif: "", iniyor: "iniyor",
+  dogrulaniyor: "doğrulanıyor…", tamam: "indi", hata: "",
+};
+
+function updateFile(a) {
+  const x = chat.files.get(a.id);
+  if (!x) return;
+  const { f } = x;
+  let sub = fmtSize(f.boyut);
+  if (a.durum === "iniyor") {
+    sub = `${fmtSize(a.alinan)} / ${fmtSize(f.boyut)}` + (a.hiz > 0 ? ` · ${fmtSize(a.hiz)}/sn` : "");
+    meter(x.fill, f.boyut ? a.alinan / f.boyut : 1);
+  } else if (a.durum === "hata") {
+    sub = a.hata || "Hata";
+  } else if (DOSYA_DURUM[a.durum]) {
+    sub += " · " + DOSYA_DURUM[a.durum];
+  }
+  put(x.sub, sub);
+  x.sub.classList.toggle("err", a.durum === "hata");
+  setHidden(x.bar, a.durum !== "iniyor");
+  if (x.durum === a.durum) return;
+  x.durum = a.durum;
+  x.btns.replaceChildren();
+  const id = a.id;
+  const ac = (klasor) => invoke("dosya_ac", { id, klasor }).catch((e) => toast(String(e), "warn"));
+  if (a.durum === "teklif" || a.durum === "hata") {
+    if (a.durum === "teklif" || f.ad) x.btns.append(iconBtn("i-download", a.durum === "hata" ? "Yeniden dene" : "İndir", () => {
+      invoke("dosya_indir", { id }).catch((e) => toast(String(e), "warn"));
+    }));
+  } else if (a.durum === "iniyor") {
+    x.btns.append(iconBtn("i-x", "İndirmeyi iptal et", () => invoke("dosya_iptal", { id }).catch(() => {})));
+  } else if (a.durum === "tamam" || a.durum === "sunuluyor") {
+    if (a.durum === "tamam") x.btns.append(iconBtn("i-open", "Aç", () => ac(false)));
+    x.btns.append(iconBtn("i-folder", "Klasörde göster", () => ac(true)));
+    if (f.gorsel && !x.img) loadImage(x, id);
+  }
+}
+
+async function loadImage(x, id) {
+  x.img = true;
+  try {
+    const buf = await invoke("dosya_bayt", { id });
+    const url = URL.createObjectURL(new Blob([buf], { type: x.f.mime }));
+    chatUrls.push(url);
+    const img = new Image();
+    img.alt = "";
+    img.title = t("Büyük aç");
+    const stick = nearBottom();
+    img.onload = () => scrollChat(stick);
+    img.src = url;
+    img.addEventListener("click", () => invoke("dosya_ac", { id, klasor: false }).catch(() => {}));
+    x.card.prepend(img);
+  } catch {
+    x.img = false;
+  }
+}
+
+async function pollChat() {
+  if (chat.busy) return;
+  chat.busy = true;
+  try {
+    const r = await invoke("sohbet", { sira: chat.sira });
+    for (const m of r.mesajlar) {
+      if (m.sira <= chat.sira) continue;
+      chat.sira = m.sira;
+      addMessage(m);
+    }
+    for (const a of r.aktarimlar) updateFile(a);
+    for (const [sira, d] of r.teslim) {
+      const tk = chat.ticks.get(sira);
+      if (!tk || tk.dataset.d === d) continue;
+      tk.dataset.d = d;
+      tk.textContent = t({ gonderiliyor: "gönderiliyor", iletildi: "✓ iletildi", kismen: "bazılarına iletilemedi", iletilemedi: "iletilemedi" }[d] || d);
+    }
+  } catch {}
+  chat.busy = false;
+}
+
+async function sendMessage() {
+  const metin = ui.yazi.value.trim();
+  if (!metin) return;
+  ui.yazi.value = "";
+  growInput();
+  try {
+    await invoke("mesaj_gonder", { metin });
+  } catch (e) {
+    ui.yazi.value = metin;
+    toast(String(e), "warn");
+  }
+  pollChat();
+}
+
+function growInput() {
+  ui.yazi.style.height = "auto";
+  ui.yazi.style.height = Math.min(140, ui.yazi.scrollHeight + 2) + "px";
+}
+
+async function pasteImage(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
+  const ad = file.name && file.name !== "image." + ext ? file.name : `yapistirilan.${ext}`;
+  try {
+    await invoke("gorsel_yapistir", buf, { headers: { ad: encodeURIComponent(ad) } });
+  } catch (e) {
+    toast(String(e), "warn");
+  }
+  pollChat();
+}
+
+// ── Ses efekti ───────────────────────────────────────────────
+const fx = {
+  efekt: store.get("efekt", "orijinal"),
+  perde: Number(store.get("perde", 0)),
+  tini: Number(store.get("tini", 0)),
+};
+
+function fxButtons(list) {
+  const frag = document.createDocumentFragment();
+  for (const e of list) {
+    const b = document.createElement("button");
+    b.className = "fx";
+    b.type = "button";
+    b.dataset.id = e.id;
+    b.setAttribute("role", "radio");
+    const ic = document.createElement("span"); ic.className = "e"; ic.textContent = e.simge;
+    const ad = document.createElement("span"); ad.textContent = e.ad;
+    b.append(ic, ad);
+    frag.append(b);
+  }
+  return frag;
+}
+
+async function loadEffects() {
+  try { fxList = await invoke("efektler"); } catch { fxList = []; }
+  if (!fxList.some((e) => e.id === fx.efekt)) fx.efekt = "orijinal";
+  ui.efektler.replaceChildren(fxButtons(fxList));
+  renderFx();
+}
+
+function sliderFill(el) {
+  const min = Number(el.min), max = Number(el.max);
+  el.style.setProperty("--p", ((Number(el.value) - min) / (max - min)) * 100 + "%");
+}
+
+const signed = (v) => (v > 0 ? "+" : "") + v;
+
+function renderFx() {
+  for (const b of ui.efektler.children) b.setAttribute("aria-checked", String(b.dataset.id === fx.efekt));
+  const cur = fxList.find((e) => e.id === fx.efekt);
+  ui.efektSecili.textContent = cur ? `${cur.simge} ${tx(cur.ad)}` : "";
+  ui.ozel.hidden = fx.efekt !== "ozel";
+  ui.perde.value = fx.perde; ui.tini.value = fx.tini;
+  ui.perdeVal.textContent = signed(fx.perde); ui.tiniVal.textContent = signed(fx.tini);
+  sliderFill(ui.perde); sliderFill(ui.tini);
+}
+
+function applyFx() {
+  store.set("efekt", fx.efekt); store.set("perde", fx.perde); store.set("tini", fx.tini);
+  renderFx();
+  if (inCall || testing) invoke("ses_efekti", fx).catch(() => {});
+}
+
+function nextFx(dir) {
+  const ids = fxList.map((e) => e.id).filter((id) => id !== "ozel");
+  const i = ids.indexOf(fx.efekt);
+  fx.efekt = ids[(i + dir + ids.length) % ids.length];
+  applyFx();
+  const cur = fxList.find((e) => e.id === fx.efekt);
+  if (cur) toast(t("Ses efekti: {0}", `${cur.simge} ${tx(cur.ad)}`));
+}
+
+// Efekt kartı tek bir öğedir: kurulumda formun altında, görüşmede kontrollerin altında durur.
+function placeFx(call) {
+  if (call) ui.gorusme.querySelector(".controls").after(ui.sesKart);
+  else ui.ayarlar.before(ui.sesKart);
+  ui.deneSatir.hidden = call;
+}
+
+async function setTesting(on) {
+  ui.dene.disabled = true;
+  try {
+    testing = await invoke("dene", { baslat: on, ayarlar: on ? settings() : null });
+  } catch (e) {
+    testing = false;
+    toast(String(e), "warn");
+  }
+  ui.dene.disabled = false;
+  ui.dene.setAttribute("aria-pressed", String(testing));
+  ui.dene.lastElementChild.textContent = testing ? "Denemeyi bitir" : "Sesimi dene";
+  if (testing) toast("Konuş: kendi sesini efektle birlikte duyacaksın (kulaklık tak).");
+  if (!testing) { meterDene = 0; meter(ui.mDene, 0); }
+  schedule(0);
+}
+
+// ── Görüşme ──────────────────────────────────────────────────
+function enterCall(b) {
+  inCall = true;
+  testing = false; // arka uç denemeyi görüşme başlarken kapatır
+  ui.dene.setAttribute("aria-pressed", "false");
+  ui.dene.lastElementChild.textContent = "Sesimi dene";
+  placeFx(true);
+  ui.sesKart.open = false; // "Bitir" ekranın altına itilmesin; seçili efekt başlıkta görünür
+  wasConnected = false;
+  meterMik = meterHop = 0;
+  ui.kurulum.hidden = true;
+  ui.gorusme.hidden = false;
+  const inRoom = !!b.oda;
+  resetChat();
+  resetShare();
+  ui.tGorusmeAd.textContent = inRoom ? "Oda" : "Görüşme";
+  if (!inRoom) room = null;
+  ui.odaKart.hidden = !inRoom;
+  ui.kisiKart.hidden = inRoom;
+  ui.mHopAd.textContent = inRoom ? "Odadakiler" : "Arkadaşın";
+  clearPeople();
+  if (inRoom) {
+    ui.odaAd.textContent = b.oda;
+    ui.odaSayi.textContent = `1/${b.en_fazla}`;
+    ui.sure2.textContent = "00:00";
+    ui.yalniz.hidden = false;
+    ui.odaUyari.hidden = true;
+  }
+  ui.pDurum.textContent = b.hedef ? "Bağlanıyor…" : "Gelen bağlantı bekleniyor…";
+  ui.pAdres.textContent = b.hedef || "—";
+  ui.sure.textContent = "00:00";
+  ui.kod2.textContent = myCode || "—";
+  ui.kopyala2.disabled = !myCode;
+  ui.bekleme.hidden = inRoom;
+  ui.ipuclari.hidden = true;
+  ui.beklemeMetin.innerHTML = beklemeVarsayilan;
+  delete ui.beklemeMetin.dataset.koptu;
+  ui.avatar.className = "avatar";
+  syncMute(false);
+  ui.rozet.className = "badge" + (b.sifreli ? "" : " plain");
+  ui.rozet.querySelector("use").setAttribute("href", b.sifreli ? "#i-lock" : "#i-unlock");
+  ui.rozet.lastElementChild.textContent = b.sifreli ? "Uçtan uca şifreli" : "Şifresiz";
+  for (const el of [ui.sRtt, ui.sKayip, ui.sKurt, ui.sMik]) { el.textContent = "–"; el.className = ""; }
+  ui.mikUyari.hidden = true;
+  setChip("busy", inRoom ? "Odada" : "Bağlanıyor");
+  if (!b.sifreli) toast("Parola girmediğin için görüşme şifresiz.", "warn");
+  else if (inRoom) toast(t("“{0}” odasına katıldın.", b.oda));
+  schedule(0);
+}
+
+async function leaveCall() {
+  inCall = false;
+  clearTimeout(pollTimer);
+  ui.bitir.disabled = true;
+  try { await invoke("bitir"); } catch {}
+  ui.bitir.disabled = false;
+  room = null;
+  clearPeople();
+  resetChat();
+  resetShare();
+  ui.gorusme.hidden = true;
+  ui.kurulum.hidden = false;
+  placeFx(false);
+  meter(ui.mMik, 0);
+  meter(ui.mHop, 0);
+  prepare(); // yeni soket → kod değişebilir
+}
+
+function schedule(ms) {
+  clearTimeout(pollTimer);
+  if ((!inCall && !testing) || minimized || document.hidden) return; // görünmüyorsa hiç sorgulama
+  pollTimer = setTimeout(poll, ms);
+}
+
+// DOM'a yalnızca değer değiştiğinde yaz: aynı değeri yeniden yazmak bile tarayıcıya stil/yerleşim/boyama
+// işi ve erişilebilirlik olayları ürettirir. Yoklama saniyede 5 kez çalıştığı için bu fark eder.
+function put(el, text) {
+  const v = tx(text);
+  if (el.textContent !== v) el.textContent = v;
+}
+/** Kullanıcı içeriği (ad vb.): çevrilmeden yazılır. */
+function putRaw(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+function setHidden(el, h) {
+  if (el.hidden !== h) el.hidden = h;
+}
+const meterLast = new WeakMap();
+function meter(el, v) {
+  const q = Math.round(v * 200) / 200; // 0.5%'ten küçük oynamalar görünmez
+  if (meterLast.get(el) === q) return;
+  meterLast.set(el, q);
+  el.style.transform = `scaleX(${q})`;
+}
+function syncMute(m, force = false) {
+  const s = String(m);
+  if (!force && ui.mute.getAttribute("aria-pressed") === s) return;
+  ui.mute.setAttribute("aria-pressed", s);
+  ui.mute.title = m ? "Mikrofonu aç (M)" : "Mikrofonu sustur (M)";
+}
+
+function cls(el, v, good, mid) {
+  const c = v <= good ? "good" : v <= mid ? "mid" : "bad";
+  if (el.className !== c) el.className = c;
+}
+
+async function poll() {
+  let d;
+  try { d = await invoke("durum"); } catch { return schedule(1000); }
+  if (!inCall) {
+    if (!testing) return;
+    if (!d.deneme) return setTesting(false);
+    meterDene = Math.max(level(d.mik_anlik), meterDene * 0.72);
+    meter(ui.mDene, meterDene);
+    return schedule(120);
+  }
+
+  await pollChat();
+  renderShare(d);
+  for (const o of d.olaylar) {
+    if (o.tur === "uyari") toast(o.mesaj, "warn");
+    else if (room && o.tur === "katildi") toast(t("{0} bağlandı.", o.mesaj));
+    else if (room && o.tur === "ayrildi") toast(t("{0} odadan ayrıldı.", o.mesaj));
+  }
+
+  if (room) {
+    renderPeople(d);
+    const n = d.kisiler.filter((k) => k.durum === "bagli" || k.durum === "aktarmali").length;
+    if (n > 0) setChip("live", `Odada · ${n + 1} kişi`);
+    else if (d.kisiler.length) setChip("busy", "Bağlanıyor");
+    else setChip("ok", "Odada yalnızsın");
+    meterMik = d.sessiz ? 0 : Math.max(level(d.mik_anlik), meterMik * 0.72);
+    meterHop = Math.max(level(d.hop_anlik), meterHop * 0.72);
+    meter(ui.mMik, meterMik);
+    meter(ui.mHop, meterHop);
+    if (d.bagli) {
+      put(ui.sRtt, d.rtt + " ms"); cls(ui.sRtt, d.rtt, 120, 250);
+      put(ui.sKayip, i18n.pct(d.kayip.toFixed(1))); cls(ui.sKayip, d.kayip, 2, 8);
+      put(ui.sKurt, String(d.kurtarilan));
+    }
+    if (d.mik_db !== null) {
+      put(ui.sMik, Math.round(d.mik_db) + " dB");
+      cls(ui.sMik, -d.mik_db, 40, 48);
+      setHidden(ui.mikUyari, d.mik_db >= -48);
+    }
+    syncMute(d.sessiz);
+    return schedule(d.bagli ? 200 : 500);
+  }
+
+  // Bağlantı durumu
+  if (d.bagli) {
+    if (!wasConnected) { wasConnected = true; toast("Bağlantı kuruldu."); }
+    setChip("live", "Bağlı");
+    put(ui.pDurum, "Bağlı");
+    ui.avatar.classList.add("live");
+    setHidden(ui.bekleme, true);
+    put(ui.sure, fmtTime(d.sure_ms));
+  } else {
+    ui.avatar.classList.remove("live", "talking");
+    setHidden(ui.bekleme, false);
+    if (d.hic_baglanmadi) {
+      setChip("busy", "Bağlanıyor");
+      put(ui.pDurum, d.hedef ? "Bağlanıyor…" : "Gelen bağlantı bekleniyor…");
+      setHidden(ui.ipuclari, d.bekleme_ms < 25000);
+    } else {
+      setChip("warn", "Bağlantı koptu");
+      put(ui.pDurum, "Bağlantı koptu, bekleniyor…");
+      if (!ui.beklemeMetin.dataset.koptu) {
+        ui.beklemeMetin.dataset.koptu = "1";
+        ui.beklemeMetin.innerHTML = "Arkadaşından ses gelmiyor. Programı kapatıp açtıysa <b>yeni kodunu</b> iste.";
+      }
+    }
+  }
+  if (d.hedef) put(ui.pAdres, d.hedef);
+
+  // Seviye göstergeleri (hızlı yükselir, yavaş düşer)
+  meterMik = d.sessiz ? 0 : Math.max(level(d.mik_anlik), meterMik * 0.72);
+  meterHop = Math.max(level(d.hop_anlik), meterHop * 0.72);
+  meter(ui.mMik, meterMik);
+  meter(ui.mHop, meterHop);
+  ui.avatar.classList.toggle("talking", d.bagli && meterHop > 0.35);
+
+  // İstatistikler
+  if (d.bagli) {
+    put(ui.sRtt, d.rtt + " ms"); cls(ui.sRtt, d.rtt, 120, 250);
+    put(ui.sKayip, i18n.pct(d.kayip.toFixed(1))); cls(ui.sKayip, d.kayip, 2, 8);
+    put(ui.sKurt, String(d.kurtarilan));
+  }
+  if (d.mik_db !== null) {
+    put(ui.sMik, Math.round(d.mik_db) + " dB");
+    cls(ui.sMik, -d.mik_db, 40, 48);
+    setHidden(ui.mikUyari, d.mik_db >= -48);
+  }
+  syncMute(d.sessiz);
+
+  // Bağlıyken göstergeler için 5 Hz, beklerken 2 Hz
+  schedule(d.bagli ? 200 : 500);
+}
+
+// ── Ekran paylaşımı ──────────────────────────────────────────
+const yui = {
+  liste: $("yayinlar"), paylas: $("paylas"), form: $("paylas-form"), ekran: $("y-ekran"), kalite: $("y-kalite"), fps: $("y-fps"),
+  ses: $("y-ses"), not: $("y-not"), baslat: $("y-baslat"), vazgec: $("y-vazgec"), acik: $("yayin-acik"),
+  izleyici: $("y-izleyici"), bilgi: $("y-bilgi"), mSes: $("m-yayin-ses"), durdur: $("y-durdur"),
+};
+const share = { list: null, rows: new Map(), known: new Set(), err: null, meter: 0, busy: false };
+
+function resetShare() {
+  for (const r of share.rows.values()) r.li.remove();
+  share.rows.clear();
+  share.known.clear();
+  share.err = null;
+  yui.liste.hidden = true;
+  yui.form.hidden = true;
+  yui.acik.hidden = true;
+  yui.paylas.hidden = false;
+  yui.paylas.disabled = false;
+}
+
+const shortEnc = (n) => n.replace(/\s*H\.264\s+Encoder\s+MFT$/i, "").replace(/\s*Encoder\s+MFT$/i, "").replace(/\s*Video$/i, "");
+const mbps = (kbps) => (kbps / 1000).toLocaleString(i18n.locale(), { minimumFractionDigits: kbps < 10000 ? 1 : 0, maximumFractionDigits: kbps < 10000 ? 1 : 0 });
+
+async function openShareForm() {
+  yui.paylas.disabled = true;
+  try {
+    share.list = await invoke("ekranlar");
+  } catch (e) {
+    yui.paylas.disabled = false;
+    return toast(String(e), "warn");
+  }
+  yui.paylas.disabled = false;
+  if (!share.list.ekranlar.length) return toast("Paylaşılacak ekran bulunamadı.", "warn");
+  if (!share.list.kodlayicilar.length) toast("Donanım H.264 kodlayıcı bulunamadı; ekran kartı sürücünü güncellemeyi dene.", "warn");
+  yui.ekran.replaceChildren(...share.list.ekranlar.map((e) => new Option(e.ad, String(e.no))));
+  const savedScreen = String(store.get("yayin-ekran", 0));
+  if (share.list.ekranlar.some((e) => String(e.no) === savedScreen)) yui.ekran.value = savedScreen;
+  yui.ses.checked = store.get("yayin-sesi", true);
+  fillQualities();
+  yui.paylas.hidden = true;
+  yui.form.hidden = false;
+}
+
+function screenOf() {
+  return share.list.ekranlar.find((e) => String(e.no) === yui.ekran.value) || share.list.ekranlar[0];
+}
+
+const RES_NAME = { 720: "720p (HD)", 1080: "1080p (Full HD)", 1440: "2K (1440p)", 2160: "4K (2160p)" };
+
+/** Seçili çözünürlük + kare hızı → kalite kaydı */
+function chosenQuality() {
+  return share.list.kaliteler.find((q) => String(q.yukseklik) === yui.kalite.value && String(q.fps) === yui.fps.value);
+}
+
+function fillQualities() {
+  const e = screenOf();
+  const [savedH, savedF] = String(store.get("yayin-kalite", "1080p60")).split("p");
+  const heights = [...new Set(share.list.kaliteler.map((q) => q.yukseklik))];
+  const ropts = heights.map((h) => {
+    const o = new Option(RES_NAME[h] || `${h}p`, String(h));
+    if (h > e.yukseklik) { o.disabled = true; o.textContent += ` — ekranın ${e.yukseklik}p`; }
+    return o;
+  });
+  yui.kalite.replaceChildren(...ropts);
+  const rok = ropts.filter((o) => !o.disabled);
+  yui.kalite.value = (rok.find((o) => o.value === savedH) || rok.find((o) => o.value === "1080") || rok[rok.length - 1] || ropts[0]).value;
+  fillFps(savedF);
+}
+
+function fillFps(want) {
+  const e = screenOf();
+  const prev = want || yui.fps.value || "60";
+  const rates = share.list.kaliteler.filter((q) => String(q.yukseklik) === yui.kalite.value).map((q) => q.fps);
+  const fopts = rates.map((f) => {
+    const o = new Option(`${f} FPS`, String(f));
+    if (f > e.hz) { o.disabled = true; o.textContent += ` — ekranın ${e.hz} Hz`; }
+    return o;
+  });
+  yui.fps.replaceChildren(...fopts);
+  const fok = fopts.filter((o) => !o.disabled);
+  yui.fps.value = (fok.find((o) => o.value === prev) || fok.find((o) => o.value === "60") || fok[fok.length - 1] || fopts[0]).value;
+  qualityNote();
+}
+
+function qualityNote() {
+  const q = chosenQuality();
+  const e = screenOf();
+  if (!q) return;
+  const parts = [t("İzleyen her kişiye en fazla ~{0} Mbps gider (3 izleyici ≈ {1} Mbps yükleme). İnternetin yetmezse kalite kendiliğinden düşer; sesin bozulmasın diye hat asla doldurulmaz.", mbps(q.kbps), mbps(q.kbps * 3))];
+  if (q.fps >= 120) parts.push(t("120 FPS'nin farkını yalnızca 120 Hz ve üstü ekranı olan izleyiciler görür."));
+  if (q.fps >= 120 && q.yukseklik >= 2160) parts.push(t("4K 120 FPS'yi her ekran kartı çözemez; izleyicide takılırsa 60 FPS seç."));
+  if (e.yukseklik < 2160) parts.push(t("Bu ekran {0}×{1}; 4K için 4K bir ekran gerekir.", e.genislik, e.yukseklik));
+  yui.not.textContent = parts.join(" ");
+}
+
+async function startShare() {
+  if (share.busy) return;
+  share.busy = true;
+  yui.baslat.disabled = true;
+  yui.baslat.classList.add("loading");
+  store.set("yayin-ekran", Number(yui.ekran.value));
+  const q = chosenQuality();
+  store.set("yayin-kalite", q ? q.id : "1080p60");
+  store.set("yayin-sesi", yui.ses.checked);
+  try {
+    if (!q) throw "Çözünürlük ve kare hızı seç.";
+    const b = await invoke("yayin_baslat", { ekran: Number(yui.ekran.value), kalite: q.id, ses: yui.ses.checked });
+    share.err = null;
+    yui.form.hidden = true;
+    yui.acik.hidden = false;
+    put(yui.bilgi, `${b.genislik}×${b.yukseklik} · ${b.fps} FPS · ${shortEnc(b.kodlayici)}`);
+    if (b.fps < q.fps) toast(t("Ekran kartın {0} FPS kodlamayı desteklemiyor; {1} FPS ile paylaşılıyor.", q.fps, b.fps), "warn");
+    else if (b.ses_hatasi) toast("Bilgisayar sesi paylaşılamıyor: " + b.ses_hatasi, "warn");
+    else toast("Ekranın paylaşılıyor. İzlemek isteyenler “İzle”ye basınca görüntü gider.");
+  } catch (e) {
+    toast(String(e), "warn");
+  } finally {
+    share.busy = false;
+    yui.baslat.disabled = false;
+    yui.baslat.classList.remove("loading");
+  }
+}
+
+async function stopShare() {
+  yui.durdur.disabled = true;
+  try { await invoke("yayin_durdur"); } catch {}
+  yui.durdur.disabled = false;
+  yui.acik.hidden = true;
+  yui.paylas.hidden = false;
+}
+
+function streamRow(id) {
+  const li = el("li", "stream");
+  const info = el("div", "s-info");
+  const name = el("div", "s-name");
+  const sub = el("div", "s-sub");
+  info.append(name, sub);
+  const btn = el("button", "btn primary");
+  btn.type = "button";
+  btn.innerHTML = '<svg><use href="#i-play"/></svg><span>İzle</span>';
+  btn.addEventListener("click", () => invoke("yayin_ac", { id }).catch((e) => toast(String(e), "warn")));
+  li.append(info, btn);
+  return { li, name, sub, btn };
+}
+
+function renderShare(d) {
+  const y = d.yayinim;
+  if (y) {
+    setHidden(yui.acik, false);
+    setHidden(yui.paylas, true);
+    setHidden(yui.form, true);
+    put(yui.izleyici, y.izleyici ? t("{0} kişi izliyor", y.izleyici) : "Henüz izleyen yok");
+    const enc = shortEnc(y.kodlayici);
+    put(yui.bilgi, y.izleyici
+      ? `${y.genislik}×${y.yukseklik} · ${y.fps_anlik}/${y.fps} FPS · ${mbps(y.kbps)} Mbps · ${enc}`
+      : `${y.genislik}×${y.yukseklik} · ${y.fps} FPS · ${enc} · izleyen olunca gönderilir`);
+    setHidden(yui.mSes.parentElement, !y.ses);
+    share.meter = Math.max(Math.min(1, y.ses_duzey * 1.6), share.meter * 0.72);
+    meter(yui.mSes, share.meter);
+    if (y.hata && share.err !== y.hata) {
+      share.err = y.hata;
+      toast("Ekran paylaşımı durdu: " + y.hata, "warn");
+      stopShare();
+    }
+  } else if (!yui.acik.hidden) {
+    yui.acik.hidden = true;
+    yui.paylas.hidden = false;
+  }
+
+  const seen = new Set();
+  for (const s of d.yayinlar) {
+    seen.add(s.id);
+    let r = share.rows.get(s.id);
+    if (!r) {
+      r = streamRow(s.id);
+      share.rows.set(s.id, r);
+      yui.liste.append(r.li);
+      if (!share.known.has(s.id)) toast(t("{0} ekranını paylaşıyor.", s.ad));
+    }
+    share.known.add(s.id);
+    r.name.setAttribute("translate", "no");
+    putRaw(r.name, t("{0} ekranını paylaşıyor", s.ad));
+    put(r.sub, `${s.genislik}×${s.yukseklik} · ${s.fps} FPS` + (s.ses ? " · sesli" : "") + (s.dogrudan === false ? " · doğrudan bağlantı yok, görüntü gelmeyebilir" : ""));
+    const label = t(s.izliyorum ? "Aç" : "İzle");
+    if (r.btn.lastElementChild.textContent !== label) r.btn.lastElementChild.textContent = label;
+    const bt = s.izliyorum ? t("İzleme penceresini öne getir") : t("{0} adlı kişinin ekranını yeni pencerede izle", s.ad);
+    if (r.btn.title !== bt) r.btn.title = bt;
+  }
+  for (const [id, r] of share.rows) {
+    if (!seen.has(id)) { r.li.remove(); share.rows.delete(id); share.known.delete(id); }
+  }
+  setHidden(yui.liste, share.rows.size === 0);
+}
+
+yui.paylas.addEventListener("click", openShareForm);
+yui.vazgec.addEventListener("click", () => { yui.form.hidden = true; yui.paylas.hidden = false; });
+yui.ekran.addEventListener("change", fillQualities);
+yui.kalite.addEventListener("change", () => fillFps());
+yui.fps.addEventListener("change", qualityNote);
+yui.baslat.addEventListener("click", startShare);
+yui.durdur.addEventListener("click", stopShare);
+
+function setVolume(v, send = true) {
+  ui.vol.value = v;
+  ui.vol.style.setProperty("--p", (v / 300) * 100 + "%");
+  ui.volVal.textContent = i18n.pct(v);
+  if (send) {
+    store.set("ses", v);
+    if (inCall) invoke("ses_duzeyi", { deger: v / 100 }).catch(() => {});
+  }
+}
+
+async function toggleMute() {
+  const next = ui.mute.getAttribute("aria-pressed") !== "true";
+  syncMute(next);
+  try { await invoke("sustur", { sessiz: next }); } catch {}
+}
+
+// ── Olaylar ──────────────────────────────────────────────────
+ui.tGorusme.addEventListener("click", () => setCallTab(false));
+ui.tSohbet.addEventListener("click", () => setCallTab(true));
+ui.gonder.addEventListener("click", sendMessage);
+ui.yazi.addEventListener("input", growInput);
+ui.yazi.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
+});
+ui.ekle.addEventListener("click", async () => {
+  try { if (await invoke("dosya_sec_gonder")) setCallTab(true); } catch (e) { toast(String(e), "warn"); }
+  pollChat();
+});
+document.addEventListener("paste", (e) => {
+  if (!inCall) return;
+  const files = [...(e.clipboardData?.items || [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).filter(Boolean);
+  if (!files.length) return;
+  e.preventDefault();
+  setCallTab(true);
+  for (const f of files) pasteImage(f);
+});
+try {
+  // Pencereye bırakılan dosyalar (Tauri dosya yollarını verir).
+  window.__TAURI__.webview.getCurrentWebview().onDragDropEvent((ev) => {
+    const t = ev.payload.type;
+    if (!inCall) return;
+    if (t === "enter" || t === "over") ui.birak.hidden = false;
+    else if (t === "leave") ui.birak.hidden = true;
+    else if (t === "drop") {
+      ui.birak.hidden = true;
+      const yollar = ev.payload.paths || [];
+      if (!yollar.length) return;
+      setCallTab(true);
+      invoke("dosya_gonder", { yollar }).catch((e) => toast(String(e), "warn")).finally(pollChat);
+    }
+  });
+} catch {}
+ui.tOda.addEventListener("click", () => setMode("oda"));
+ui.tKod.addEventListener("click", () => setMode("kod"));
+ui.katil.addEventListener("click", () => joinRoom(false));
+ui.kur.addEventListener("click", () => joinRoom(true));
+ui.zar.addEventListener("click", randomRoom);
+ui.davet.addEventListener("click", () => copyInvite(null));
+ui.davet2.addEventListener("click", () => copyInvite(ui.davet2));
+ui.goz2.addEventListener("click", () => {
+  const show = ui.odaSifre.type === "password";
+  ui.odaSifre.type = show ? "text" : "password";
+  ui.goz2.querySelector("use").setAttribute("href", show ? "#i-eye-off" : "#i-eye");
+  ui.goz2.title = show ? "Parolayı gizle" : "Parolayı göster";
+});
+for (const el of [ui.ad, ui.oda, ui.odaSifre]) {
+  el.addEventListener("keydown", (e) => { if (e.key === "Enter" && !ui.katil.disabled) joinRoom(); });
+  el.addEventListener("input", () => { el.removeAttribute("aria-invalid"); ui.odaHata.hidden = true; });
+}
+ui.kopyala.addEventListener("click", () => copyCode(ui.kopyala));
+ui.kopyala2.addEventListener("click", () => copyCode(ui.kopyala2));
+ui.baglan.addEventListener("click", () => connect(false));
+ui.bekle.addEventListener("click", () => connect(true));
+ui.bitir.addEventListener("click", leaveCall);
+ui.mute.addEventListener("click", toggleMute);
+ui.goz.addEventListener("click", () => {
+  const show = ui.sifre.type === "password";
+  ui.sifre.type = show ? "text" : "password";
+  ui.goz.querySelector("use").setAttribute("href", show ? "#i-eye-off" : "#i-eye");
+  ui.goz.title = show ? "Parolayı gizle" : "Parolayı göster";
+});
+for (const el of [ui.hedef, ui.sifre]) {
+  el.addEventListener("keydown", (e) => { if (e.key === "Enter") connect(false); });
+}
+function pickFx(e) {
+  const b = e.target.closest(".fx");
+  if (!b || b.dataset.id === fx.efekt) return;
+  fx.efekt = b.dataset.id;
+  applyFx();
+}
+ui.efektler.addEventListener("click", pickFx);
+let fxRaf = 0;
+for (const el of [ui.perde, ui.tini]) {
+  el.addEventListener("input", () => {
+    fx.perde = Number(ui.perde.value); fx.tini = Number(ui.tini.value);
+    renderFx();
+    if (fxRaf) return;
+    fxRaf = requestAnimationFrame(() => { fxRaf = 0; applyFx(); });
+  });
+}
+ui.dene.addEventListener("click", () => setTesting(!testing));
+// Cihaz değişirse deneme yeni cihazla yeniden başlasın.
+for (const el of [ui.giris, ui.cikis, ui.gurultu, ui.agc]) {
+  el.addEventListener("change", () => { if (testing) setTesting(true); });
+}
+ui.hedef.addEventListener("input", () => { ui.hedef.removeAttribute("aria-invalid"); showError(""); });
+for (const el of [ui.giris, ui.cikis, ui.bitrate, ui.gurultu, ui.agc]) el.addEventListener("change", saveSettings);
+
+// Kaydırıcı: her harekette değil, kare başına en fazla bir komut gönder.
+let volRaf = 0;
+ui.vol.addEventListener("input", () => {
+  if (volRaf) return;
+  volRaf = requestAnimationFrame(() => { volRaf = 0; setVolume(Number(ui.vol.value)); });
+});
+
+document.addEventListener("keydown", (e) => {
+  const typing = e.target instanceof HTMLInputElement && e.target.type !== "range" || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
+  if (!inCall || typing || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === "m" || e.key === "M") { e.preventDefault(); toggleMute(); }
+  if (e.key === "e" || e.key === "E") { e.preventDefault(); nextFx(e.shiftKey ? -1 : 1); }
+  if (e.key === "+" || e.key === "ArrowUp") setVolume(Math.min(300, Number(ui.vol.value) + 10));
+  if (e.key === "-" || e.key === "ArrowDown") setVolume(Math.max(0, Number(ui.vol.value) - 10));
+});
+
+// Uygulama hissi: metin kutuları dışında sağ tık menüsünü kapat.
+document.addEventListener("contextmenu", (e) => {
+  if (!e.target.closest("input, code")) e.preventDefault();
+});
+
+// Pencere gizlenince / simge durumuna küçülünce sorgulamayı tamamen durdur.
+document.addEventListener("visibilitychange", () => schedule(0));
+try {
+  const win = window.__TAURI__.window.getCurrentWindow();
+  win.onResized(async () => {
+    const m = await win.isMinimized().catch(() => false);
+    if (m !== minimized) { minimized = m; schedule(0); }
+  });
+} catch {}
+
+// Dil değişince JS'in kendisi kurduğu (çevrilmiş) yazıları yeniden kur.
+document.addEventListener("dil", () => {
+  renderFx();
+  for (const r of rows.values()) if (r.ad && r.sent) r.vol.title = t("{0} ses düzeyi: %{1}", r.ad, Number(r.vol.value));
+  if (share.list && !yui.form.hidden) qualityNote();
+  setVolume(Number(ui.vol.value), false);
+  syncMute(ui.mute.getAttribute("aria-pressed") === "true", true);
+});
+
+// ── Başlangıç ────────────────────────────────────────────────
+ui.bitrate.value = store.get("bitrate", "40");
+ui.gurultu.checked = store.get("gurultu", true);
+ui.agc.checked = store.get("agc", true);
+setVolume(store.get("ses", 100), false);
+ui.ad.value = store.get("ad", "");
+ui.oda.value = store.get("oda", "");
+setMode(mode);
+(mode === "oda" ? (ui.ad.value ? (ui.oda.value ? ui.odaSifre : ui.oda) : ui.ad) : ui.hedef).focus();
+prepare();
+loadDevices();
+loadEffects();

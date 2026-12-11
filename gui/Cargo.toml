@@ -1,0 +1,20 @@
+﻿[package]
+name = "mokoko-gui"
+version = "0.1.0"
+edition = "2021"
+description = "Ghost of 50cr4735 — P2P sesli görüşme (grafik arayüz)"
+
+[[bin]]
+name = "Ghost50cr4735"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+mokoko = { path = ".." }
+# custom-protocol: arayüz dosyaları exe'ye gömülür (geliştirme sunucusu gerekmez)
+tauri = { version = "2", features = ["custom-protocol"] }
+serde = { version = "1", features = ["derive"] }
+# Yerel "dosya seç" penceresi (sohbette dosya gönderme)
+rfd = { version = "0.18", default-features = false }

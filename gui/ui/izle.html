@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="dark">
+  <title>Ekran paylaşımı · Ghost of 50cr4735</title>
+  <link rel="stylesheet" href="izle.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18.5 6a8.5 8.5 0 0 1 0 12"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+    <symbol id="i-unfull" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  </svg>
+
+  <canvas id="ekran" aria-label="Paylaşılan ekran"></canvas>
+
+  <div id="durum" class="durum"><div class="spin"></div><p id="durum-metin">Yayına bağlanılıyor…</p></div>
+
+  <header id="ust" class="ust">
+    <div class="kim">
+      <span class="canli">CANLI</span>
+      <b id="ad" translate="no">—</b>
+      <span id="bicim" class="mono soluk">—</span>
+    </div>
+    <div class="sag">
+      <span id="olcum" class="mono soluk" title="Gelen kare hızı ve veri hızı">—</span>
+      <div id="ses-kutu" class="ses" hidden>
+        <button id="sustur" class="ib" type="button" title="Yayın sesini kapat (M)"><svg><use href="#i-volume"/></svg></button>
+        <input id="ses" type="range" min="0" max="200" step="5" value="100" aria-label="Yayın ses düzeyi">
+      </div>
+      <button id="tam" class="ib" type="button" title="Tam ekran (F ya da çift tıkla)"><svg><use href="#i-full"/></svg></button>
+      <button id="kapat" class="ib" type="button" title="İzlemeyi bitir"><svg><use href="#i-x"/></svg></button>
+    </div>
+  </header>
+
+  <script src="i18n.js"></script>
+  <script src="izle.js"></script>
+</body>
+</html>

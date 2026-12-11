@@ -1,0 +1,16 @@
+# Derleme çıktıları (cargo build ile yeniden üretilir)
+/target/
+/gui/target/
+# Tauri'nin derlerken ürettiği şema dosyaları
+/gui/gen/schemas/
+# paketle.ps1'in hazırladığı gönderilecek klasör
+/dagitim/
+
+# Python ve düzenleyici artıkları
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini

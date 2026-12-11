@@ -1,0 +1,935 @@
+//! Ghost of 50cr4735 — grafik arayüz (Tauri 2).
+//!
+//! Arayüz düz HTML/CSS/JS'tir (gui/ui). Ses motoru `mokoko` kütüphanesindedir;
+//! buradaki komutlar yalnızca motoru başlatır/durdurur ve durumunu aktarır.
+
+// Sürüm derlemesinde arkada konsol penceresi açılmasın.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde::{Deserialize, Serialize};
+use mokoko::engine::{self, Config, Engine, Event, EventSink, Keepalive, PeerState, Security, Session, MAX_PEOPLE};
+use mokoko::room::{JoinParams, Room};
+use mokoko::chat::{self, Aktarim, Chat, Mesaj};
+use mokoko::voice::{Preset, VoiceSettings};
+use mokoko::{audio, stun};
+use std::net::UdpSocket;
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Manager, State};
+
+mod yayin;
+
+/// Arayüzün seçili dili (0 Türkçe, 1 English, 2 Deutsch, 3 Русский): pencere ve dosya seçme başlıkları için.
+static DIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Seçili dildeki metni verir: `metin(["Türkçe", "English", "Deutsch", "Русский"])`.
+pub(crate) fn metin(m: [&'static str; 4]) -> &'static str {
+    m[(DIL.load(std::sync::atomic::Ordering::Relaxed) as usize).min(3)]
+}
+
+#[tauri::command]
+fn dil_ayarla(dil: String) {
+    let n = match dil.as_str() {
+        "en" => 1,
+        "de" => 2,
+        "ru" => 3,
+        _ => 0,
+    };
+    DIL.store(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Bağlantı kodu gösterilmiş, kullanıcının arkadaşının kodunu girmesi beklenen durum.
+struct Prepared {
+    socket: UdpSocket,
+    info: HazirBilgi,
+    public: Option<std::net::SocketAddr>,
+    keepalive_server: Option<std::net::SocketAddr>,
+    _keepalive: Option<Keepalive>,
+}
+
+#[derive(Default)]
+struct Inner {
+    prepared: Option<Prepared>,
+    engine: Option<Arc<Engine>>,
+    /// Odadaysak oda (motoru `engine`'de de durur)
+    room: Option<Arc<Room>>,
+    /// Görüşmenin yazışması
+    chat: Option<Arc<Chat>>,
+    /// "Sesimi dene": kendi sesini (efektiyle) geri dinleme motoru
+    deneme: Option<Arc<Engine>>,
+    /// Ghost odası (Tor): oda adı ve Tor köprüsü
+    tor: Option<(String, mokoko::tor::TorRoom)>,
+    /// Ghost: inen ve yapıştırılan dosyaların görüşmeye özel geçici klasörü (görüşme bitince silinir)
+    ghost_dir: Option<std::path::PathBuf>,
+}
+
+#[derive(Default)]
+struct AppState {
+    inner: Mutex<Inner>,
+    /// Aynı anda iki hazırlık (STUN) çalışmasın.
+    prep_lock: Mutex<()>,
+    events: Arc<Mutex<Vec<Olay>>>,
+    /// Ekran paylaşımı (kilit sırası: önce `inner`, sonra bu)
+    yayin: Mutex<yayin::YayinDurumu>,
+}
+
+#[derive(Serialize, Clone)]
+struct HazirBilgi {
+    kod: Option<String>,
+    /// "uygun" | "simetrik" | "bilinmiyor" | "yok"
+    nat: &'static str,
+    port: u16,
+}
+
+#[derive(Serialize, Clone)]
+struct Olay {
+    /// "katildi" | "ayrildi" | "uyari"
+    tur: &'static str,
+    mesaj: String,
+}
+
+#[derive(Deserialize)]
+struct Ayarlar {
+    giris: Option<String>,
+    cikis: Option<String>,
+    bitrate: i32,
+    gurultu: bool,
+    agc: bool,
+    ses: f32,
+    #[serde(default)]
+    efekt: Option<String>,
+    #[serde(default)]
+    perde: f32,
+    #[serde(default)]
+    tini: f32,
+    /// Ghost modu (en üst düzey gizlilik)
+    #[serde(default)]
+    ghost: bool,
+}
+
+fn ses_ayari(efekt: Option<&str>, perde: f32, tini: f32) -> VoiceSettings {
+    VoiceSettings {
+        preset: efekt.and_then(Preset::from_id).unwrap_or(Preset::Orijinal),
+        pitch_st: perde.clamp(-12.0, 12.0),
+        formant_st: tini.clamp(-8.0, 8.0),
+    }
+}
+
+#[derive(Serialize)]
+struct Efekt {
+    id: &'static str,
+    ad: &'static str,
+    simge: &'static str,
+}
+
+#[derive(Serialize)]
+struct BaglantiBilgi {
+    mikrofon: String,
+    hoparlor: String,
+    sifreli: bool,
+    hedef: Option<String>,
+    /// Odadaysak oda adı
+    oda: Option<String>,
+    en_fazla: usize,
+}
+
+/// Odadaki bir kişi.
+#[derive(Serialize)]
+struct Kisi {
+    /// 16 haneli onaltılık kimlik (JavaScript sayıları 64 biti taşıyamaz)
+    id: String,
+    ad: String,
+    /// "baglaniyor" | "bagli" | "aktarmali" | "koptu"
+    durum: &'static str,
+    uzerinden: Option<String>,
+    rtt: u32,
+    kayip: f64,
+    seviye: f32,
+    ses: f32,
+    /// Bu kişiyle aramızdaki güvenlik kodu (iki tarafta aynı olmalı)
+    guvenlik: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Cihazlar {
+    girisler: Vec<String>,
+    cikislar: Vec<String>,
+    varsayilan_giris: Option<String>,
+    varsayilan_cikis: Option<String>,
+}
+
+#[derive(Serialize, Default)]
+struct Durum {
+    aktif: bool,
+    bagli: bool,
+    hic_baglanmadi: bool,
+    hedef: Option<String>,
+    rtt: u32,
+    kayip: f64,
+    kurtarilan: u64,
+    tahmin: u64,
+    tampon: u32,
+    bosalma: u64,
+    mik_db: Option<f32>,
+    kazanc_db: f32,
+    ses: f32,
+    sessiz: bool,
+    mik_anlik: f32,
+    hop_anlik: f32,
+    sifreli: bool,
+    sure_ms: u64,
+    bekleme_ms: u64,
+    /// "Sesimi dene" açık mı
+    deneme: bool,
+    olaylar: Vec<Olay>,
+    /// Odadaysak oda adı
+    oda: Option<String>,
+    /// Odadaki diğer kişiler
+    kisiler: Vec<Kisi>,
+    /// Bağlı buluşma sunucusu sayısı (odadaysak)
+    sunucu: usize,
+    en_fazla: usize,
+    /// Kendi ekran paylaşımımız
+    yayinim: Option<yayin::Yayinim>,
+    /// Başkalarının ekran paylaşımları
+    yayinlar: Vec<yayin::BaskaYayin>,
+    /// Ghost odasıysa Tor bağlantısının durumu
+    tor: Option<String>,
+    /// Ghost odasını biz mi kurduk
+    tor_kuran: bool,
+}
+
+fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> impl std::future::Future<Output = Result<T, String>> {
+    let h = tauri::async_runtime::spawn_blocking(f);
+    async move { h.await.map_err(|e| e.to_string())? }
+}
+
+/// Soketi açar, dış adresi bulur ve bağlantı kodunu döner.
+#[tauri::command]
+async fn hazirla(app: AppHandle) -> Result<HazirBilgi, String> {
+    blocking(move || {
+        let st = app.state::<AppState>();
+        let _guard = st.prep_lock.lock().unwrap();
+        {
+            let g = st.inner.lock().unwrap();
+            if g.engine.is_some() {
+                return Err("Görüşme sürüyor".into());
+            }
+            if let Some(p) = &g.prepared {
+                return Ok(p.info.clone());
+            }
+        }
+        let socket = engine::bind_socket(None, false)?;
+        let port = socket.local_addr().map(|a| a.port()).unwrap_or(0);
+        let disc = stun::discover(&socket);
+        let info = HazirBilgi {
+            kod: disc.as_ref().map(|d| d.public.to_string()),
+            nat: match disc.as_ref().map(|d| &d.nat) {
+                Some(stun::NatKind::Friendly) => "uygun",
+                Some(stun::NatKind::Symmetric) => "simetrik",
+                Some(stun::NatKind::Unknown) => "bilinmiyor",
+                None => "yok",
+            },
+            port,
+        };
+        let keepalive = disc.as_ref().and_then(|d| Keepalive::start(&socket, d.keepalive_server));
+        st.inner.lock().unwrap().prepared = Some(Prepared {
+            socket,
+            info: info.clone(),
+            public: disc.as_ref().map(|d| d.public),
+            keepalive_server: disc.as_ref().map(|d| d.keepalive_server),
+            _keepalive: keepalive,
+        });
+        Ok(info)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn cihazlar() -> Result<Cihazlar, String> {
+    blocking(|| {
+        let (girisler, varsayilan_giris) = audio::device_names(true);
+        let (cikislar, varsayilan_cikis) = audio::device_names(false);
+        Ok(Cihazlar { girisler, cikislar, varsayilan_giris, varsayilan_cikis })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn baglan(app: AppHandle, hedef: String, sifre: String, ayarlar: Ayarlar) -> Result<BaglantiBilgi, String> {
+    blocking(move || {
+        let st = app.state::<AppState>();
+        // Deneme açıksa kapat: mikrofon ve hoparlör görüşmeye geçsin.
+        let deneme = st.inner.lock().unwrap().deneme.take();
+        if let Some(d) = deneme {
+            d.stop();
+        }
+        let peer = if hedef.trim().is_empty() {
+            None
+        } else {
+            Some(engine::parse_code(&hedef).ok_or("Kod anlaşılamadı. Şuna benzemeli: 85.102.33.4:51234")?)
+        };
+
+        // Hazırlanmış soketin bir kopyasıyla başla: hata olursa kod değişmesin.
+        let socket = {
+            let g = st.inner.lock().unwrap();
+            if g.engine.is_some() {
+                return Err("Görüşme zaten sürüyor".into());
+            }
+            match &g.prepared {
+                Some(p) => {
+                    if peer.is_some() && p.info.kod.as_deref().and_then(engine::parse_code) == peer {
+                        return Err("Bu senin kendi kodun; arkadaşınınkini gir.".into());
+                    }
+                    p.socket.try_clone().map_err(|e| e.to_string())?
+                }
+                None => engine::bind_socket(None, false)?,
+            }
+        };
+
+        let sink = event_sink(&st.events);
+        let cfg = call_config(ayarlar);
+        let security = if sifre.is_empty() { Security::Plain } else { Security::Password(sifre) };
+        let session = Session { name: String::new(), security, targets: peer.into_iter().collect() };
+        let eng = Engine::start(socket, session, cfg, sink)?;
+        let bilgi = BaglantiBilgi {
+            mikrofon: eng.devices.input_name.clone(),
+            hoparlor: eng.devices.output_name.clone(),
+            sifreli: eng.encrypted(),
+            hedef: peer.map(|p| p.to_string()),
+            oda: None,
+            en_fazla: 2,
+        };
+        let mut g = st.inner.lock().unwrap();
+        g.prepared = None; // STUN canlı tutma durur; soket motorda yaşamaya devam eder.
+        g.chat = Some(Arc::new(Chat::start(eng.net(), chat::default_dir())));
+        st.yayin.lock().unwrap().baslat(&eng);
+        g.engine = Some(Arc::new(eng));
+        Ok(bilgi)
+    })
+    .await
+}
+
+fn event_sink(events: &Arc<Mutex<Vec<Olay>>>) -> EventSink {
+    let events = events.clone();
+    events.lock().unwrap().clear();
+    Arc::new(move |e| {
+        let o = match e {
+            Event::PeerJoined { name, .. } => Olay { tur: "katildi", mesaj: name },
+            Event::PeerLeft { name, .. } => Olay { tur: "ayrildi", mesaj: name },
+            Event::Warning(w) => Olay { tur: "uyari", mesaj: w },
+        };
+        let mut v = events.lock().unwrap();
+        if v.len() < 50 {
+            v.push(o);
+        }
+    })
+}
+
+fn call_config(a: Ayarlar) -> Config {
+    Config {
+        bitrate_kbps: a.bitrate.clamp(6, 256),
+        denoise: a.gurultu,
+        agc: a.agc,
+        volume: a.ses.clamp(0.0, 4.0),
+        input_device: a.giris.filter(|s| !s.is_empty()),
+        output_device: a.cikis.filter(|s| !s.is_empty()),
+        voice: ses_ayari(a.efekt.as_deref(), a.perde, a.tini),
+        ghost: a.ghost,
+        ..Config::default()
+    }
+}
+
+/// Odaya katılır (oda adı + parola). Aynı adı ve parolayı yazan herkes (en fazla 8 kişi) aynı odadadır.
+#[tauri::command]
+async fn odaya_katil(
+    app: AppHandle,
+    oda: String,
+    sifre: String,
+    ad: String,
+    ayarlar: Ayarlar,
+    kur: Option<bool>,
+) -> Result<BaglantiBilgi, String> {
+    blocking(move || {
+        let st = app.state::<AppState>();
+        let deneme = st.inner.lock().unwrap().deneme.take();
+        if let Some(d) = deneme {
+            d.stop();
+        }
+        if ayarlar.ghost {
+            return ghost_oda(&app, &oda, &sifre, &ad, ayarlar, kur.unwrap_or(false));
+        }
+        let (socket, public, ka) = {
+            let g = st.inner.lock().unwrap();
+            if g.engine.is_some() {
+                return Err("Görüşme zaten sürüyor".into());
+            }
+            match &g.prepared {
+                Some(p) => (p.socket.try_clone().map_err(|e| e.to_string())?, p.public, p.keepalive_server),
+                None => (engine::bind_socket(None, false)?, None, None),
+            }
+        };
+        let (public, ka) = if public.is_none() {
+            match stun::discover(&socket) {
+                Some(d) => (Some(d.public), Some(d.keepalive_server)),
+                None => (None, None),
+            }
+        } else {
+            (public, ka)
+        };
+        let sink = event_sink(&st.events);
+        let room = Room::join(
+            socket,
+            JoinParams { room: &oda, password: &sifre, name: &ad, public, keepalive_server: ka },
+            call_config(ayarlar),
+            sink,
+        )?;
+        let eng = room.engine().clone();
+        let bilgi = BaglantiBilgi {
+            mikrofon: eng.devices.input_name.clone(),
+            hoparlor: eng.devices.output_name.clone(),
+            sifreli: eng.encrypted(),
+            hedef: None,
+            oda: Some(room.name.clone()),
+            en_fazla: MAX_PEOPLE,
+        };
+        let mut g = st.inner.lock().unwrap();
+        g.prepared = None;
+        g.chat = Some(Arc::new(Chat::start(eng.net(), chat::default_dir())));
+        st.yayin.lock().unwrap().baslat(&eng);
+        g.engine = Some(eng);
+        g.room = Some(Arc::new(room));
+        Ok(bilgi)
+    })
+    .await
+}
+
+/// Ghost odası: buluşma sunucusu ve STUN yok; motor yalnızca 127.0.0.1'e bağlı, her şey Tor üzerinden.
+fn ghost_oda(app: &AppHandle, oda: &str, sifre: &str, ad: &str, ayarlar: Ayarlar, kur: bool) -> Result<BaglantiBilgi, String> {
+    let st = app.state::<AppState>();
+    let oda = oda.trim();
+    if oda.is_empty() {
+        return Err("Oda adını yaz.".into());
+    }
+    if oda.chars().count() > 64 {
+        return Err("Oda adı en fazla 64 karakter olabilir.".into());
+    }
+    if st.inner.lock().unwrap().engine.is_some() {
+        return Err("Görüşme zaten sürüyor".into());
+    }
+    let keys = mokoko::crypto::room_keys(oda, sifre, true);
+    // İnternete doğrudan tek paket bile gidemesin: yalnızca bilgisayarın içine bağlı soket.
+    let socket = UdpSocket::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let local = socket.local_addr().map_err(|e| e.to_string())?;
+    let mut cfg = call_config(ayarlar);
+    // Tor'da gecikme dalgalanır: ses tamponu daha uzun
+    cfg.jitter_ms = cfg.jitter_ms.max(250);
+    let ad = if ad.trim().is_empty() { "Misafir" } else { ad.trim() };
+    let sess = Session { name: ad.into(), security: Security::RoomKey(keys.audio), targets: vec![] };
+    let eng = Arc::new(Engine::start(socket, sess, cfg, event_sink(&st.events))?);
+    let w = Arc::downgrade(&eng);
+    let tor = mokoko::tor::TorRoom::start(
+        &keys.onion,
+        kur,
+        local,
+        Arc::new(move |a, on| {
+            if let Some(e) = w.upgrade() {
+                if on {
+                    e.add_target(a)
+                } else {
+                    e.remove_target(a)
+                }
+            }
+        }),
+    );
+    let tor = match tor {
+        Ok(t) => t,
+        Err(e) => {
+            eng.stop();
+            return Err(e);
+        }
+    };
+    let bilgi = BaglantiBilgi {
+        mikrofon: eng.devices.input_name.clone(),
+        hoparlor: eng.devices.output_name.clone(),
+        sifreli: eng.encrypted(),
+        hedef: None,
+        oda: Some(oda.to_string()),
+        en_fazla: MAX_PEOPLE,
+    };
+    // İnen dosyalar İndirilenler'e değil, görüşme bitince silinen geçici klasöre
+    let gd = std::env::temp_dir().join(format!("g50-ghost-{:016x}", u64::from_be_bytes(mokoko::keyring::random_bytes::<8>())));
+    let mut g = st.inner.lock().unwrap();
+    g.chat = Some(Arc::new(Chat::start(eng.net(), gd.join("inen"))));
+    g.ghost_dir = Some(gd);
+    st.yayin.lock().unwrap().baslat(&eng);
+    g.engine = Some(eng);
+    g.tor = Some((oda.to_string(), tor));
+    Ok(bilgi)
+}
+
+/// Tek bir kişinin ses düzeyi (0..3).
+#[tauri::command]
+async fn kisi_ses(state: State<'_, AppState>, id: String, deger: f32) -> Result<(), String> {
+    let id = u64::from_str_radix(&id, 16).map_err(|e| e.to_string())?;
+    if let Some(e) = &state.inner.lock().unwrap().engine {
+        e.set_peer_volume(id, deger);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn durum(state: State<'_, AppState>) -> Result<Durum, String> {
+    let (eng, deneme, room, tor) = {
+        let g = state.inner.lock().unwrap();
+        (g.engine.clone(), g.deneme.clone(), g.room.clone(), g.tor.as_ref().map(|(ad, t)| (ad.clone(), t.status(), t.host)))
+    };
+    let olaylar: Vec<Olay> = state.events.lock().unwrap().drain(..).collect();
+    let Some(eng) = eng else {
+        let mut d = Durum { olaylar, ..Default::default() };
+        if let Some(t) = deneme {
+            let s = t.stats();
+            d.deneme = true;
+            d.mik_anlik = s.mic_now;
+            d.hop_anlik = s.speaker_now;
+            d.sessiz = s.muted;
+        }
+        return Ok(d);
+    };
+    let s = eng.stats();
+    let (yayinim, yayinlar) = yayin::durum(&state);
+    let kisiler = s
+        .peers
+        .iter()
+        .map(|p| Kisi {
+            id: format!("{:016x}", p.id),
+            ad: p.name.clone(),
+            durum: match p.state {
+                PeerState::Connecting => "baglaniyor",
+                PeerState::Direct => "bagli",
+                PeerState::Relayed => "aktarmali",
+                PeerState::Lost => "koptu",
+            },
+            uzerinden: p.via.clone(),
+            rtt: p.rtt_ms,
+            kayip: p.loss_pct,
+            seviye: p.level,
+            ses: p.volume,
+            guvenlik: p.safety.clone(),
+        })
+        .collect();
+    Ok(Durum {
+        aktif: true,
+        bagli: s.connected,
+        hic_baglanmadi: s.never_connected,
+        hedef: s.peer.map(|p| p.to_string()),
+        rtt: s.rtt_ms,
+        kayip: s.loss_pct,
+        kurtarilan: s.recovered,
+        tahmin: s.concealed,
+        tampon: s.buffer_ms,
+        bosalma: s.underruns,
+        mik_db: s.mic_level_db,
+        kazanc_db: s.agc_gain_db,
+        ses: s.volume,
+        sessiz: s.muted,
+        mik_anlik: s.mic_now,
+        hop_anlik: s.speaker_now,
+        sifreli: s.encrypted,
+        sure_ms: s.connected_ms,
+        bekleme_ms: s.uptime_ms,
+        deneme: false,
+        olaylar,
+        oda: room.as_ref().map(|r| r.name.clone()).or(tor.as_ref().map(|t| t.0.clone())),
+        kisiler,
+        sunucu: room.as_ref().map_or(if tor.is_some() { 1 } else { 0 }, |r| r.servers()),
+        en_fazla: if room.is_some() || tor.is_some() { MAX_PEOPLE } else { 2 },
+        yayinim,
+        yayinlar,
+        tor_kuran: tor.as_ref().is_some_and(|t| t.2),
+        tor: tor.map(|t| t.1),
+    })
+}
+
+#[tauri::command]
+async fn sustur(state: State<'_, AppState>, sessiz: bool) -> Result<(), String> {
+    if let Some(e) = &state.inner.lock().unwrap().engine {
+        e.set_muted(sessiz);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn ses_duzeyi(state: State<'_, AppState>, deger: f32) -> Result<(), String> {
+    if let Some(e) = &state.inner.lock().unwrap().engine {
+        e.set_volume(deger.clamp(0.0, 4.0));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn bitir(app: AppHandle) -> Result<(), String> {
+    blocking(move || {
+        gorusmeyi_bitir(&app);
+        Ok(())
+    })
+    .await
+}
+
+/// Görüşmeyi, sohbeti, yayınları ve izleme pencerelerini kapatır.
+fn gorusmeyi_bitir(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    yayin::yayin_pencereleri_kapat(app);
+    st.yayin.lock().unwrap().bitir();
+    let (eng, deneme, room, sohbet, tor, ghost_dir) = {
+        let mut g = st.inner.lock().unwrap();
+        (g.engine.take(), g.deneme.take(), g.room.take(), g.chat.take(), g.tor.take(), g.ghost_dir.take())
+    };
+    if let Some(c) = sohbet {
+        c.stop();
+    }
+    if let Some(r) = room {
+        r.leave(); // duyuruyu siler, herkese "ayrıldım" der, motoru durdurur
+    }
+    for e in [eng, deneme].into_iter().flatten() {
+        e.stop();
+    }
+    if let Some((_, mut t)) = tor {
+        // "Ayrıldım" paketi Tor'dan çıksın, sonra Tor'u kapat ve geçici klasörünü sil.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        t.stop();
+    }
+    // Yapıştırılıp gönderilen görsellerin geçici kopyaları (iki modda da artık gereksiz)
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join("Ghost50cr4735").join("gonderilen"));
+    if let Some(d) = ghost_dir {
+        // Ghost: inen dosyalar ve yapıştırılan görseller. Açık bir dosya bırakılmışsa biraz bekleyip yeniden dene.
+        for _ in 0..20 {
+            if std::fs::remove_dir_all(&d).is_ok() || !d.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+}
+
+/// Ana pencere kapandı: izleme pencereleri açık kalsa bile program tamamen kapanır. Eskiden izleme penceresi
+/// (ör. oyunun arkasında) açık kalınca görüşme, mikrofon, yayın indirme ve ekran kartında çözme sürüyordu.
+fn programi_kapat(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let a = app.clone();
+        std::thread::spawn(move || {
+            gorusmeyi_bitir(&a); // herkese "ayrıldım" der
+            let _ = tx.send(());
+        });
+        // Ağ yavaşsa bile en fazla 3 sn bekle.
+        let _ = rx.recv_timeout(std::time::Duration::from_secs(3));
+        app.exit(0);
+    });
+}
+
+// ── Sohbet ───────────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct SohbetDurum {
+    mesajlar: Vec<Mesaj>,
+    aktarimlar: Vec<Aktarim>,
+    /// Gönderdiğimiz mesajların teslim durumu: [sıra, durum]
+    teslim: Vec<(u64, &'static str)>,
+    klasor: String,
+}
+
+fn chat_of(state: &AppState) -> Result<Arc<Chat>, String> {
+    state.inner.lock().unwrap().chat.clone().ok_or_else(|| "Görüşme yok".to_string())
+}
+
+fn parse_id(id: &str) -> Result<u64, String> {
+    u64::from_str_radix(id, 16).map_err(|_| "Geçersiz kimlik".to_string())
+}
+
+#[tauri::command]
+async fn sohbet(state: State<'_, AppState>, sira: u64) -> Result<SohbetDurum, String> {
+    let c = chat_of(&state)?;
+    Ok(SohbetDurum {
+        mesajlar: c.messages_since(sira),
+        aktarimlar: c.transfers(),
+        teslim: c.delivery(),
+        klasor: chat::default_dir().to_string_lossy().to_string(),
+    })
+}
+
+#[tauri::command]
+async fn mesaj_gonder(state: State<'_, AppState>, metin: String) -> Result<(), String> {
+    chat_of(&state)?.send_text(&metin)
+}
+
+/// Dosya seçtirir ve gönderir (birden çok seçilebilir).
+#[tauri::command]
+async fn dosya_sec_gonder(app: AppHandle) -> Result<usize, String> {
+    blocking(move || {
+        let c = chat_of(&app.state::<AppState>())?;
+        let Some(paths) = rfd::FileDialog::new().set_title(metin(["Gönderilecek dosyaları seç", "Choose files to send", "Dateien zum Senden auswählen", "Выберите файлы для отправки"])).pick_files() else {
+            return Ok(0);
+        };
+        for p in &paths {
+            c.send_file(p)?;
+        }
+        Ok(paths.len())
+    })
+    .await
+}
+
+/// Sürükle-bırak ile gelen dosyaları gönderir.
+#[tauri::command]
+async fn dosya_gonder(state: State<'_, AppState>, yollar: Vec<String>) -> Result<(), String> {
+    let c = chat_of(&state)?;
+    for y in yollar {
+        c.send_file(std::path::Path::new(&y))?;
+    }
+    Ok(())
+}
+
+/// Panodan yapıştırılan görsel (ham bayt; "ad" başlığında dosya adı).
+#[tauri::command]
+async fn gorsel_yapistir(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let c = chat_of(&state)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Görsel verisi gelmedi".into());
+    };
+    if bytes.len() as u64 > chat::MAX_FILE {
+        return Err("Görsel çok büyük".into());
+    }
+    let ad = request
+        .headers()
+        .get("ad")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "yapistirilan.png".into());
+    let ghost_dir = state.inner.lock().unwrap().ghost_dir.clone();
+    let dir = match ghost_dir {
+        Some(d) => d.join("gonderilen"),
+        None => std::env::temp_dir().join("Ghost50cr4735").join("gonderilen"),
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+    let path = dir.join(format!("{t}-{}", chat::safe_name(&ad)));
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    c.send_file(&path)
+}
+
+/// `encodeURIComponent` ile kodlanmış metni çözer.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+#[tauri::command]
+async fn dosya_indir(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    chat_of(&state)?.download(parse_id(&id)?)
+}
+
+#[tauri::command]
+async fn dosya_iptal(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    chat_of(&state)?.cancel(parse_id(&id)?);
+    Ok(())
+}
+
+/// Görselin baytları (sohbette göstermek için).
+#[tauri::command]
+async fn dosya_bayt(app: AppHandle, id: String) -> Result<tauri::ipc::Response, String> {
+    blocking(move || {
+        let c = chat_of(&app.state::<AppState>())?;
+        let p = c.file_path(parse_id(&id)?).ok_or("Dosya henüz hazır değil")?;
+        let meta = std::fs::metadata(&p).map_err(|e| e.to_string())?;
+        if meta.len() > 64 << 20 {
+            return Err("Görsel önizleme için çok büyük".into());
+        }
+        Ok(tauri::ipc::Response::new(std::fs::read(&p).map_err(|e| e.to_string())?))
+    })
+    .await
+}
+
+/// Çalıştırılabilir dosyalar asla doğrudan açılmaz, yalnızca klasörde gösterilir.
+fn tehlikeli(p: &std::path::Path) -> bool {
+    let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    [
+        "exe", "msi", "bat", "cmd", "com", "scr", "pif", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta",
+        "lnk", "reg", "jar", "cpl", "msc", "dll", "sys", "appx", "msix", "url", "iso", "img", "vhd", "vhdx",
+    ]
+    .contains(&ext.as_str())
+}
+
+/// Dosyayı varsayılan programla açar (`klasor` = true ya da çalıştırılabilirse: klasörde gösterir).
+#[tauri::command]
+async fn dosya_ac(state: State<'_, AppState>, id: String, klasor: bool) -> Result<(), String> {
+    let c = chat_of(&state)?;
+    let p = c.file_path(parse_id(&id)?).ok_or("Dosya henüz inmedi")?;
+    let mut cmd = std::process::Command::new("explorer");
+    if klasor || tehlikeli(&p) {
+        cmd.arg(format!("/select,{}", p.display()));
+    } else {
+        cmd.arg(&p);
+    }
+    cmd.spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn efektler() -> Vec<Efekt> {
+    Preset::ALL.iter().map(|p| Efekt { id: p.id(), ad: p.name(), simge: p.icon() }).collect()
+}
+
+/// Ses efektini değiştirir (görüşme ve deneme sırasında anında uygulanır).
+#[tauri::command]
+async fn ses_efekti(state: State<'_, AppState>, efekt: String, perde: f32, tini: f32) -> Result<(), String> {
+    let v = ses_ayari(Some(&efekt), perde, tini);
+    let g = state.inner.lock().unwrap();
+    for e in [&g.engine, &g.deneme].into_iter().flatten() {
+        e.set_voice(v);
+    }
+    Ok(())
+}
+
+/// "Sesimi dene": kendi sesini ağ yığınının tamamından (efektiyle birlikte) geçirip geri dinletir.
+#[tauri::command]
+async fn dene(app: AppHandle, baslat: bool, ayarlar: Option<Ayarlar>) -> Result<bool, String> {
+    blocking(move || {
+        let st = app.state::<AppState>();
+        let eski = st.inner.lock().unwrap().deneme.take();
+        if let Some(e) = eski {
+            e.stop();
+        }
+        if !baslat {
+            return Ok(false);
+        }
+        if st.inner.lock().unwrap().engine.is_some() {
+            return Err("Görüşme sürerken deneme yapılamaz".into());
+        }
+        let a = ayarlar.ok_or("Ayarlar eksik")?;
+        let socket = engine::bind_socket(Some(0), false)?;
+        let port = socket.local_addr().map_err(|e| e.to_string())?.port();
+        let cfg = Config {
+            jitter_ms: 40,
+            denoise: a.gurultu,
+            agc: a.agc,
+            volume: a.ses.clamp(0.0, 4.0),
+            input_device: a.giris.clone().filter(|s| !s.is_empty()),
+            output_device: a.cikis.clone().filter(|s| !s.is_empty()),
+            echo_test: true,
+            voice: ses_ayari(a.efekt.as_deref(), a.perde, a.tini),
+            ..Config::default()
+        };
+        let peer = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let session = Session { name: String::new(), security: Security::Plain, targets: vec![peer] };
+        let eng = Engine::start(socket, session, cfg, Arc::new(|_| {}))?;
+        st.inner.lock().unwrap().deneme = Some(Arc::new(eng));
+        Ok(true)
+    })
+    .await
+}
+
+#[tauri::command]
+fn panoya_kopyala(metin: String) -> bool {
+    #[cfg(windows)]
+    {
+        use std::io::Write;
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if let Ok(mut child) = Command::new("clip")
+            .stdin(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(metin.as_bytes());
+            }
+            return child.wait().map(|s| s.success()).unwrap_or(false);
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metin;
+        false
+    }
+}
+
+/// Önceki bir Ghost görüşmesi düzgün kapanmadıysa (çökme, elektrik kesintisi) kalan geçici klasörler.
+fn eski_izleri_sil() {
+    let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) else { return };
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.starts_with("g50-ghost-") || n.starts_with("g50-tor-") {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join("Ghost50cr4735").join("gonderilen"));
+}
+
+fn main() {
+    std::thread::spawn(eski_izleri_sil);
+    tauri::Builder::default()
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            dil_ayarla,
+            hazirla,
+            cihazlar,
+            baglan,
+            odaya_katil,
+            kisi_ses,
+            sohbet,
+            mesaj_gonder,
+            dosya_sec_gonder,
+            dosya_gonder,
+            gorsel_yapistir,
+            dosya_indir,
+            dosya_iptal,
+            dosya_bayt,
+            dosya_ac,
+            durum,
+            sustur,
+            ses_duzeyi,
+            bitir,
+            efektler,
+            ses_efekti,
+            dene,
+            panoya_kopyala,
+            yayin::ekranlar,
+            yayin::yayin_baslat,
+            yayin::yayin_durdur,
+            yayin::yayin_ac,
+            yayin::yayin_izle,
+            yayin::yayin_kare,
+            yayin::yayin_anahtar,
+            yayin::yayin_ses
+        ])
+        .on_window_event(|w, e| {
+            if let tauri::WindowEvent::Destroyed = e {
+                if w.label().starts_with("yayin-") {
+                    yayin::birak(w.app_handle(), w.label());
+                } else if w.label() == "main" {
+                    programi_kapat(w.app_handle());
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("Ghost of 50cr4735 başlatılamadı");
+}

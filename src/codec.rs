@@ -1,0 +1,258 @@
+//! libopus (saf Rust çevirisi) için küçük, güvenli sarmalayıcılar.
+
+use unsafe_libopus as opus;
+
+pub const SAMPLE_RATE: u32 = 48_000;
+/// 20 ms'lik kare (48 kHz mono).
+pub const FRAME: usize = 960;
+
+pub struct Encoder {
+    st: *mut opus::OpusEncoder,
+}
+
+// Kodlayıcı yalnızca tek bir iş parçacığında kullanılıyor.
+unsafe impl Send for Encoder {}
+
+impl Encoder {
+    pub fn new(bitrate_kbps: i32) -> Result<Self, String> {
+        let mut err = 0i32;
+        let st = unsafe {
+            opus::opus_encoder_create(
+                SAMPLE_RATE as i32,
+                1,
+                opus::OPUS_APPLICATION_VOIP,
+                &mut err,
+            )
+        };
+        if st.is_null() || err != opus::OPUS_OK {
+            return Err(format!("Opus kodlayıcı oluşturulamadı (hata {err})"));
+        }
+        let enc = Encoder { st };
+        unsafe {
+            opus::opus_encoder_ctl!(st, opus::OPUS_SET_BITRATE_REQUEST, bitrate_kbps * 1000);
+            opus::opus_encoder_ctl!(st, opus::OPUS_SET_VBR_REQUEST, 1);
+            opus::opus_encoder_ctl!(st, opus::OPUS_SET_COMPLEXITY_REQUEST, 10);
+            opus::opus_encoder_ctl!(st, opus::OPUS_SET_SIGNAL_REQUEST, opus::OPUS_SIGNAL_VOICE);
+            opus::opus_encoder_ctl!(
+                st,
+                opus::OPUS_SET_MAX_BANDWIDTH_REQUEST,
+                opus::OPUS_BANDWIDTH_FULLBAND
+            );
+            // Opus'un yerleşik FEC/PLC'si unsafe-libopus'ta bozuk çıktı üretiyor (ölçüldü):
+            // kullanmıyoruz. Kayıplar uygulama düzeyinde yedekleme + kendi PLC'mizle karşılanıyor.
+            opus::opus_encoder_ctl!(st, opus::OPUS_SET_INBAND_FEC_REQUEST, 0);
+            // Kayıp beklendiğini bildir: kodlayıcı kareler arası bağımlılığı azaltır,
+            // atlanan kareden sonra çözme daha temiz olur.
+            opus::opus_encoder_ctl!(st, opus::OPUS_SET_PACKET_LOSS_PERC_REQUEST, 10);
+            opus::opus_encoder_ctl!(st, opus::OPUS_SET_DTX_REQUEST, 0);
+        }
+        Ok(enc)
+    }
+
+    /// Müzik/oyun sesi için (yayının bilgisayar sesi): konuşma varsayımı yok.
+    pub fn new_music(bitrate_kbps: i32) -> Result<Self, String> {
+        let e = Encoder::new(bitrate_kbps)?;
+        unsafe {
+            opus::opus_encoder_ctl!(e.st, opus::OPUS_SET_SIGNAL_REQUEST, opus::OPUS_SIGNAL_MUSIC);
+        }
+        Ok(e)
+    }
+
+    /// Sabit bit hızı: her paket aynı boyutta olur. Değişken bit hızında paket boyutu konuşmaya göre değişir
+    /// ve yalnızca boyutlara bakılarak ne zaman (hatta kabaca ne) konuşulduğu tahmin edilebilir. (Ghost modu)
+    pub fn set_cbr(&mut self) {
+        unsafe {
+            opus::opus_encoder_ctl!(self.st, opus::OPUS_SET_VBR_REQUEST, 0);
+        }
+    }
+
+    /// `pcm` tam olarak FRAME örnek olmalı, [-1, 1] aralığında.
+    pub fn encode(&mut self, pcm: &[f32], out: &mut [u8]) -> Result<usize, String> {
+        debug_assert_eq!(pcm.len(), FRAME);
+        let n = unsafe {
+            opus::opus_encode_float(
+                self.st,
+                pcm.as_ptr(),
+                FRAME as i32,
+                out.as_mut_ptr(),
+                out.len() as i32,
+            )
+        };
+        if n < 0 {
+            Err(format!("Opus kodlama hatası {n}"))
+        } else {
+            Ok(n as usize)
+        }
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        unsafe { opus::opus_encoder_destroy(self.st) }
+    }
+}
+
+pub struct Decoder {
+    st: *mut opus::OpusDecoder,
+}
+
+unsafe impl Send for Decoder {}
+
+impl Decoder {
+    pub fn new() -> Result<Self, String> {
+        let mut err = 0i32;
+        let st = unsafe { opus::opus_decoder_create(SAMPLE_RATE as i32, 1, &mut err) };
+        if st.is_null() || err != opus::OPUS_OK {
+            return Err(format!("Opus çözücü oluşturulamadı (hata {err})"));
+        }
+        Ok(Decoder { st })
+    }
+
+    /// Normal çözme. `out` en az FRAME uzunluğunda olmalı.
+    /// Kayıp kareler için bu çözücüyü ÇAĞIRMAYIN (bkz. plc.rs): sadece gelen paketleri verin.
+    pub fn decode(&mut self, packet: &[u8], out: &mut [f32]) -> usize {
+        let n = unsafe {
+            opus::opus_decode_float(
+                self.st,
+                packet.as_ptr(),
+                packet.len() as i32,
+                out.as_mut_ptr(),
+                FRAME as i32,
+                0,
+            )
+        };
+        if n < 0 {
+            out[..FRAME].fill(0.0);
+            FRAME
+        } else {
+            n as usize
+        }
+    }
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        unsafe { opus::opus_decoder_destroy(self.st) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Konuşmaya benzer sinyal: perdesi değişen harmonikli ses + hafif gürültü.
+    fn voice(n: usize) -> Vec<f32> {
+        let mut seed = 1u32;
+        let mut ph = 0f32;
+        (0..n)
+            .map(|i| {
+                let t = i as f32 / 48000.0;
+                let f0 = 140.0 + 40.0 * (2.0 * std::f32::consts::PI * 0.7 * t).sin();
+                ph += 2.0 * std::f32::consts::PI * f0 / 48000.0;
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let noise = (seed >> 9) as f32 / (1u32 << 23) as f32 - 0.5;
+                let env = 0.5 + 0.5 * (2.0 * std::f32::consts::PI * 2.0 * t).sin().abs();
+                env * (0.25 * ph.sin() + 0.12 * (2.0 * ph).sin() + 0.06 * (3.0 * ph).sin()) + 0.005 * noise
+            })
+            .collect()
+    }
+
+    fn max_jump(s: &[f32]) -> f32 {
+        s.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+    }
+
+    /// Kayıplı akış: kayıp karede Opus'a hiçbir şey verilmez, PLC doldurur.
+    fn run(loss: impl Fn(usize) -> bool) -> (Vec<f32>, Vec<f32>) {
+        let src = voice(48000 * 4);
+        let mut enc = Encoder::new(40).unwrap();
+        let mut dec = Decoder::new().unwrap();
+        let mut plc = crate::plc::Concealer::new();
+        let mut buf = [0u8; 1500];
+        let mut out = Vec::new();
+        let mut f = [0f32; FRAME];
+        for (i, fr) in src.chunks_exact(FRAME).enumerate() {
+            let n = enc.encode(fr, &mut buf).unwrap();
+            if loss(i) {
+                plc.conceal(&mut f);
+            } else {
+                assert_eq!(dec.decode(&buf[..n], &mut f), FRAME);
+                plc.good(&mut f);
+            }
+            out.extend_from_slice(&f);
+        }
+        (src, out)
+    }
+
+    #[test]
+    fn kayipsiz_temiz() {
+        let (src, out) = run(|_| false);
+        let peak = out.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!(peak < 0.6, "tepe {peak}");
+        assert!(max_jump(&out) < max_jump(&src) * 2.5 + 0.02);
+    }
+
+    #[test]
+    fn plc_patlama_yok() {
+        // %15 kayıp + ara ara 3'lü ardışık kayıp
+        let (src, out) = run(|i| i % 7 == 3 || (i % 50 >= 20 && i % 50 < 23));
+        let peak = out.iter().fold(0f32, |m, x| m.max(x.abs()));
+        let src_jump = max_jump(&src);
+        let out_jump = max_jump(&out);
+        assert!(peak < 0.6, "tepe {peak} (kırpılma/patlama)");
+        assert!(out_jump < src_jump * 2.5 + 0.02, "sıçrama {out_jump} > kaynak {src_jump}");
+    }
+
+    #[test]
+    fn mikrofon_kaydi_kayipli() {
+        // MOKOKO_TEST_KAYIT=mikrofon.f32 verilirse gerçek kayıtla da sına.
+        let Ok(p) = std::env::var("MOKOKO_TEST_KAYIT") else { return };
+        let b = std::fs::read(p).unwrap();
+        let src: Vec<f32> = b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+        let in_peak = src.iter().fold(0f32, |m, x| m.max(x.abs()));
+        let mut enc = Encoder::new(40).unwrap();
+        let mut dec = Decoder::new().unwrap();
+        let mut plc = crate::plc::Concealer::new();
+        let mut buf = [0u8; 1500];
+        let mut f = [0f32; FRAME];
+        let mut peak = 0f32;
+        for (i, fr) in src.chunks_exact(FRAME).enumerate() {
+            let n = enc.encode(fr, &mut buf).unwrap();
+            if i % 7 == 3 { plc.conceal(&mut f) } else { dec.decode(&buf[..n], &mut f); plc.good(&mut f) }
+            peak = peak.max(f.iter().fold(0f32, |m, x| m.max(x.abs())));
+        }
+        assert!(peak < in_peak * 2.0 + 0.02, "çıkış tepe {peak}, giriş tepe {in_peak}");
+    }
+
+    #[test]
+    fn resampler_ratio() {
+        let mut r = crate::resample::Resampler::new(44_100, 48_000);
+        let mut out = Vec::new();
+        for _ in 0..100 {
+            r.process(&vec![0.1; 441], &mut out);
+        }
+        assert!((out.len() as i64 - 48_000).abs() < 10, "{}", out.len());
+        assert!(out[1000..].iter().all(|x| (x - 0.1).abs() < 1e-4));
+    }
+
+    #[test]
+    fn jitter_yedekten_kurtarma() {
+        use crate::jitter::{Frame, JitterBuffer};
+        let mut j = JitterBuffer::new(60);
+        // 0,1,2 gelir; 3 kaybolur ama 4 içinde yedeği var; 5 kaybolur, 6 hiç gelmez (yedek yok)
+        for s in [0u32, 2, 1] {
+            j.insert(s, vec![s as u8]);
+        }
+        let kinds = |j: &mut JitterBuffer| match j.pop() {
+            Frame::Packet { data, .. } => format!("P{}", data[0]),
+            Frame::Lost => "L".into(),
+            Frame::Silence => "S".into(),
+        };
+        assert_eq!(kinds(&mut j), "P0");
+        j.insert(4, vec![4]);
+        j.insert_redundant(3, vec![3]);
+        let rest: Vec<String> = (0..5).map(|_| kinds(&mut j)).collect();
+        assert_eq!(rest, ["P1", "P2", "P3", "P4", "L"]);
+        assert_eq!(j.recovered, 1);
+        assert_eq!(j.concealed, 1);
+    }
+}

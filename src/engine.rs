@@ -1,0 +1,1883 @@
+//! Ses motoru: oda (en fazla 8 kişi) ya da bire bir görüşme.
+//!
+//! Mikrofon → Opus → herkese UDP (mesh); her kişiden gelen UDP → kişiye özel jitter tamponu ve çözücü →
+//! karıştırma → hoparlör. Doğrudan bağlanamayan iki kişi arasındaki paketleri, ikisine de bağlı başka
+//! bir üye aktarır (otomatik).
+//!
+//! Hem komut satırı hem de grafik arayüz (Tauri) bu motoru kullanır. Motor konsola yazmaz; olayları
+//! geri çağırma (callback) ile bildirir, anlık durumu `stats()` ile verir.
+//!
+//! **Paket biçimi** (şifrelemenin içinde): `[tür: 1][gönderen kimliği: 8][türe özgü…]`.
+//! Türler "kanal" gibidir; ileride sohbet ve görüntü yeni türler olarak eklenir.
+
+use crate::agc::{self, Agc};
+use crate::audio;
+use crate::codec::{Decoder, Encoder, FRAME, SAMPLE_RATE};
+use crate::keyring::{Keyring, WRAP_LEN};
+use crate::jitter::{Frame, JitterBuffer};
+use crate::plc::Concealer;
+use crate::resample::Resampler;
+use crate::stun;
+use crate::voice::{VoiceChanger, VoiceSettings};
+use ringbuf::traits::{Consumer, Observer, Producer, Split};
+use ringbuf::HeapRb;
+use std::collections::HashMap;
+use std::net::{SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+/// Bir odadaki en fazla kişi sayısı (sen dahil).
+pub const MAX_PEOPLE: usize = 8;
+
+/// `[1][kimlik][sıra:4][asıl uzunluk:2][asıl kare][önceki karenin yedeği]`
+const KIND_AUDIO: u8 = 1;
+/// `[2][kimlik][zaman:8][n:1][doğrudan ulaştığı n kimlik × 8][ad (UTF-8)]`
+const KIND_PING: u8 = 2;
+/// `[3][kimlik][zaman:8]`
+const KIND_PONG: u8 = 3;
+/// Aktarıcıya: `[4][kimlik][hedef:8][iç paket]` — iç paketi hedefe ilet
+const KIND_RELAY: u8 = 4;
+/// Aktarıcıdan: `[5][aktarıcı kimliği][iç paket]` — iç paket kendi gönderen kimliğini taşır
+const KIND_RELAYED: u8 = 5;
+/// `[6][kimlik]` — odadan ayrıldım
+const KIND_BYE: u8 = 6;
+/// Yayın sesi (bilgisayar sesi): `[21][kimlik][sıra:4][uzunluk:2][kare][önceki kare]` — yalnızca izleyicilere
+pub const KIND_STREAM_AUDIO: u8 = 21;
+/// Bu ve sonraki türler modüllere aittir (`Net::set_handler`): 7–12 sohbet/dosya, 16–20 görüntü.
+pub const KIND_EXT_MIN: u8 = 7;
+/// Ekran görüntüsü parçaları (video::transport): başkası üzerinden aktarılmaz.
+pub const KIND_VIDEO_DATA: u8 = 24;
+
+/// Bir ek kanal paketini işleyen fonksiyon: (gönderen kimliği, başlıktan sonraki gövde).
+/// Alıcı iş parçacığında çağrılır: hızlı olmalı, beklememeli.
+pub type PacketHandler = Arc<dyn Fn(u64, &[u8]) + Send + Sync>;
+
+const TAG_PLAIN: u8 = b'P';
+const TAG_ENC: u8 = b'E';
+/// Görüşmeye özel (gönderici) anahtarla şifreli
+const TAG_SK: u8 = b'K';
+const HDR: usize = 9;
+
+/// Doğrudan yoldan bu kadar süre paket gelmezse aktarıcı aranır.
+const DIRECT_TIMEOUT_MS: u64 = 4000;
+/// Bu kadar süre hiç paket gelmezse (ve buluşma duyurusu da kesildiyse) kişi ayrılmış sayılır.
+const LEFT_TIMEOUT_MS: u64 = 20_000;
+const HINT_TIMEOUT_MS: u64 = 30_000;
+/// Hiç ulaşılamayan kişiye bu kadar süre sık (250 ms) delme paketi gönderilir.
+const PUNCH_FAST_MS: u64 = 60_000;
+
+/// Görüşme ayarları.
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub bitrate_kbps: i32,
+    pub jitter_ms: u32,
+    pub denoise: bool,
+    pub agc: bool,
+    /// Hoparlör ses çarpanı (1.0 = %100)
+    pub volume: f32,
+    pub input_device: Option<String>,
+    pub output_device: Option<String>,
+    /// Test için yapay paket kaybı (%)
+    pub loss_pct: u8,
+    /// Yankı testi: kendi paketlerimizi kabul et
+    pub echo_test: bool,
+    /// Ses değiştirici efekti (görüşme sırasında `Engine::set_voice` ile değiştirilebilir)
+    pub voice: VoiceSettings,
+    /// Testler için: ses kartı yerine sanal giriş/çıkış
+    pub virtual_io: Option<VirtualIo>,
+    /// Testler için: yavaş yükleme hattı benzetimi (kbps, 0 = yok) ve modemin tamponu (ms).
+    /// Ev modemleri paketi atmadan önce uzun süre biriktirir ("bufferbloat"); bu onu taklit eder.
+    pub shaper_kbps: u32,
+    pub shaper_queue_ms: u32,
+    /// Ghost modu: anahtarlar 2 dakikada bir yenilenir, parola daha ağır türetilir.
+    pub ghost: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            bitrate_kbps: 40,
+            jitter_ms: 60,
+            denoise: true,
+            agc: true,
+            volume: 1.0,
+            input_device: None,
+            output_device: None,
+            loss_pct: 0,
+            echo_test: false,
+            voice: VoiceSettings::default(),
+            virtual_io: None,
+            shaper_kbps: 0,
+            shaper_queue_ms: 0,
+            ghost: false,
+        }
+    }
+}
+
+/// Ses kartı yerine kullanılan sanal giriş/çıkış (48 kHz, 10 ms'de bir 480 örnek).
+#[derive(Clone)]
+pub struct VirtualIo {
+    pub input: Arc<Mutex<dyn FnMut(&mut [f32]) + Send>>,
+    pub output: Arc<Mutex<Vec<f32>>>,
+}
+
+impl std::fmt::Debug for VirtualIo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("VirtualIo")
+    }
+}
+
+/// Şifreleme.
+#[derive(Clone)]
+pub enum Security {
+    Plain,
+    /// Bire bir görüşmenin ortak parolası
+    Password(String),
+    /// Oda anahtarı (`crypto::room_keys`)
+    RoomKey([u8; 32]),
+}
+
+/// Kim olduğumuz ve kime bağlanacağımız.
+#[derive(Clone)]
+pub struct Session {
+    /// Diğerlerine görünen ad
+    pub name: String,
+    pub security: Security,
+    /// Kimliği bilinmeyen doğrudan hedefler (bağlantı kodu). Boşsa ve şifre yoksa ilk gelen kabul edilir.
+    pub targets: Vec<SocketAddr>,
+}
+
+/// Motorun bildirdiği olaylar.
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// Biri bağlandı (ya da bağlantısı geri geldi).
+    PeerJoined { id: u64, name: String, addr: Option<SocketAddr> },
+    /// Biri ayrıldı ya da bağlantısı tamamen koptu.
+    PeerLeft { id: u64, name: String },
+    /// Kullanıcıya gösterilecek uyarı.
+    Warning(String),
+}
+
+pub type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
+
+/// Açılan ses cihazları hakkında bilgi.
+#[derive(Clone, Debug)]
+pub struct DeviceInfo {
+    pub input_name: String,
+    pub input_rate: u32,
+    pub output_name: String,
+    pub output_rate: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerState {
+    /// Henüz paket gelmedi (delme sürüyor)
+    Connecting,
+    /// Doğrudan bağlı
+    Direct,
+    /// Başka bir üye üzerinden bağlı
+    Relayed,
+    /// Bağlıydı, şu an paket gelmiyor
+    Lost,
+}
+
+/// Bir katılımcının durumu.
+#[derive(Clone, Debug)]
+pub struct PeerStats {
+    pub id: u64,
+    pub name: String,
+    pub state: PeerState,
+    /// Aktarmalıysa aktaranın adı
+    pub via: Option<String>,
+    pub addr: Option<SocketAddr>,
+    pub rtt_ms: u32,
+    pub loss_pct: f64,
+    /// Anlık ses seviyesi (RMS 0..1)
+    pub level: f32,
+    /// Bu kişinin ses çarpanı
+    pub volume: f32,
+    /// Bu kişiyle aramızdaki güvenlik kodu (iki tarafta aynı olmalı); şifresiz görüşmede yok
+    pub safety: Option<String>,
+}
+
+/// Anlık durum.
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    /// En az bir kişiyle bağlı mı
+    pub connected: bool,
+    /// Hiç kimseden paket gelmedi mi?
+    pub never_connected: bool,
+    /// İlk bağlı kişinin adresi (bire bir görüşme için)
+    pub peer: Option<SocketAddr>,
+    /// Bağlı kişilerin ortalama gidiş-dönüş süresi
+    pub rtt_ms: u32,
+    /// Bağlı kişilerin ortalama kaybı
+    pub loss_pct: f64,
+    pub recovered: u64,
+    pub concealed: u64,
+    pub late: u64,
+    pub buffer_ms: u32,
+    pub target_ms: u32,
+    pub underruns: u64,
+    /// Kazanç öncesi konuşma seviyesi (dBFS), henüz konuşma yoksa None
+    pub mic_level_db: Option<f32>,
+    pub agc_gain_db: f32,
+    pub volume: f32,
+    pub muted: bool,
+    /// Anlık mikrofon seviyesi (gönderilen ses, RMS 0..1)
+    pub mic_now: f32,
+    /// Anlık hoparlör seviyesi (çalınan ses, RMS 0..1)
+    pub speaker_now: f32,
+    pub encrypted: bool,
+    /// Motor başlayalı geçen süre (ms)
+    pub uptime_ms: u64,
+    /// İlk bağlantıdan beri geçen süre (ms), bağlanılmadıysa 0
+    pub connected_ms: u64,
+    /// Odadaki diğer kişiler
+    pub peers: Vec<PeerStats>,
+}
+
+struct Peer {
+    id: u64,
+    name: String,
+    /// Delme için denenecek adresler (buluşma duyurusundan)
+    candidates: Vec<SocketAddr>,
+    /// Doğrudan paket gelen adres
+    addr: Option<SocketAddr>,
+    last_direct: u64,
+    last_any: u64,
+    created: u64,
+    /// Buluşma sunucusunda en son görüldüğü an
+    hint: u64,
+    rtt: u32,
+    /// Doğrudan ulaşabildiği kişiler (kendi PING'inde bildirir)
+    reach: Vec<u64>,
+    /// Doğrudan yol yoksa paketleri aktaracak kişi
+    relay: Option<u64>,
+    jitter: JitterBuffer,
+    level: f32,
+    volume: f32,
+    /// "Katıldı" olayı bildirildi mi
+    joined: bool,
+    /// Yayın sesi (izliyorsak)
+    stream_jitter: Option<JitterBuffer>,
+    stream_last: u64,
+    stream_volume: f32,
+    /// Geçici X25519 açık anahtarı (ping'den) ve güvenlik kodu
+    dh_pub: Option<[u8; 32]>,
+    safety: Option<String>,
+}
+
+impl Peer {
+    fn new(id: u64, now: u64, jitter_ms: u32) -> Peer {
+        Peer {
+            id,
+            name: String::new(),
+            candidates: Vec::new(),
+            addr: None,
+            last_direct: 0,
+            last_any: 0,
+            created: now,
+            hint: 0,
+            rtt: 0,
+            reach: Vec::new(),
+            relay: None,
+            jitter: JitterBuffer::new(jitter_ms),
+            level: 0.0,
+            volume: 1.0,
+            joined: false,
+            stream_jitter: None,
+            stream_last: 0,
+            stream_volume: 1.0,
+            dh_pub: None,
+            safety: None,
+        }
+    }
+    fn direct_ok(&self, now: u64) -> bool {
+        self.addr.is_some() && self.last_direct != 0 && now.saturating_sub(self.last_direct) < DIRECT_TIMEOUT_MS
+    }
+    fn alive(&self, now: u64) -> bool {
+        self.last_any != 0 && now.saturating_sub(self.last_any) <= 3000
+    }
+    fn display(&self) -> String {
+        if self.name.is_empty() {
+            format!("Kişi {:04X}", (self.id >> 48) as u16)
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+struct Shared {
+    socket: UdpSocket,
+    my_id: u64,
+    my_name: String,
+    crypto: Option<Mutex<Keyring>>,
+    /// Şifre doğrulandığı için kimliği bilinmeyenlerden de paket kabul edilir
+    room_mode: bool,
+    echo_test: bool,
+    jitter_ms: u32,
+    peers: Mutex<Vec<Peer>>,
+    /// Henüz yanıt vermemiş doğrudan hedefler (ping gönderilir)
+    targets: Mutex<Vec<SocketAddr>>,
+    /// Şifresiz modda paket kabul edilen adresler (boşsa herkes: "gelen bağlantıyı bekle")
+    allowed: Vec<SocketAddr>,
+    /// Az önce "ayrıldım" diyenler (kimlik, an): geciken paketleri onları geri eklemesin
+    departed: Mutex<Vec<(u64, u64)>>,
+    full_warned: AtomicBool,
+    muted: AtomicBool,
+    running: AtomicBool,
+    first_rx_ms: AtomicU64,
+    loss_pct: u8,
+    rng: AtomicU64,
+    start: Instant,
+    volume: AtomicU32,
+    mic_level_db: AtomicU32,
+    agc_gain_db: AtomicU32,
+    mic_now: AtomicU32,
+    speaker_now: AtomicU32,
+    underruns_base: u64,
+    events: EventSink,
+    handlers: std::sync::RwLock<HashMap<u8, PacketHandler>>,
+    /// Başkaları için aktardığımız (ses dışı) veri: hedef başına kova (bayt, son ms)
+    relay_budget: Mutex<HashMap<u64, (f64, u64)>>,
+    /// Test: yavaş hat benzetimi
+    shaper: Option<Arc<Shaper>>,
+    voice: Mutex<VoiceSettings>,
+    voice_dirty: AtomicBool,
+}
+
+fn header(kind: u8, id: u64) -> Vec<u8> {
+    let mut v = Vec::with_capacity(64);
+    v.push(kind);
+    v.extend_from_slice(&id.to_be_bytes());
+    v
+}
+
+fn read_u64(b: &[u8]) -> u64 {
+    u64::from_be_bytes(b[..8].try_into().unwrap())
+}
+
+/// UTF-8'i bozmadan en fazla `max` bayta kısaltır.
+pub fn clip_name(s: &str, max: usize) -> String {
+    let s = s.trim();
+    let mut end = s.len().min(max);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
+impl Shared {
+    fn now_ms(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64
+    }
+
+    /// Basit xorshift — yalnızca yapay kayıp testi için.
+    fn rand_pct(&self) -> u8 {
+        let mut x = self.rng.load(Ordering::Relaxed);
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng.store(x, Ordering::Relaxed);
+        (x % 100) as u8
+    }
+
+    fn seal(&self, plain: &[u8]) -> Vec<u8> {
+        let mut pkt = Vec::with_capacity(plain.len() + 32);
+        match &self.crypto {
+            // El sıkışma oda anahtarıyla, geri kalan her şey görüşmeye özel anahtarla.
+            Some(c) if handshake_kind(plain[0]) => {
+                pkt.push(TAG_ENC);
+                c.lock().unwrap().seal_room(plain, &mut pkt);
+            }
+            Some(c) => {
+                pkt.push(TAG_SK);
+                c.lock().unwrap().seal(plain, &mut pkt);
+            }
+            None => {
+                pkt.push(TAG_PLAIN);
+                pkt.extend_from_slice(plain);
+            }
+        }
+        pkt
+    }
+
+    fn send_to(&self, plain: &[u8], addr: SocketAddr) {
+        self.raw_send(self.seal(plain), addr);
+    }
+
+    /// Şifrelenmiş paketi ağa verir (testte yavaş hat benzetiminden geçirerek).
+    fn raw_send(&self, pkt: Vec<u8>, addr: SocketAddr) {
+        match &self.shaper {
+            Some(sh) => sh.push(pkt, addr),
+            None => {
+                let _ = self.socket.send_to(&pkt, addr);
+            }
+        }
+    }
+
+    /// Bir pakete giden yol: doğrudan adres ya da (aktarıcı adresi, hedef kimliği).
+    fn route(peers: &[Peer], p: &Peer, now: u64) -> Option<(SocketAddr, Option<u64>)> {
+        if p.direct_ok(now) {
+            return p.addr.map(|a| (a, None));
+        }
+        if let Some(r) = p.relay {
+            if let Some(rp) = peers.iter().find(|q| q.id == r && q.direct_ok(now)) {
+                return rp.addr.map(|a| (a, Some(p.id)));
+            }
+        }
+        // Yol bilinmiyor: son bilinen adrese dene (tek yönlü de olsa çalışabilir).
+        p.addr.map(|a| (a, None))
+    }
+
+    /// Paketi tek bir kişiye (gerekirse aktarıcı üzerinden) gönderir.
+    fn send_peer(&self, peers: &[Peer], p: &Peer, plain: &[u8], now: u64) {
+        match Self::route(peers, p, now) {
+            Some((a, None)) => self.send_to(plain, a),
+            Some((a, Some(to))) => {
+                let mut w = header(KIND_RELAY, self.my_id);
+                w.extend_from_slice(&to.to_be_bytes());
+                w.extend_from_slice(plain);
+                self.send_to(&w, a);
+            }
+            None => {}
+        }
+    }
+
+    /// Ses paketini odadaki herkese gönderir. Doğrudan gidenler için tek şifreleme yeterli.
+    fn broadcast(&self, plain: &[u8]) {
+        if self.loss_pct > 0 && self.rand_pct() < self.loss_pct {
+            return; // yapay kayıp
+        }
+        let now = self.now_ms();
+        let mut direct = Vec::new();
+        let mut relayed = Vec::new();
+        {
+            let peers = self.peers.lock().unwrap();
+            for p in peers.iter() {
+                match Self::route(&peers, p, now) {
+                    Some((a, None)) => direct.push(a),
+                    Some((a, Some(to))) => relayed.push((a, to)),
+                    None => {}
+                }
+            }
+        }
+        if !direct.is_empty() {
+            let pkt = self.seal(plain);
+            for a in direct {
+                self.raw_send(pkt.clone(), a);
+            }
+        }
+        for (a, to) in relayed {
+            let mut w = header(KIND_RELAY, self.my_id);
+            w.extend_from_slice(&to.to_be_bytes());
+            w.extend_from_slice(plain);
+            self.send_to(&w, a);
+        }
+    }
+
+    /// Kişiyi bulur ya da (izin varsa) ekler. Dizini döner.
+    fn find_or_add(&self, peers: &mut Vec<Peer>, id: u64, src: SocketAddr, direct: bool, now: u64) -> Option<usize> {
+        if let Some(i) = peers.iter().position(|p| p.id == id) {
+            return Some(i);
+        }
+        {
+            let mut d = self.departed.lock().unwrap();
+            d.retain(|(_, t)| now.saturating_sub(*t) < 10_000);
+            if d.iter().any(|(x, _)| *x == id) {
+                return None;
+            }
+        }
+        let allowed = self.room_mode || self.echo_test || self.allowed.is_empty() || self.allowed.contains(&src);
+        if !allowed {
+            return None;
+        }
+        let others = peers.iter().filter(|p| p.id != self.my_id).count();
+        if id != self.my_id && others + 1 >= MAX_PEOPLE {
+            if !self.full_warned.swap(true, Ordering::Relaxed) {
+                (self.events)(Event::Warning(format!("Oda dolu ({MAX_PEOPLE} kişi); yeni gelen kabul edilmedi.")));
+            }
+            return None;
+        }
+        let mut p = Peer::new(id, now, self.jitter_ms);
+        if direct {
+            p.candidates.push(src);
+        }
+        peers.push(p);
+        if direct {
+            self.targets.lock().unwrap().retain(|a| *a != src);
+        }
+        Some(peers.len() - 1)
+    }
+
+    /// Paket geldi: kişiyi güncelle, ilk temasta "katıldı" bildir.
+    fn touch(&self, p: &mut Peer, src: SocketAddr, via: Option<u64>, now: u64) {
+        match via {
+            None => {
+                p.addr = Some(src);
+                p.last_direct = now;
+            }
+            Some(r) => {
+                if !p.direct_ok(now) {
+                    p.relay = Some(r);
+                }
+            }
+        }
+        let was_alive = p.alive(now);
+        p.last_any = now;
+        if self.first_rx_ms.load(Ordering::Relaxed) == 0 {
+            self.first_rx_ms.store(now.max(1), Ordering::Relaxed);
+        }
+        if (!p.joined || !was_alive) && !p.name.is_empty() {
+            p.joined = true;
+            (self.events)(Event::PeerJoined { id: p.id, name: p.name.clone(), addr: p.addr });
+        }
+    }
+
+    fn handle(&self, plain: &[u8], src: SocketAddr, via: Option<u64>) {
+        if plain.len() < HDR {
+            return;
+        }
+        let kind = plain[0];
+        let from = read_u64(&plain[1..]);
+        if from == self.my_id && !self.echo_test {
+            return;
+        }
+        let now = self.now_ms().max(1);
+        let mut peers = self.peers.lock().unwrap();
+
+        if via.is_none() && (kind == KIND_RELAY || kind == KIND_RELAYED) {
+            // Aktarma paketini getiren kişiyle doğrudan bağlıyız.
+            let Some(i) = self.find_or_add(&mut peers, from, src, true, now) else { return };
+            self.touch(&mut peers[i], src, None, now);
+            if kind == KIND_RELAY {
+                if plain.len() < HDR + 8 + HDR {
+                    return;
+                }
+                let to = read_u64(&plain[HDR..]);
+                let inner = &plain[HDR + 8..];
+                // Yalnızca gönderenin kendi paketleri aktarılır; aktarma zinciri kurulmaz.
+                if read_u64(&inner[1..]) != from || inner[0] == KIND_RELAY || inner[0] == KIND_RELAYED {
+                    return;
+                }
+                // Görüntü hiç aktarılmaz; ses dışındaki veri (dosya vb.) sınırlı aktarılır:
+                // başkalarının aktarımı bizim yükleme hattımızı doldurup kendi sesimizi bozmasın.
+                let k = inner[0];
+                if k == KIND_VIDEO_DATA
+                    || (k >= KIND_EXT_MIN && k != KIND_STREAM_AUDIO && !self.relay_allow(to, inner.len(), now))
+                {
+                    return;
+                }
+                if let Some(t) = peers.iter().find(|p| p.id == to && p.direct_ok(now)) {
+                    let mut w = header(KIND_RELAYED, self.my_id);
+                    w.extend_from_slice(inner);
+                    self.send_to(&w, t.addr.unwrap());
+                }
+            } else {
+                let inner = plain[HDR..].to_vec();
+                drop(peers);
+                if inner.len() >= HDR && inner[0] != KIND_RELAY && inner[0] != KIND_RELAYED {
+                    self.handle(&inner, src, Some(from));
+                }
+            }
+            return;
+        }
+
+        let Some(i) = self.find_or_add(&mut peers, from, src, via.is_none(), now) else { return };
+        match kind {
+            KIND_AUDIO if plain.len() > HDR + 6 => {
+                self.touch(&mut peers[i], src, via, now);
+                let seq = u32::from_be_bytes(plain[HDR..HDR + 4].try_into().unwrap());
+                let len = u16::from_be_bytes([plain[HDR + 4], plain[HDR + 5]]) as usize;
+                let body = &plain[HDR + 6..];
+                if len == 0 || len > body.len() {
+                    return;
+                }
+                let j = &mut peers[i].jitter;
+                j.insert(seq, body[..len].to_vec());
+                if body.len() > len && seq > 0 {
+                    j.insert_redundant(seq - 1, body[len..].to_vec());
+                }
+            }
+            KIND_PING if plain.len() >= HDR + 9 => {
+                let t = &plain[HDR..HDR + 8];
+                let n = plain[HDR + 8] as usize;
+                let mut ids_end = HDR + 9 + n * 8;
+                if plain.len() < ids_end {
+                    return;
+                }
+                let mut new_key = false;
+                if let Some(c) = &self.crypto {
+                    if plain.len() < ids_end + 33 {
+                        return;
+                    }
+                    let pubk: [u8; 32] = plain[ids_end..ids_end + 32].try_into().unwrap();
+                    let w = plain[ids_end + 32] as usize;
+                    let end = ids_end + 33 + w * WRAP_LEN;
+                    if plain.len() < end {
+                        return;
+                    }
+                    let mut c = c.lock().unwrap();
+                    for chunk in plain[ids_end + 33..end].chunks_exact(WRAP_LEN) {
+                        c.learn(self.my_id, &pubk, chunk);
+                    }
+                    let p = &mut peers[i];
+                    if p.dh_pub != Some(pubk) {
+                        p.dh_pub = Some(pubk);
+                        p.safety = Some(c.safety_code(&pubk));
+                        new_key = true;
+                    }
+                    ids_end = end;
+                }
+                {
+                    let p = &mut peers[i];
+                    p.reach = plain[HDR + 9..HDR + 9 + n * 8].chunks_exact(8).map(read_u64).collect();
+                    if let Ok(name) = std::str::from_utf8(&plain[ids_end..]) {
+                        let name = clip_name(name, 40);
+                        if !name.is_empty() {
+                            p.name = name;
+                        }
+                    }
+                }
+                self.touch(&mut peers[i], src, via, now);
+                let mut pong = header(KIND_PONG, self.my_id);
+                pong.extend_from_slice(t);
+                // Yeni geçici anahtar geldi: kendi anahtarımızı beklemeden hemen gönder (yoksa karşı taraf
+                // bir sonraki ping'e kadar ~1 sn bizim paketlerimizi çözemez).
+                let ping = new_key.then(|| self.ping_packet(&peers, now));
+                match via {
+                    None => {
+                        self.send_to(&pong, src);
+                        if let Some(pg) = &ping {
+                            self.send_to(pg, src);
+                        }
+                    }
+                    Some(_) => {
+                        let p = &peers[i];
+                        self.send_peer(&peers, p, &pong, now);
+                        if let Some(pg) = &ping {
+                            self.send_peer(&peers, p, pg, now);
+                        }
+                    }
+                }
+            }
+            KIND_PONG if plain.len() == HDR + 8 => {
+                self.touch(&mut peers[i], src, via, now);
+                let t = read_u64(&plain[HDR..]);
+                if t <= now {
+                    peers[i].rtt = (now - t) as u32;
+                }
+            }
+            KIND_BYE => {
+                self.departed.lock().unwrap().push((from, now));
+                let p = peers.remove(i);
+                if p.joined {
+                    (self.events)(Event::PeerLeft { id: p.id, name: p.display() });
+                }
+            }
+            KIND_STREAM_AUDIO if plain.len() > HDR + 6 => {
+                self.touch(&mut peers[i], src, via, now);
+                let seq = u32::from_be_bytes(plain[HDR..HDR + 4].try_into().unwrap());
+                let len = u16::from_be_bytes([plain[HDR + 4], plain[HDR + 5]]) as usize;
+                let body = &plain[HDR + 6..];
+                if len == 0 || len > body.len() {
+                    return;
+                }
+                let jitter_ms = self.jitter_ms;
+                let p = &mut peers[i];
+                p.stream_last = now;
+                let j = p.stream_jitter.get_or_insert_with(|| JitterBuffer::new(jitter_ms));
+                j.insert(seq, body[..len].to_vec());
+                if body.len() > len && seq > 0 {
+                    j.insert_redundant(seq - 1, body[len..].to_vec());
+                }
+            }
+            k if k >= KIND_EXT_MIN => {
+                self.touch(&mut peers[i], src, via, now);
+                let h = self.handlers.read().unwrap().get(&k).cloned();
+                drop(peers);
+                if let Some(h) = h {
+                    h(from, &plain[HDR..]);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Paketi verilen kişilere gönderir; doğrudan gidenler için tek şifreleme. Gönderilebilen kişi sayısını döner.
+    fn send_ids(&self, ids: &[u64], plain: &[u8], direct_only: bool) -> usize {
+        if self.loss_pct > 0 && self.rand_pct() < self.loss_pct {
+            return ids.len(); // yapay kayıp
+        }
+        let now = self.now_ms();
+        let mut direct = Vec::with_capacity(ids.len());
+        let mut relayed = Vec::new();
+        {
+            let peers = self.peers.lock().unwrap();
+            for id in ids {
+                let Some(p) = peers.iter().find(|p| p.id == *id) else { continue };
+                match Self::route(&peers, p, now) {
+                    Some((a, None)) => direct.push(a),
+                    Some((a, Some(to))) => relayed.push((a, to)),
+                    None => {}
+                }
+            }
+        }
+        let n = direct.len() + relayed.len();
+        if !direct.is_empty() {
+            let pkt = self.seal(plain);
+            for a in direct {
+                self.raw_send(pkt.clone(), a);
+            }
+        }
+        if direct_only {
+            return n - relayed.len();
+        }
+        for (a, to) in relayed {
+            let mut w = header(KIND_RELAY, self.my_id);
+            w.extend_from_slice(&to.to_be_bytes());
+            w.extend_from_slice(plain);
+            self.send_to(&w, a);
+        }
+        n
+    }
+
+    /// Aktarma kovası: hedef başına ~1,5 Mbps, 64 KB birikme.
+    fn relay_allow(&self, to: u64, len: usize, now: u64) -> bool {
+        const RATE: f64 = 1_500_000.0 / 8.0 / 1000.0; // bayt/ms
+        const CAP: f64 = 64_000.0;
+        let mut b = self.relay_budget.lock().unwrap();
+        let e = b.entry(to).or_insert((CAP, now));
+        e.0 = (e.0 + now.saturating_sub(e.1) as f64 * RATE).min(CAP);
+        e.1 = now;
+        if e.0 >= len as f64 {
+            e.0 -= len as f64;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn ping_packet(&self, peers: &[Peer], now: u64) -> Vec<u8> {
+        let mut ping = header(KIND_PING, self.my_id);
+        ping.extend_from_slice(&now.to_be_bytes());
+        let reach: Vec<u64> = peers.iter().filter(|p| p.direct_ok(now)).map(|p| p.id).take(255).collect();
+        ping.push(reach.len() as u8);
+        for id in reach {
+            ping.extend_from_slice(&id.to_be_bytes());
+        }
+        // Şifreli görüşmede: geçici açık anahtarımız + her kişiye sarılmış gönderici anahtarımız
+        if let Some(c) = &self.crypto {
+            let mut c = c.lock().unwrap();
+            ping.extend_from_slice(&c.public());
+            let wraps: Vec<[u8; WRAP_LEN]> =
+                peers.iter().filter_map(|p| p.dh_pub.and_then(|k| c.wrap_for(p.id, &k))).take(16).collect();
+            ping.push(wraps.len() as u8);
+            for w in wraps {
+                ping.extend_from_slice(&w);
+            }
+        }
+        ping.extend_from_slice(self.my_name.as_bytes());
+        ping
+    }
+}
+
+/// Test için yavaş yükleme hattı: paketler sabit hızla çıkar, tampon dolarsa sondakiler atılır.
+struct Shaper {
+    q: Mutex<(std::collections::VecDeque<(Instant, Vec<u8>, SocketAddr)>, Instant)>,
+    cv: std::sync::Condvar,
+    kbps: u32,
+    max_queue: Duration,
+}
+
+impl Shaper {
+    fn start(sock: &UdpSocket, kbps: u32, queue_ms: u32) -> Arc<Shaper> {
+        let sh = Arc::new(Shaper {
+            q: Mutex::new((std::collections::VecDeque::new(), Instant::now())),
+            cv: std::sync::Condvar::new(),
+            kbps,
+            max_queue: Duration::from_millis(queue_ms.max(5) as u64),
+        });
+        let s2 = sh.clone();
+        let sock = sock.try_clone().expect("soket");
+        thread::spawn(move || loop {
+            let item = {
+                let mut g = s2.q.lock().unwrap();
+                loop {
+                    if Arc::strong_count(&s2) == 1 {
+                        return;
+                    }
+                    let now = Instant::now();
+                    match g.0.front() {
+                        Some((due, ..)) if *due <= now => break g.0.pop_front(),
+                        Some((due, ..)) => {
+                            let d = *due - now;
+                            g = s2.cv.wait_timeout(g, d).unwrap().0;
+                        }
+                        None => g = s2.cv.wait_timeout(g, Duration::from_millis(50)).unwrap().0,
+                    }
+                }
+            };
+            if let Some((_, p, a)) = item {
+                let _ = sock.send_to(&p, a);
+            }
+        });
+        sh
+    }
+
+    fn push(&self, pkt: Vec<u8>, addr: SocketAddr) {
+        let now = Instant::now();
+        let mut g = self.q.lock().unwrap();
+        let start = g.1.max(now);
+        if start - now > self.max_queue {
+            return; // modemin tamponu dolu: paket düşer
+        }
+        let tx = Duration::from_nanos((pkt.len() as u64 + 28) * 8 * 1_000_000 / self.kbps as u64);
+        g.1 = start + tx;
+        let due = g.1;
+        g.0.push_back((due, pkt, addr));
+        drop(g);
+        self.cv.notify_one();
+    }
+}
+
+/// Oda anahtarıyla şifrelenen el sıkışma paketleri
+fn handshake_kind(k: u8) -> bool {
+    k == KIND_PING || k == KIND_PONG || k == KIND_BYE
+}
+
+fn store_f32(a: &AtomicU32, v: f32) {
+    a.store(v.to_bits(), Ordering::Relaxed);
+}
+fn load_f32(a: &AtomicU32) -> f32 {
+    f32::from_bits(a.load(Ordering::Relaxed))
+}
+
+/// Her oturumda farklı, rastgele 64 bit kimlik.
+fn random_id(sock: &UdpSocket) -> u64 {
+    use sha2::{Digest, Sha256};
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let h = Sha256::digest(format!("{t}:{}:{:?}:{:p}", std::process::id(), sock.local_addr().ok(), &t));
+    u64::from_be_bytes(h[..8].try_into().unwrap()) | 1
+}
+
+/// UDP soketini açar: `port` verilmezse 5000, doluysa rastgele port.
+pub fn bind_socket(port: Option<u16>, ipv6: bool) -> Result<UdpSocket, String> {
+    let bind_to = |p: u16| -> std::io::Result<UdpSocket> {
+        if ipv6 {
+            UdpSocket::bind(format!("[::]:{p}"))
+        } else {
+            UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], p)))
+        }
+    };
+    let socket = match port {
+        Some(p) => bind_to(p).map_err(|e| format!("Port {p} açılamadı: {e}"))?,
+        None => bind_to(5000)
+            .or_else(|_| bind_to(0))
+            .map_err(|e| format!("UDP portu açılamadı: {e}"))?,
+    };
+    socket.set_read_timeout(Some(Duration::from_millis(200))).ok();
+    Ok(socket)
+}
+
+/// Bu bilgisayarın yerel ağ (LAN) adresi: aynı evdeki kişiler birbirine bununla bağlanır.
+/// (UDP'de `connect` paket göndermez; yalnızca hangi arayüzün kullanılacağını öğrenmeye yarar.)
+pub fn local_ip() -> Option<std::net::IpAddr> {
+    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("8.8.8.8:80").ok()?;
+    let ip = s.local_addr().ok()?.ip();
+    (!ip.is_unspecified()).then_some(ip)
+}
+
+/// Kullanıcı arkadaşının kodunu girerken (ya da odada beklerken) modemdeki eşlemeyi canlı tutar.
+/// Bırakıldığında (drop) durur.
+pub struct Keepalive {
+    stop: Arc<AtomicBool>,
+}
+
+impl Keepalive {
+    pub fn start(socket: &UdpSocket, server: SocketAddr) -> Option<Keepalive> {
+        let sock = socket.try_clone().ok()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        thread::spawn(move || loop {
+            for _ in 0..50 {
+                if stop2.load(Ordering::Relaxed) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(200));
+            }
+            stun::send_keepalive(&sock, server);
+        });
+        Some(Keepalive { stop })
+    }
+}
+
+impl Drop for Keepalive {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Bağlantı kodunu adrese çevirir (boşlukları yok sayar).
+pub fn parse_code(code: &str) -> Option<SocketAddr> {
+    use std::net::ToSocketAddrs;
+    let cleaned: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    cleaned.to_socket_addrs().ok()?.find(|a| a.is_ipv4())
+}
+
+/// Modüllerin (sohbet, dosya, görüntü) ağ erişimi: ek paket türlerini gönderir ve alır.
+#[derive(Clone)]
+pub struct Net(Arc<Shared>);
+
+/// Bağlı bir kişi (modüller için).
+#[derive(Clone, Debug)]
+pub struct NetPeer {
+    pub id: u64,
+    pub name: String,
+    pub rtt_ms: u32,
+}
+
+impl Net {
+    pub fn my_id(&self) -> u64 {
+        self.0.my_id
+    }
+    pub fn my_name(&self) -> String {
+        self.0.my_name.clone()
+    }
+    pub fn is_running(&self) -> bool {
+        self.0.running.load(Ordering::Relaxed)
+    }
+    /// `kind` (≥ `KIND_EXT_MIN`) türündeki paketler bu fonksiyona gelir.
+    pub fn set_handler(&self, kind: u8, h: PacketHandler) {
+        assert!(kind >= KIND_EXT_MIN && kind != KIND_STREAM_AUDIO);
+        self.0.handlers.write().unwrap().insert(kind, h);
+    }
+    pub fn remove_handler(&self, kind: u8) {
+        self.0.handlers.write().unwrap().remove(&kind);
+    }
+    fn packet(&self, kind: u8, body: &[u8]) -> Vec<u8> {
+        let mut v = Vec::with_capacity(HDR + body.len());
+        v.push(kind);
+        v.extend_from_slice(&self.0.my_id.to_be_bytes());
+        v.extend_from_slice(body);
+        v
+    }
+    /// Tek kişiye gönderir (yol yoksa false).
+    pub fn send(&self, to: u64, kind: u8, body: &[u8]) -> bool {
+        self.0.send_ids(&[to], &self.packet(kind, body), false) > 0
+    }
+    /// Birden çok kişiye gönderir; gönderilebilen kişi sayısını döner.
+    pub fn send_many(&self, to: &[u64], kind: u8, body: &[u8]) -> usize {
+        if to.is_empty() {
+            return 0;
+        }
+        self.0.send_ids(to, &self.packet(kind, body), false)
+    }
+    /// Yalnızca doğrudan yolu olan kişilere gönderir (aktarıcı üzerinden değil). Gönderilen kişi sayısı.
+    pub fn send_many_direct(&self, to: &[u64], kind: u8, body: &[u8]) -> usize {
+        if to.is_empty() {
+            return 0;
+        }
+        self.0.send_ids(to, &self.packet(kind, body), true)
+    }
+    /// Bu kişiyle doğrudan (aktarıcısız) bağlı mıyız?
+    pub fn is_direct(&self, id: u64) -> bool {
+        let now = self.0.now_ms();
+        self.0.peers.lock().unwrap().iter().any(|p| p.id == id && p.direct_ok(now))
+    }
+    /// Şu an bağlı (son 3 saniyede paket gelmiş) kişiler. Yankı testinde kendimiz de dahil.
+    pub fn peers(&self) -> Vec<NetPeer> {
+        let now = self.0.now_ms();
+        self.0
+            .peers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.alive(now))
+            .map(|p| NetPeer { id: p.id, name: p.display(), rtt_ms: p.rtt })
+            .collect()
+    }
+    pub fn peer_name(&self, id: u64) -> Option<String> {
+        self.0.peers.lock().unwrap().iter().find(|p| p.id == id).map(|p| p.display())
+    }
+    pub fn rtt_ms(&self, id: u64) -> Option<u32> {
+        self.0.peers.lock().unwrap().iter().find(|p| p.id == id).map(|p| p.rtt)
+    }
+}
+
+pub struct Engine {
+    shared: Arc<Shared>,
+    handles: Mutex<Vec<JoinHandle<()>>>,
+    pub devices: DeviceInfo,
+    pub local_port: u16,
+}
+
+impl Engine {
+    /// Görüşmeyi başlatır.
+    pub fn start(socket: UdpSocket, session: Session, cfg: Config, events: EventSink) -> Result<Engine, String> {
+        let local_port = socket.local_addr().map(|a| a.port()).unwrap_or(0);
+        drain_socket(&socket);
+        // Görüntü ve dosya aktarımında saniyede binlerce paket gelir: alma tamponunu büyüt.
+        // Gönderme tamponu ise küçük kalmalı: ses paketleri görüntü paketlerinin arkasında
+        // işletim sisteminin kuyruğunda beklemesin (görüntü zaten uygulamada hızı ayarlanarak gönderilir).
+        {
+            let s = socket2::SockRef::from(&socket);
+            let _ = s.set_recv_buffer_size(8 << 20);
+            let _ = s.set_send_buffer_size(256 << 10);
+        }
+        let my_id = random_id(&socket);
+        let socket_clone = socket.try_clone().map_err(|e| e.to_string())?;
+        let room_key: Option<[u8; 32]> = match &session.security {
+            Security::Plain => None,
+            Security::Password(p) if p.is_empty() => None,
+            Security::Password(p) => Some(crate::crypto::stretch(p, if cfg.ghost { "g50-kod-v2:ghost" } else { "g50-kod-v2:normal" }, cfg.ghost)),
+            Security::RoomKey(k) => Some(*k),
+        };
+        let crypto = room_key.map(|k| Mutex::new(Keyring::new(&k, cfg.ghost, cfg.echo_test)));
+        let room_mode = matches!(session.security, Security::RoomKey(_)) || crypto.is_some();
+        let shared = Arc::new(Shared {
+            socket,
+            my_id,
+            my_name: clip_name(&session.name, 40),
+            crypto,
+            room_mode,
+            echo_test: cfg.echo_test,
+            jitter_ms: cfg.jitter_ms,
+            peers: Mutex::new(Vec::new()),
+            targets: Mutex::new(session.targets.clone()),
+            allowed: session.targets.clone(),
+            departed: Mutex::new(Vec::new()),
+            full_warned: AtomicBool::new(false),
+            muted: AtomicBool::new(false),
+            running: AtomicBool::new(true),
+            first_rx_ms: AtomicU64::new(0),
+            loss_pct: cfg.loss_pct.min(90),
+            rng: AtomicU64::new(0x9E37_79B9_7F4A_7C15 ^ my_id),
+            start: Instant::now(),
+            volume: AtomicU32::new(cfg.volume.clamp(0.0, 8.0).to_bits()),
+            mic_level_db: AtomicU32::new(f32::NAN.to_bits()),
+            agc_gain_db: AtomicU32::new(0f32.to_bits()),
+            mic_now: AtomicU32::new(0f32.to_bits()),
+            speaker_now: AtomicU32::new(0f32.to_bits()),
+            underruns_base: audio::UNDERRUNS.load(Ordering::Relaxed),
+            events,
+            voice: Mutex::new(cfg.voice),
+            voice_dirty: AtomicBool::new(false),
+            handlers: std::sync::RwLock::new(HashMap::new()),
+            relay_budget: Mutex::new(HashMap::new()),
+            shaper: (cfg.shaper_kbps > 0).then(|| Shaper::start(&socket_clone, cfg.shaper_kbps, cfg.shaper_queue_ms)),
+        });
+
+        let mut enc = Encoder::new(if cfg.ghost { cfg.bitrate_kbps.min(48) } else { cfg.bitrate_kbps })?;
+        if cfg.ghost {
+            // Ghost: her ses paketi aynı boyutta (bit hızı 48 kbps ile sınırlı: Tor hattı ve sabit hızlı dolgu için)
+            enc.set_cbr();
+        }
+
+        // Ses akışları her platformda iş parçacıkları arası taşınamadığı için
+        // kendi iş parçacığında açılır ve motor durana kadar orada yaşar.
+        let (in_prod, in_cons) = HeapRb::<f32>::new(192_000).split();
+        let (out_prod, out_cons) = HeapRb::<f32>::new(192_000).split();
+        let (tx, rx) = mpsc::sync_channel::<Result<DeviceInfo, String>>(1);
+        let mut handles = Vec::new();
+        {
+            let s = shared.clone();
+            let (inp, outp) = (cfg.input_device.clone(), cfg.output_device.clone());
+            let vio = cfg.virtual_io.clone();
+            handles.push(spawn_named("mokoko-cihaz", move || match vio {
+                Some(v) => virtual_device_loop(s, v, in_prod, out_cons, tx),
+                None => device_loop(s, inp, outp, in_prod, out_cons, tx),
+            }));
+        }
+        let devices = match rx.recv() {
+            Ok(Ok(info)) => info,
+            Ok(Err(e)) => {
+                shared.running.store(false, Ordering::Relaxed);
+                return Err(e);
+            }
+            Err(_) => return Err("Ses cihazları açılamadı".into()),
+        };
+
+        {
+            let s = shared.clone();
+            handles.push(spawn_named("mokoko-alici", move || receiver_loop(s)));
+        }
+        {
+            let s = shared.clone();
+            let (rate, dn, ag) = (devices.input_rate, cfg.denoise, cfg.agc);
+            handles.push(spawn_named("mokoko-mikrofon", move || capture_loop(s, in_cons, rate, enc, dn, ag)));
+        }
+        {
+            let s = shared.clone();
+            let rate = devices.output_rate;
+            handles.push(spawn_named("mokoko-hoparlor", move || playout_loop(s, out_prod, rate)));
+        }
+        {
+            let s = shared.clone();
+            handles.push(spawn_named("mokoko-ping", move || ping_loop(s)));
+        }
+
+        Ok(Engine { shared, handles: Mutex::new(handles), devices, local_port })
+    }
+
+    /// Modüller için ağ erişimi.
+    pub fn net(&self) -> Net {
+        Net(self.shared.clone())
+    }
+
+    /// Bir kişinin yayın sesinin düzeyi (0..3).
+    pub fn set_stream_volume(&self, id: u64, v: f32) {
+        if let Some(p) = self.shared.peers.lock().unwrap().iter_mut().find(|p| p.id == id) {
+            p.stream_volume = v.clamp(0.0, 3.0);
+        }
+    }
+
+    /// Bu oturumun kimliği (buluşma duyurularında kullanılır).
+    pub fn my_id(&self) -> u64 {
+        self.shared.my_id
+    }
+
+    /// Buluşma sunucusundan gelen bilgi: `id` kimlikli kişi şu adreslerde olabilir.
+    pub fn add_hint(&self, id: u64, name: &str, addrs: &[SocketAddr]) {
+        let s = &self.shared;
+        if id == s.my_id {
+            return;
+        }
+        let now = s.now_ms().max(1);
+        let mut peers = s.peers.lock().unwrap();
+        let i = match peers.iter().position(|p| p.id == id) {
+            Some(i) => i,
+            None => {
+                if peers.len() + 1 >= MAX_PEOPLE {
+                    return;
+                }
+                peers.push(Peer::new(id, now, s.jitter_ms));
+                peers.len() - 1
+            }
+        };
+        let p = &mut peers[i];
+        p.hint = now;
+        let name = clip_name(name, 40);
+        if !name.is_empty() {
+            p.name = name;
+        }
+        for a in addrs {
+            if !p.candidates.contains(a) && p.candidates.len() < 8 {
+                p.candidates.push(*a);
+            }
+        }
+    }
+
+    /// Bu adrese de ping at (Ghost modunda Tor köprüsünün yerel adresleri). Yanıt gelince kişi bulunur.
+    pub fn add_target(&self, addr: SocketAddr) {
+        let mut t = self.shared.targets.lock().unwrap();
+        if !t.contains(&addr) {
+            t.push(addr);
+        }
+    }
+
+    /// Artık geçersiz yerel adres (köprüdeki kişi ayrıldı).
+    pub fn remove_target(&self, addr: SocketAddr) {
+        self.shared.targets.lock().unwrap().retain(|a| *a != addr);
+    }
+
+    /// Buluşma sunucusu kişinin ayrıldığını bildirdi.
+    pub fn drop_hint(&self, id: u64) {
+        let s = &self.shared;
+        let mut peers = s.peers.lock().unwrap();
+        if let Some(i) = peers.iter().position(|p| p.id == id && !p.alive(s.now_ms())) {
+            let p = peers.remove(i);
+            if p.joined {
+                (s.events)(Event::PeerLeft { id: p.id, name: p.display() });
+            }
+        }
+    }
+
+    /// Odadaki (bilinen) diğer kişi sayısı.
+    pub fn peer_count(&self) -> usize {
+        self.shared.peers.lock().unwrap().iter().filter(|p| p.id != self.shared.my_id).count()
+    }
+
+    /// Tek bir kişinin ses düzeyi (0 = sustur, 1 = normal, en fazla 3).
+    pub fn set_peer_volume(&self, id: u64, v: f32) {
+        if let Some(p) = self.shared.peers.lock().unwrap().iter_mut().find(|p| p.id == id) {
+            p.volume = v.clamp(0.0, 3.0);
+        }
+    }
+
+    pub fn set_muted(&self, m: bool) {
+        self.shared.muted.store(m, Ordering::Relaxed);
+    }
+    pub fn muted(&self) -> bool {
+        self.shared.muted.load(Ordering::Relaxed)
+    }
+    pub fn set_volume(&self, v: f32) {
+        store_f32(&self.shared.volume, v.clamp(0.0, 8.0));
+    }
+    pub fn volume(&self) -> f32 {
+        load_f32(&self.shared.volume)
+    }
+    /// Ses efektini değiştirir; yumuşak geçişle bir sonraki karede uygulanır.
+    pub fn set_voice(&self, v: VoiceSettings) {
+        *self.shared.voice.lock().unwrap() = v;
+        self.shared.voice_dirty.store(true, Ordering::Release);
+    }
+    pub fn voice(&self) -> VoiceSettings {
+        *self.shared.voice.lock().unwrap()
+    }
+    pub fn is_running(&self) -> bool {
+        self.shared.running.load(Ordering::Relaxed)
+    }
+    pub fn encrypted(&self) -> bool {
+        self.shared.crypto.is_some()
+    }
+
+    pub fn stats(&self) -> Stats {
+        let s = &self.shared;
+        let now = s.now_ms();
+        let mic = load_f32(&s.mic_level_db);
+        let first = s.first_rx_ms.load(Ordering::Relaxed);
+        let peers = s.peers.lock().unwrap();
+        let mut st = Stats {
+            never_connected: first == 0,
+            underruns: audio::UNDERRUNS.load(Ordering::Relaxed).saturating_sub(s.underruns_base),
+            mic_level_db: (!mic.is_nan()).then_some(mic),
+            agc_gain_db: load_f32(&s.agc_gain_db),
+            volume: load_f32(&s.volume),
+            muted: s.muted.load(Ordering::Relaxed),
+            mic_now: load_f32(&s.mic_now),
+            speaker_now: load_f32(&s.speaker_now),
+            encrypted: s.crypto.is_some(),
+            uptime_ms: now,
+            connected_ms: if first == 0 { 0 } else { now.saturating_sub(first) },
+            ..Default::default()
+        };
+        let (mut n, mut rtt, mut loss) = (0u32, 0u32, 0f64);
+        for p in peers.iter() {
+            let alive = p.alive(now);
+            let state = if !alive {
+                if p.last_any == 0 { PeerState::Connecting } else { PeerState::Lost }
+            } else if p.direct_ok(now) {
+                PeerState::Direct
+            } else {
+                PeerState::Relayed
+            };
+            let via = (state == PeerState::Relayed)
+                .then(|| p.relay.and_then(|r| peers.iter().find(|q| q.id == r)).map(|q| q.display()))
+                .flatten();
+            if alive {
+                n += 1;
+                rtt += p.rtt;
+                loss += p.jitter.loss_pct();
+                st.recovered += p.jitter.recovered;
+                st.concealed += p.jitter.concealed;
+                st.late += p.jitter.late;
+                st.buffer_ms = st.buffer_ms.max(p.jitter.depth_ms());
+                st.target_ms = st.target_ms.max(p.jitter.target_ms());
+                if st.peer.is_none() {
+                    st.peer = p.addr;
+                }
+            }
+            st.peers.push(PeerStats {
+                id: p.id,
+                name: p.display(),
+                state,
+                via,
+                addr: p.addr,
+                rtt_ms: p.rtt,
+                loss_pct: p.jitter.loss_pct(),
+                level: p.level,
+                volume: p.volume,
+                safety: p.safety.clone(),
+            });
+        }
+        if st.peer.is_none() {
+            st.peer = peers.first().and_then(|p| p.addr.or(p.candidates.first().copied()));
+        }
+        if st.peer.is_none() {
+            st.peer = s.targets.lock().unwrap().first().copied();
+        }
+        st.connected = n > 0;
+        if n > 0 {
+            st.rtt_ms = rtt / n;
+            st.loss_pct = loss / n as f64;
+        }
+        st
+    }
+
+    /// Görüşmeyi bitirir: tüm iş parçacıklarını ve ses cihazlarını kapatır, sonra herkese "ayrıldım" der
+    /// (önce durdurulur ki "ayrıldım"dan sonra yola çıkan bir ses paketi bizi geri eklemesin).
+    pub fn stop(&self) {
+        let s = &self.shared;
+        let was_running = s.running.swap(false, Ordering::Relaxed);
+        let handles: Vec<_> = self.handles.lock().unwrap().drain(..).collect();
+        for h in handles {
+            let _ = h.join();
+        }
+        if was_running {
+            let now = s.now_ms();
+            let bye = header(KIND_BYE, s.my_id);
+            let peers = s.peers.lock().unwrap();
+            for _ in 0..2 {
+                for p in peers.iter().filter(|p| p.id != s.my_id) {
+                    s.send_peer(&peers, p, &bye, now);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Görüşme başlamadan önce sokette birikmiş paketleri atar. Aksi halde, aynı porta önceki bir
+/// görüşmeden kalan (aynı parolayla şifrelenmiş, dolayısıyla geçerli görünen) paketler eski kişiyi
+/// yeni görüşmeye katabiliyordu. Karşı taraf sürekli paket gönderdiği için yeni görüşmede kaybolan olmaz.
+fn drain_socket(socket: &UdpSocket) {
+    if socket.set_nonblocking(true).is_err() {
+        return;
+    }
+    let mut junk = [0u8; 2048];
+    for _ in 0..10_000 {
+        match socket.recv_from(&mut junk) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(_) => {} // ör. Windows'ta ICMP "ulaşılamıyor" bildirimi: atla, devam et
+        }
+    }
+    let _ = socket.set_nonblocking(false);
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(200)));
+}
+
+/// Adlı iş parçacığı (Görev Yöneticisi / hata ayıklayıcıda görünür).
+fn spawn_named<F: FnOnce() + Send + 'static>(name: &str, f: F) -> JoinHandle<()> {
+    thread::Builder::new().name(name.into()).spawn(f).expect("iş parçacığı açılamadı")
+}
+
+fn rms(x: &[f32]) -> f32 {
+    (x.iter().map(|s| s * s).sum::<f32>() / x.len().max(1) as f32).sqrt()
+}
+
+/// Gerçek ses kartı: akışları aç, motor durana kadar tut.
+fn device_loop(
+    s: Arc<Shared>,
+    inp: Option<String>,
+    outp: Option<String>,
+    in_prod: ringbuf::HeapProd<f32>,
+    out_cons: ringbuf::HeapCons<f32>,
+    tx: mpsc::SyncSender<Result<DeviceInfo, String>>,
+) {
+    use cpal::traits::StreamTrait;
+    let opened = (|| {
+        let (is, ir, iname) = audio::start_input(inp.as_deref(), in_prod)?;
+        let (os, or, oname) = audio::start_output(outp.as_deref(), out_cons)?;
+        is.play().map_err(|e| e.to_string())?;
+        os.play().map_err(|e| e.to_string())?;
+        Ok((is, os, DeviceInfo { input_name: iname, input_rate: ir, output_name: oname, output_rate: or }))
+    })();
+    match opened {
+        Ok((is, os, info)) => {
+            let _ = tx.send(Ok(info));
+            while s.running.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(100));
+            }
+            drop(is);
+            drop(os);
+        }
+        Err(e) => {
+            let _ = tx.send(Err(e));
+        }
+    }
+}
+
+/// Testler için sanal ses kartı: 10 ms'de bir 480 örnek üretir / tüketir.
+fn virtual_device_loop(
+    s: Arc<Shared>,
+    v: VirtualIo,
+    mut in_prod: ringbuf::HeapProd<f32>,
+    mut out_cons: ringbuf::HeapCons<f32>,
+    tx: mpsc::SyncSender<Result<DeviceInfo, String>>,
+) {
+    let _ = tx.send(Ok(DeviceInfo {
+        input_name: "sanal".into(),
+        input_rate: SAMPLE_RATE,
+        output_name: "sanal".into(),
+        output_rate: SAMPLE_RATE,
+    }));
+    let mut buf = [0f32; 480];
+    let t0 = Instant::now();
+    let mut k = 0u64;
+    while s.running.load(Ordering::Relaxed) {
+        (v.input.lock().unwrap())(&mut buf);
+        in_prod.push_slice(&buf);
+        let n = out_cons.pop_slice(&mut buf);
+        let mut o = v.output.lock().unwrap();
+        o.extend_from_slice(&buf[..n]);
+        o.extend(std::iter::repeat(0.0).take(480 - n)); // boşalma = sessizlik
+        drop(o);
+        k += 1;
+        if let Some(d) = (t0 + Duration::from_millis(10 * k)).checked_duration_since(Instant::now()) {
+            thread::sleep(d);
+        }
+    }
+}
+
+/// Gürültünün en fazla kısılacağı miktar (dB). Sonsuz bastırma sessizlikte "vakum" hissi verir.
+const NOISE_ATTEN_DB: f32 = 60.0;
+
+/// Mikrofon → 48 kHz → gürültü bastırma (DeepFilterNet3) → AGC → Opus → herkese
+fn capture_loop(
+    s: Arc<Shared>,
+    mut cons: ringbuf::HeapCons<f32>,
+    in_rate: u32,
+    mut enc: Encoder,
+    denoise: bool,
+    use_agc: bool,
+) {
+    let mut agc = use_agc.then(Agc::new);
+    let mut voice = VoiceChanger::new(*s.voice.lock().unwrap());
+    let mut rs = Resampler::new(in_rate, SAMPLE_RATE);
+    let mut raw = vec![0f32; 4096];
+    let mut pcm48: Vec<f32> = Vec::with_capacity(FRAME * 4);
+    let mut dn = nnnoiseless::DenoiseState::new();
+    // Asıl gürültü bastırıcı DeepFilterNet3 (klavye/fare tıkırtıları dahil). Açılamazsa RNNoise.
+    // RNNoise her durumda AGC'nin konuşma algılaması için çalışır.
+    let mut dfn = if denoise {
+        match crate::denoise::Denoiser::new(NOISE_ATTEN_DB) {
+            Ok(d) => Some(d),
+            Err(e) => {
+                (s.events)(Event::Warning(format!("{e}; daha basit gürültü bastırma kullanılıyor")));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut dn_in = [0f32; nnnoiseless::DenoiseState::FRAME_SIZE];
+    let mut dn_out = [0f32; nnnoiseless::DenoiseState::FRAME_SIZE];
+    let mut frame = [0f32; FRAME];
+    let mut opus_buf = [0u8; 1500];
+    let mut seq: u32 = 0;
+    let mut prev: Vec<u8> = Vec::with_capacity(1500);
+
+    while s.running.load(Ordering::Relaxed) {
+        let n = cons.pop_slice(&mut raw);
+        if n == 0 {
+            // WASAPI ~10 ms'lik parçalar verir; daha sık uyanmak yalnızca CPU harcar.
+            thread::sleep(Duration::from_millis(8));
+            continue;
+        }
+        rs.process(&raw[..n], &mut pcm48);
+
+        while pcm48.len() >= FRAME {
+            frame.copy_from_slice(&pcm48[..FRAME]);
+            pcm48.drain(..FRAME);
+
+            if s.voice_dirty.swap(false, Ordering::Acquire) {
+                voice.set(*s.voice.lock().unwrap());
+            }
+
+            if s.muted.load(Ordering::Relaxed) {
+                frame.fill(0.0);
+                // Efektin iç durumu (yankı kuyrukları vb.) sessizlikle ilerlesin ama hiçbir şey sızmasın.
+                if voice.is_active() {
+                    voice.process(&mut frame);
+                    frame.fill(0.0);
+                }
+            } else {
+                // RNNoise 10 ms'lik (480 örnek) parçalar ve 16-bit ölçek bekler.
+                // Gürültü bastırma kapalı olsa da AGC'nin konuşma algılaması (VAD) için çalıştırılır;
+                // ikisi de kapalıysa hiç çalıştırılmaz.
+                for chunk in frame.chunks_mut(nnnoiseless::DenoiseState::FRAME_SIZE) {
+                    if !denoise && agc.is_none() {
+                        chunk.iter_mut().for_each(|x| *x = agc::soft_limit(*x));
+                        continue;
+                    }
+                    if let Some(d) = dfn.as_mut() {
+                        d.process(chunk);
+                    }
+                    for (d, x) in dn_in.iter_mut().zip(chunk.iter()) {
+                        *d = *x * 32767.0;
+                    }
+                    let vad = dn.process_frame(&mut dn_out, &dn_in);
+                    if denoise && dfn.is_none() {
+                        for (x, d) in chunk.iter_mut().zip(dn_out.iter()) {
+                            *x = *d / 32767.0;
+                        }
+                    }
+                    match agc.as_mut() {
+                        Some(a) => a.process(chunk, vad),
+                        None => chunk.iter_mut().for_each(|x| *x = agc::soft_limit(*x)),
+                    }
+                }
+                if let Some(a) = &agc {
+                    store_f32(&s.agc_gain_db, a.gain_db());
+                    if let Some(l) = a.level_db() {
+                        store_f32(&s.mic_level_db, l);
+                    }
+                }
+                if voice.is_active() {
+                    voice.process(&mut frame);
+                    frame.iter_mut().for_each(|x| *x = agc::soft_limit(*x));
+                }
+            }
+            store_f32(&s.mic_now, rms(&frame));
+
+            match enc.encode(&frame, &mut opus_buf) {
+                Ok(len) => {
+                    let mut pkt = header(KIND_AUDIO, s.my_id);
+                    pkt.extend_from_slice(&seq.to_be_bytes());
+                    pkt.extend_from_slice(&(len as u16).to_be_bytes());
+                    pkt.extend_from_slice(&opus_buf[..len]);
+                    pkt.extend_from_slice(&prev);
+                    s.broadcast(&pkt);
+                    prev.clear();
+                    prev.extend_from_slice(&opus_buf[..len]);
+                    seq = seq.wrapping_add(1);
+                }
+                Err(e) => (s.events)(Event::Warning(e)),
+            }
+        }
+    }
+}
+
+/// Ağ → (şifre çöz) → kişiye özel jitter tamponu; ping/pong, aktarma
+fn receiver_loop(s: Arc<Shared>) {
+    let mut buf = [0u8; 2048];
+    let mut warned = false;
+    while s.running.load(Ordering::Relaxed) {
+        let (n, src) = match s.socket.recv_from(&mut buf) {
+            Ok(v) => v,
+            Err(_) => continue, // zaman aşımı veya ICMP "ulaşılamıyor" — yok say
+        };
+        if n < 2 {
+            continue;
+        }
+        let plain: Vec<u8> = match (buf[0], &s.crypto) {
+            // Görüşmeye özel anahtar henüz gelmediyse (ilk saniye) sessizce atılır.
+            (TAG_SK, Some(c)) => match c.lock().unwrap().open(&buf[1..n]) {
+                Some(p) => p,
+                None => continue,
+            },
+            (TAG_ENC, Some(c)) => match c.lock().unwrap().open_room(&buf[1..n]) {
+                // Oda anahtarıyla yalnızca el sıkışma kabul edilir: içerik hep görüşmeye özel anahtarla gelmeli.
+                Some(p) if !p.is_empty() && handshake_kind(p[0]) => p,
+                Some(_) => continue,
+                None => {
+                    if !warned && !s.room_mode {
+                        (s.events)(Event::Warning(format!(
+                            "Çözülemeyen paket geldi ({src}) — parolalar farklı olabilir."
+                        )));
+                        warned = true;
+                    }
+                    continue;
+                }
+            },
+            (TAG_PLAIN, None) => buf[1..n].to_vec(),
+            (TAG_ENC | TAG_SK, None) | (TAG_PLAIN, Some(_)) => {
+                if !warned {
+                    (s.events)(Event::Warning(format!(
+                        "{src}: şifreleme ayarı uyuşmuyor (iki tarafta da parola olmalı ya da hiçbirinde olmamalı)."
+                    )));
+                    warned = true;
+                }
+                continue;
+            }
+            _ => continue, // STUN yanıtları vb.
+        };
+        s.handle(&plain, src, None);
+    }
+}
+
+/// Her kişinin jitter tamponu → Opus çözme / PLC → kişi ses düzeyi → karıştır → hoparlör
+fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, out_rate: u32) {
+    let mut rs = Resampler::new(SAMPLE_RATE, out_rate);
+    // (kişi, yayın sesi mi) → çözücü
+    let mut decs: HashMap<(u64, bool), (Decoder, Concealer)> = HashMap::new();
+    let mut vol = load_f32(&s.volume);
+    let mut pcm = [0f32; FRAME * 6];
+    let mut mix = [0f32; FRAME];
+    let mut out: Vec<f32> = Vec::with_capacity(FRAME * 2);
+    let mut frames: Vec<(u64, bool, Frame, f32)> = Vec::with_capacity(MAX_PEOPLE * 2);
+    let mut levels: Vec<(u64, f32)> = Vec::with_capacity(MAX_PEOPLE);
+    // Cihaz tamponunda ~40 ms ses tut (Windows uyku hassasiyeti ~15 ms).
+    let low_water = (out_rate as usize * 40) / 1000;
+
+    while s.running.load(Ordering::Relaxed) {
+        while prod.occupied_len() < low_water {
+            frames.clear();
+            {
+                let mut peers = s.peers.lock().unwrap();
+                let now = s.now_ms();
+                for p in peers.iter_mut() {
+                    frames.push((p.id, false, p.jitter.pop(), p.volume));
+                    if p.stream_jitter.is_some() && now.saturating_sub(p.stream_last) > 3000 {
+                        p.stream_jitter = None; // yayın bitti ya da izlemeyi bıraktık
+                    }
+                    if let Some(j) = p.stream_jitter.as_mut() {
+                        frames.push((p.id, true, j.pop(), p.stream_volume * p.volume.min(1.0)));
+                    }
+                }
+            }
+            decs.retain(|k, _| frames.iter().any(|f| f.0 == k.0 && f.1 == k.1));
+            mix.fill(0.0);
+            levels.clear();
+            for (id, stream, frame, pv) in frames.drain(..) {
+                let (dec, plc) = match decs.entry((id, stream)) {
+                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(e) => match Decoder::new() {
+                        Ok(d) => e.insert((d, Concealer::new())),
+                        Err(_) => continue,
+                    },
+                };
+                let x = &mut pcm[..FRAME];
+                match frame {
+                    Frame::Silence => plc.silence(x),
+                    Frame::Packet { data, jump } => {
+                        if jump {
+                            plc.discontinuity();
+                        }
+                        dec.decode(&data, &mut pcm);
+                        plc.good(&mut pcm[..FRAME]);
+                    }
+                    Frame::Lost => plc.conceal(x),
+                }
+                if !stream {
+                    levels.push((id, rms(&pcm[..FRAME])));
+                }
+                for (m, v) in mix.iter_mut().zip(pcm[..FRAME].iter()) {
+                    *m += v * pv;
+                }
+            }
+            if !levels.is_empty() {
+                let mut peers = s.peers.lock().unwrap();
+                for (id, l) in &levels {
+                    if let Some(p) = peers.iter_mut().find(|p| p.id == *id) {
+                        p.level = *l;
+                    }
+                }
+            }
+            // Ana ses düzeyi: kare boyunca yumuşak geçiş + sınırlayıcı (birkaç kişi aynı anda konuşsa da kırpmaz).
+            let target_vol = load_f32(&s.volume);
+            for (i, x) in mix.iter_mut().enumerate() {
+                let v = vol + (target_vol - vol) * (i as f32 + 1.0) / FRAME as f32;
+                *x = agc::soft_limit(*x * v);
+            }
+            vol = target_vol;
+            store_f32(&s.speaker_now, rms(&mix));
+            out.clear();
+            rs.process(&mix, &mut out);
+            prod.push_slice(&out);
+        }
+        // 40 ms tampon, 8 ms'lik uykuya rahatça yeter.
+        thread::sleep(Duration::from_millis(8));
+    }
+}
+
+/// Ping: NAT delme, gecikme ölçümü, kimin kime ulaştığını paylaşma, aktarıcı seçimi, ayrılanları silme.
+/// Her 250 ms'de bir döner.
+fn ping_loop(s: Arc<Shared>) {
+    let mut tick: u64 = 0;
+    while s.running.load(Ordering::Relaxed) {
+        let now = s.now_ms().max(1);
+        {
+            let mut peers = s.peers.lock().unwrap();
+
+            // Ayrılanlar: uzun süredir paket yok ve buluşma sunucusu da artık duyurmuyor.
+            let mut i = 0;
+            while i < peers.len() {
+                let p = &peers[i];
+                let seen = p.hint.max(p.created);
+                let gone = if p.last_any == 0 {
+                    now.saturating_sub(seen) > HINT_TIMEOUT_MS
+                } else {
+                    now.saturating_sub(p.last_any) > LEFT_TIMEOUT_MS && now.saturating_sub(p.hint) > HINT_TIMEOUT_MS
+                };
+                if gone && p.id != s.my_id {
+                    let p = peers.remove(i);
+                    if p.joined {
+                        (s.events)(Event::PeerLeft { id: p.id, name: p.display() });
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+
+            // Doğrudan yolu olmayanlara aktarıcı seç: ikimize de doğrudan bağlı, en hızlı kişi.
+            let snapshot: Vec<(u64, bool, u32, Vec<u64>)> =
+                peers.iter().map(|p| (p.id, p.direct_ok(now), p.rtt, p.reach.clone())).collect();
+            for p in peers.iter_mut() {
+                if p.direct_ok(now) {
+                    p.relay = None;
+                    continue;
+                }
+                p.relay = snapshot
+                    .iter()
+                    .filter(|(id, ok, _, reach)| *id != p.id && *ok && reach.contains(&p.id))
+                    .min_by_key(|(_, _, rtt, _)| *rtt)
+                    .map(|(id, ..)| *id);
+            }
+
+            let ping = s.ping_packet(&peers, now);
+            for p in peers.iter() {
+                if p.direct_ok(now) {
+                    if tick % 4 == 0 {
+                        s.send_to(&ping, p.addr.unwrap());
+                    }
+                    continue;
+                }
+                // Delme: tüm aday adreslere (ilk dakika 250 ms'de bir, sonra saniyede bir).
+                let fresh = now.saturating_sub(p.created.max(p.hint)) < PUNCH_FAST_MS || p.last_any != 0;
+                if fresh || tick % 4 == 0 {
+                    for a in p.candidates.iter().chain(p.addr.iter()) {
+                        s.send_to(&ping, *a);
+                    }
+                }
+                // Aktarıcı varsa onun üzerinden de (adını ve gecikmeyi öğrenmek için).
+                if p.relay.is_some() && tick % 4 == 0 {
+                    s.send_peer(&peers, p, &ping, now);
+                }
+            }
+            drop(peers);
+            for a in s.targets.lock().unwrap().iter() {
+                s.send_to(&ping, *a);
+            }
+        }
+        tick += 1;
+        for _ in 0..3 {
+            if !s.running.load(Ordering::Relaxed) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(83));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sanal ses kartlı bir katılımcı: belirli frekansta sinüs "konuşur", duyduğunu biriktirir.
+    fn katilimci(
+        ad: &str,
+        hz: f32,
+        key: [u8; 32],
+        targets: Vec<SocketAddr>,
+    ) -> (Engine, Arc<Mutex<Vec<f32>>>, u16) {
+        let sock = bind_socket(Some(0), false).unwrap();
+        let port = sock.local_addr().unwrap().port();
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let mut ph = 0f32;
+        let gen = move |b: &mut [f32]| {
+            for x in b.iter_mut() {
+                *x = 0.2 * (ph * std::f32::consts::TAU).sin();
+                ph = (ph + hz / 48_000.0).fract();
+            }
+        };
+        let cfg = Config {
+            denoise: false,
+            agc: false,
+            virtual_io: Some(VirtualIo { input: Arc::new(Mutex::new(gen)), output: out.clone() }),
+            ..Config::default()
+        };
+        let sess = Session { name: ad.into(), security: Security::RoomKey(key), targets };
+        let e = Engine::start(sock, sess, cfg, Arc::new(|_| {})).unwrap();
+        (e, out, port)
+    }
+
+    /// Sinyalin belirli frekanstaki gücü (Goertzel).
+    fn guc(x: &[f32], hz: f32) -> f32 {
+        let w = std::f32::consts::TAU * hz / 48_000.0;
+        let (mut s1, mut s2) = (0f32, 0f32);
+        for &v in x {
+            let s0 = v + 2.0 * w.cos() * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        (s1 * s1 + s2 * s2 - 2.0 * w.cos() * s1 * s2).sqrt() / x.len() as f32
+    }
+
+    /// Dört kişilik oda (aynı bilgisayarda): herkes diğer üçünü duyar, kendini duymaz.
+    #[test]
+    fn dort_kisilik_oda() {
+        let key = [7u8; 32];
+        let hz = [440f32, 660.0, 880.0, 1100.0];
+        let lo = |p: u16| SocketAddr::from(([127, 0, 0, 1], p));
+        let (a, oa, pa) = katilimci("Ayşe", hz[0], key, vec![]);
+        // Diğerleri buluşma sunucusu yerine yalnızca ilk kişinin adresini bilir; geri kalanını
+        // birbirlerinin PING'lerindeki "ulaşabildiklerim" listesinden değil, ilk kişi üzerinden
+        // aktarmayla ve sonra doğrudan delmeyle bulurlar. Burada basitlik için herkese herkesi veriyoruz.
+        let (b, ob, pb) = katilimci("Bora", hz[1], key, vec![lo(pa)]);
+        let (c, oc, pc) = katilimci("Cem", hz[2], key, vec![lo(pa), lo(pb)]);
+        let (d, od, _pd) = katilimci("Deniz", hz[3], key, vec![lo(pa), lo(pb), lo(pc)]);
+        thread::sleep(Duration::from_millis(3000));
+        for o in [&oa, &ob, &oc, &od] {
+            o.lock().unwrap().clear();
+        }
+        thread::sleep(Duration::from_millis(1500));
+        let outs = [oa, ob, oc, od];
+        for (i, e) in [&a, &b, &c, &d].iter().enumerate() {
+            let st = e.stats();
+            let names: Vec<_> = st.peers.iter().map(|p| format!("{}:{:?}", p.name, p.state)).collect();
+            println!("{i}: {names:?}");
+            assert_eq!(st.peers.len(), 3, "{i} herkesi görmeli");
+            assert!(st.peers.iter().all(|p| p.state == PeerState::Direct), "{i}: {names:?}");
+            let x = outs[i].lock().unwrap().clone();
+            for (j, h) in hz.iter().enumerate() {
+                let g = guc(&x, *h);
+                println!("  {i} ← {h} Hz: {g:.4}");
+                if i == j {
+                    assert!(g < 0.005, "{i} kendini duymamalı");
+                } else {
+                    assert!(g > 0.02, "{i}, {j}'yi duymalı");
+                }
+            }
+        }
+        for e in [&b, &c, &d] {
+            e.stop();
+        }
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(a.peer_count(), 0, "BYE ile herkes ayrılmış olmalı");
+    }
+
+    /// A ile C arasında doğrudan yol yok (birbirlerinin adresini hiç öğrenmezler ve bilmedikleri
+    /// kimlikten paket kabul etmezler); B ikisine de bağlı: ses B üzerinden aktarılır.
+    #[test]
+    fn aktarmali_baglanti() {
+        let key = [9u8; 32];
+        let lo = |p: u16| SocketAddr::from(([127, 0, 0, 1], p));
+        let (_b, ob, pb) = katilimci("Bora", 660.0, key, vec![]);
+        let (a, oa, _pa) = katilimci("Ayşe", 440.0, key, vec![lo(pb)]);
+        let (c, oc, _pc) = katilimci("Cem", 880.0, key, vec![lo(pb)]);
+        // A ve C'nin birbirinin kimliğini bilmesi için B'nin PING'lerindeki listeyi beklemek yetmez;
+        // aktarıcı seçimi kişinin kayıtlı olmasını ister. A'ya C'yi adressiz ipucu olarak ver.
+        thread::sleep(Duration::from_millis(1500));
+        let ida = a.my_id();
+        let idc = c.my_id();
+        a.add_hint(idc, "Cem", &[]);
+        c.add_hint(ida, "Ayşe", &[]);
+        thread::sleep(Duration::from_millis(3000));
+        for o in [&oa, &ob, &oc] {
+            o.lock().unwrap().clear();
+        }
+        thread::sleep(Duration::from_millis(1500));
+        let sa = a.stats();
+        let pc = sa.peers.iter().find(|p| p.id == idc).expect("A, C'yi tanımalı");
+        println!("A→C: {:?} via {:?}", pc.state, pc.via);
+        assert_eq!(pc.state, PeerState::Relayed);
+        assert_eq!(pc.via.as_deref(), Some("Bora"));
+        let xa = oa.lock().unwrap().clone();
+        let xc = oc.lock().unwrap().clone();
+        println!("A ← C {:.4}, C ← A {:.4}", guc(&xa, 880.0), guc(&xc, 440.0));
+        assert!(guc(&xa, 880.0) > 0.02, "A, C'yi aktarmayla duymalı");
+        assert!(guc(&xc, 440.0) > 0.02, "C, A'yı aktarmayla duymalı");
+        let _ = ob;
+    }
+}

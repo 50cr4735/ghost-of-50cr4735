@@ -1,0 +1,89 @@
+[package]
+name = "mokoko"
+version = "0.1.0"
+edition = "2021"
+description = "Mokoko — basit, kaliteli, uçtan uca şifreli P2P sesli görüşme"
+
+# Komut satırı sürümü (mokoko-cli.exe). Grafik arayüz gui/ klasöründedir (Ghost50cr4735.exe).
+[[bin]]
+name = "mokoko-cli"
+path = "src/main.rs"
+
+[dependencies]
+cpal = "0.15"
+unsafe-libopus = "0.2"
+nnnoiseless = { version = "0.5", default-features = false }
+# Güçlü gürültü bastırma (klavye, fare, fan…): DeepFilterNet3, 48 kHz, işlemcide gerçek zamanlı. MIT/Apache-2.0
+deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", tag = "v0.5.6", default-features = false, features = ["tract", "default-model", "default-model-ll"] }
+ndarray = "0.15"
+ringbuf = "0.4"
+clap = { version = "4", features = ["derive"] }
+chacha20poly1305 = "0.10"
+sha2 = "0.10"
+# Parola → anahtar: Argon2id (bellek-zor; ekran kartı/ASIC ile parola denemeyi çok pahalı yapar)
+argon2 = "0.5"
+# Görüşmeye özel geçici anahtarlar (ileri gizlilik): X25519 + HKDF
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+hkdf = "0.12"
+getrandom = "0.2"
+zeroize = "1"
+# Ghost modu: Tor ağı (Tor Projesi'nin resmi Rust uygulaması Arti). Gizli (.onion) oda adresi barındırma ve
+# ona bağlanma. Sürümler sabit: "experimental-api" (kendi anahtarımızla .onion) sürümler arasında değişebilir.
+arti-client = { version = "=0.49.0", default-features = false, features = ["tokio", "native-tls", "compression", "static-sqlite", "onion-service-client", "onion-service-service", "experimental-api", "ephemeral-keystore", "vanguards", "keymgr"] }
+tor-keymgr = "=0.49.0"
+tor-config = "=0.49.0"
+safelog = "0.10"
+tor-hsservice = "=0.49.0"
+tor-hscrypto = "=0.49.0"
+tor-llcrypto = "=0.49.0"
+tor-cell = "=0.49.0"
+tor-rtcompat = "=0.49.0"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# UDP soket tampon boyutları (görüntü/dosya aktarımı)
+socket2 = "0.6"
+
+# Ekran yayını: Windows Graphics Capture, Direct3D 11, Media Foundation (donanım H.264), WASAPI (bilgisayar sesi)
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Graphics",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_MediaFoundation",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.62"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+# Opus ve RNNoise debug modda bile hızlı çalışsın
+[profile.dev.package."*"]
+opt-level = 3
+
+[workspace]
+members = ["gui"]

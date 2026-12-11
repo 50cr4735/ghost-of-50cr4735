@@ -1,0 +1,447 @@
+//! Ekran yayını: yakalama (Windows Graphics Capture) → GPU'da NV12'ye dönüştürme → donanım H.264
+//! kodlayıcı (Media Foundation: Intel Quick Sync / NVIDIA NVENC / AMD AMF) → `transport` ile izleyicilere.
+//! İzleyici tarafında kareler arayüze (WebView2 içindeki donanım H.264 çözücüsüne) verilir.
+
+pub mod transport;
+
+#[cfg(windows)]
+pub mod capture;
+#[cfg(windows)]
+pub mod encoder;
+#[cfg(windows)]
+pub mod gpu;
+#[cfg(windows)]
+pub mod loopback;
+#[cfg(windows)]
+pub mod pipeline;
+
+use crate::engine::Net;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+pub use transport::{EncodedFrame, FrameSink, StreamIn, StreamInfo, StreamOut};
+use transport::{KIND_FEEDBACK, KIND_INFO, KIND_NACK, KIND_VIDEO, KIND_WATCH};
+
+/// Yayın kalitesi seçenekleri: (kimlik, ad, yükseklik, fps, en yüksek kbps).
+/// Bit hızları ekran/oyun görüntüsü için H.264'te iyi kaliteye göre; ağ elvermezse kendiliğinden düşer.
+pub const QUALITIES: &[(&str, &str, u16, u8, u32)] = &[
+    ("720p30", "720p · 30 FPS", 720, 30, 3_000),
+    ("720p60", "720p · 60 FPS", 720, 60, 4_500),
+    ("720p120", "720p · 120 FPS", 720, 120, 7_000),
+    ("1080p30", "1080p · 30 FPS", 1080, 30, 6_000),
+    ("1080p60", "1080p · 60 FPS", 1080, 60, 9_000),
+    ("1080p120", "1080p · 120 FPS", 1080, 120, 14_000),
+    ("1440p30", "2K (1440p) · 30 FPS", 1440, 30, 10_000),
+    ("1440p60", "2K (1440p) · 60 FPS", 1440, 60, 16_000),
+    ("1440p120", "2K (1440p) · 120 FPS", 1440, 120, 25_000),
+    ("2160p30", "4K · 30 FPS", 2160, 30, 18_000),
+    ("2160p60", "4K · 60 FPS", 2160, 60, 28_000),
+    ("2160p120", "4K · 120 FPS", 2160, 120, 45_000),
+];
+
+/// Bir görüşmedeki yayınlar: bizimki (varsa) ve izlediklerimiz.
+pub struct VideoHub {
+    net: Net,
+    remote: Mutex<HashMap<u64, (StreamInfo, Instant)>>,
+    out: Mutex<Option<Arc<StreamOut>>>,
+    ins: Mutex<HashMap<u64, Arc<StreamIn>>>,
+}
+
+impl VideoHub {
+    pub fn start(net: Net) -> Arc<VideoHub> {
+        let hub = Arc::new(VideoHub {
+            net: net.clone(),
+            remote: Mutex::new(HashMap::new()),
+            out: Mutex::new(None),
+            ins: Mutex::new(HashMap::new()),
+        });
+        let w = Arc::downgrade(&hub);
+        let h = |f: fn(&VideoHub, u64, &[u8])| {
+            let w: Weak<VideoHub> = w.clone();
+            Arc::new(move |from: u64, b: &[u8]| {
+                if let Some(h) = w.upgrade() {
+                    f(&h, from, b)
+                }
+            })
+        };
+        net.set_handler(KIND_INFO, h(VideoHub::on_info));
+        net.set_handler(KIND_WATCH, h(|s, f, b| s.with_out(|o| o.on_watch(f, b))));
+        net.set_handler(KIND_NACK, h(|s, f, b| s.with_out(|o| o.on_nack(f, b))));
+        net.set_handler(KIND_FEEDBACK, h(|s, f, b| s.with_out(|o| o.on_feedback(f, b))));
+        net.set_handler(KIND_VIDEO, h(|s, f, b| {
+            let i = s.ins.lock().unwrap().get(&f).cloned();
+            if let Some(i) = i {
+                i.on_video(b);
+            }
+        }));
+        hub
+    }
+
+    pub fn net(&self) -> Net {
+        self.net.clone()
+    }
+
+    fn with_out(&self, f: impl FnOnce(&StreamOut)) {
+        let o = self.out.lock().unwrap().clone();
+        if let Some(o) = o {
+            f(&o);
+        }
+    }
+
+    fn on_info(&self, from: u64, b: &[u8]) {
+        let Some(info) = StreamInfo::decode(b) else { return };
+        let mut r = self.remote.lock().unwrap();
+        if info.ended {
+            r.remove(&from);
+        } else {
+            if let Some(i) = self.ins.lock().unwrap().get(&from) {
+                i.set_stream(info.id);
+            }
+            r.insert(from, (info, Instant::now()));
+        }
+    }
+
+    /// Şu an yayın yapan kişiler.
+    pub fn streams(&self) -> Vec<(u64, StreamInfo)> {
+        let mut r = self.remote.lock().unwrap();
+        r.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(4));
+        r.iter().map(|(k, (i, _))| (*k, i.clone())).collect()
+    }
+
+    pub fn stream_of(&self, from: u64) -> Option<StreamInfo> {
+        self.streams().into_iter().find(|(f, _)| *f == from).map(|(_, i)| i)
+    }
+
+    /// Kendi yayınımızın taşıma katmanını bağlar ya da (None) çözer.
+    pub fn set_out(&self, o: Option<Arc<StreamOut>>) {
+        let old = std::mem::replace(&mut *self.out.lock().unwrap(), o);
+        if let Some(old) = old {
+            old.stop();
+        }
+    }
+
+    pub fn out(&self) -> Option<Arc<StreamOut>> {
+        self.out.lock().unwrap().clone()
+    }
+
+    /// `from` kişisinin yayınını izlemeye başlar; kareler sırayla `sink`'e gelir.
+    pub fn watch(&self, from: u64, sink: FrameSink) -> Arc<StreamIn> {
+        let i = Arc::new(StreamIn::start(self.net.clone(), from, sink));
+        if let Some(info) = self.stream_of(from) {
+            i.set_stream(info.id);
+        }
+        let old = self.ins.lock().unwrap().insert(from, i.clone());
+        if let Some(o) = old {
+            o.stop();
+        }
+        i
+    }
+
+    pub fn watching(&self) -> Vec<u64> {
+        self.ins.lock().unwrap().keys().copied().collect()
+    }
+
+    pub fn stop(&self) {
+        for k in [KIND_INFO, KIND_WATCH, KIND_NACK, KIND_FEEDBACK, KIND_VIDEO] {
+            self.net.remove_handler(k);
+        }
+        self.set_out(None);
+        let ins: Vec<_> = self.ins.lock().unwrap().drain().map(|(_, v)| v).collect();
+        for i in ins {
+            i.stop();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{self, Config, Engine, Security, Session, VirtualIo};
+    use std::net::SocketAddr;
+    use std::thread;
+
+    fn kisi(ad: &str, targets: Vec<SocketAddr>, kayip: u8) -> (Engine, u16) {
+        kisi_hat(ad, targets, kayip, 0, 0)
+    }
+
+    fn kisi_hat(ad: &str, targets: Vec<SocketAddr>, kayip: u8, hat_kbps: u32, tampon_ms: u32) -> (Engine, u16) {
+        let sock = engine::bind_socket(Some(0), false).unwrap();
+        let port = sock.local_addr().unwrap().port();
+        let cfg = Config {
+            denoise: false,
+            agc: false,
+            loss_pct: kayip,
+            shaper_kbps: hat_kbps,
+            shaper_queue_ms: tampon_ms,
+            virtual_io: Some(VirtualIo {
+                input: Arc::new(Mutex::new(|b: &mut [f32]| b.fill(0.0))),
+                output: Arc::new(Mutex::new(Vec::new())),
+            }),
+            ..Config::default()
+        };
+        let sess = Session { name: ad.into(), security: Security::RoomKey([5; 32]), targets };
+        (Engine::start(sock, sess, cfg, Arc::new(|_| {})).unwrap(), port)
+    }
+
+    /// Sahte kare: ilk 4 bayt kare numarası, gerisi numaradan türetilen desen. Boyut, gerçek kodlayıcı gibi
+    /// hedef bit hızına göre (anahtar kare 4 kat).
+    fn sahte(n: u32, key: bool, len: usize) -> EncodedFrame {
+        let mut d = n.to_be_bytes().to_vec();
+        d.extend((0..len).map(|i| (i as u32 ^ n.wrapping_mul(31)) as u8));
+        EncodedFrame { data: d, key, ts_ms: n * 16 }
+    }
+
+    /// %3 kayıplı ağda 60 FPS, ~15 Mbps yayın: kareler sırayla, bozulmadan ve neredeyse eksiksiz gelir.
+        /// Gerçek Tor ağı: üç kişi (kuran + iki katılan). Katılanlar birbirini kuran üzerinden bulmalı; kuran ekran
+    /// paylaşırken izleyenin duyduğu ses kesilmemeli ve gecikmesi patlamamalı. İnternet ister.
+    #[test]
+    #[ignore]
+    fn tor_uc_kisi_ve_yayin() {
+        use crate::tor::{MemberFn, TorRoom};
+        let seed = crate::keyring::random_bytes::<32>();
+        let mk = |ad: &str, tone: bool| {
+            let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            let addr = sock.local_addr().unwrap();
+            let out = Arc::new(Mutex::new(Vec::new()));
+            let mut ph = 0f32;
+            let cfg = Config {
+                denoise: false,
+                agc: false,
+                ghost: true,
+                jitter_ms: 250,
+                virtual_io: Some(VirtualIo {
+                    input: Arc::new(Mutex::new(move |b: &mut [f32]| {
+                        for x in b.iter_mut() {
+                            ph += 440.0 * std::f32::consts::TAU / 48_000.0;
+                            *x = if tone { 0.3 * ph.sin() } else { 0.0 };
+                        }
+                    })),
+                    output: out.clone(),
+                }),
+                ..Config::default()
+            };
+            let sess = Session { name: ad.into(), security: Security::RoomKey([9; 32]), targets: vec![] };
+            (Arc::new(Engine::start(sock, sess, cfg, Arc::new(|_| {})).unwrap()), addr, out)
+        };
+        let hook = |e: Arc<Engine>| -> MemberFn { Arc::new(move |a, on| if on { e.add_target(a) } else { e.remove_target(a) }) };
+        let (a, aa, _) = mk("Kuran", true);
+        let (b, ab, _) = mk("Bir", false);
+        let (c, ac, out_c) = mk("İki", false);
+        let t0 = Instant::now();
+        let ta = TorRoom::start(&seed, true, aa, hook(a.clone())).unwrap();
+        let tb = TorRoom::start(&seed, false, ab, hook(b.clone())).unwrap();
+        let tc = TorRoom::start(&seed, false, ac, hook(c.clone())).unwrap();
+        let full = |e: &Engine| {
+            let p = e.stats().peers;
+            p.len() == 2 && p.iter().all(|p| p.rtt_ms > 0)
+        };
+        while !(full(&a) && full(&b) && full(&c)) && t0.elapsed() < Duration::from_secs(480) {
+            thread::sleep(Duration::from_millis(500));
+        }
+        println!("{:.0} sn: {} | {} | {}", t0.elapsed().as_secs_f64(), ta.status(), tb.status(), tc.status());
+        assert!(full(&a) && full(&b) && full(&c), "üç kişi birbirini bulamadı");
+        let rtts = |e: &Engine| e.stats().peers.iter().map(|p| format!("{} {} ms", p.name, p.rtt_ms)).collect::<Vec<_>>().join(", ");
+        println!("Bir → [{}]   İki → [{}]", rtts(&b), rtts(&c));
+
+        // Ekran paylaşımı: kuran yayınlar, "İki" izler
+        let ha = VideoHub::start(a.net());
+        let hc = VideoHub::start(c.net());
+        let so = Arc::new(StreamOut::start(
+            a.net(),
+            StreamInfo { id: 5, width: 1280, height: 720, fps: 30, kbps: 1500, audio: false, ended: false },
+        ));
+        ha.set_out(Some(so.clone()));
+        let w0 = Instant::now();
+        while !hc.streams().iter().any(|(_, i)| i.id == 5) && w0.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(100));
+        }
+        let got = Arc::new(Mutex::new(0u32));
+        let g = got.clone();
+        let rx = hc.watch(a.my_id(), Box::new(move |_f: EncodedFrame| *g.lock().unwrap() += 1));
+        out_c.lock().unwrap().clear();
+        let total = 30 * 20u32; // 20 sn
+        let start = Instant::now();
+        let mut max_rtt = 0;
+        for n in 0..total {
+            let key = so.take_key_request() || n % 300 == 0;
+            let len = so.target_kbps() as usize * 1000 / 8 / 30 * if key { 4 } else { 1 };
+            so.push(sahte(n, key, len.max(200)));
+            if n % 30 == 0 {
+                let r = c.stats().peers.iter().find(|p| p.name == "Kuran").map_or(0, |p| p.rtt_ms);
+                max_rtt = max_rtt.max(r);
+                println!("{:2} sn: hedef {} kbps, İki↔Kuran ses gidiş-dönüş {} ms", n / 30, so.target_kbps(), r);
+            }
+            let due = start + Duration::from_micros(33_333 * (n as u64 + 1));
+            if let Some(d) = due.checked_duration_since(Instant::now()) {
+                thread::sleep(d);
+            }
+        }
+        let o = out_c.lock().unwrap().clone();
+        // Sesin kesildiği 20 ms'lik dilimler
+        let gaps = o.chunks(960).filter(|ch| ch.iter().map(|x| x * x).sum::<f32>() / (ch.len() as f32) < 0.001).count();
+        let frames = *got.lock().unwrap();
+        println!(
+            "yayın: {frames}/{total} kare, son hedef {} kbps, atlanan {}; ses: {} dilimden {} sessiz; en yüksek gidiş-dönüş {max_rtt} ms",
+            so.target_kbps(),
+            rx.stats().dropped,
+            o.len() / 960,
+            gaps
+        );
+        ha.stop();
+        hc.stop();
+        assert!(frames > total / 5, "yayın neredeyse hiç ulaşmadı");
+        assert!(gaps * 10 < o.len() / 960, "ses çok kesildi");
+        drop((ta, tb, tc));
+    }
+
+#[test]
+    fn yayin_kayipla() {
+        let lo = |p: u16| SocketAddr::from(([127, 0, 0, 1], p));
+        let (a, pa) = kisi("Yayıncı", vec![], 3);
+        let (b, _) = kisi("İzleyici", vec![lo(pa)], 3);
+        let ha = VideoHub::start(a.net());
+        let hb = VideoHub::start(b.net());
+        let t = Instant::now();
+        while (a.net().peers().is_empty() || b.net().peers().is_empty()) && t.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let out = Arc::new(StreamOut::start(
+            a.net(),
+            StreamInfo { id: 77, width: 1920, height: 1080, fps: 60, kbps: 20_000, audio: false, ended: false },
+        ));
+        ha.set_out(Some(out.clone()));
+        thread::sleep(Duration::from_millis(1200)); // bilgi paketi gelsin
+
+        let got: Arc<Mutex<Vec<(u32, bool, bool)>>> = Arc::new(Mutex::new(Vec::new()));
+        let g = got.clone();
+        assert!(hb.streams().iter().any(|(_, i)| i.id == 77), "yayın duyurusu gelmeli");
+        let a_id = a.my_id();
+        let rx = hb.watch(
+            a_id,
+            Box::new(move |f: EncodedFrame| {
+                let n = u32::from_be_bytes(f.data[..4].try_into().unwrap());
+                let ok = f.data == sahte(n, f.key, f.data.len() - 4).data;
+                g.lock().unwrap().push((n, f.key, ok));
+            }),
+        );
+        let total = 300u32; // 5 sn
+        let start = Instant::now();
+        for n in 0..total {
+            let key = out.take_key_request() || n % 240 == 0;
+            let len = out.target_kbps() as usize * 1000 / 8 / 60 * if key { 4 } else { 1 } + (n as usize * 7919) % 3000;
+            out.push(sahte(n, key, len));
+            if n % 60 == 0 {
+                println!("{} sn: hedef {} kbps", n / 60, out.target_kbps());
+            }
+            let due = start + Duration::from_micros(16_667 * (n as u64 + 1));
+            if let Some(d) = due.checked_duration_since(Instant::now()) {
+                thread::sleep(d);
+            }
+        }
+        thread::sleep(Duration::from_millis(800));
+        let v = got.lock().unwrap().clone();
+        let st = rx.stats();
+        println!(
+            "teslim {} / {}, atlanan {}, izleyici {}, hedef {} kbps, gönderilen {:.1} MB",
+            v.len(),
+            total,
+            st.dropped,
+            out.watchers(),
+            out.target_kbps(),
+            out.inner.sent_bytes.load(Ordering::Relaxed) as f64 / 1e6
+        );
+        assert!(v.iter().all(|x| x.2), "bozuk kare");
+        assert!(v.windows(2).all(|w| w[1].0 > w[0].0), "sıra bozuk");
+        assert!(v.first().is_some_and(|x| x.1), "ilk kare anahtar kare olmalı");
+        let first = v[0].0;
+        assert!(v.len() as f64 >= (total - first) as f64 * 0.9, "çok kare kayboldu: {}", v.len());
+        hb.stop();
+        ha.stop();
+    }
+    use std::sync::atomic::Ordering;
+
+    /// İki taraf aynı güvenlik kodunu görür (geçici anahtarlar ping'le değişildi).
+    #[test]
+    fn guvenlik_kodu_iki_tarafta_ayni() {
+        let lo = |p: u16| SocketAddr::from(([127, 0, 0, 1], p));
+        let (a, pa) = kisi("A", vec![], 0);
+        let (b, _) = kisi("B", vec![lo(pa)], 0);
+        let t = Instant::now();
+        let code = |e: &Engine| e.stats().peers.first().and_then(|p| p.safety.clone());
+        while (code(&a).is_none() || code(&b).is_none()) && t.elapsed() < Duration::from_secs(6) {
+            thread::sleep(Duration::from_millis(50));
+        }
+        let (ca, cb) = (code(&a), code(&b));
+        println!("A: {ca:?}, B: {cb:?}");
+        assert!(ca.is_some());
+        assert_eq!(ca, cb);
+    }
+
+    /// Arkadaşın durumu: yayıncının yükleme hattı 12 Mbps, modemi 1 saniyeye kadar biriktiriyor ("bufferbloat"),
+    /// yayın 28 Mbps'ye (4K60) kadar çıkmak istiyor. Bit hızı hattı doldurmamalı: yayıncının sesi
+    /// (aynı hattan gider) gecikmemeli. Kodlayıcı benzetimi her karede hedef bit hızı kadar veri üretir.
+    #[test]
+    fn darbogazda_ses_gecikmez() {
+        let lo = |p: u16| SocketAddr::from(([127, 0, 0, 1], p));
+        let (a, pa) = kisi_hat("Yayıncı", vec![], 0, 12_000, 1000);
+        let (b, _) = kisi("İzleyici", vec![lo(pa)], 0);
+        let ha = VideoHub::start(a.net());
+        let hb = VideoHub::start(b.net());
+        let t = Instant::now();
+        while (a.net().peers().is_empty() || b.net().peers().is_empty()) && t.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let out = Arc::new(StreamOut::start(
+            a.net(),
+            StreamInfo { id: 9, width: 3840, height: 2160, fps: 60, kbps: 28_000, audio: false, ended: false },
+        ));
+        ha.set_out(Some(out.clone()));
+        thread::sleep(Duration::from_millis(1200));
+        let got = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let g = got.clone();
+        let _rx = hb.watch(a.my_id(), Box::new(move |_f: EncodedFrame| {
+            g.fetch_add(1, Ordering::Relaxed);
+        }));
+        let secs = 14u32;
+        let start = Instant::now();
+        let mut rtts: Vec<(f64, u32, u32)> = Vec::new();
+        let mut n = 0u32;
+        while start.elapsed() < Duration::from_secs(secs as u64) {
+            let kbps = out.target_kbps();
+            let key = out.take_key_request();
+            let len = (kbps as usize * 1000 / 8 / 60) * if key { 4 } else { 1 };
+            let mut d = n.to_be_bytes().to_vec();
+            d.resize(len.max(8), 7);
+            out.push(EncodedFrame { data: d, key, ts_ms: n * 16 });
+            n += 1;
+            if n % 15 == 0 {
+                let r = b.stats().peers.first().map_or(0, |p| p.rtt_ms);
+                rtts.push((start.elapsed().as_secs_f64(), r, kbps));
+            }
+            let due = start + Duration::from_micros(16_667 * n as u64);
+            if let Some(d) = due.checked_duration_since(Instant::now()) {
+                thread::sleep(d);
+            }
+        }
+        for (t, r, k) in &rtts {
+            if (*t * 4.0).round() as u32 % 4 == 0 {
+                println!("{t:5.1} sn: ses gidiş-dönüş {r:4} ms, yayın hedefi {k:5} kbps");
+            }
+        }
+        let late: Vec<&(f64, u32, u32)> = rtts.iter().filter(|x| x.0 > 6.0).collect();
+        let mut r: Vec<u32> = late.iter().map(|x| x.1).collect();
+        r.sort();
+        let med = r[r.len() / 2];
+        let max = *r.last().unwrap();
+        let ks: Vec<u32> = late.iter().map(|x| x.2).collect();
+        let kavg = ks.iter().sum::<u32>() as f64 / ks.len() as f64;
+        let frames = got.load(Ordering::Relaxed);
+        println!("6. sn'den sonra: gidiş-dönüş ortanca {med} ms, en kötü {max} ms; ortalama hedef {kavg:.0} kbps; teslim {frames}/{n} kare");
+        assert!(med < 120, "ses gecikmesi yüksek: {med} ms");
+        assert!(max < 350, "ses gecikmesi sıçradı: {max} ms");
+        assert!(kavg > 5_000.0 && kavg < 12_000.0, "bit hızı hatta uymadı: {kavg}");
+        assert!(frames as f64 > n as f64 * 0.8, "çok kare kayboldu: {frames}/{n}");
+        hb.stop();
+        ha.stop();
+    }
+}

@@ -1,0 +1,24 @@
+//! Mokoko — basit ama etkili P2P sesli görüşme çekirdeği (bire bir ya da 8 kişiye kadar oda).
+//!
+//! Akış:
+//!   Mikrofon → 48 kHz → DeepFilterNet3 → AGC → Opus (20 ms) + önceki karenin yedeği → şifrele → herkese UDP
+//!   UDP → çöz → kişiye özel jitter tamponu → Opus çözme / PLC → karıştır → ses düzeyi → hoparlör
+//!   Odada birbirini bulma: `room` + `signal` (MQTT üzerinden şifreli adres duyurusu)
+
+pub mod agc;
+pub mod chat;
+pub mod audio;
+pub mod codec;
+pub mod crypto;
+pub mod denoise;
+pub mod engine;
+pub mod jitter;
+pub mod keyring;
+pub mod plc;
+pub mod resample;
+pub mod room;
+pub mod signal;
+pub mod stun;
+pub mod tor;
+pub mod video;
+pub mod voice;

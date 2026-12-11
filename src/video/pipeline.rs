@@ -1,0 +1,287 @@
+//! Ekran yayını hattı: yakala → (ekran kartında) NV12'ye dönüştür/ölçekle → donanım H.264 → `StreamOut`.
+//! Kendi iş parçacığında çalışır. İzleyici yokken kodlama yapılmaz (ekran kartı boşta kalır).
+
+use super::capture::{init_thread, Capture};
+use super::encoder::HwEncoder;
+use super::gpu::{monitors, target_size, Converter, Gpu, Monitor};
+use super::transport::StreamOut;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+/// Yayının gerçek özellikleri.
+#[derive(Clone, Debug)]
+pub struct PipeInfo {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub encoder: String,
+    pub adapter: String,
+}
+
+pub struct Pipeline {
+    running: Arc<AtomicBool>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+    pub info: PipeInfo,
+    /// Çalışırken oluşan hata (yayın durduysa)
+    pub error: Arc<Mutex<Option<String>>>,
+    /// Son saniyede kodlanan kare sayısı
+    pub fps_now: Arc<AtomicU32>,
+}
+
+struct Parts {
+    gpu: Gpu,
+    cap: Capture,
+    conv: Converter,
+    enc: HwEncoder,
+}
+
+fn build(mon: &Monitor, luid: Option<(u32, i32)>, max_h: u32, fps: u32, kbps: u32) -> Result<Parts, String> {
+    let gpu = Gpu::new(luid)?;
+    let cap = Capture::new(&gpu, mon)?;
+    let (sw, sh) = cap.size();
+    let (w, h) = target_size(sw, sh, max_h);
+    let conv = Converter::new(&gpu, sw, sh, w, h, fps, 6)?;
+    // 120 FPS'yi (özellikle 4K'da) her kodlayıcı desteklemez: olmazsa 60 FPS ile başla.
+    let enc = match HwEncoder::new(&gpu, w, h, fps, kbps) {
+        Ok(e) => e,
+        Err(e) if fps > 60 => HwEncoder::new(&gpu, w, h, 60, kbps).map_err(|_| e)?,
+        Err(e) => return Err(e),
+    };
+    Ok(Parts { gpu, cap, conv, enc })
+}
+
+impl Pipeline {
+    /// `monitor` ekranını en fazla `max_h` yükseklik ve `fps` kare hızında yayınlamaya başlar.
+    pub fn start(out: Arc<StreamOut>, monitor: usize, max_h: u32, fps: u32, kbps: u32) -> Result<Pipeline, String> {
+        let running = Arc::new(AtomicBool::new(true));
+        let error = Arc::new(Mutex::new(None));
+        let fps_now = Arc::new(AtomicU32::new(0));
+        let (tx, rx) = mpsc::channel::<Result<PipeInfo, String>>();
+        let (r, e, f) = (running.clone(), error.clone(), fps_now.clone());
+        let t = thread::Builder::new()
+            .name("mokoko-ekran".into())
+            .spawn(move || {
+                init_thread();
+                let mon = match monitors().and_then(|m| m.into_iter().nth(monitor).ok_or_else(|| "Ekran bulunamadı".to_string())) {
+                    Ok(m) => m,
+                    Err(x) => {
+                        let _ = tx.send(Err(x));
+                        return;
+                    }
+                };
+                let fps = fps.min(mon.refresh.max(30)).max(1);
+                // Önce ekranın bağlı olduğu ekran kartı (kopyalama yok); kodlayıcısı yoksa diğer kartlar.
+                let mut parts = build(&mon, Some(mon.adapter_luid), max_h, fps, kbps);
+                if parts.is_err() {
+                    let first_err = parts.as_ref().err().cloned().unwrap_or_default();
+                    parts = build(&mon, None, max_h, fps, kbps).map_err(|_| first_err);
+                }
+                let mut p = match parts {
+                    Ok(p) => p,
+                    Err(x) => {
+                        let _ = tx.send(Err(x));
+                        return;
+                    }
+                };
+                let info = PipeInfo {
+                    width: p.enc.width,
+                    height: p.enc.height,
+                    fps: p.enc.fps,
+                    encoder: p.enc.name.clone(),
+                    adapter: p.gpu.adapter_name.clone(),
+                };
+                out.set_format(info.width as u16, info.height as u16, info.fps as u8);
+                let _ = tx.send(Ok(info));
+                if let Err(x) = run(&mut p, &out, &r, &f, max_h) {
+                    *e.lock().unwrap() = Some(x);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        let info = match rx.recv() {
+            Ok(Ok(i)) => i,
+            Ok(Err(e)) => {
+                let _ = t.join();
+                return Err(e);
+            }
+            Err(_) => return Err("Ekran yayını başlatılamadı".into()),
+        };
+        Ok(Pipeline { running, thread: Mutex::new(Some(t)), info, error, fps_now })
+    }
+
+    pub fn stop(&self) {
+        self.running.store(false, Ordering::Relaxed);
+        if let Some(t) = self.thread.lock().unwrap().take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for Pipeline {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32, max_h: u32) -> Result<(), String> {
+    let interval = Duration::from_micros(1_000_000 / p.enc.fps as u64);
+    // Test: ekran durağan olsa da her kareyi kodla (kodlayıcının gerçek hızını ölçmek için).
+    let force = cfg!(test) && std::env::var("MOKOKO_ZORLA").is_ok();
+    let start = Instant::now();
+    let mut next_due = start;
+    let mut have_frame = false;
+    let mut fresh = false;
+    let mut pending_key = true;
+    let mut last_encode = start;
+    let mut count = 0u32;
+    let mut count_at = start;
+    let mut last_rebuild = start;
+    while running.load(Ordering::Relaxed) {
+        for f in p.enc.poll()? {
+            out.push(f);
+        }
+        let want = out.target_kbps();
+        if p.enc.fixed_rate {
+            // Bit hızı ancak kodlayıcıyı yeniden kurarak değişiyor: büyük farkta ve en fazla 3 sn'de bir.
+            let have = p.enc.bitrate();
+            let far = want * 10 < have * 8 || want * 10 > have * 13;
+            if far && last_rebuild.elapsed() > Duration::from_secs(3) {
+                p.enc = HwEncoder::new(&p.gpu, p.enc.width, p.enc.height, p.enc.fps, want)?;
+                last_rebuild = Instant::now();
+                pending_key = true;
+            }
+        } else {
+            p.enc.set_bitrate(want);
+        }
+        if out.take_key_request() {
+            pending_key = true;
+        }
+
+        // En yeni ekran karesini al (yalnızca ekran değiştiyse gelir).
+        if let Some(f) = p.cap.latest() {
+            if f.width != p.conv.in_w || f.height != p.conv.in_h {
+                // Ekran çözünürlüğü değişti: dönüştürücüyü (gerekirse kodlayıcıyı da) yeniden kur.
+                let (w, h) = target_size(f.width, f.height, max_h);
+                p.conv = Converter::new(&p.gpu, f.width, f.height, w, h, p.enc.fps, 6)?;
+                if (w, h) != (p.enc.width, p.enc.height) {
+                    let kbps = p.enc.bitrate();
+                    p.enc = HwEncoder::new(&p.gpu, w, h, p.enc.fps, kbps)?;
+                    out.set_format(w as u16, h as u16, p.enc.fps as u8);
+                }
+                pending_key = true;
+            }
+            p.conv.load(&f.texture);
+            have_frame = true;
+            fresh = true;
+        }
+
+        let now = Instant::now();
+        if now >= next_due {
+            let watchers = out.watchers() > 0;
+            // Ekran durağansa saniyede bir tazele (yeni izleyici, kayıp kurtarma için anahtar kare de olabilir).
+            let refresh = now - last_encode > Duration::from_secs(1);
+            if watchers && have_frame && p.enc.wants_input() && (fresh || pending_key || refresh || force) {
+                let tex = p.conv.convert()?;
+                p.enc.encode(&tex, (now - start).as_millis() as u64, pending_key)?;
+                pending_key = false;
+                fresh = false;
+                last_encode = now;
+                count += 1;
+            }
+            next_due += interval;
+            if next_due < now {
+                next_due = now + interval / 2; // geride kaldıysak yakala, birikme yapma
+            }
+        }
+        if now - count_at >= Duration::from_secs(1) {
+            fps_now.store(count, Ordering::Relaxed);
+            count = 0;
+            count_at = now;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{self, Config, Engine, Security, Session, VirtualIo};
+    use crate::video::{EncodedFrame, StreamInfo, VideoHub};
+    use std::net::SocketAddr;
+
+    /// Gerçek ekranı gerçek donanım kodlayıcıyla 3 saniye yayınlar, ikinci bir motor izler.
+    /// Çıktı `%TEMP%\mokoko-yayin.h264` dosyasına yazılır. Ekran ve ekran kartı gerekir.
+    #[test]
+    #[ignore]
+    fn gercek_ekran() {
+        let mk = |targets: Vec<SocketAddr>| {
+            let sock = engine::bind_socket(Some(0), false).unwrap();
+            let port = sock.local_addr().unwrap().port();
+            let cfg = Config {
+                denoise: false,
+                agc: false,
+                virtual_io: Some(VirtualIo { input: Arc::new(Mutex::new(|b: &mut [f32]| b.fill(0.0))), output: Arc::new(Mutex::new(Vec::new())) }),
+                ..Config::default()
+            };
+            let e = Engine::start(sock, Session { name: "x".into(), security: Security::RoomKey([1; 32]), targets }, cfg, Arc::new(|_| {})).unwrap();
+            (e, port)
+        };
+        let (a, pa) = mk(vec![]);
+        let (b, _) = mk(vec![SocketAddr::from(([127, 0, 0, 1], pa))]);
+        let ha = VideoHub::start(a.net());
+        let hb = VideoHub::start(b.net());
+        thread::sleep(Duration::from_millis(800));
+        println!("kodlayıcılar: {:?}", crate::video::encoder::list_encoders());
+        let fps: u32 = std::env::var("MOKOKO_FPS").ok().and_then(|x| x.parse().ok()).unwrap_or(60);
+        let out = Arc::new(StreamOut::start(a.net(), StreamInfo { id: 5, width: 0, height: 0, fps: fps as u8, kbps: 14000, audio: false, ended: false }));
+        ha.set_out(Some(out.clone()));
+        let t = Instant::now();
+        let pipe = Pipeline::start(out.clone(), 0, 1080, fps, 14000).unwrap();
+        println!("başladı {:?}: {:?}", t.elapsed(), pipe.info);
+        thread::sleep(Duration::from_millis(1200));
+        let frames: Arc<Mutex<Vec<EncodedFrame>>> = Arc::new(Mutex::new(Vec::new()));
+        let times: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
+        let (fr, tm) = (frames.clone(), times.clone());
+        let w0 = Instant::now();
+        let rx = hb.watch(a.my_id(), Box::new(move |f| {
+            fr.lock().unwrap().push(f);
+            tm.lock().unwrap().push(Instant::now());
+        }));
+        thread::sleep(Duration::from_secs(3));
+        {
+            let t = times.lock().unwrap();
+            let first = t.first().map(|x| (*x - w0).as_millis());
+            let last_sec = t.iter().filter(|x| w0.elapsed() - (**x - w0) < Duration::from_secs(1)).count();
+            println!("ilk kare izlemeden {first:?} ms sonra; son 1 sn: {last_sec} kare; atlanan {}, hedef {} kbps; kodlayıcıdan çıkan toplam {}", rx.stats().dropped, out.target_kbps(), out.inner.st.lock().unwrap().next_frame);
+        }
+        println!("kodlanan fps (son sn): {}, hata: {:?}", pipe.fps_now.load(Ordering::Relaxed), pipe.error.lock().unwrap());
+        pipe.stop();
+        let v = frames.lock().unwrap();
+        let bytes: usize = v.iter().map(|f| f.data.len()).sum();
+        println!(
+            "alınan kare: {}, anahtar: {}, toplam {:.2} MB, ilk kare {} bayt",
+            v.len(),
+            v.iter().filter(|f| f.key).count(),
+            bytes as f64 / 1e6,
+            v.first().map_or(0, |f| f.data.len())
+        );
+        // İstenirse (MOKOKO_YAZ=1) tarayıcıdaki çözücü testi için kareleri yaz: [uzunluk u32][anahtar u8][zaman u32][veri]
+        if std::env::var("MOKOKO_YAZ").is_ok() {
+            let mut all = Vec::new();
+            for f in v.iter() {
+                all.extend_from_slice(&(f.data.len() as u32).to_be_bytes());
+                all.push(f.key as u8);
+                all.extend_from_slice(&f.ts_ms.to_be_bytes());
+                all.extend_from_slice(&f.data);
+            }
+            let path = std::env::temp_dir().join("mokoko-yayin.bin");
+            std::fs::write(&path, &all).unwrap();
+            println!("yazıldı: {}", path.display());
+        }
+        assert!(!v.is_empty() && v[0].key);
+        hb.stop();
+        ha.stop();
+    }
+}

@@ -1,0 +1,424 @@
+//! Donanım H.264 kodlayıcı (Media Foundation): Intel Quick Sync, NVIDIA NVENC ya da AMD AMF.
+//! Girdi ekran kartındaki NV12 dokusudur; görüntü işlemciye hiç inmez.
+//!
+//! Donanım kodlayıcılar eşzamansızdır: "girdi istiyorum" ve "çıktı hazır" olaylarıyla çalışır.
+//! Bu sınıf olayları beklemeden (yoklayarak) işler; çağıran döngü her turda `poll` çağırır.
+
+use super::gpu::{err, Gpu};
+use super::transport::EncodedFrame;
+use std::mem::ManuallyDrop;
+use windows::core::{Interface, GUID, PWSTR};
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Variant::VARIANT;
+
+pub struct HwEncoder {
+    mft: IMFTransform,
+    events: IMFMediaEventGenerator,
+    codec: Option<ICodecAPI>,
+    _devmgr: IMFDXGIDeviceManager,
+    provides_samples: bool,
+    out_size: u32,
+    /// Kodlayıcının istediği girdi sayısı
+    need: u32,
+    seq_header: Vec<u8>,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    kbps: u32,
+    frame_dur: i64,
+    /// Bit hızı kodlama sürerken değiştirilemiyor (değişince kodlayıcı yeniden kurulmalı)
+    pub fixed_rate: bool,
+    /// Tepe sınırlı değişken bit hızı kipinde miyiz (en yüksek hız da ayarlanır)
+    vbr: bool,
+}
+
+unsafe impl Send for HwEncoder {}
+
+fn pack(hi: u32, lo: u32) -> u64 {
+    ((hi as u64) << 32) | lo as u64
+}
+
+unsafe fn attr_string(a: &IMFActivate, key: &GUID) -> Option<String> {
+    let mut p = PWSTR::null();
+    let mut n = 0u32;
+    a.GetAllocatedString(key, &mut p, &mut n).ok()?;
+    let s = p.to_string().ok();
+    CoTaskMemFree(Some(p.0 as *const _));
+    // Bazı sürücüler adı yanlış kodlamayla kaydeder ("IntelÂ®").
+    s.map(|x| x.replace("Â®", "®").replace("Â", ""))
+}
+
+/// Donanım H.264 kodlayıcıları: (ad, satıcı kimliği "VEN_8086" gibi).
+pub fn list_encoders() -> Vec<(String, String)> {
+    unsafe {
+        enum_hw()
+            .into_iter()
+            .map(|a| (attr_string(&a, &MFT_FRIENDLY_NAME_Attribute).unwrap_or_default(), attr_string(&a, &MFT_ENUM_HARDWARE_VENDOR_ID_Attribute).unwrap_or_default()))
+            .collect()
+    }
+}
+
+unsafe fn enum_hw() -> Vec<IMFActivate> {
+    let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_NV12 };
+    let output = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_H264 };
+    let mut arr: *mut Option<IMFActivate> = std::ptr::null_mut();
+    let mut n = 0u32;
+    if MFTEnumEx(
+        MFT_CATEGORY_VIDEO_ENCODER,
+        MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+        Some(&input),
+        Some(&output),
+        &mut arr,
+        &mut n,
+    )
+    .is_err()
+        || arr.is_null()
+    {
+        return Vec::new();
+    }
+    let list: Vec<IMFActivate> = std::slice::from_raw_parts_mut(arr, n as usize).iter_mut().filter_map(|x| x.take()).collect();
+    CoTaskMemFree(Some(arr as *const _));
+    list
+}
+
+/// Annex B akışında SPS (NAL tür 7) var mı?
+fn has_sps(d: &[u8]) -> bool {
+    let mut i = 0;
+    while i + 3 < d.len() {
+        if d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1 {
+            if d[i + 3] & 0x1f == 7 {
+                return true;
+            }
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+impl HwEncoder {
+    /// `gpu` ekran kartının donanım kodlayıcısını açar.
+    pub fn new(gpu: &Gpu, width: u32, height: u32, fps: u32, kbps: u32) -> Result<HwEncoder, String> {
+        unsafe {
+            let ven = format!("VEN_{:04X}", gpu.vendor);
+            let all = enum_hw();
+            if all.is_empty() {
+                return Err("Bu bilgisayarda donanım H.264 kodlayıcı bulunamadı (ekran kartı sürücüsünü güncellemeyi dene).".into());
+            }
+            let activate = all
+                .iter()
+                .find(|a| attr_string(a, &MFT_ENUM_HARDWARE_VENDOR_ID_Attribute).is_some_and(|v| v.eq_ignore_ascii_case(&ven)))
+                .ok_or_else(|| format!("{} için donanım H.264 kodlayıcı yok", gpu.adapter_name))?
+                .clone();
+            let name = attr_string(&activate, &MFT_FRIENDLY_NAME_Attribute).unwrap_or_else(|| "Donanım H.264".into());
+            let mft: IMFTransform = activate.ActivateObject().map_err(|e| err("Kodlayıcı açılamadı", e))?;
+
+            let attrs = mft.GetAttributes().map_err(|e| err("Kodlayıcı", e))?;
+            if attrs.GetUINT32(&MF_TRANSFORM_ASYNC).unwrap_or(0) == 0 {
+                return Err("Kodlayıcı eşzamansız değil (beklenmeyen sürücü)".into());
+            }
+            attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1).map_err(|e| err("Kodlayıcı kilidi", e))?;
+            let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
+
+            let mut token = 0u32;
+            let mut devmgr = None;
+            MFCreateDXGIDeviceManager(&mut token, &mut devmgr).map_err(|e| err("DXGI aygıt yöneticisi", e))?;
+            let devmgr = devmgr.unwrap();
+            devmgr.ResetDevice(&gpu.device, token).map_err(|e| err("DXGI aygıt yöneticisi", e))?;
+            mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, devmgr.as_raw() as usize).map_err(|e| err("Kodlayıcıya ekran kartı bağlanamadı", e))?;
+
+            let codec: Option<ICodecAPI> = mft.cast().ok();
+            let mut vbr = false;
+            let fixed_rate = codec.is_none();
+            if let Some(c) = &codec {
+                // Ağ için sabit bit hızı, B kare yok, düşük gecikme, anahtar kare yalnızca istenince (+10 sn'de bir).
+                let forced: Option<u32> = if cfg!(test) { std::env::var("MOKOKO_RC").ok().and_then(|x| x.parse().ok()) } else { None };
+                // Intel Quick Sync sabit bit hızı kipinde hızı sonradan değiştirmeyi kabul eder görünür ama
+                // uygulamaz (ölçüldü). Tepe sınırlı değişken kipte (tepe = ortalama) değişiklik hemen uygulanır.
+                vbr = forced.map_or(gpu.vendor == 0x8086, |m| m == eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32);
+                let rc = forced.unwrap_or(if vbr { eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32 } else { eAVEncCommonRateControlMode_CBR.0 as u32 });
+                if c.SetValue(&CODECAPI_AVEncCommonRateControlMode, &VARIANT::from(rc)).is_err() {
+                    vbr = false;
+                }
+                let _ = c.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(kbps * 1000));
+                if vbr {
+                    let _ = c.SetValue(&CODECAPI_AVEncCommonMaxBitRate, &VARIANT::from(kbps * 1000));
+                }
+                let _ = c.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
+                let _ = c.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(fps * 10));
+                let _ = c.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &VARIANT::from(0u32));
+                // Kare başına tampon: anahtar kareler bile ağı uzun süre tıkamasın.
+                let _ = c.SetValue(&CODECAPI_AVEncCommonBufferSize, &VARIANT::from(kbps * 1000 / fps.max(1) * 4));
+                let _ = c.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &VARIANT::from(50u32));
+            }
+
+            let out = MFCreateMediaType().map_err(|e| err("Ortam türü", e))?;
+            out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| err("Ortam türü", e))?;
+            out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264).map_err(|e| err("Ortam türü", e))?;
+            out.SetUINT32(&MF_MT_AVG_BITRATE, kbps * 1000).map_err(|e| err("Ortam türü", e))?;
+            out.SetUINT64(&MF_MT_FRAME_SIZE, pack(width, height)).map_err(|e| err("Ortam türü", e))?;
+            out.SetUINT64(&MF_MT_FRAME_RATE, pack(fps, 1)).map_err(|e| err("Ortam türü", e))?;
+            out.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1)).map_err(|e| err("Ortam türü", e))?;
+            out.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| err("Ortam türü", e))?;
+            out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32).map_err(|e| err("Ortam türü", e))?;
+            let _ = out.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32);
+            let _ = out.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32);
+            let _ = out.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32);
+            let _ = out.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32);
+            mft.SetOutputType(0, &out, 0)
+                .map_err(|e| err(&format!("Kodlayıcı {width}×{height} {fps} FPS'yi desteklemiyor"), e))?;
+
+            let mut set_in = false;
+            for i in 0..32 {
+                let Ok(t) = mft.GetInputAvailableType(0, i) else { break };
+                if t.GetGUID(&MF_MT_SUBTYPE).ok() != Some(MFVideoFormat_NV12) {
+                    continue;
+                }
+                t.SetUINT64(&MF_MT_FRAME_SIZE, pack(width, height)).map_err(|e| err("Girdi türü", e))?;
+                t.SetUINT64(&MF_MT_FRAME_RATE, pack(fps, 1)).map_err(|e| err("Girdi türü", e))?;
+                let _ = t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32);
+                mft.SetInputType(0, &t, 0).map_err(|e| err("Girdi türü (NV12)", e))?;
+                set_in = true;
+                break;
+            }
+            if !set_in {
+                return Err("Kodlayıcı NV12 girdiyi kabul etmiyor".into());
+            }
+
+            let info = mft.GetOutputStreamInfo(0).map_err(|e| err("Kodlayıcı", e))?;
+            let provides_samples = info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0) as u32 != 0;
+            let seq_header = out_seq_header(&mft);
+
+            let events: IMFMediaEventGenerator = mft.cast().map_err(|e| err("Kodlayıcı olayları", e))?;
+            mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0).ok();
+            mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0).map_err(|e| err("Kodlayıcı başlatılamadı", e))?;
+            mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0).map_err(|e| err("Kodlayıcı başlatılamadı", e))?;
+
+            Ok(HwEncoder {
+                mft,
+                events,
+                codec,
+                _devmgr: devmgr,
+                provides_samples,
+                out_size: info.cbSize.max(1 << 20),
+                need: 0,
+                seq_header,
+                name,
+                width,
+                height,
+                fps,
+                kbps,
+                frame_dur: 10_000_000 / fps.max(1) as i64,
+                fixed_rate,
+                vbr,
+            })
+        }
+    }
+
+    /// Kodlayıcı yeni girdi kabul ediyor mu?
+    pub fn wants_input(&self) -> bool {
+        self.need > 0
+    }
+
+    /// Bekleyen olayları işler; hazır kodlanmış kareleri döner.
+    pub fn poll(&mut self) -> Result<Vec<EncodedFrame>, String> {
+        let mut out = Vec::new();
+        loop {
+            let ev = match unsafe { self.events.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
+                Ok(e) => e,
+                Err(e) if e.code() == MF_E_NO_EVENTS_AVAILABLE => break,
+                Err(e) => return Err(err("Kodlayıcı olayı", e)),
+            };
+            let t = unsafe { ev.GetType() }.unwrap_or(0);
+            if t == METransformNeedInput.0 as u32 {
+                self.need += 1;
+            } else if t == METransformHaveOutput.0 as u32 {
+                if let Some(f) = self.take_output()? {
+                    out.push(f);
+                }
+            } else if t == MEError.0 as u32 {
+                let st = unsafe { ev.GetStatus() }.unwrap_or_default();
+                return Err(format!("Kodlayıcı hatası (0x{:08X})", st.0 as u32));
+            }
+        }
+        Ok(out)
+    }
+
+    fn take_output(&mut self) -> Result<Option<EncodedFrame>, String> {
+        unsafe {
+            let sample = if self.provides_samples {
+                None
+            } else {
+                let s = MFCreateSample().map_err(|e| err("Örnek", e))?;
+                let b = MFCreateMemoryBuffer(self.out_size).map_err(|e| err("Tampon", e))?;
+                s.AddBuffer(&b).map_err(|e| err("Tampon", e))?;
+                Some(s)
+            };
+            let mut buf = [MFT_OUTPUT_DATA_BUFFER { dwStreamID: 0, pSample: ManuallyDrop::new(sample), dwStatus: 0, pEvents: ManuallyDrop::new(None) }];
+            let mut status = 0u32;
+            let r = self.mft.ProcessOutput(0, &mut buf, &mut status);
+            let [mut b] = buf;
+            let sample = ManuallyDrop::take(&mut b.pSample);
+            ManuallyDrop::drop(&mut b.pEvents);
+            match r {
+                Ok(()) => {}
+                Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                    // Çıkış türü yeniden anlaşılmalı (bazı sürücüler başta yapar).
+                    if let Ok(t) = self.mft.GetOutputAvailableType(0, 0) {
+                        let _ = self.mft.SetOutputType(0, &t, 0);
+                    }
+                    self.seq_header = out_seq_header(&self.mft);
+                    return Ok(None);
+                }
+                Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(None),
+                Err(e) => return Err(err("Kodlama", e)),
+            }
+            let Some(sample) = sample else { return Ok(None) };
+            let key = sample.GetUINT32(&MFSampleExtension_CleanPoint).unwrap_or(0) != 0;
+            let time = sample.GetSampleTime().unwrap_or(0);
+            let buffer = sample.ConvertToContiguousBuffer().map_err(|e| err("Çıktı", e))?;
+            let mut p = std::ptr::null_mut();
+            let mut len = 0u32;
+            buffer.Lock(&mut p, None, Some(&mut len)).map_err(|e| err("Çıktı", e))?;
+            let mut data = Vec::with_capacity(len as usize + self.seq_header.len());
+            let bytes = std::slice::from_raw_parts(p, len as usize);
+            if key && !has_sps(bytes) && !self.seq_header.is_empty() {
+                data.extend_from_slice(&self.seq_header);
+            }
+            data.extend_from_slice(bytes);
+            let _ = buffer.Unlock();
+            Ok(Some(EncodedFrame { data, key, ts_ms: (time / 10_000).max(0) as u32 }))
+        }
+    }
+
+    /// NV12 dokusunu kodlamaya verir. `wants_input()` doğruyken çağrılmalı.
+    pub fn encode(&mut self, tex: &ID3D11Texture2D, ts_ms: u64, force_key: bool) -> Result<(), String> {
+        unsafe {
+            if force_key {
+                if let Some(c) = &self.codec {
+                    let _ = c.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32));
+                }
+            }
+            let buf = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, tex, 0, false).map_err(|e| err("Doku tamponu", e))?;
+            if let Ok(b2) = buf.cast::<IMF2DBuffer>() {
+                if let Ok(n) = b2.GetContiguousLength() {
+                    let _ = buf.SetCurrentLength(n);
+                }
+            }
+            let s = MFCreateSample().map_err(|e| err("Örnek", e))?;
+            s.AddBuffer(&buf).map_err(|e| err("Örnek", e))?;
+            s.SetSampleTime(ts_ms as i64 * 10_000).ok();
+            s.SetSampleDuration(self.frame_dur).ok();
+            self.mft.ProcessInput(0, &s, 0).map_err(|e| err("Kodlayıcıya kare verilemedi", e))?;
+            self.need = self.need.saturating_sub(1);
+            Ok(())
+        }
+    }
+
+    /// Bit hızını kodlama sırasında değiştirir (%5'ten küçük değişiklikler yok sayılır).
+    pub fn set_bitrate(&mut self, kbps: u32) {
+        if (kbps as i64 - self.kbps as i64).unsigned_abs() * 20 < self.kbps as u64 {
+            return;
+        }
+        if let Some(c) = &self.codec {
+            if self.fixed_rate {
+                return;
+            }
+            if self.vbr {
+                // Önce tepe, sonra ortalama (ortalama tepeyi aşamaz)
+                if kbps > self.kbps {
+                    let _ = unsafe { c.SetValue(&CODECAPI_AVEncCommonMaxBitRate, &VARIANT::from(kbps * 1000)) };
+                }
+            }
+            let r = unsafe { c.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(kbps * 1000)) };
+            if self.vbr && kbps < self.kbps {
+                let _ = unsafe { c.SetValue(&CODECAPI_AVEncCommonMaxBitRate, &VARIANT::from(kbps * 1000)) };
+            }
+            // Gerçekten uygulandı mı? Uygulanmadıysa kodlayıcı yeniden kurularak değiştirilecek.
+            let back = unsafe { c.GetValue(&CODECAPI_AVEncCommonMeanBitRate) }.ok().and_then(|v| u32::try_from(&v).ok());
+            if r.is_err() || back.is_some_and(|b| b != kbps * 1000) {
+                self.fixed_rate = true;
+                return;
+            }
+            self.kbps = kbps;
+        }
+    }
+
+    pub fn bitrate(&self) -> u32 {
+        self.kbps
+    }
+}
+
+fn out_seq_header(mft: &IMFTransform) -> Vec<u8> {
+    unsafe {
+        let Ok(t) = mft.GetOutputCurrentType(0) else { return Vec::new() };
+        let Ok(n) = t.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER) else { return Vec::new() };
+        let mut v = vec![0u8; n as usize];
+        if t.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut v, None).is_ok() {
+            v
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+impl Drop for HwEncoder {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+            let _ = self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+            if let Ok(s) = self.mft.cast::<IMFShutdown>() {
+                let _ = s.Shutdown();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hangi hız denetimi kipinde bit hızı kodlama sırasında değiştirilebiliyor? (her ekran kartında)
+    #[test]
+    #[ignore]
+    fn bit_hizi_degisebilir_mi() {
+        super::super::capture::init_thread();
+        for luid in super::super::gpu::adapter_luids() {
+            let Ok(gpu) = Gpu::new(Some(luid)) else { continue };
+            for rc in [0u32, 1, 2, 4, 5, 6] {
+                std::env::set_var("MOKOKO_RC", rc.to_string());
+                match HwEncoder::new(&gpu, 1920, 1080, 60, 8000) {
+                    Ok(e) => {
+                        let c = e.codec.as_ref().unwrap();
+                        let m = unsafe { c.IsModifiable(&CODECAPI_AVEncCommonMeanBitRate) };
+                        let set = unsafe { c.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(3_000_000u32)) };
+                        let g = unsafe { c.GetValue(&CODECAPI_AVEncCommonMeanBitRate) }.ok().and_then(|v| u32::try_from(&v).ok());
+                        let rcg = unsafe { c.GetValue(&CODECAPI_AVEncCommonRateControlMode) }.ok().and_then(|v| u32::try_from(&v).ok());
+                        println!("{} | kip {rc} (okunan {rcg:?}): değiştirilebilir {:?}, ayar {:?}, okunan {:?}", e.name, m, set.is_ok(), g);
+                    }
+                    Err(x) => println!("{} | kip {rc}: açılamadı {x}", gpu.adapter_name),
+                }
+            }
+            std::env::remove_var("MOKOKO_RC");
+            match HwEncoder::new(&gpu, 1920, 1080, 60, 8000) {
+                Ok(mut e) => {
+                    e.set_bitrate(3000);
+                    let c = e.codec.as_ref().unwrap();
+                    let g = unsafe { c.GetValue(&CODECAPI_AVEncCommonMeanBitRate) }.ok().and_then(|v| u32::try_from(&v).ok());
+                    let rcg = unsafe { c.GetValue(&CODECAPI_AVEncCommonRateControlMode) }.ok().and_then(|v| u32::try_from(&v).ok());
+                    println!("{} | kendi seçimi: kip {rcg:?}, sabit {}, 3000'e ayarlanınca okunan {g:?}", e.name, e.fixed_rate);
+                }
+                Err(x) => println!("{} | kendi seçimi: açılamadı {x}", gpu.adapter_name),
+            }
+            for (w, h, fps) in [(2560, 1440, 120), (3840, 2160, 60), (3840, 2160, 120)] {
+                let r = HwEncoder::new(&gpu, w, h, fps, 30_000).map(|e| e.name.clone());
+                println!("{} | {w}×{h} {fps} FPS: {:?}", gpu.adapter_name, r);
+            }
+        }
+    }
+}
