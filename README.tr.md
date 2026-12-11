@@ -1,6 +1,6 @@
 # Ghost of 50cr4735 — Rust ile P2P sesli görüşme
 
-[English](README.md) | **Türkçe**
+[English](README.md) | **Türkçe** | [Deutsch](README.de.md) | [Русский](README.ru.md)
 
 *Stream • Voice • Ghost Mode.* (Önceki adı: Mokoko.)
 
@@ -24,11 +24,28 @@ Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
 | **Sohbet** | Yazılı mesajlar, görseller (sohbette önizlemeli) ve 8 GB'a kadar dosyalar; doğrudan kişiden kişiye, uçtan uca şifreli, SHA-256 ile doğrulanarak |
 | **Ekran paylaşımı** (720p30 – 4K60) | Ekran kartında yakalama + donanım H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
 | **ChaCha20-Poly1305 + ileri gizlilik** | Parola Argon2id ile anahtara çevrilir; ses, sohbet, dosya ve görüntü her görüşmeye özel, düzenli yenilenen anahtarlarla şifrelenir; güvenlik koduyla araya giren olup olmadığı görülür |
-| **4 dil** | Arayüz Türkçe, İngilizce, Almanca ve Rusça kullanılabilir (üstteki küre düğmesi). İlk açılışta Windows'un dilini seçer |
+| **4 dil** | Arayüz Türkçe, İngilizce, Almanca ve Rusça kullanılabilir (giriş ekranında seçilir). İlk açılışta Windows'un dilini seçer |
 | **Ping/RTT, kayıp istatistiği** | 5 saniyede bir bağlantı durumu |
 | **Saf Rust** | CMake veya C derleyicisi gerekmez (Opus için `unsafe-libopus` kullanıldı) |
 
 Kayıp olmayan bir ağda ağızdan kulağa gecikme yaklaşık **60–100 ms** olur.
+
+## İndir
+
+**[⬇ Ghost50cr4735.exe'yi indir](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/Ghost50cr4735.exe)** (Windows 10/11, 64 bit) ·
+[tüm sürümler](https://github.com/50cr4735/ghost-of-50cr4735/releases)
+
+Kurulum ya da derleme gerekmez: exe'yi indir, çift tıkla, bu kadar. Tek bir dosyadır; gereken her şey içindedir,
+WebView2 de Windows 10/11 ile zaten gelir. Yerleşik güncellemenin dosyayı değiştirebilmesi için Program Files yerine
+kendi klasörlerinden birine koy (ör. `Belgeler\Ghost50cr4735`).
+
+- **"Windows bilgisayarınızı korudu" (SmartScreen):** exe ücretli bir sertifikayla imzalı olmadığı için Windows ilk
+  açılışta uyarabilir. **Ek bilgi → Yine de çalıştır**'a tıkla.
+- **Güvenlik duvarı:** Windows sorarsa **İzin ver**'i seç; yoksa görüşme bağlanamaz.
+- **Güncelleme:** giriş ekranında *Güncellemeleri denetle* → *Güncelle*.
+- Her sürüm bu deponun kaynak kodundan GitHub Actions ile derlenir (bkz. `.github/workflows/release.yml`); sürüm
+  notlarında exe'nin SHA-256 özeti yazar. Şimdilik yalnızca Windows destekleniyor; diğer platformların indirmeleri
+  ileride buraya eklenecek.
 
 ## Derleme
 
@@ -60,9 +77,10 @@ düğmesine bas.
 türü denetlenir), çalışan exe'nin yerine koyar ve uygulamayı yeniden başlatır. GitHub'a **yalnızca düğmeye
 basınca** gidilir, kendiliğinden hiç gidilmez. Uygulama yazma izni olmayan bir klasördeyse (ör. Program Files) bunu söyler.
 
-Yeni sürüm yayımlamak için: `gui/Cargo.toml`'daki (ve `gui/tauri.conf.json`'daki) `version`'ı artır, derle; sonra
-GitHub'da `v0.2.0` gibi etiketli bir sürüm (Release) oluşturup `target\release\Ghost50cr4735.exe` dosyasını tam bu
-adla ekle.
+Yeni sürüm yayımlamak için: `gui/Cargo.toml` ve `gui/tauri.conf.json`'daki `version`'ı artır, kaydet (commit), sonra
+aynı sürümle bir etiket gönder (`git tag v0.2.0`, `git push origin v0.2.0`). GitHub Actions exe'yi Windows'ta derler
+ve `Ghost50cr4735.exe` ekli sürümü (Release) oluşturur (~20–30 dakika). Etiket `gui/Cargo.toml`'daki sürümle
+uyuşmazsa iş akışı reddeder.
 
 **Arka planda çalışmaya devam eder:** pencereyi kapatmak uygulamayı kapatmaz; uygulama sağ alttaki simge alanında
 (Windows simgeyi gizlerse **^** okunun altında) çalışmaya devam eder, süren görüşme kesilmez. Simgeye tıklayınca
@@ -151,7 +169,7 @@ Ghost'u seçmeli. Ghost'ta yalnızca oda vardır (bağlantı kodu IP adresini i�
 | Parola → anahtar (Argon2id) | 64 MB, ~0,1 sn | 256 MB, ~0,6 sn |
 | Görüşmeye özel anahtarların yenilenmesi | 30 dakikada bir | 2 dakikada bir |
 | Güvenlik kodu | Kişinin üzerine gelince | Kişi listesinde görünür |
-| Ad, oda adı, kişi ses ayarları | Bilgisayara kaydedilir | Kaydedilmez |
+| Oda adı, kişi ses ayarları | Bilgisayara kaydedilir | Kaydedilmez |
 | Bağlantı | Doğrudan (UDP), gerekirse odadaki biri aktarır | **Tor ağı** (gizli .onion adresi) |
 | IP adresin kimde görünür | Odadakiler, buluşma sunucusu | **Kimsede** |
 | Buluşma sunucusu (MQTT), STUN | Kullanılır | **Kullanılmaz** |
@@ -161,9 +179,11 @@ Ghost'u seçmeli. Ghost'ta yalnızca oda vardır (bağlantı kodu IP adresini i�
 | Sahte trafik (sabit hızlı dolgu) | — | **Var**: konuşma/sessizlik trafikten okunmaz |
 | Gelen dosyalar, yapıştırılan görseller | İndirilenler'e kaydedilir | Geçici klasörde; görüşme bitince **silinir** |
 
+Kullanıcı adın iki modda da giriş ekranında kaydedilir.
+
 ### Ghost odası nasıl kurulur
 
-1. Herkes üstten **Ghost**'u seçer, adını, oda adını ve parolayı yazar. Davet metnini güvenli bir yoldan gönderin.
+1. Herkes üstten **Ghost**'u seçer, oda adını ve parolayı yazar. Davet metnini güvenli bir yoldan gönderin.
 2. **Bir kişi "Odayı kur"a basar.** Diğerleri **"Odaya katıl"**a basar. Oda, kuran kişi açık kaldıkça vardır;
    kuran ayrılırsa diğerleri bekler ve oda yeniden kurulunca kendiliğinden bağlanır.
 3. İlk bağlantı Tor yüzünden 10–60 saniye sürebilir. Odanın kartında Tor durumu yazar.
@@ -220,8 +240,8 @@ kalan geçici klasörler programın bir sonraki açılışında silinir.
 
 ## Odada görüşme (8 kişiye kadar)
 
-1. Herkes **kulaklık taksın** ve `Ghost50cr4735.exe`'yi açsın. **Oda** sekmesi açık gelir.
-2. Biriniz **Adın**, **Oda adı** ve **Oda parolası** alanlarını doldursun. 🎲 düğmesi rastgele bir oda adı ve
+1. Herkes **kulaklık taksın** ve `Ghost50cr4735.exe`'yi açsın. Kullanıcı adını bir kez giriş ekranında yazarsın. **Oda** sekmesi açık gelir.
+2. Biriniz **Oda adı** ve **Oda parolası** alanlarını doldursun. 🎲 düğmesi rastgele bir oda adı ve
    güçlü bir parola üretir. *Davet metnini kopyala* ile oda adını ve parolayı WhatsApp vb. ile gönderin.
 3. Herkes **aynı oda adını ve aynı parolayı** yazıp **Odaya katıl**'a bassın. Kod alışverişi yok.
 4. Odadakiler listede görünür: kim bağlı, gecikmesi, kim konuşuyor (yeşil halka). Her kişinin sesini
@@ -446,7 +466,7 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
   (Media Foundation donanım H.264), `pipeline.rs` (yakala → dönüştür → kodla → gönder), `loopback.rs` (bilgisayar sesi),
   `mod.rs` (`VideoHub`: kim yayında, kim izliyor)
 - `src/main.rs`: komut satırı sürümü
-- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/yayin.rs` ekran paylaşımı komutları, `ui/` HTML/CSS/JS;
+- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/guncelle.rs` güncelleme, `src/yayin.rs` ekran paylaşımı komutları, `ui/` HTML/CSS/JS;
   `ui/izle.*` yayın izleme penceresi, `ui/i18n.js` çeviriler)
 - `src/audio.rs`: mikrofon/hoparlör (cpal, WASAPI), mono dönüşüm
 - `src/codec.rs`: Opus kodlayıcı/çözücü ayarları

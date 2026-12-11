@@ -1,6 +1,6 @@
 # Ghost of 50cr4735: peer-to-peer voice calls in Rust
 
-**English** | [Türkçe](README.tr.md)
+**English** | [Türkçe](README.tr.md) | [Deutsch](README.de.md) | [Русский](README.ru.md)
 
 *Stream • Voice • Ghost Mode.* (Formerly known as Mokoko.)
 
@@ -24,11 +24,28 @@ The app is kept simple, but the parts that decide call quality are all there:
 | **Chat** | Text messages, images (previewed in the chat) and files up to 8 GB, sent person to person, end-to-end encrypted and verified with SHA-256 |
 | **Screen sharing** (720p30 to 4K60) | GPU capture + hardware H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), hardware decoding for viewers. Can include computer audio |
 | **ChaCha20-Poly1305 + forward secrecy** | The password is turned into a key with Argon2id. Voice, chat, files and video are encrypted with per-call keys that are renewed regularly. A safety code shows whether anyone is in the middle |
-| **4 languages** | The interface is available in Turkish, English, German and Russian (globe button at the top). Defaults to the Windows language |
+| **4 languages** | The interface is available in Turkish, English, German and Russian (chosen on the start screen). Defaults to the Windows language |
 | **Ping/RTT and loss statistics** | Connection status every 5 seconds |
 | **Pure Rust** | No CMake or C compiler needed (`unsafe-libopus` is used for Opus) |
 
 On a lossless network, mouth-to-ear latency is about **60–100 ms**.
+
+## Download
+
+**[⬇ Download Ghost50cr4735.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/Ghost50cr4735.exe)** (Windows 10/11, 64-bit) ·
+[all versions](https://github.com/50cr4735/ghost-of-50cr4735/releases)
+
+No installation, no building: download the exe, double-click it, done. It's a single file; everything it needs is
+inside, and WebView2 already comes with Windows 10/11. Put it in a folder of your own (for example
+`Documents\Ghost50cr4735`) rather than Program Files, so the built-in updater can replace it.
+
+- **"Windows protected your PC" (SmartScreen):** the exe isn't signed with a paid certificate, so Windows may warn
+  the first time. Click **More info → Run anyway**.
+- **Firewall:** if Windows asks, choose **Allow**; calls can't connect otherwise.
+- **Updates:** on the start screen, *Check for updates* → *Update*.
+- Every release is built from this repository's source code by GitHub Actions (see `.github/workflows/release.yml`),
+  and the release notes list the exe's SHA-256 checksum. Only Windows is supported for now; other platforms will
+  get their own downloads here later.
 
 ## Building
 
@@ -61,8 +78,10 @@ at the top (outside a call).
 checked), puts it in place of the running exe and restarts the app. GitHub is contacted **only when you press the
 button**, never automatically. If the app sits in a folder you can't write to (e.g. Program Files), it says so.
 
-To publish a new version: raise `version` in `gui/Cargo.toml` (and `gui/tauri.conf.json`), build, then create a
-GitHub release tagged like `v0.2.0` and attach `target\release\Ghost50cr4735.exe` with exactly that name.
+To publish a new version: raise `version` in `gui/Cargo.toml` and `gui/tauri.conf.json`, commit, then push a tag
+with the same version (`git tag v0.2.0`, `git push origin v0.2.0`). GitHub Actions builds the exe on Windows and
+creates the release with `Ghost50cr4735.exe` attached (~20–30 minutes). The workflow refuses a tag that doesn't
+match the version in `gui/Cargo.toml`.
 
 **Keeps running in the background:** closing the window doesn't quit the app; it keeps running in the notification
 area (bottom right, under the **^** arrow if Windows hides the icon), and a call in progress continues. Click the
@@ -156,7 +175,7 @@ your IP address).
 | Password → key (Argon2id) | 64 MB, ~0.1 s | 256 MB, ~0.6 s |
 | Renewal of per-call keys | Every 30 minutes | Every 2 minutes |
 | Safety code | On hover over a person | Shown in the people list |
-| Name, room name, per-person volume | Saved on the computer | Not saved |
+| Room name, per-person volume | Saved on the computer | Not saved |
 | Connection | Direct (UDP), relayed by a room member if needed | **Tor network** (hidden .onion address) |
 | Who sees your IP address | Room members, the meeting server | **Nobody** |
 | Meeting server (MQTT), STUN | Used | **Not used** |
@@ -166,9 +185,11 @@ your IP address).
 | Cover traffic (constant-rate padding) | — | **Yes**: speech and silence can't be told apart from the traffic |
 | Received files, pasted images | Saved to Downloads | Kept in a temporary folder and **deleted** when the call ends |
 
+Your username is saved on the start screen in both modes.
+
 ### Setting up a Ghost room
 
-1. Everyone selects **Ghost** at the top and enters their name, the room name and the password. Send the invite
+1. Everyone selects **Ghost** at the top and enters the room name and the password. Send the invite
    text over a secure channel.
 2. **One person presses "Create room".** The others press **"Join room"**. The room exists as long as its creator
    stays online; if the creator leaves, the others wait and reconnect automatically once the room is created again.
@@ -230,8 +251,8 @@ the next time the app starts.
 
 ## Room calls (up to 8 people)
 
-1. Everyone **puts on headphones** and opens `Ghost50cr4735.exe`. The **Room** tab is open by default.
-2. One of you fills in **Your name**, **Room name** and **Room password**. The 🎲 button generates a random room
+1. Everyone **puts on headphones** and opens `Ghost50cr4735.exe`. You enter your username once on the start screen. The **Room** tab is open by default.
+2. One of you fills in **Room name** and **Room password**. The 🎲 button generates a random room
    name and a strong password. Use *Copy invite text* to send the room name and password over WhatsApp or similar.
 3. Everyone enters **the same room name and the same password** and presses **Join room**. No codes to exchange.
 4. Room members appear in the list: who is connected, their latency, who is speaking (green ring). You can set
@@ -471,7 +492,7 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
   (Media Foundation hardware H.264), `pipeline.rs` (capture → convert → encode → send), `loopback.rs` (computer audio),
   `mod.rs` (`VideoHub`: who is streaming, who is watching)
 - `src/main.rs`: the command-line version
-- `gui/`: the Tauri app (`src/main.rs` commands, `src/yayin.rs` screen sharing commands, `ui/` HTML/CSS/JS;
+- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/yayin.rs` screen sharing commands, `ui/` HTML/CSS/JS;
   `ui/izle.*` the stream viewer window, `ui/i18n.js` translations)
 - `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono conversion
 - `src/codec.rs`: Opus encoder/decoder settings
