@@ -43,20 +43,51 @@
     <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 19V7.5A1.5 1.5 0 0 1 5.5 6H10"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="i-wand" viewBox="0 0 24 24"><path d="M4 20 14.5 9.5M12.5 7.5l2-2 4 4-2 2zM8.5 2.8l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8L6 5.3l1.8-.7zM19 13.5l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5z"/></symbol>
+    <symbol id="i-github" viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></symbol>
   </svg>
 
+  <!-- ───────────── Giriş ekranı (her açılışta) ───────────── -->
+  <section id="acilis" class="intro" aria-label="Giriş ekranı">
+    <div class="intro-hero">
+      <video id="g-video" src="img/giris.mp4" muted playsinline preload="auto" disablepictureinpicture disableremoteplayback aria-hidden="true"></video>
+      <div id="g-baslik" class="intro-title" translate="no"><span>GHOST OF</span><b>50cr4735</b></div>
+    </div>
+    <div class="intro-body">
+      <label class="field">
+        <span>Kullanıcı adın</span>
+        <input id="g-ad" maxlength="40" placeholder="Odadakiler seni bu adla görür" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="field">
+        <span>Dil</span>
+        <div id="g-diller" class="lang-grid" role="radiogroup" aria-label="Dil">
+          <button type="button" role="radio" aria-checked="false" data-dil="tr"><img class="flag" src="img/bayrak/tr.svg" alt=""><span>Türkçe</span></button>
+          <button type="button" role="radio" aria-checked="false" data-dil="en"><img class="flag" src="img/bayrak/en.svg" alt=""><span>English</span></button>
+          <button type="button" role="radio" aria-checked="false" data-dil="de"><img class="flag" src="img/bayrak/de.svg" alt=""><span>Deutsch</span></button>
+          <button type="button" role="radio" aria-checked="false" data-dil="ru"><img class="flag" src="img/bayrak/ru.svg" alt=""><span>Русский</span></button>
+        </div>
+      </div>
+      <button id="g-devam" class="btn primary" type="button"><span>Devam et</span><svg><use href="#i-arrow"/></svg></button>
+      <p class="intro-note" data-i18n>Pencereyi kapatsan da uygulama sağ alttaki simge alanında çalışmaya devam eder (simge görünmüyorsa <b>^</b> okuna tıkla). Tamamen kapatmak için simgeye sağ tıklayıp <b>Çıkış</b>'ı seç.</p>
+      <div class="intro-foot">
+        <button id="g-github" class="gh-link" type="button" title="Kaynak kodunu GitHub'da aç"><svg><use href="#i-github"/></svg><span translate="no">50cr4735/ghost-of-50cr4735</span></button>
+        <span class="intro-ver" translate="no">v0.1.0 · MIT</span>
+      </div>
+    </div>
+  </section>
+
   <header class="top">
-    <div class="brand"><img class="logo" src="img/logo.png" alt=""><span class="ad" translate="no"><small>Ghost of</small><b>50cr4735</b></span></div>
+    <div id="marka" class="brand" role="button" tabindex="0" title="Giriş ekranına dön"><img class="logo" src="img/logo.png" alt=""><span class="ad" translate="no"><small>Ghost of</small><b>50cr4735</b></span></div>
     <div class="top-right">
       <div id="ghost-rozet" class="ghost-badge" hidden title="Ghost modu açık"><img src="img/ghost.png" alt=""></div>
       <div class="lang">
-        <button id="dil-btn" class="lang-btn" type="button" title="Dil" aria-haspopup="menu" aria-expanded="false"><svg><use href="#i-globe"/></svg><span id="dil-kod">TR</span></button>
+        <button id="dil-btn" class="lang-btn" type="button" title="Dil" aria-haspopup="menu" aria-expanded="false"><img id="dil-bayrak" class="flag" src="img/bayrak/tr.svg" alt=""><span id="dil-kod">TR</span></button>
         <div id="dil-menu" class="lang-menu" role="menu" hidden>
-          <button type="button" role="menuitemradio" data-dil="tr">Türkçe</button>
-          <button type="button" role="menuitemradio" data-dil="en">English</button>
-          <button type="button" role="menuitemradio" data-dil="de">Deutsch</button>
-          <button type="button" role="menuitemradio" data-dil="ru">Русский</button>
+          <button type="button" role="menuitemradio" data-dil="tr"><img class="flag" src="img/bayrak/tr.svg" alt=""><span>Türkçe</span></button>
+          <button type="button" role="menuitemradio" data-dil="en"><img class="flag" src="img/bayrak/en.svg" alt=""><span>English</span></button>
+          <button type="button" role="menuitemradio" data-dil="de"><img class="flag" src="img/bayrak/de.svg" alt=""><span>Deutsch</span></button>
+          <button type="button" role="menuitemradio" data-dil="ru"><img class="flag" src="img/bayrak/ru.svg" alt=""><span>Русский</span></button>
         </div>
       </div>
       <div id="chip" class="chip" data-kind="wait"><i></i><span>Hazırlanıyor</span></div>

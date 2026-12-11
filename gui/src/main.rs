@@ -27,7 +27,7 @@ pub(crate) fn metin(m: [&'static str; 4]) -> &'static str {
 }
 
 #[tauri::command]
-fn dil_ayarla(dil: String) {
+fn dil_ayarla(app: AppHandle, dil: String) {
     let n = match dil.as_str() {
         "en" => 1,
         "de" => 2,
@@ -35,6 +35,10 @@ fn dil_ayarla(dil: String) {
         _ => 0,
     };
     DIL.store(n, std::sync::atomic::Ordering::Relaxed);
+    if let Some(t) = app.try_state::<Tepsi>() {
+        let _ = t.goster.set_text(metin(T_GOSTER));
+        let _ = t.cikis.set_text(metin(T_CIKIS));
+    }
 }
 
 /// Bağlantı kodu gösterilmiş, kullanıcının arkadaşının kodunu girmesi beklenen durum.
@@ -884,10 +888,137 @@ fn eski_izleri_sil() {
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join("Ghost50cr4735").join("gonderilen"));
 }
 
+// ── Sistem tepsisi: pencere kapatılınca uygulama arka planda çalışmaya devam eder ──
+
+const GITHUB: &str = "https://github.com/50cr4735/ghost-of-50cr4735";
+const T_GOSTER: [&str; 4] = ["Göster", "Show", "Anzeigen", "Показать"];
+const T_CIKIS: [&str; 4] = ["Çıkış", "Quit", "Beenden", "Выход"];
+
+/// Tepsi simgesi kurulduysa true: ancak o zaman pencereyi kapatmak gizlemek olur
+/// (simge yoksa pencere gizlenirse uygulamaya geri dönülemezdi).
+static TEPSI_VAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// "Çıkış" seçildi: artık kapatma isteği engellenmez.
+static CIKILIYOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tepsi menüsünün öğeleri (dil değişince yazıları güncellenir).
+struct Tepsi {
+    goster: tauri::menu::MenuItem<tauri::Wry>,
+    cikis: tauri::menu::MenuItem<tauri::Wry>,
+}
+
+fn pencereyi_goster(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn cik(app: &AppHandle) {
+    CIKILIYOR.store(true, std::sync::atomic::Ordering::SeqCst);
+    programi_kapat(app);
+}
+
+fn tepsi_kur(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let goster = MenuItem::with_id(app, "goster", metin(T_GOSTER), true, None::<&str>)?;
+    let cikis = MenuItem::with_id(app, "cikis", metin(T_CIKIS), true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&goster, &PredefinedMenuItem::separator(app)?, &cikis])?;
+    let mut b = TrayIconBuilder::with_id("ana")
+        .tooltip("Ghost of 50cr4735")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, e| match e.id().as_ref() {
+            "goster" => pencereyi_goster(app),
+            "cikis" => cik(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, e| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                pencereyi_goster(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        b = b.icon(icon.clone());
+    }
+    b.build(app)?;
+    app.manage(Tepsi { goster, cikis });
+    TEPSI_VAR.store(true, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
+}
+
+/// Giriş ekranındaki GitHub bağlantısı: projenin sayfasını varsayılan tarayıcıda açar (adres sabittir).
+#[tauri::command]
+fn github_ac() -> Result<(), String> {
+    std::process::Command::new("explorer").arg(GITHUB).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Tek kopya: aynı anda yalnızca bir uygulama çalışır. İkinci kez açılınca ilkine
+/// "pencereni göster" denir ve ikincisi kapanır. `--coklu` ile çalıştırılırsa bu atlanır.
+#[cfg(windows)]
+mod tek {
+    use windows::core::w;
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
+
+    pub struct Olay(HANDLE);
+    // Olay tutamacı süreç boyunca açık kalır; iş parçacıkları arasında paylaşılabilir.
+    unsafe impl Send for Olay {}
+
+    pub enum Durum {
+        /// İlk kopya bu: olay gelince pencereyi göster.
+        Ilk(Olay),
+        /// Başka kopya zaten açık; ona haber verildi.
+        Ikinci,
+    }
+
+    pub fn baslat() -> Option<Durum> {
+        // Oturuma özel (Local\) adlı olay: aynı kullanıcının ikinci kopyası bunu açar ve tetikler.
+        let h = unsafe { CreateEventW(None, false, false, w!("Local\\Ghost50cr4735-goster")) }.ok()?;
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            let _ = unsafe { SetEvent(h) };
+            return Some(Durum::Ikinci);
+        }
+        Some(Durum::Ilk(Olay(h)))
+    }
+
+    impl Olay {
+        /// Biri uygulamayı yeniden açana kadar bekler.
+        pub fn bekle(&self) -> bool {
+            let r = unsafe { WaitForSingleObject(self.0, INFINITE) };
+            r == WAIT_OBJECT_0
+        }
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    let tek = if std::env::args().any(|a| a == "--coklu") { None } else { tek::baslat() };
+    #[cfg(windows)]
+    let tek = match tek {
+        Some(tek::Durum::Ikinci) => return, // zaten açık: o pencere öne geldi
+        Some(tek::Durum::Ilk(o)) => Some(o),
+        None => None,
+    };
     std::thread::spawn(eski_izleri_sil);
     tauri::Builder::default()
         .manage(AppState::default())
+        .setup(move |app| {
+            if let Err(e) = tepsi_kur(app.handle()) {
+                eprintln!("Tepsi simgesi kurulamadı: {e}");
+            }
+            #[cfg(windows)]
+            if let Some(o) = tek {
+                let h = app.handle().clone();
+                std::thread::spawn(move || {
+                    while o.bekle() {
+                        pencereyi_goster(&h);
+                    }
+                });
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             dil_ayarla,
             hazirla,
@@ -912,6 +1043,7 @@ fn main() {
             ses_efekti,
             dene,
             panoya_kopyala,
+            github_ac,
             yayin::ekranlar,
             yayin::yayin_baslat,
             yayin::yayin_durdur,
@@ -922,6 +1054,16 @@ fn main() {
             yayin::yayin_ses
         ])
         .on_window_event(|w, e| {
+            // Ana pencere kapatılınca gizlenir; görüşme ve uygulama tepside sürer ("Çıkış" ile kapanır).
+            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                if w.label() == "main"
+                    && TEPSI_VAR.load(std::sync::atomic::Ordering::SeqCst)
+                    && !CIKILIYOR.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    api.prevent_close();
+                    let _ = w.hide();
+                }
+            }
             if let tauri::WindowEvent::Destroyed = e {
                 if w.label().starts_with("yayin-") {
                     yayin::birak(w.app_handle(), w.label());

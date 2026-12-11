@@ -15,7 +15,12 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 mokoko = { path = ".." }
 # custom-protocol: arayüz dosyaları exe'ye gömülür (geliştirme sunucusu gerekmez)
-tauri = { version = "2", features = ["custom-protocol"] }
+# tray-icon: pencere kapatılınca uygulama sistem tepsisinde çalışmaya devam eder
+tauri = { version = "2", features = ["custom-protocol", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 # Yerel "dosya seç" penceresi (sohbette dosya gönderme)
 rfd = { version = "0.18", default-features = false }
+
+# Tek kopya: uygulama zaten açıksa (tepside de olsa) yeni kopya açılmaz, mevcut pencere öne gelir.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }

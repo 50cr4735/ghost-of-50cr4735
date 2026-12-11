@@ -22,6 +22,12 @@
     "Hata": ["Error", "Fehler", "Ошибка"],
     "Ghost modu açık": ["Ghost mode is on", "Ghost-Modus ist an", "Режим Ghost включён"],
     "Dil": ["Language", "Sprache", "Язык"],
+    "Giriş ekranı": ["Start screen", "Startbildschirm", "Начальный экран"],
+    "Giriş ekranına dön": ["Back to the start screen", "Zurück zum Startbildschirm", "Вернуться на начальный экран"],
+    "Kullanıcı adın": ["Your username", "Dein Benutzername", "Твоё имя пользователя"],
+    "Devam et": ["Continue", "Weiter", "Продолжить"],
+    "Kaynak kodunu GitHub'da aç": ["Open the source code on GitHub", "Quellcode auf GitHub öffnen", "Открыть исходный код на GitHub"],
+    "GitHub açılamadı": ["Couldn't open GitHub", "GitHub konnte nicht geöffnet werden", "Не удалось открыть GitHub"],
     "Mod": ["Mode", "Modus", "Режим"],
     "Normal": ["Normal", "Normal", "Обычный"],
     "Performans ve kalite": ["Performance and quality", "Leistung und Qualität", "Скорость и качество"],
@@ -407,6 +413,10 @@
 
   // İçinde biçim (<b> vb.) olan cümleler: bütün olarak çevrilir (data-i18n).
   const H = {
+    "Pencereyi kapatsan da uygulama sağ alttaki simge alanında çalışmaya devam eder (simge görünmüyorsa <b>^</b> okuna tıkla). Tamamen kapatmak için simgeye sağ tıklayıp <b>Çıkış</b>'ı seç.": [
+      "Closing the window keeps the app running in the notification area at the bottom right (if you don't see the icon, click the <b>^</b> arrow). To quit completely, right-click the icon and choose <b>Quit</b>.",
+      "Wenn du das Fenster schließt, läuft die App im Infobereich unten rechts weiter (siehst du das Symbol nicht, klicke auf den Pfeil <b>^</b>). Zum vollständigen Beenden klicke mit der rechten Maustaste auf das Symbol und wähle <b>Beenden</b>.",
+      "Если закрыть окно, приложение продолжит работать в области уведомлений справа внизу (если значка не видно, нажми на стрелку <b>^</b>). Чтобы закрыть его полностью, нажми на значок правой кнопкой и выбери <b>Выход</b>."],
     "Bir kişi <b>Odayı kur</b>'a basar, diğerleri aynı ad ve parolayla <b>Odaya katıl</b>'a. Oda, kuran kişi açık kaldıkça vardır. Tor yüzünden ses biraz gecikir (yaklaşık yarım saniye) ve ekran paylaşımı yavaştır. Ghost odaları normal odalardan ayrıdır.": [
       "One person presses <b>Create room</b>, the others press <b>Join room</b> with the same name and password. The room exists as long as its creator stays online. Because of Tor, audio is slightly delayed (about half a second) and screen sharing is slow. Ghost rooms are separate from normal rooms.",
       "Eine Person drückt <b>Raum erstellen</b>, die anderen drücken mit demselben Namen und Passwort <b>Raum beitreten</b>. Der Raum besteht, solange sein Ersteller online bleibt. Wegen Tor ist der Ton etwas verzögert (etwa eine halbe Sekunde) und die Bildschirmfreigabe langsam. Ghost-Räume sind von normalen Räumen getrennt.",
@@ -605,9 +615,20 @@
   function syncMenu() {
     const kod = document.getElementById("dil-kod");
     if (kod) kod.textContent = lang.toUpperCase();
-    for (const b of document.querySelectorAll("#dil-menu [data-dil]")) b.setAttribute("aria-checked", String(b.dataset.dil === lang));
+    const bayrak = document.getElementById("dil-bayrak");
+    if (bayrak) bayrak.src = "img/bayrak/" + lang + ".svg";
+    for (const b of document.querySelectorAll("#dil-menu [data-dil], #g-diller [data-dil]")) b.setAttribute("aria-checked", String(b.dataset.dil === lang));
   }
   function initMenu() {
+    // Giriş ekranındaki bayraklı dil düğmeleri
+    const grid = document.getElementById("g-diller");
+    if (grid) {
+      for (const b of grid.querySelectorAll("[data-dil]")) b.setAttribute("translate", "no");
+      grid.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-dil]");
+        if (b) setLang(b.dataset.dil);
+      });
+    }
     const btn = document.getElementById("dil-btn"), menu = document.getElementById("dil-menu");
     if (!btn || !menu) return;
     for (const b of menu.querySelectorAll("[data-dil]")) b.setAttribute("translate", "no");

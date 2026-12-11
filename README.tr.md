@@ -50,6 +50,15 @@ düğmesi, ses seviyesi göstergeleri, susturma, ses düzeyi kaydırıcısı ve 
 Arayüz dosyaları exe'nin içine gömülüdür; tek dosya olarak gönderilebilir. Windows 10/11'de hazır bulunan
 WebView2'yi kullanır (Chromium'u paketlemez, bu yüzden küçük ve hafiftir). Node.js gerekmez.
 
+**Giriş ekranı:** her açılışta kısa bir açılış animasyonu (taş büstün hayalete dönüşmesi, sonunda
+"GHOST OF 50cr4735" yazısı), kullanıcı adın, bayraklı dil seçimi ve bu GitHub sayfasının bağlantısı gelir. Görüşme
+dışında üstteki logoya tıklayınca giriş ekranına dönülür.
+
+**Arka planda çalışmaya devam eder:** pencereyi kapatmak uygulamayı kapatmaz; uygulama sağ alttaki simge alanında
+(Windows simgeyi gizlerse **^** okunun altında) çalışmaya devam eder, süren görüşme kesilmez. Simgeye tıklayınca
+pencere geri gelir; tamamen kapatmak için simgeye sağ tıklayıp **Çıkış**'ı seç. Aynı anda tek kopya çalışır:
+uygulamayı yeniden açınca mevcut pencere öne gelir (`--coklu` ile ikinci kopya açılabilir, ör. aynı bilgisayarda deneme için).
+
 `.\paketle.ps1` derleyip `dagitim\Ghost50cr4735\` klasörünü (exe'ler + `lisanslar\`) hazırlar; klasörü zip'leyip gönder.
 Yalnızca `Ghost50cr4735.exe` gönderilmesi de yeterlidir.
 

@@ -51,6 +51,15 @@ window app with the connection code, a copy button, level meters, mute, a volume
 The interface files are embedded in the exe, so it can be sent as a single file. It uses WebView2, which comes
 with Windows 10/11 (Chromium isn't bundled, which keeps it small and light). Node.js isn't needed.
 
+**Start screen:** every launch opens with a short intro animation (the stone bust turning into the ghost,
+ending on the "GHOST OF 50cr4735" title), your username, language selection with flags and a link to this GitHub
+page. Click the logo at the top to come back to it (outside a call).
+
+**Keeps running in the background:** closing the window doesn't quit the app; it keeps running in the notification
+area (bottom right, under the **^** arrow if Windows hides the icon), and a call in progress continues. Click the
+icon to bring the window back; to quit, right-click it and choose **Quit**. Only one copy runs at a time: opening
+the app again brings back the existing window (`--coklu` allows a second copy, e.g. for testing on one computer).
+
 `.\paketle.ps1` builds everything and prepares the `dagitim\Ghost50cr4735\` folder (exes + `lisanslar\`); zip the
 folder and send it. Sending only `Ghost50cr4735.exe` is also enough.
 

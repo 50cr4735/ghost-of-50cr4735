@@ -1280,6 +1280,53 @@ document.addEventListener("dil", () => {
   syncMute(ui.mute.getAttribute("aria-pressed") === "true", true);
 });
 
+// ── Giriş ekranı: açılış animasyonu, kullanıcı adı, dil, GitHub ──
+const intro = { el: $("acilis"), video: $("g-video"), baslik: $("g-baslik"), ad: $("g-ad"), devam: $("g-devam") };
+const introTitle = () => intro.baslik.classList.add("show");
+// Video, Windows'ta "animasyon efektleri" kapalı olsa da oynar (bir kez, 10 sn; giriş ekranının kendisi).
+// O ayar açıkken yalnızca başlığın titreyerek gelişi kapanır (CSS).
+function playIntro() {
+  intro.baslik.classList.remove("show");
+  const v = intro.video;
+  try { v.currentTime = 0; } catch {}
+  const p = v.play();
+  if (p) p.catch(introTitle);
+}
+// Videodaki eski yazı kutusunun belirdiği anda (~4. sn) bizim başlığımız gelir. Video bitince son karede durur.
+intro.video.addEventListener("timeupdate", () => { if (intro.video.currentTime >= 3.95) introTitle(); });
+intro.video.addEventListener("ended", introTitle);
+intro.video.addEventListener("error", introTitle);
+
+function focusSetup() {
+  (mode === "oda" ? (ui.ad.value ? (ui.oda.value ? ui.odaSifre : ui.oda) : ui.ad) : ui.hedef).focus();
+}
+function showIntro() {
+  if (inCall || !intro.el.hidden) return;
+  intro.ad.value = ui.ad.value;
+  intro.el.classList.remove("leaving");
+  setHidden(intro.el, false);
+  document.body.classList.add("intro-acik");
+  playIntro();
+  intro.ad.focus();
+}
+let introTimer = 0;
+function closeIntro() {
+  const ad = intro.ad.value.trim();
+  ui.ad.value = ad;
+  if (!ghost) store.set("ad", ad); // Ghost'ta ad bu bilgisayara kaydedilmez
+  intro.el.classList.add("leaving");
+  intro.video.pause();
+  clearTimeout(introTimer);
+  introTimer = setTimeout(() => setHidden(intro.el, true), 260);
+  document.body.classList.remove("intro-acik");
+  focusSetup();
+}
+intro.devam.addEventListener("click", closeIntro);
+intro.ad.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); closeIntro(); } });
+$("g-github").addEventListener("click", () => invoke("github_ac").catch(() => toast("GitHub açılamadı", "warn")));
+$("marka").addEventListener("click", showIntro);
+$("marka").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showIntro(); } });
+
 // ── Başlangıç ────────────────────────────────────────────────
 ui.bitrate.value = store.get("bitrate", "40");
 ui.gurultu.checked = store.get("gurultu", true);
@@ -1288,7 +1335,10 @@ setVolume(store.get("ses", 100), false);
 ui.ad.value = store.get("ad", "");
 ui.oda.value = store.get("oda", "");
 setMode(mode);
-(mode === "oda" ? (ui.ad.value ? (ui.oda.value ? ui.odaSifre : ui.oda) : ui.ad) : ui.hedef).focus();
+intro.ad.value = ui.ad.value;
+document.body.classList.add("intro-acik");
+intro.ad.focus();
+playIntro();
 prepare();
 loadDevices();
 loadEffects();
