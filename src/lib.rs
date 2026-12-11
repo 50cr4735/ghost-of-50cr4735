@@ -15,6 +15,7 @@ pub mod denoise;
 pub mod engine;
 pub mod jitter;
 pub mod keyring;
+pub mod oncelik;
 pub mod plc;
 pub mod resample;
 pub mod room;

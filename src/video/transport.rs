@@ -38,6 +38,12 @@ const WATCH_TIMEOUT: Duration = Duration::from_millis(3500);
 /// Yeniden gönderme için saklanan kare sayısı (~2 sn)
 const HISTORY: usize = 150;
 pub const MIN_KBPS: u32 = 400;
+/// Gönderme kuyruğu bundan uzunsa (hedef hızla ms) yeni kare kodlanmaz, bekletilir. Kodlanmış veriyi
+/// atmak kare zincirini kırar (izleyici anahtar kare bekler, donar); kodlamadan önce bekletmek yalnızca
+/// kare hızını düşürür. Hızlı değişen oyun görüntüsünde kodlayıcı hedefin birkaç katını üretebiliyor.
+pub const ENCODE_HOLD_MS: f64 = 100.0;
+/// Kuyrukta (yeni kare gelmeden önce) bu kadar birikme varsa artık gecikme demek: kuyruk boşaltılır.
+const FLUSH_MS: f64 = 3000.0;
 
 /// Kodlanmış bir kare (H.264 Annex B).
 #[derive(Clone, Debug)]
@@ -173,7 +179,13 @@ impl StreamOut {
             start: now,
         });
         let i = inner.clone();
-        let t = thread::Builder::new().name("mokoko-yayin-gonder".into()).spawn(move || i.run()).unwrap();
+        let t = thread::Builder::new()
+            .name("mokoko-yayin-gonder".into())
+            .spawn(move || {
+                crate::oncelik::yayin();
+                i.run()
+            })
+            .unwrap();
         StreamOut { inner, thread: Mutex::new(Some(t)) }
     }
 
@@ -189,6 +201,13 @@ impl StreamOut {
     /// Ağ durumuna göre kodlayıcının hedef bit hızı.
     pub fn target_kbps(&self) -> u32 {
         self.inner.target_kbps.load(Ordering::Relaxed)
+    }
+
+    /// Gönderilmeyi bekleyen verinin hedef hızla gönderim süresi (ms). `ENCODE_HOLD_MS`'yi aşarsa
+    /// yeni kare kodlanmamalı.
+    pub fn queue_ms(&self) -> f64 {
+        let q = self.inner.st.lock().unwrap().queued_bytes;
+        self.inner.queue_ms(q)
     }
 
     pub fn watchers(&self) -> usize {
@@ -227,6 +246,21 @@ impl StreamOut {
         if count > u16::MAX as usize {
             return;
         }
+        // Bu kare gelmeden önce kuyruk saniyelerce birikmişse (ağ kaldıramıyor ve hız henüz düşmedi):
+        // bekletmek yalnızca gecikme demek; kuyruğu boşalt, bit hızını düşür, anahtar kare iste.
+        // Tek bir büyük kare (anahtar kare) bunu tetiklemez: yoksa düşük hızda her anahtar kare kuyruğu
+        // taşırıp yeni anahtar kare isterdi ve yayın hiç ilerlemezdi (oyun yayınındaki 0 FPS donması).
+        if i.queue_ms(st.queued_bytes) > FLUSH_MS {
+            st.queue.clear();
+            st.queued_bytes = 0;
+            let k = (i.target_kbps.load(Ordering::Relaxed) / 2).max(MIN_KBPS);
+            i.target_kbps.store(k, Ordering::Relaxed);
+            st.last_rate_change = Instant::now();
+            i.key_wanted.store(true, Ordering::Release);
+            if !f.key {
+                return; // zincir zaten kırıldı; anahtar kareyi bekle
+            }
+        }
         let id = st.info.id;
         let mut pkts = Vec::with_capacity(count);
         for k in 0..count {
@@ -248,18 +282,6 @@ impl StreamOut {
         st.history.push_back((frame, pkts));
         while st.history.len() > HISTORY {
             st.history.pop_front();
-        }
-        // Gönderilmeyi bekleyen veri yarım saniyeyi aştı: ağ kaldıramıyor. Bekletmek yalnızca gecikme
-        // demek; kuyruğu boşalt, bit hızını düşür, anahtar kare iste.
-        let rate = i.target_kbps.load(Ordering::Relaxed) as usize * 1000 / 8;
-        // (Düşük hızlarda sınır da küçülür: Tor gibi yavaş yollarda saniyelerce birikmesin.)
-        if st.queued_bytes > rate * 5 / 10 + rate.min(512 << 10).max(48 << 10) {
-            st.queue.clear();
-            st.queued_bytes = 0;
-            let k = (i.target_kbps.load(Ordering::Relaxed) / 2).max(MIN_KBPS);
-            i.target_kbps.store(k, Ordering::Relaxed);
-            st.last_rate_change = Instant::now();
-            i.key_wanted.store(true, Ordering::Release);
         }
     }
 
@@ -298,6 +320,11 @@ impl Drop for StreamOut {
 }
 
 impl OutInner {
+    /// `bytes` verinin izleyici başına gönderim hızıyla (hedefin 1,25 katı) kaç ms'de gideceği.
+    fn queue_ms(&self, bytes: usize) -> f64 {
+        bytes as f64 * 8.0 / (self.target_kbps.load(Ordering::Relaxed) as f64 * 1.25).max(1.0)
+    }
+
     fn on_watch(&self, from: u64, b: &[u8]) {
         if b.len() < 5 {
             return;
@@ -427,9 +454,9 @@ impl OutInner {
                     st.produced = 0;
                     let fresh: Vec<&Watcher> = st.watchers.values().filter(|w| now - w.fb_at < Duration::from_millis(1500)).collect();
                     if !fresh.is_empty() {
-                        // Yoldaki kuyruk ya da bizim gönderme kuyruğumuz (kodlayıcı hedeften fazla üretirse) hangisi büyükse
-                        let local_ms = st.queued_bytes as f64 * 8.0 / (self.target_kbps.load(Ordering::Relaxed) as f64 * 1.25);
-                        let qd = fresh.iter().map(|w| w.qdelay).fold(local_ms * 0.5, f64::max);
+                        // Yalnızca yoldaki kuyruk: kodlayıcının hedeften fazla üretmesi ağ tıkanması değildir
+                        // (onu kodlamadan önce bekletme çözer). Sayılırsa hız en alta iner ve orada kalırdı.
+                        let qd = fresh.iter().map(|w| w.qdelay).fold(0.0, f64::max);
                         let loss = fresh.iter().map(|w| w.loss).fold(0.0, f64::max);
                         let rr = fresh.iter().map(|w| w.recv_kbps).filter(|r| *r > 50.0).fold(f64::INFINITY, f64::min);
                         let cur = self.target_kbps.load(Ordering::Relaxed) as f64;
@@ -454,7 +481,8 @@ impl OutInner {
                             st.last_inc = now;
                         }
                         if std::env::var("MOKOKO_IZ").is_ok() {
-                            eprintln!("[iz] qd {qd:.0} ms, kayıp {:.3}, ulaşan {rr:.0} kbps, üretilen {produced_kbps:.0} kbps, hedef {cur:.0} → {next:.0}, kuyruk {} B", loss, st.queued_bytes);
+                            let local_ms = self.queue_ms(st.queued_bytes);
+                            eprintln!("[iz] qd {qd:.0} ms, kayıp {:.3}, ulaşan {rr:.0} kbps, üretilen {produced_kbps:.0} kbps, hedef {cur:.0} → {next:.0}, kuyruk {} B ({local_ms:.0} ms)", loss, st.queued_bytes);
                         }
                         let next = (next as u32).clamp(MIN_KBPS, st.max_kbps.max(MIN_KBPS));
                         if next != cur as u32 {
@@ -599,7 +627,13 @@ impl StreamIn {
             start: Instant::now(),
         });
         let i = inner.clone();
-        let t = thread::Builder::new().name("mokoko-yayin-al".into()).spawn(move || i.run()).unwrap();
+        let t = thread::Builder::new()
+            .name("mokoko-yayin-al".into())
+            .spawn(move || {
+                crate::oncelik::yayin();
+                i.run()
+            })
+            .unwrap();
         StreamIn { inner, thread: Mutex::new(Some(t)) }
     }
 

@@ -1441,6 +1441,7 @@ fn capture_loop(
     denoise: bool,
     use_agc: bool,
 ) {
+    let _oncelik = crate::oncelik::ses();
     let mut agc = use_agc.then(Agc::new);
     let mut voice = VoiceChanger::new(*s.voice.lock().unwrap());
     let mut rs = Resampler::new(in_rate, SAMPLE_RATE);
@@ -1550,6 +1551,8 @@ fn capture_loop(
 
 /// Ağ → (şifre çöz) → kişiye özel jitter tamponu; ping/pong, aktarma
 fn receiver_loop(s: Arc<Shared>) {
+    // Aktarıcı olduğumuzda başkalarının sesi de buradan geçer: tepsideyken bile hemen işlensin.
+    let _oncelik = crate::oncelik::ses();
     let mut buf = [0u8; 2048];
     let mut warned = false;
     while s.running.load(Ordering::Relaxed) {
@@ -1598,6 +1601,7 @@ fn receiver_loop(s: Arc<Shared>) {
 
 /// Her kişinin jitter tamponu → Opus çözme / PLC → kişi ses düzeyi → karıştır → hoparlör
 fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, out_rate: u32) {
+    let _oncelik = crate::oncelik::ses();
     // Bu döngü yaşadıkça uygulama sesleri (katılma, mesaj...) bu hoparlöre karışır.
     let _cues = crate::cue::ActiveGuard::new();
     let mut rs = Resampler::new(SAMPLE_RATE, out_rate);

@@ -107,6 +107,7 @@ impl Loopback {
             .name("mokoko-yayin-ses".into())
             .spawn(move || {
                 super::capture::init_thread();
+                let _oncelik = crate::oncelik::ses();
                 let setup = unsafe {
                     (|| -> Result<(IAudioClient, IAudioCaptureClient, HANDLE, bool), String> {
                         let client = activate()?;

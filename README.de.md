@@ -366,6 +366,15 @@ Maximum pro Zuschauer:
   dieselbe Leitung geht, wartet dann in dieser Schlange und stockt „wie bei hohem Ping“. Jetzt wird die Stream-Rate
   gesenkt, sobald sich auf dem Weg eine Schlange bildet, sodass die Leitung nie voll wird. (Test: 12-Mbit/s-Leitung +
   ein Router mit 1 s Puffer, 4K60-Stream: Die Sprach-Umlaufzeit blieb im Median bei ~20 ms.)
+- **Spiel-Übertragungen frieren nicht ein:** Bei schnell bewegten Spielbildern kann der Encoder ein Vielfaches der
+  gewünschten Bitrate erzeugen. Früher wurde die Sendewarteschlange beim Überlaufen geleert und ein Schlüsselbild
+  angefordert; das Schlüsselbild ist das größte Bild, die Warteschlange lief erneut über, die Bitrate fiel aufs
+  Minimum und die Übertragung blieb bei 0 FPS hängen. Jetzt wird bei voller Warteschlange kein neues Bild kodiert,
+  sondern gewartet: Reicht die Leitung nicht, sinkt nur die Bildrate. (Test: Vollbild-Spielsimulation, 1080p120:
+  vorher kamen beim Zuschauer 0 Bilder/s an, jetzt 60.)
+- **Im Infobereich und beim Spielen:** Windows kann ausgeblendete oder Hintergrund-Apps ausbremsen. Die Audio-Threads
+  laufen in der Audioklasse von Windows (MMCSS), die App ist von der Effizienzdrosselung ausgenommen, und die
+  Übertragung hat hohe GPU-Priorität.
 - **Video wird nicht über ein anderes Mitglied weitergeleitet.** Kann ein Zuschauer keine direkte Verbindung zum
   Streamer aufbauen (manche Router), kommt kein Video an und das Fenster sagt das; Sprache und Chat laufen über die
   Weiterleitung weiter. Früher lief Video über das Internet des weiterleitenden Mitglieds und ruinierte dessen Audio.

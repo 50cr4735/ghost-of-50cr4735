@@ -164,6 +164,7 @@ impl Gpu {
             if let Ok(mt) = device.cast::<ID3D11Multithread>() {
                 let _ = mt.SetMultithreadProtected(true);
             }
+            crate::oncelik::ekran_karti(&device);
             Ok(Gpu { device, context, vendor: desc.VendorId, adapter_name: wide(&desc.Description) })
         }
     }
@@ -344,5 +345,120 @@ mod tests {
         let m = monitors().unwrap();
         println!("{m:#?}");
         assert!(!m.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod yuk {
+    use super::*;
+
+    /// Ölçüm aracı: tam ekran bir oyunu taklit eder. Ekranın üstünü kaplayan pencere, takas zinciriyle
+    /// (flip, sınırsız kare hızı, `MOKOKO_TAM=1` ile özel tam ekran) her karede ağır ve hızlı değişen,
+    /// sıkıştırılması zor bir görüntü çizer. Süre: `MOKOKO_YUK_SN`. Esc kapatır. Yayın testiyle (`gercek_ekran`)
+    /// birlikte ayrı süreçte çalıştırılır; ekran kartı önceliği karşılaştırılacaksa `MOKOKO_ONCELIK=0` ile.
+    #[test]
+    #[ignore]
+    fn oyun_benzetimi() {
+        use windows::core::{s, w, PCSTR};
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if m == WM_KEYDOWN && w.0 == 0x1B {
+                PostQuitMessage(0);
+                return LRESULT(0);
+            }
+            DefWindowProcW(h, m, w, l)
+        }
+        let secs: u64 = std::env::var("MOKOKO_YUK_SN").ok().and_then(|x| x.parse().ok()).unwrap_or(10);
+        let mon = monitors().unwrap().into_iter().next().unwrap();
+        let gpu = Gpu::new(Some(mon.adapter_luid)).unwrap();
+        unsafe {
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = GetMonitorInfoW(hmonitor(&mon), &mut mi);
+            let r = mi.rcMonitor;
+            let (w_, h_) = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
+            let inst = GetModuleHandleW(None).unwrap();
+            let wc = WNDCLASSW { lpfnWndProc: Some(wp), hInstance: inst.into(), lpszClassName: w!("MokokoOyun"), ..Default::default() };
+            RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(WS_EX_TOPMOST, w!("MokokoOyun"), w!("Mokoko oyun benzetimi"), WS_POPUP | WS_VISIBLE, r.left, r.top, w_ as i32, h_ as i32, None, None, Some(inst.into()), None).unwrap();
+            let factory: IDXGIFactory2 = CreateDXGIFactory1().unwrap();
+            let desc = DXGI_SWAP_CHAIN_DESC1 {
+                Width: w_,
+                Height: h_,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 3,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                Flags: DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0 as u32,
+                ..Default::default()
+            };
+            let sc = factory.CreateSwapChainForHwnd(&gpu.device, hwnd, &desc, None, None).unwrap();
+            let tam = std::env::var("MOKOKO_TAM").is_ok();
+            if tam {
+                sc.SetFullscreenState(true, None).unwrap();
+                sc.ResizeBuffers(3, w_, h_, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING).unwrap();
+            }
+            // `MOKOKO_GERCEKCI=1`: hızlı kaydırılan ayrıntılı sahne + hafif kumlanma (oyun gibi; hareket tahmin
+            // edilebilir). Yoksa her karede yenilenen gürültü: sıkıştırılamayan en kötü durum.
+            let gercekci = std::env::var("MOKOKO_GERCEKCI").is_ok();
+            let hlsl = b"cbuffer C : register(b0) { float t; float mode; float2 pad; };
+float4 vs(uint i : SV_VertexID) : SV_Position { float2 q = float2((i << 1) & 2, i & 2); return float4(q * float2(2, -2) + float2(-1, 1), 0, 1); }
+float h(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
+float4 ps(float4 p : SV_Position) : SV_Target {
+  float x = p.x * 0.002 + t; [loop] for (int k = 0; k < 24; k++) { x = sin(x) * 1.0001 + cos(x * 1.3 + t); }
+  float2 c = floor(p.xy / 4 + float2(t * 300, t * 170));
+  float n = h(c + floor(t * 60));
+  if (mode > 0.5) { n = h(floor((p.xy + float2(t * 900, t * 500)) / 6)) * 0.8 + h(p.xy + frac(t) * 937) * 0.06; }
+  return float4(0.5 + 0.5 * sin(x + n * 3), n, 0.5 + 0.5 * cos(t * 3 + p.y * 0.01), 1);
+}";
+            let compile = |entry: PCSTR, target: PCSTR| -> Vec<u8> {
+                let mut code = None;
+                D3DCompile(hlsl.as_ptr() as _, hlsl.len(), None, None, None, entry, target, 0, 0, &mut code, None).unwrap();
+                let c = code.unwrap();
+                std::slice::from_raw_parts(c.GetBufferPointer() as *const u8, c.GetBufferSize()).to_vec()
+            };
+            let (vsb, psb) = (compile(s!("vs"), s!("vs_5_0")), compile(s!("ps"), s!("ps_5_0")));
+            let (mut vs, mut ps, mut cb) = (None, None, None);
+            gpu.device.CreateVertexShader(&vsb, None, Some(&mut vs)).unwrap();
+            gpu.device.CreatePixelShader(&psb, None, Some(&mut ps)).unwrap();
+            let bd = D3D11_BUFFER_DESC { ByteWidth: 16, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() };
+            gpu.device.CreateBuffer(&bd, None, Some(&mut cb)).unwrap();
+            let cb = cb.unwrap();
+            let c = &gpu.context;
+            let t0 = std::time::Instant::now();
+            let mut n = 0u64;
+            let mut msg = MSG::default();
+            'dongu: while t0.elapsed().as_secs() < secs {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    if msg.message == WM_QUIT {
+                        break 'dongu;
+                    }
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                let back: ID3D11Texture2D = sc.GetBuffer(0).unwrap();
+                let mut rtv = None;
+                gpu.device.CreateRenderTargetView(&back, None, Some(&mut rtv)).unwrap();
+                let tt = [t0.elapsed().as_secs_f32(), gercekci as u8 as f32, 0.0, 0.0];
+                c.UpdateSubresource(&cb, 0, None, tt.as_ptr() as _, 0, 0);
+                c.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                c.VSSetShader(vs.as_ref(), None);
+                c.PSSetShader(ps.as_ref(), None);
+                c.PSSetConstantBuffers(0, Some(&[Some(cb.clone())]));
+                c.OMSetRenderTargets(Some(&[rtv]), None);
+                c.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: w_ as f32, Height: h_ as f32, MinDepth: 0.0, MaxDepth: 1.0 }]));
+                c.Draw(3, 0);
+                let _ = sc.Present(0, if tam { DXGI_PRESENT(0) } else { DXGI_PRESENT_ALLOW_TEARING });
+                n += 1;
+            }
+            if tam {
+                let _ = sc.SetFullscreenState(false, None);
+            }
+            let _ = DestroyWindow(hwnd);
+            println!("oyun bitti ({}): {n} kare, {:.0} kare/sn", if tam { "özel tam ekran" } else { "kenarlıksız tam ekran" }, n as f64 / t0.elapsed().as_secs_f64());
+        }
     }
 }

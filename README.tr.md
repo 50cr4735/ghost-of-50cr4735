@@ -15,7 +15,7 @@ Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
 | **Opus** (48 kHz, tam bant, 20 ms, VBR, karmaşıklık 10) | Telefon kalitesinin çok üstünde, düşük bant genişliği (~40 kbps ses, yedekle birlikte ~80 kbps) |
 | **DeepFilterNet3 gürültü bastırma** (işlemcide, 10 ms gecikme) | Klavye ve fare tıkırtıları dahil fan, trafik, uğultu gibi tüm arka plan seslerini siler; konuşmaya dokunmaz. Açılamazsa RNNoise'a düşer |
 | **Otomatik kazanç (AGC) + sınırlayıcı** | Kısık mikrofonlarda konuşmayı standart seviyeye (~-18 dBFS) yükseltir. Yalnızca konuşurken uyarlanır, gürültüyü şişirmez, asla kırpmaz |
-| **Uyarlanabilir jitter tamponu** | Sırası karışan/gecikmeli paketleri düzene sokar; ağ kötüleşince tamponu büyütür, düzelince küçültür |
+| **Uyarlanabilir jitter tamponu** | Sırası karışan/gecikmeli paketleri düzene sokar; hat titreyince geç paketi bekleyerek gerçekten derinleşir, sakinleşince fazlası yavaşça erir |
 | **Paket yedekleme** | Her paket bir önceki karenin kopyasını da taşır: tek paket kayıpları **tam kaliteyle** kurtarılır |
 | **Kendi PLC'miz** (perde tekrarı) | Ardışık kayıplarda son sesin perde periyodu tekrarlanıp yumuşakça kısılır, gerçek sese geçişte yumuşak geçiş (crossfade) yapılır. Tık/patlama olmaz |
 | **Saat kayması düzeltmesi** | İki ses kartının saatleri farklıysa gecikme zamanla birikmez |
@@ -324,6 +324,14 @@ sesini kapat, kaydırıcıyla yayın sesini ayarla.
   kuyrukta bekler ve “ping yüksekmiş gibi” takılır. Artık yol üzerinde kuyruk birikmeye başlar başlamaz yayın
   hızı düşürülür, hat dolmaz. (Test: 12 Mbps hat + 1 sn tamponlu modem, 4K60 yayın: konuşmanın gidiş-dönüş
   süresi ortanca ~20 ms kaldı.)
+- **Oyun yayını donmaz:** Hızlı değişen oyun görüntüsünde kodlayıcı istenen bit hızının birkaç katını üretebilir.
+  Eskiden gönderim kuyruğu taşınca kuyruk boşaltılıp anahtar kare isteniyordu; anahtar kare en büyük kare olduğu
+  için kuyruk yine taşıyor, bit hızı en alta iniyor ve yayın 0 FPS'ye kilitleniyordu. Artık kuyruk doluyken yeni
+  kare kodlanmaz, bekletilir: hat yetmezse yalnızca kare hızı düşer. (Test: tam ekran oyun benzetimi, 1080p120:
+  izleyiciye önce 0 kare/sn ulaşıyordu, şimdi 60.)
+- **Tepside ve oyundayken:** Windows görünmeyen ya da arka plandaki uygulamaları yavaşlatabiliyor. Ses iş
+  parçacıkları Windows'un ses sınıfında (MMCSS) çalışır, uygulama verimlilik kısıtlamasından muaftır, yayın ekran
+  kartında yüksek önceliklidir.
 - **Görüntü başka bir üye üzerinden aktarılmaz.** İzleyici yayıncıya doğrudan bağlanamıyorsa (bazı modemler),
   görüntü gelmez ve pencere bunu söyler; ses/sohbet aracı üzerinden sürer. Eskiden görüntü aracı üyenin
   internetinden geçiyordu ve onun sesini bozuyordu. Dosya aktarımı da aracı başına ~1,5 Mbps ile sınırlı. Yalnızca **İzle**'ye basmış kişilere gönderilir; kimse izlemiyorsa

@@ -4,7 +4,7 @@
 use super::capture::{init_thread, Capture};
 use super::encoder::HwEncoder;
 use super::gpu::{monitors, target_size, Converter, Gpu, Monitor};
-use super::transport::StreamOut;
+use super::transport::{StreamOut, ENCODE_HOLD_MS};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -64,6 +64,7 @@ impl Pipeline {
             .name("mokoko-ekran".into())
             .spawn(move || {
                 init_thread();
+                crate::oncelik::yayin();
                 let mon = match monitors().and_then(|m| m.into_iter().nth(monitor).ok_or_else(|| "Ekran bulunamadı".to_string())) {
                     Ok(m) => m,
                     Err(x) => {
@@ -181,7 +182,9 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
             let watchers = out.watchers() > 0;
             // Ekran durağansa saniyede bir tazele (yeni izleyici, kayıp kurtarma için anahtar kare de olabilir).
             let refresh = now - last_encode > Duration::from_secs(1);
-            if watchers && have_frame && p.enc.wants_input() && (fresh || pending_key || refresh || force) {
+            // Gönderme kuyruğu doluysa bu kareyi atla (kodlanmış veriyi atmaktan iyidir: zincir kırılmaz).
+            let room = out.queue_ms() < ENCODE_HOLD_MS;
+            if watchers && have_frame && room && p.enc.wants_input() && (fresh || pending_key || refresh || force) {
                 let tex = p.conv.convert()?;
                 p.enc.encode(&tex, (now - start).as_millis() as u64, pending_key)?;
                 pending_key = false;
@@ -257,6 +260,7 @@ mod tests {
             println!("ilk kare izlemeden {first:?} ms sonra; son 1 sn: {last_sec} kare; atlanan {}, hedef {} kbps; kodlayıcıdan çıkan toplam {}", rx.stats().dropped, out.target_kbps(), out.inner.st.lock().unwrap().next_frame);
         }
         println!("kodlanan fps (son sn): {}, hata: {:?}", pipe.fps_now.load(Ordering::Relaxed), pipe.error.lock().unwrap());
+        println!("öncelik: {:?}", crate::oncelik::rapor());
         pipe.stop();
         let v = frames.lock().unwrap();
         let bytes: usize = v.iter().map(|f| f.data.len()).sum();

@@ -342,6 +342,14 @@ Maximum per viewer:
   line then waits in that queue and stutters "as if the ping were high". Now the stream rate is lowered as soon
   as a queue starts building on the path, so the line never fills. (Test: 12 Mbps line + a router with a 1 s
   buffer, 4K60 stream: the voice round trip stayed at a median of ~20 ms.)
+- **Game streams don't freeze:** with fast-moving game footage the encoder can produce several times the requested
+  bitrate. Previously, when the send queue overflowed it was flushed and a keyframe requested; the keyframe is the
+  largest frame, so the queue overflowed again, the bitrate fell to the minimum and the stream locked at 0 FPS. Now
+  no new frame is encoded while the queue is full; it waits instead, so a slow line only lowers the frame rate.
+  (Test: full-screen game simulation, 1080p120: viewers got 0 frames/s before, 60 now.)
+- **In the tray and while gaming:** Windows can slow down apps that are hidden or in the background. The audio
+  threads run in Windows' audio class (MMCSS), the app opts out of efficiency throttling, and streaming gets high
+  GPU priority.
 - **Video isn't relayed through another member.** If a viewer can't connect directly to the streamer (some
   routers), no video arrives and the window says so; voice and chat continue through the relay. Video used to
   go through the relaying member's internet and ruin their audio. File transfers are also limited to ~1.5 Mbps

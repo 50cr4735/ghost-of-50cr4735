@@ -180,3 +180,24 @@ mod tests {
         assert!(p2 > p1, "konuşma kalitesi RNNoise'dan iyi olmalı");
     }
 }
+
+#[cfg(test)]
+mod hiz {
+    /// Ölçüm: DeepFilterNet3 20 ms'lik sesi kaç ms'de işliyor (tek çekirdek)? 1'den küçük olmalı;
+    /// yavaş (verimlilik) çekirdeklerde ya da yük altında bu oran yükselir.
+    #[test]
+    #[ignore]
+    fn gercek_zaman_orani() {
+        let mut d = super::Denoiser::new(60.0).unwrap();
+        let mut x: Vec<f32> = (0..48_000 * 10).map(|i| ((i as f32 * 0.03).sin() * 0.2) + ((i * 7919 % 1000) as f32 / 1000.0 - 0.5) * 0.05).collect();
+        let t = std::time::Instant::now();
+        let mut worst = 0f64;
+        for ch in x.chunks_mut(480) {
+            let a = std::time::Instant::now();
+            d.process(ch);
+            worst = worst.max(a.elapsed().as_secs_f64() * 1000.0);
+        }
+        let s = t.elapsed().as_secs_f64();
+        println!("10 sn ses {:.2} sn'de işlendi: gerçek zamanın %{:.0}'i; en yavaş 10 ms'lik parça {worst:.1} ms", s, s * 10.0);
+    }
+}
