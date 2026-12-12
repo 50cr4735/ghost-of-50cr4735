@@ -1,6 +1,6 @@
-# Sürüm yayımlama: "v0.2.0" gibi bir etiket gönderilince Windows exe'si GitHub'ın kendi sunucusunda,
-# bu deponun kaynak kodundan derlenir ve aynı adla bir GitHub sürümüne (Release) eklenir.
-# Uygulamanın içindeki güncelleme özelliği tam olarak "Ghost50cr4735.exe" adlı dosyayı arar.
+# Publishing a release: when a tag like "v0.2.0" is pushed, the Windows exe is built on GitHub's own servers
+# from this repository's source code and attached to a GitHub release of the same name.
+# The in-app updater looks for a file named exactly "Ghost50cr4735.exe".
 name: Release
 
 on:
@@ -25,10 +25,10 @@ jobs:
       - name: Check that the tag matches the app version
         shell: bash
         run: |
-          surum=$(grep -m1 '^version' gui/Cargo.toml | cut -d'"' -f2)
+          version=$(grep -m1 '^version' gui/Cargo.toml | cut -d'"' -f2)
           conf=$(grep -m1 '"version"' gui/tauri.conf.json | cut -d'"' -f4)
-          echo "tag=${GITHUB_REF_NAME} Cargo.toml=${surum} tauri.conf.json=${conf}"
-          if [ "${GITHUB_REF_NAME}" != "v${surum}" ] || [ "${conf}" != "${surum}" ]; then
+          echo "tag=${GITHUB_REF_NAME} Cargo.toml=${version} tauri.conf.json=${conf}"
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ] || [ "${conf}" != "${version}" ]; then
             echo "::error::The tag must be v<version> from gui/Cargo.toml, and gui/tauri.conf.json must have the same version"
             exit 1
           fi
@@ -50,16 +50,14 @@ jobs:
         run: |
           exe=target/release/Ghost50cr4735.exe
           sha=$(sha256sum "$exe" | cut -d' ' -f1)
-          boyut=$(( $(stat -c %s "$exe") / 1024 / 1024 ))
-          cat > notlar.md <<NOT
+          size=$(( $(stat -c %s "$exe") / 1024 / 1024 ))
+          cat > notes.md <<NOTES
           **Windows 10/11 (64-bit):** download \`Ghost50cr4735.exe\` below and double-click it. No installation needed.
 
           - If Windows SmartScreen warns: **More info → Run anyway** (the exe isn't signed with a paid certificate).
           - Already using an older version? Start screen → **Check for updates** → **Update**.
 
-          **Türkçe:** aşağıdan \`Ghost50cr4735.exe\` dosyasını indirip çift tıklayın, kurulum gerekmez. SmartScreen uyarırsa **Ek bilgi → Yine de çalıştır**.
-
-          Built by GitHub Actions from commit ${GITHUB_SHA} (~${boyut} MB).
+          Built by GitHub Actions from commit ${GITHUB_SHA} (~${size} MB).
           SHA-256: \`${sha}\`
-          NOT
-          gh release create "${GITHUB_REF_NAME}" "$exe" --title "Ghost of 50cr4735 ${GITHUB_REF_NAME}" --notes-file notlar.md --verify-tag
+          NOTES
+          gh release create "${GITHUB_REF_NAME}" "$exe" --title "Ghost of 50cr4735 ${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag
