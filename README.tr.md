@@ -80,13 +80,21 @@ pencere tepsideyken de duyulur. Sohbet önündeyken mesaj sesi çalmaz. Giriş e
 
 **Güncelleme:** giriş ekranındaki *Güncellemeleri denetle* GitHub'daki son sürümü sorar. Daha yeniyse ve içinde
 `Ghost50cr4735.exe` dosyası varsa *Güncelle* onu indirir (HTTPS, yalnızca bu deponun sürümlerinden; boyut ve dosya
-türü denetlenir), çalışan exe'nin yerine koyar ve uygulamayı yeniden başlatır. GitHub'a **yalnızca düğmeye
+türü denetlenir; geliştiricinin **Ed25519 imzası** yoksa ya da uymuyorsa kurulmaz), çalışan exe'nin yerine koyar ve uygulamayı yeniden başlatır. GitHub'a **yalnızca düğmeye
 basınca** gidilir, kendiliğinden hiç gidilmez. Uygulama yazma izni olmayan bir klasördeyse (ör. Program Files) bunu söyler.
+
+İmza anahtarı yalnızca geliştiricinin bilgisayarındadır, GitHub'da yoktur: GitHub hesabı ele geçirilse bile uygulama
+imzasız bir exe'yi kurmaz. İmza sürüm numarasını da kapsar; eski bir exe yeni sürüm diye sunulamaz. (İlk indirmeyi ve
+1.1.1 ile öncesinin yaptığı güncellemeyi bu denetim kapsamaz.)
 
 Yeni sürüm yayımlamak için: `gui/Cargo.toml` ve `gui/tauri.conf.json`'daki `version`'ı artır, kaydet (commit), sonra
 aynı sürümle bir etiket gönder (`git tag v0.2.0`, `git push origin v0.2.0`). GitHub Actions exe'yi Windows'ta derler
 ve `Ghost50cr4735.exe` ekli sürümü (Release) oluşturur (~20–30 dakika). Etiket `gui/Cargo.toml`'daki sürümle
 uyuşmazsa iş akışı reddeder.
+
+Sürüm oluşunca exe'yi indirip imzala: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 Ghost50cr4735.exe`.
+Oluşan `imzalar/v1.2.0.sig` dosyasını `main` dalına gönder; gönderilene kadar uygulama "henüz imzalanmadı" der.
+Anahtar `%USERPROFILE%\.ghost50-imza` klasöründedir: yedekle, depoya koyma. Çatallıyorsan (fork) `-- anahtar` ile kendininkini üret.
 
 **Arka planda çalışmaya devam eder:** pencereyi kapatmak uygulamayı kapatmaz; uygulama sağ alttaki simge alanında
 (Windows simgeyi gizlerse **^** okunun altında) çalışmaya devam eder, süren görüşme kesilmez. Simgeye tıklayınca
@@ -112,6 +120,10 @@ Kaynak kullanımına dikkat edilen noktalar:
   | Açılış ekranı, boşta | ~84 MB | ~%0.1 |
   | Görüşmede, pencere açık | ~95–100 MB | ~%2 |
   | Görüşmede, simge durumunda | ~94 MB | ~%1.1–1.5 (neredeyse tamamı ses işleme) |
+
+  **Tepside** WebView2 uyutulur ve Windows belleğini geri alır. Ölçülen (Görev Yöneticisi'nin gösterdiği bellek, açılış
+  ekranı): pencere açıkken 113 MB, tepside 1 dakika sonra **11 MB** (uyutmadan 105 MB). Görüşme, sesler ve yayın
+  uykudan etkilenmez; pencere açılınca kaldığı yerden sürer.
 
   Ses motorunun kendisi ~9 MB'tır ve uzun görüşmede sabit kalır. Pencere ~0.3 sn'de açılır, bağlantı kodu ~1 sn'de hazır olur.
 - Klavye: **M** sustur, **+ / -** ses düzeyi, **E** sıradaki ses efekti (**Shift+E** öncekine).
@@ -301,6 +313,11 @@ paylaş**'ı aç ve **Paylaşmaya başla**'ya bas. Diğerlerinin listesinde *“
 çıkar. İzle'ye basan kişide yayın **ayrı bir pencerede** açılır: çift tıkla ya da **F** ile tam ekran, **M** ile yayın
 sesini kapat, kaydırıcıyla yayın sesini ayarla.
 
+**Tek pencere:** *Ne paylaşılsın* listesinde ekranların altında açık pencereler de vardır. Pencere seçersen masaüstün,
+bildirimlerin ve diğer pencerelerin görünmez; ses de yalnızca o programdan gelir. Pencere boyutunu değiştirebilirsin,
+pencere kapanınca paylaşım da biter. Simge durumuna küçültülen pencerenin görüntüsü donar. Tarayıcıda ses bütün
+sekmelerden gelir. Dosya Gezgini gibi başka programları başlatan programların sesi paylaşılmaz.
+
 İzleyici başına en fazla:
 
 | Çözünürlük | 30 FPS | 60 FPS | 120 FPS |
@@ -478,9 +495,10 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/video/`: ekran paylaşımı — `transport.rs` (parçalama, hızlı gönderim, NACK, bit hızı denetimi, sıralı teslim),
   `gpu.rs` (ekranlar, Direct3D 11, NV12 dönüşümü), `capture.rs` (Windows Graphics Capture), `encoder.rs`
   (Media Foundation donanım H.264), `pipeline.rs` (yakala → dönüştür → kodla → gönder), `loopback.rs` (bilgisayar sesi),
+  `pencere.rs` (paylaşılabilecek pencereler),
   `mod.rs` (`VideoHub`: kim yayında, kim izliyor)
 - `src/main.rs`: komut satırı sürümü
-- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/guncelle.rs` güncelleme, `src/yayin.rs` ekran paylaşımı komutları, `ui/` HTML/CSS/JS;
+- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/guncelle.rs` güncelleme, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/yayin.rs` ekran paylaşımı komutları, `ui/` HTML/CSS/JS;
   `ui/izle.*` yayın izleme penceresi, `ui/i18n.js` çeviriler)
 - `src/audio.rs`: mikrofon/hoparlör (cpal, WASAPI), mono dönüşüm
 - `src/codec.rs`: Opus kodlayıcı/çözücü ayarları

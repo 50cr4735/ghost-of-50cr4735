@@ -81,13 +81,22 @@ chat is in front of you. The 🔊 button on the start screen mutes the music; *A
 
 **Updates:** *Check for updates* on the start screen asks GitHub for the latest release. If it's newer and has a
 `Ghost50cr4735.exe` file, *Update* downloads it (HTTPS, only from this repository's releases; size and file type are
-checked), puts it in place of the running exe and restarts the app. GitHub is contacted **only when you press the
+checked, and it isn't installed without the developer's valid **Ed25519 signature**), puts it in place of the running exe and restarts the app. GitHub is contacted **only when you press the
 button**, never automatically. If the app sits in a folder you can't write to (e.g. Program Files), it says so.
+
+The signing key exists only on the developer's computer, not on GitHub: even if the GitHub account is taken over, the
+app won't install an unsigned exe. The signature also covers the version number, so an old exe can't be passed off as a
+new version. (This check doesn't cover the first download, or updates made by 1.1.1 and earlier.)
 
 To publish a new version: raise `version` in `gui/Cargo.toml` and `gui/tauri.conf.json`, commit, then push a tag
 with the same version (`git tag v0.2.0`, `git push origin v0.2.0`). GitHub Actions builds the exe on Windows and
 creates the release with `Ghost50cr4735.exe` attached (~20–30 minutes). The workflow refuses a tag that doesn't
 match the version in `gui/Cargo.toml`.
+
+Once the release exists, download the exe and sign it: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 Ghost50cr4735.exe`.
+Push the resulting `imzalar/v1.2.0.sig` to `main`; until then the app says the version hasn't been signed yet. The key
+is in `%USERPROFILE%\.ghost50-imza`: back it up and keep it out of the repository. If you fork the project, create your
+own with `-- anahtar`.
 
 **Keeps running in the background:** closing the window doesn't quit the app; it keeps running in the notification
 area (bottom right, under the **^** arrow if Windows hides the icon), and a call in progress continues. Click the
@@ -114,6 +123,10 @@ Resource usage was a design goal:
   | Start screen, idle | ~84 MB | ~0.1% |
   | In a call, window open | ~95–100 MB | ~2% |
   | In a call, minimized | ~94 MB | ~1.1–1.5% (almost all of it audio processing) |
+
+  **In the tray**, WebView2 is suspended and Windows takes its memory back. Measured (memory shown by Task Manager, start
+  screen): 113 MB with the window open, **11 MB** after 1 minute in the tray (105 MB without suspending). Calls, sounds
+  and streams aren't affected; the window picks up where it left off.
 
   The audio engine itself takes ~9 MB and stays flat during long calls. The window opens in ~0.3 s and the
   connection code is ready in ~1 s.
@@ -355,6 +368,10 @@ Maximum per viewer:
   go through the relaying member's internet and ruin their audio. File transfers are also limited to ~1.5 Mbps
   per relay. Video is sent only to people who pressed **Watch**; if nobody is watching, nothing is encoded at all
   (the graphics card stays idle).
+- **A single window:** the *What to share* list also shows your open windows below the screens. If you pick a window, your
+  desktop, notifications and other windows aren't visible, and audio comes only from that program. You can resize the
+  window; sharing ends when it closes. A minimized window's picture freezes. A browser's audio includes all its tabs.
+  Programs that start other programs, such as File Explorer, are shared without audio.
 - **Computer audio:** everything playing on the computer (games, videos, music) goes into the stream, **except the
   voices from the call** (the app's own audio isn't captured, so there's no echo). Requires Windows 10 2004 or
   later. Viewers hear the stream audio mixed with the call and can set its volume separately in the window.
@@ -504,9 +521,10 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/video/`: screen sharing: `transport.rs` (chunking, paced sending, NACK, bit rate control, in-order delivery),
   `gpu.rs` (screens, Direct3D 11, NV12 conversion), `capture.rs` (Windows Graphics Capture), `encoder.rs`
   (Media Foundation hardware H.264), `pipeline.rs` (capture → convert → encode → send), `loopback.rs` (computer audio),
+  `pencere.rs` (windows that can be shared),
   `mod.rs` (`VideoHub`: who is streaming, who is watching)
 - `src/main.rs`: the command-line version
-- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/yayin.rs` screen sharing commands, `ui/` HTML/CSS/JS;
+- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/yayin.rs` screen sharing commands, `ui/` HTML/CSS/JS;
   `ui/izle.*` the stream viewer window, `ui/i18n.js` translations)
 - `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono conversion
 - `src/codec.rs`: Opus encoder/decoder settings

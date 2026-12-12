@@ -7,6 +7,7 @@
 use crate::{blocking, AppState};
 use mokoko::engine::Engine;
 use mokoko::video::loopback::Loopback;
+use mokoko::video::pencere::{self, Kaynak};
 use mokoko::video::pipeline::Pipeline;
 use mokoko::video::{gpu, EncodedFrame, StreamIn, StreamInfo, StreamOut, VideoHub, QUALITIES};
 use serde::Serialize;
@@ -22,6 +23,7 @@ pub struct Yayin {
     pipe: Pipeline,
     ses: Option<Loopback>,
     kodlayici: String,
+    pencere: bool,
 }
 
 impl Yayin {
@@ -107,6 +109,20 @@ pub struct Ekran {
 }
 
 #[derive(Serialize)]
+pub struct Pencere {
+    /// "pencere:işlem" (yayin_baslat'a aynen geri verilir)
+    no: String,
+    ad: String,
+    program: String,
+    /// Simge durumunda: paylaşılamaz
+    simge: bool,
+    /// Üzerinde durduğu ekranın özellikleri (kalite seçenekleri için)
+    genislik: u32,
+    yukseklik: u32,
+    hz: u32,
+}
+
+#[derive(Serialize)]
 pub struct Kalite {
     id: &'static str,
     ad: &'static str,
@@ -118,6 +134,7 @@ pub struct Kalite {
 #[derive(Serialize)]
 pub struct Ekranlar {
     ekranlar: Vec<Ekran>,
+    pencereler: Vec<Pencere>,
     kaliteler: Vec<Kalite>,
     kodlayicilar: Vec<String>,
 }
@@ -129,9 +146,22 @@ pub async fn ekranlar() -> Result<Ekranlar, String> {
             .into_iter()
             .map(|m| Ekran { no: m.index, ad: m.name, genislik: m.width, yukseklik: m.height, hz: m.refresh })
             .collect();
+        let pencereler = pencere::pencereler()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| Pencere {
+                no: format!("{}:{}", p.hwnd, p.pid),
+                ad: p.baslik,
+                program: p.program,
+                simge: p.simge,
+                genislik: p.monitor.width,
+                yukseklik: p.monitor.height,
+                hz: p.monitor.refresh,
+            })
+            .collect();
         let kaliteler = QUALITIES.iter().map(|q| Kalite { id: q.0, ad: q.1, yukseklik: q.2, fps: q.3, kbps: q.4 }).collect();
         let kodlayicilar = mokoko::video::encoder::list_encoders().into_iter().map(|e| e.0).collect();
-        Ok(Ekranlar { ekranlar, kaliteler, kodlayicilar })
+        Ok(Ekranlar { ekranlar, pencereler, kaliteler, kodlayicilar })
     })
     .await
 }
@@ -147,9 +177,17 @@ pub struct YayinBilgi {
     ses_hatasi: Option<String>,
 }
 
+/// `pencere` verilirse ("pencere:işlem") yalnızca o pencere ve o programın sesi, yoksa tüm ekran paylaşılır.
 #[tauri::command]
-pub async fn yayin_baslat(app: AppHandle, ekran: usize, kalite: String, ses: bool) -> Result<YayinBilgi, String> {
+pub async fn yayin_baslat(app: AppHandle, ekran: usize, pencere: Option<String>, kalite: String, ses: bool) -> Result<YayinBilgi, String> {
     blocking(move || {
+        let kaynak = match &pencere {
+            None => Kaynak::Ekran(ekran),
+            Some(p) => p
+                .split_once(':')
+                .and_then(|(h, i)| Some(Kaynak::Pencere { hwnd: h.parse().ok()?, pid: i.parse().ok()? }))
+                .ok_or("Pencere bulunamadı; listeyi yenile")?,
+        };
         let st = app.state::<AppState>();
         let (hub, eng, tor) = {
             let g = st.inner.lock().unwrap();
@@ -174,7 +212,7 @@ pub async fn yayin_baslat(app: AppHandle, ekran: usize, kalite: String, ses: boo
             eng.net(),
             StreamInfo { id, width: 0, height: 0, fps, kbps, audio: false, ended: false },
         ));
-        let pipe = match Pipeline::start(out.clone(), ekran, yuk as u32, fps as u32, kbps) {
+        let pipe = match Pipeline::start(out.clone(), kaynak, yuk as u32, fps as u32, kbps) {
             Ok(p) => p,
             Err(e) => {
                 out.stop();
@@ -183,7 +221,11 @@ pub async fn yayin_baslat(app: AppHandle, ekran: usize, kalite: String, ses: boo
         };
         let mut ses_hatasi = None;
         let lb = if ses {
-            match Loopback::start(eng.net(), out.clone()) {
+            let pid = match kaynak {
+                Kaynak::Pencere { hwnd, .. } => pencere::ses_pid(hwnd).map(Some),
+                Kaynak::Ekran(_) => Ok(None),
+            };
+            match pid.and_then(|p| Loopback::start(eng.net(), out.clone(), p)) {
                 Ok(l) => {
                     out.set_audio(true);
                     Some(l)
@@ -209,11 +251,11 @@ pub async fn yayin_baslat(app: AppHandle, ekran: usize, kalite: String, ses: boo
         if y.hub.as_ref().is_none_or(|h| !Arc::ptr_eq(h, &hub)) {
             // Bu arada görüşme bitti.
             drop(y);
-            Yayin { out, pipe, ses: lb, kodlayici: i.encoder }.stop(None);
+            Yayin { out, pipe, ses: lb, kodlayici: i.encoder, pencere: pencere.is_some() }.stop(None);
             return Err("Görüşme bitti".into());
         }
         hub.set_out(Some(out.clone()));
-        y.benim = Some(Yayin { out, pipe, ses: lb, kodlayici: i.encoder });
+        y.benim = Some(Yayin { out, pipe, ses: lb, kodlayici: i.encoder, pencere: pencere.is_some() });
         Ok(bilgi)
     })
     .await
@@ -247,6 +289,8 @@ pub struct Yayinim {
     kodlayici: String,
     ses: bool,
     ses_duzey: f32,
+    /// Tüm ekran değil, tek pencere paylaşılıyor
+    pencere: bool,
     hata: Option<String>,
 }
 
@@ -278,6 +322,7 @@ pub fn durum(st: &AppState) -> (Option<Yayinim>, Vec<BaskaYayin>) {
             kodlayici: b.kodlayici.clone(),
             ses: b.ses.is_some(),
             ses_duzey: b.ses.as_ref().map_or(0.0, |s| f32::from_bits(s.level.load(Ordering::Relaxed))),
+            pencere: b.pencere,
             hata: b.pipe.error.lock().unwrap().clone(),
         }
     });

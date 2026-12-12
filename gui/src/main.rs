@@ -17,7 +17,10 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 mod guncelle;
+mod imza;
 mod sesler;
+#[cfg(windows)]
+mod uyku;
 mod yayin;
 
 /// Arayüzün seçili dili (0 Türkçe, 1 English, 2 Deutsch, 3 Русский): pencere ve dosya seçme başlıkları için.
@@ -918,6 +921,8 @@ struct Tepsi {
 
 fn pencereyi_goster(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        #[cfg(windows)]
+        uyku::gosteriliyor(&w);
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -1103,6 +1108,8 @@ fn main() {
                     api.prevent_close();
                     let _ = w.hide();
                     let _ = w.emit("pencere-gorunur", false);
+                    #[cfg(windows)]
+                    uyku::gizlendi(w.app_handle());
                 }
             }
             if let tauri::WindowEvent::Destroyed = e {

@@ -3,6 +3,7 @@
 //!
 //! İstekler Windows'un kendi `curl.exe`'siyle yapılır (Windows 10 1803 ve sonrası; ek kütüphane yok).
 //! GitHub'a yalnızca kullanıcı "Güncellemeleri denetle"ye basınca gidilir.
+//! İndirilen exe, geliştiricinin çevrimdışı anahtarıyla imzalanmamışsa kurulmaz (bkz. `imza.rs`).
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -14,19 +15,30 @@ const SAYFA: &str = "https://github.com/50cr4735/ghost-of-50cr4735/releases";
 const API: &str = "https://api.github.com/repos/50cr4735/ghost-of-50cr4735/releases/latest";
 /// İndirmeye yalnızca bu deponun sürüm dosyalarından izin verilir.
 const INDIRME_ONEK: &str = "https://github.com/50cr4735/ghost-of-50cr4735/releases/download/";
+/// Sürüm imzaları: `<önek>v<sürüm>.sig` (sürüm yayımlandıktan sonra depoya eklenir).
+const IMZA_ONEK: &str = "https://raw.githubusercontent.com/50cr4735/ghost-of-50cr4735/main/imzalar/";
 /// Sürüme eklenmiş olması gereken dosyanın adı.
 const VARLIK: &str = "Ghost50cr4735.exe";
 pub const SURUM: &str = env!("CARGO_PKG_VERSION");
 
 /// Yalnızca yerel deneme için: `GHOST50_GUNCELLEME_TEST=http://127.0.0.1:PORT` verilirse
-/// sürüm bilgisi `PORT/latest`'ten, dosya `PORT/download/…`'dan alınır. Başka adres kabul edilmez.
-fn kaynak() -> (String, String) {
+/// sürüm bilgisi `PORT/latest`'ten, dosya `PORT/download/…`'dan, imza `PORT/imzalar/…`'dan alınır.
+/// Başka adres kabul edilmez; imza denemede de gerçek anahtarla doğrulanır.
+struct Kaynak {
+    api: String,
+    indirme: String,
+    imza: String,
+    /// curl'ün kullanabileceği protokoller (yönlendirmeler dahil): gerçekte yalnızca HTTPS
+    protokol: &'static str,
+}
+
+fn kaynak() -> Kaynak {
     match std::env::var("GHOST50_GUNCELLEME_TEST") {
         Ok(t) if t.starts_with("http://127.0.0.1:") && !t.contains('@') => {
             let t = t.trim_end_matches('/');
-            (format!("{t}/latest"), format!("{t}/download/"))
+            Kaynak { api: format!("{t}/latest"), indirme: format!("{t}/download/"), imza: format!("{t}/imzalar/"), protokol: "=http" }
         }
-        _ => (API.into(), INDIRME_ONEK.into()),
+        _ => Kaynak { api: API.into(), indirme: INDIRME_ONEK.into(), imza: IMZA_ONEK.into(), protokol: "=https" },
     }
 }
 
@@ -53,6 +65,7 @@ pub struct Ilerleme {
 struct Bekleyen {
     adres: String,
     boyut: u64,
+    surum: String,
 }
 
 static BEKLEYEN: Mutex<Option<Bekleyen>> = Mutex::new(None);
@@ -66,7 +79,7 @@ fn curl() -> Command {
         use std::os::windows::process::CommandExt;
         c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    c.args(["-sS", "-L", "--proto", "=https,http", "-H", "User-Agent: Ghost50cr4735"]);
+    c.args(["-sS", "-L", "--proto", kaynak().protokol, "-H", "User-Agent: Ghost50cr4735"]);
     c
 }
 
@@ -87,10 +100,10 @@ fn daha_yeni(a: &str, b: &str) -> bool {
 }
 
 fn denetle() -> Result<Denetim, String> {
-    let (api, onek) = kaynak();
+    let k = kaynak();
     let out = curl()
         .args(["--max-time", "20", "-H", "Accept: application/vnd.github+json", "-w", "\n%{http_code}"])
-        .arg(&api)
+        .arg(&k.api)
         .output()
         .map_err(|_| "GitHub'a bağlanılamadı".to_string())?;
     if !out.status.success() {
@@ -113,7 +126,11 @@ fn denetle() -> Result<Denetim, String> {
     let varlik = v["assets"].as_array().and_then(|a| {
         a.iter().find(|x| x["name"].as_str() == Some(VARLIK)).and_then(|x| {
             let adres = x["browser_download_url"].as_str()?;
-            adres.starts_with(&onek).then(|| Bekleyen { adres: adres.to_string(), boyut: x["size"].as_u64().unwrap_or(0) })
+            adres.starts_with(&k.indirme).then(|| Bekleyen {
+                adres: adres.to_string(),
+                boyut: x["size"].as_u64().unwrap_or(0),
+                surum: son.clone(),
+            })
         })
     });
     let indirilebilir = yeni && varlik.is_some();
@@ -194,11 +211,33 @@ pub fn guncelle(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Sürümün imzası. Sürüm numarası adrese girdiği için yalnızca rakam ve nokta kabul edilir.
+fn imza_al(surum: &str) -> Result<String, String> {
+    if surum.is_empty() || surum.len() > 20 || !surum.bytes().all(|c| c.is_ascii_digit() || c == b'.') {
+        return Err("Güncelleme indirilemedi".into());
+    }
+    let out = curl()
+        .args(["--max-time", "20", "--max-filesize", "4096", "-w", "\n%{http_code}"])
+        .arg(format!("{}v{surum}.sig", kaynak().imza))
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .ok_or("GitHub'a bağlanılamadı")?;
+    let metin = String::from_utf8_lossy(&out.stdout);
+    match metin.rsplit_once('\n') {
+        Some((govde, "200")) => Ok(govde.trim().to_string()),
+        Some((_, "404")) => Err("Bu sürüm henüz imzalanmadı. Biraz sonra yeniden dene.".into()),
+        _ => Err("GitHub'a bağlanılamadı".into()),
+    }
+}
+
 fn indir_ve_kur(b: &Bekleyen) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let yeni = yeni_yol(&exe);
     let eski = eski_yol(&exe);
     let _ = std::fs::remove_file(&yeni);
+    // Önce imza: yoksa 80 MB boşuna inmesin.
+    let imza = imza_al(&b.surum)?;
     let ok = curl()
         .args(["-f", "--max-time", "1800", "-o"])
         .arg(&yeni)
@@ -217,6 +256,12 @@ fn indir_ve_kur(b: &Bekleyen) -> Result<PathBuf, String> {
     if !mz || boyut < 1 << 20 || (b.boyut > 0 && boyut != b.boyut) {
         let _ = std::fs::remove_file(&yeni);
         return Err("İndirilen dosya bozuk".into());
+    }
+    // Asıl doğrulama: dosya ve sürüm, geliştiricinin anahtarıyla imzalanmış olmalı.
+    let gecerli = crate::imza::dosya_ozeti(&yeni).is_ok_and(|o| crate::imza::dogrula(crate::imza::ACIK_ANAHTAR, &imza, &b.surum, &o));
+    if !gecerli {
+        let _ = std::fs::remove_file(&yeni);
+        return Err("Güncellemenin imzası geçersiz, kurulmadı".into());
     }
     // Çalışan exe silinemez ama adı değiştirilebilir: eskisi kenara, yenisi yerine.
     let _ = std::fs::remove_file(&eski);

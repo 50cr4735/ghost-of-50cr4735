@@ -29,7 +29,7 @@ pub struct Monitor {
     pub vendor: u32,
 }
 
-fn wide(s: &[u16]) -> String {
+pub(super) fn wide(s: &[u16]) -> String {
     let n = s.iter().position(|c| *c == 0).unwrap_or(s.len());
     String::from_utf16_lossy(&s[..n])
 }
@@ -284,9 +284,11 @@ impl Converter {
         }
     }
 
-    /// Yakalanan kareyi kopyalar (yakalama tamponu hemen geri verilebilsin).
+    /// Yakalanan karenin sol üstteki `in_w`×`in_h` bölümünü kopyalar (yakalama tamponu hemen geri verilebilsin).
+    /// Pencere küçülürken yakalama dokusu görüntüden büyük olabilir; kalanı eski/boş içeriktir.
     pub fn load(&self, src: &ID3D11Texture2D) {
-        unsafe { self.ctx.CopyResource(&self.input, src) };
+        let b = D3D11_BOX { left: 0, top: 0, front: 0, right: self.in_w, bottom: self.in_h, back: 1 };
+        unsafe { self.ctx.CopySubresourceRegion(&self.input, 0, 0, 0, 0, src, 0, Some(&b)) };
     }
 
     /// Son yüklenen kareyi dönüştürür, NV12 dokusunu döner.
@@ -327,9 +329,29 @@ pub fn target_size(src_w: u32, src_h: u32, max_h: u32) -> (u32, u32) {
     }
 }
 
+/// Pencere için hedef boyut: `target_size` gibi, ama donanım kodlayıcının kabul ettiği sınırlar içinde
+/// (çok küçük pencere büyütülür, birkaç ekrana yayılan çok geniş pencere küçültülür).
+pub fn window_size(src_w: u32, src_h: u32, max_h: u32) -> (u32, u32) {
+    let (w, h) = target_size(src_w, src_h, max_h);
+    let (fw, fh) = (w as f64, h as f64);
+    let k = (320.0 / fw).max(180.0 / fh).max(1.0).min(4096.0 / fw);
+    let even = |x: f64| ((x / 2.0).round() as u32 * 2).clamp(160, 4096);
+    (even(fw * k), even(fh * k))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pencere_boyutu() {
+        assert_eq!(window_size(1601, 901, 1080), (1602, 902));
+        assert_eq!(window_size(1920, 1080, 720), (1280, 720));
+        assert_eq!(window_size(160, 90, 1080), (320, 180));
+        assert_eq!(window_size(7680, 1080, 1080), (4096, 576));
+        let (w, h) = window_size(3000, 64, 1080);
+        assert!(w <= 4096 && h >= 160 && w % 2 == 0 && h % 2 == 0);
+    }
 
     #[test]
     fn hedef_boyut() {

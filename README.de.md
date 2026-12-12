@@ -84,14 +84,25 @@ Chat vor dir, bleibt der Nachrichtenton aus. Der 🔊-Knopf auf dem Startbildsch
 
 **Updates:** *Nach Updates suchen* auf dem Startbildschirm fragt GitHub nach der neuesten Version. Ist sie neuer und
 enthält sie eine Datei `Ghost50cr4735.exe`, lädt *Aktualisieren* sie herunter (HTTPS, nur aus den Releases dieses
-Repositorys; Größe und Dateityp werden geprüft), setzt sie an die Stelle der laufenden exe und startet die App neu.
+Repositorys; Größe und Dateityp werden geprüft, ohne gültige **Ed25519-Signatur** des Entwicklers
+wird nichts installiert), setzt sie an die Stelle der laufenden exe und startet die App neu.
 GitHub wird **nur beim Drücken des Knopfes** kontaktiert, nie automatisch. Liegt die App in einem Ordner ohne
 Schreibrecht (z. B. „Programme“), sagt sie das.
+
+Der Signaturschlüssel liegt nur auf dem Computer des Entwicklers, nicht auf GitHub: Selbst wenn das GitHub-Konto
+übernommen wird, installiert die App keine unsignierte exe. Die Signatur umfasst auch die Versionsnummer, eine alte exe
+lässt sich also nicht als neue Version ausgeben. (Der erste Download und Updates durch 1.1.1 und älter sind davon nicht
+abgedeckt.)
 
 Eine neue Version veröffentlichen: `version` in `gui/Cargo.toml` und `gui/tauri.conf.json` erhöhen, committen, dann
 ein Tag mit derselben Version pushen (`git tag v0.2.0`, `git push origin v0.2.0`). GitHub Actions baut die exe unter
 Windows und erstellt das Release mit angehängter `Ghost50cr4735.exe` (~20–30 Minuten). Der Workflow lehnt ein Tag
 ab, das nicht zur Version in `gui/Cargo.toml` passt.
+
+Sobald das Release existiert, die exe herunterladen und signieren: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 Ghost50cr4735.exe`.
+Die erzeugte `imzalar/v1.2.0.sig` nach `main` pushen; bis dahin meldet die App, dass die Version noch nicht signiert ist.
+Der Schlüssel liegt in `%USERPROFILE%\.ghost50-imza`: sichern und nicht ins Repository legen. Für einen Fork mit
+`-- anahtar` einen eigenen erzeugen.
 
 **Läuft im Hintergrund weiter:** Das Schließen des Fensters beendet die App nicht; sie läuft im Infobereich weiter
 (unten rechts, unter dem Pfeil **^**, wenn Windows das Symbol ausblendet), und ein laufender Anruf geht weiter. Ein
@@ -120,6 +131,10 @@ Ressourcenverbrauch war ein Designziel:
   | Startbildschirm, Leerlauf | ~84 MB | ~0,1 % |
   | Im Anruf, Fenster offen | ~95–100 MB | ~2 % |
   | Im Anruf, minimiert | ~94 MB | ~1,1–1,5 % (fast alles Audioverarbeitung) |
+
+  **Im Infobereich (Tray)** wird WebView2 angehalten und Windows holt sich den Speicher zurück. Gemessen (Wert im
+  Task-Manager, Startbildschirm): 113 MB bei offenem Fenster, **11 MB** nach 1 Minute im Tray (105 MB ohne Anhalten).
+  Anrufe, Töne und Streams laufen normal weiter.
 
   Die Audio-Engine selbst braucht ~9 MB und bleibt auch bei langen Anrufen konstant. Das Fenster öffnet sich in
   ~0,3 s, der Verbindungscode ist in ~1 s bereit.
@@ -380,6 +395,11 @@ Maximum pro Zuschauer:
   Weiterleitung weiter. Früher lief Video über das Internet des weiterleitenden Mitglieds und ruinierte dessen Audio.
   Auch Dateiübertragungen sind pro Weiterleitung auf ~1,5 Mbit/s begrenzt. Video wird nur an Personen gesendet, die
   **Ansehen** gedrückt haben; sieht niemand zu, wird gar nichts kodiert (die Grafikkarte bleibt im Leerlauf).
+- **Ein einzelnes Fenster:** Die Liste *Was teilen* zeigt unter den Bildschirmen auch deine offenen Fenster. Wählst du ein
+  Fenster, sind Desktop, Benachrichtigungen und andere Fenster nicht sichtbar, und der Ton kommt nur von diesem Programm.
+  Die Fenstergröße darf sich ändern; wird das Fenster geschlossen, endet die Freigabe. Ist es minimiert, friert das Bild
+  ein. Beim Browser ist der Ton aller Tabs zu hören. Programme, die andere starten (z. B. der Explorer), werden ohne Ton
+  geteilt.
 - **Computer-Audio:** Alles, was auf dem Computer läuft (Spiele, Videos, Musik), kommt in den Stream, **außer den
   Stimmen aus dem Anruf** (der eigene Ton der App wird nicht aufgenommen, also kein Echo). Erfordert Windows 10 2004
   oder neuer. Die Zuschauer hören den Stream-Ton mit dem Anruf gemischt und können seine Lautstärke im Fenster getrennt
@@ -535,7 +555,7 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/video/`: Bildschirmfreigabe: `transport.rs` (Zerlegen, gleichmäßiges Senden, NACK, Bitratensteuerung, Zustellung in
   Reihenfolge), `gpu.rs` (Bildschirme, Direct3D 11, NV12-Umwandlung), `capture.rs` (Windows Graphics Capture),
   `encoder.rs` (Media-Foundation-Hardware-H.264), `pipeline.rs` (Aufnahme → Umwandlung → Kodierung → Senden),
-  `loopback.rs` (Computer-Audio), `mod.rs` (`VideoHub`: wer streamt, wer schaut zu)
+  `loopback.rs` (Computer-Audio), `pencere.rs` (teilbare Fenster), `mod.rs` (`VideoHub`: wer streamt, wer schaut zu)
 - `src/main.rs`: die Kommandozeilenversion
 - `gui/`: die Tauri-App (`src/main.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/yayin.rs` Befehle der
   Bildschirmfreigabe, `ui/` HTML/CSS/JS; `ui/izle.*` das Zuschauerfenster, `ui/i18n.js` Übersetzungen)

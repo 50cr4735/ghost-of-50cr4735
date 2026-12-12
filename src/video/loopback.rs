@@ -36,14 +36,19 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Done_Impl {
     }
 }
 
-/// Mokoko (ve alt işlemleri) dışındaki tüm bilgisayar seslerini yakalayan ses istemcisi.
-unsafe fn activate() -> Result<IAudioClient, String> {
+/// `pid` verilirse yalnızca o programın (ve alt işlemlerinin), yoksa Mokoko (ve alt işlemleri) dışındaki
+/// tüm bilgisayar seslerini yakalayan ses istemcisi.
+unsafe fn activate(pid: Option<u32>) -> Result<IAudioClient, String> {
     let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
             ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-                TargetProcessId: GetCurrentProcessId(),
-                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+                TargetProcessId: pid.unwrap_or_else(|| GetCurrentProcessId()),
+                ProcessLoopbackMode: if pid.is_some() {
+                    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE
+                } else {
+                    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
+                },
             },
         },
     };
@@ -96,8 +101,8 @@ pub struct Loopback {
 }
 
 impl Loopback {
-    /// Bilgisayar sesini yakalayıp `out`'un izleyicilerine göndermeye başlar.
-    pub fn start(net: Net, out: Arc<StreamOut>) -> Result<Loopback, String> {
+    /// Bilgisayar sesini (`pid` verilirse yalnızca o programınkini) yakalayıp `out`'un izleyicilerine göndermeye başlar.
+    pub fn start(net: Net, out: Arc<StreamOut>, pid: Option<u32>) -> Result<Loopback, String> {
         let running = Arc::new(AtomicBool::new(true));
         let r = running.clone();
         let level = Arc::new(AtomicU32::new(0));
@@ -110,12 +115,12 @@ impl Loopback {
                 let _oncelik = crate::oncelik::ses();
                 let setup = unsafe {
                     (|| -> Result<(IAudioClient, IAudioCaptureClient, HANDLE, bool), String> {
-                        let client = activate()?;
+                        let client = activate(pid)?;
                         let flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
                         let mut float = true;
                         if client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &format(true), None).is_err() {
                             // Bazı sistemlerde yalnızca 16 bit kabul edilir; istemci yeniden açılmalı.
-                            let c2 = activate()?;
+                            let c2 = activate(pid)?;
                             c2.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &format(false), None)
                                 .map_err(|e| err("Bilgisayar sesi başlatılamadı", e))?;
                             float = false;
@@ -244,6 +249,15 @@ mod tests {
     #[test]
     #[ignore]
     fn bilgisayar_sesi() {
+        let tum = olc(false, true);
+        let (program, baska) = (olc(true, true), olc(true, false));
+        println!("tüm bilgisayar: {tum:.3}, yalnızca çalan program: {program:.3}, başka program seçiliyken: {baska:.3}");
+        assert!(tum > 0.01 && program > 0.01, "ses yakalanmadı");
+        assert!(baska < 0.001, "seçilmeyen programın sesi yayına girdi");
+    }
+
+    /// `sec`: yalnızca bir programı yakala; `calan`: o program sesi çalan mı, yoksa sessiz başka biri mi.
+    fn olc(sec: bool, calan: bool) -> f32 {
         let sock = engine::bind_socket(Some(0), false).unwrap();
         let cfg = Config {
             denoise: false,
@@ -253,21 +267,29 @@ mod tests {
         };
         let e = Engine::start(sock, Session { name: "x".into(), security: Security::RoomKey([1; 32]), targets: vec![] }, cfg, Arc::new(|_| {})).unwrap();
         let out = Arc::new(StreamOut::start(e.net(), StreamInfo { id: 1, width: 0, height: 0, fps: 30, kbps: 1000, audio: true, ended: false }));
-        let lb = Loopback::start(e.net(), out.clone()).unwrap();
         let mut peak = 0f32;
-        let mut child = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", r"(New-Object Media.SoundPlayer 'C:\Windows\Media\Windows Notify Email.wav').PlaySync()"])
-            .spawn()
-            .unwrap();
-        for _ in 0..60 {
+        let ps = |k: &str| std::process::Command::new("powershell").args(["-NoProfile", "-Command", k]).spawn().unwrap();
+        let cal = r"Start-Sleep 2; (New-Object Media.SoundPlayer 'C:\Windows\Media\Windows Notify Email.wav').PlaySync()";
+        // Tüm bilgisayar kipinde alt işlemlerimizin sesi hariçtir: sesi bizden bağımsız bir işlem çalmalı (WMI başlatır).
+        let mut child = if sec {
+            ps(cal)
+        } else {
+            let k = cal.replace('\'', "''");
+            ps(&format!("Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{{CommandLine='powershell -NoProfile -WindowStyle Hidden -Command \"{k}\"'}} | Out-Null"))
+        };
+        let mut sessiz = ps("Start-Sleep 8");
+        let pid = sec.then(|| if calan { child.id() } else { sessiz.id() });
+        let lb = Loopback::start(e.net(), out.clone(), pid).unwrap();
+        for _ in 0..140 {
             thread::sleep(Duration::from_millis(50));
             peak = peak.max(f32::from_bits(lb.level.load(Ordering::Relaxed)));
         }
         let _ = child.wait();
-        println!("yakalanan tepe düzey: {peak:.3}");
+        let _ = sessiz.kill();
+        let _ = sessiz.wait();
         lb.stop();
         out.stop();
         e.stop();
-        assert!(peak > 0.01, "ses yakalanmadı");
+        peak
     }
 }

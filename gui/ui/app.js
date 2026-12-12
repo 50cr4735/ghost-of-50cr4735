@@ -939,6 +939,7 @@ const yui = {
   liste: $("yayinlar"), paylas: $("paylas"), form: $("paylas-form"), ekran: $("y-ekran"), kalite: $("y-kalite"), fps: $("y-fps"),
   ses: $("y-ses"), not: $("y-not"), baslat: $("y-baslat"), vazgec: $("y-vazgec"), acik: $("yayin-acik"),
   izleyici: $("y-izleyici"), bilgi: $("y-bilgi"), mSes: $("m-yayin-ses"), durdur: $("y-durdur"),
+  yenile: $("y-yenile"), sesAd: $("y-ses-ad"), sesNot: $("y-ses-not"), ne: $("y-ne"),
 };
 const share = { list: null, rows: new Map(), known: new Set(), err: null, meter: 0, busy: false };
 
@@ -966,19 +967,57 @@ async function openShareForm() {
     return toast(String(e), "warn");
   }
   yui.paylas.disabled = false;
-  if (!share.list.ekranlar.length) return toast("Paylaşılacak ekran bulunamadı.", "warn");
+  if (!share.list.ekranlar.length && !share.list.pencereler.length) return toast("Paylaşılacak ekran bulunamadı.", "warn");
   if (!share.list.kodlayicilar.length) toast("Donanım H.264 kodlayıcı bulunamadı; ekran kartı sürücünü güncellemeyi dene.", "warn");
-  yui.ekran.replaceChildren(...share.list.ekranlar.map((e) => new Option(e.ad, String(e.no))));
-  const savedScreen = String(store.get("yayin-ekran", 0));
-  if (share.list.ekranlar.some((e) => String(e.no) === savedScreen)) yui.ekran.value = savedScreen;
+  fillSources("e" + store.get("yayin-ekran", 0));
   yui.ses.checked = store.get("yayin-sesi", true);
   fillQualities();
   yui.paylas.hidden = true;
   yui.form.hidden = false;
 }
 
+/** Paylaşılabilecek ekranlar ("e0") ve pencereler ("p<no>") */
+function fillSources(want) {
+  const group = (label, opts) => {
+    const g = el("optgroup");
+    g.label = t(label);
+    g.append(...opts);
+    return g;
+  };
+  const kisa = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+  const screens = share.list.ekranlar.map((e) => new Option(e.ad, "e" + e.no));
+  const wins = share.list.pencereler.map((p) => {
+    const o = new Option(kisa(p.ad, 60) + (p.program ? ` (${p.program})` : "") + (p.simge ? " — " + t("simge durumunda") : ""), "p" + p.no);
+    o.setAttribute("translate", "no"); // pencere başlığı başkasının yazısıdır
+    o.disabled = p.simge;
+    return o;
+  });
+  yui.ekran.replaceChildren(group("Ekranlar", screens));
+  if (wins.length) yui.ekran.append(group("Pencereler", wins));
+  const ok = [...screens, ...wins].filter((o) => !o.disabled);
+  const sel = ok.find((o) => o.value === want) || ok[0];
+  if (sel) yui.ekran.value = sel.value;
+}
+
+async function refreshSources() {
+  yui.yenile.disabled = true;
+  try {
+    share.list = await invoke("ekranlar");
+    fillSources(yui.ekran.value);
+    fillQualities();
+  } catch (e) {
+    toast(String(e), "warn");
+  } finally {
+    yui.yenile.disabled = false;
+  }
+}
+
+const windowChosen = () => yui.ekran.value[0] === "p";
+
 function screenOf() {
-  return share.list.ekranlar.find((e) => String(e.no) === yui.ekran.value) || share.list.ekranlar[0];
+  const no = yui.ekran.value.slice(1);
+  const list = windowChosen() ? share.list.pencereler : share.list.ekranlar;
+  return list.find((e) => String(e.no) === no) || share.list.ekranlar[0] || share.list.pencereler[0];
 }
 
 const RES_NAME = { 720: "720p (HD)", 1080: "1080p (Full HD)", 1440: "2K (1440p)", 2160: "4K (2160p)" };
@@ -990,6 +1029,10 @@ function chosenQuality() {
 
 function fillQualities() {
   const e = screenOf();
+  put(yui.sesAd, windowChosen() ? "Bu programın sesini de paylaş" : "Bilgisayar sesini de paylaş");
+  put(yui.sesNot, windowChosen()
+    ? "Yalnızca seçtiğin programın sesi gider; diğer programlar ve bildirimler duyulmaz."
+    : "Oyun, video, müzik… Görüşmedeki konuşmalar yayına girmez.");
   const [savedH, savedF] = String(store.get("yayin-kalite", "1080p60")).split("p");
   const heights = [...new Set(share.list.kaliteler.map((q) => q.yukseklik))];
   const ropts = heights.map((h) => {
@@ -1025,7 +1068,8 @@ function qualityNote() {
   const parts = [t("İzleyen her kişiye en fazla ~{0} Mbps gider (3 izleyici ≈ {1} Mbps yükleme). İnternetin yetmezse kalite kendiliğinden düşer; sesin bozulmasın diye hat asla doldurulmaz.", mbps(q.kbps), mbps(q.kbps * 3))];
   if (q.fps >= 120) parts.push(t("120 FPS'nin farkını yalnızca 120 Hz ve üstü ekranı olan izleyiciler görür."));
   if (q.fps >= 120 && q.yukseklik >= 2160) parts.push(t("4K 120 FPS'yi her ekran kartı çözemez; izleyicide takılırsa 60 FPS seç."));
-  if (e.yukseklik < 2160) parts.push(t("Bu ekran {0}×{1}; 4K için 4K bir ekran gerekir.", e.genislik, e.yukseklik));
+  if (windowChosen()) parts.push(t("Yalnızca bu pencere görünür; masaüstün ve diğer pencerelerin görünmez. Pencereyi simge durumuna küçültürsen görüntü donar."));
+  else if (e.yukseklik < 2160) parts.push(t("Bu ekran {0}×{1}; 4K için 4K bir ekran gerekir.", e.genislik, e.yukseklik));
   yui.not.textContent = parts.join(" ");
 }
 
@@ -1034,19 +1078,23 @@ async function startShare() {
   share.busy = true;
   yui.baslat.disabled = true;
   yui.baslat.classList.add("loading");
-  store.set("yayin-ekran", Number(yui.ekran.value));
+  // Pencere seçimi saklanmaz (bir dahaki sefere başka penceredir)
+  if (!windowChosen()) store.set("yayin-ekran", Number(yui.ekran.value.slice(1)));
   const q = chosenQuality();
   store.set("yayin-kalite", q ? q.id : "1080p60");
   store.set("yayin-sesi", yui.ses.checked);
   try {
     if (!q) throw "Çözünürlük ve kare hızı seç.";
-    const b = await invoke("yayin_baslat", { ekran: Number(yui.ekran.value), kalite: q.id, ses: yui.ses.checked });
+    const win = windowChosen();
+    const no = yui.ekran.value.slice(1);
+    const b = await invoke("yayin_baslat", { ekran: win ? 0 : Number(no), pencere: win ? no : null, kalite: q.id, ses: yui.ses.checked });
     share.err = null;
     yui.form.hidden = true;
     yui.acik.hidden = false;
     put(yui.bilgi, `${b.genislik}×${b.yukseklik} · ${b.fps} FPS · ${shortEnc(b.kodlayici)}`);
     if (b.fps < q.fps) toast(t("Ekran kartın {0} FPS kodlamayı desteklemiyor; {1} FPS ile paylaşılıyor.", q.fps, b.fps), "warn");
     else if (b.ses_hatasi) toast("Bilgisayar sesi paylaşılamıyor: " + b.ses_hatasi, "warn");
+    else if (win) toast("Pencere paylaşılıyor. İzlemek isteyenler “İzle”ye basınca görüntü gider.");
     else toast("Ekranın paylaşılıyor. İzlemek isteyenler “İzle”ye basınca görüntü gider.");
   } catch (e) {
     toast(String(e), "warn");
@@ -1085,6 +1133,7 @@ function renderShare(d) {
     setHidden(yui.acik, false);
     setHidden(yui.paylas, true);
     setHidden(yui.form, true);
+    put(yui.ne, y.pencere ? "Bir pencereni paylaşıyorsun" : "Ekranını paylaşıyorsun");
     put(yui.izleyici, y.izleyici ? t("{0} kişi izliyor", y.izleyici) : "Henüz izleyen yok");
     const enc = shortEnc(y.kodlayici);
     put(yui.bilgi, y.izleyici
@@ -1131,6 +1180,7 @@ function renderShare(d) {
 yui.paylas.addEventListener("click", openShareForm);
 yui.vazgec.addEventListener("click", () => { yui.form.hidden = true; yui.paylas.hidden = false; });
 yui.ekran.addEventListener("change", fillQualities);
+yui.yenile.addEventListener("click", refreshSources);
 yui.kalite.addEventListener("change", () => fillFps());
 yui.fps.addEventListener("change", qualityNote);
 yui.baslat.addEventListener("click", startShare);

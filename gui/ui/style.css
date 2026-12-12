@@ -444,6 +444,9 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px 
 
 .share-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .share-row .field { min-width: 0; }
+.share-src { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.share-src .field { min-width: 0; }
+.share-src select { text-overflow: ellipsis; }
 
 /* ── Mod seçimi: Normal / Ghost ── */
 .top-right { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }

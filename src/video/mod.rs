@@ -13,6 +13,8 @@ pub mod gpu;
 #[cfg(windows)]
 pub mod loopback;
 #[cfg(windows)]
+pub mod pencere;
+#[cfg(windows)]
 pub mod pipeline;
 
 use crate::engine::Net;
