@@ -38,13 +38,21 @@ fn main() {
 }
 
 fn bul() -> PathBuf {
-    let r = Command::new(std::env::var("CARGO").unwrap_or("cargo".into()))
-        .args(["metadata", "--format-version", "1", "--offline", "--filter-platform"])
-        .arg(std::env::var("TARGET").unwrap()) // öbür platformların paketleri indirilmiş olmayabilir
-        .arg("--manifest-path")
-        .arg(Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("Cargo.toml"))
-        .output()
-        .expect("cargo metadata");
+    let calistir = |ek: &str| {
+        Command::new(std::env::var("CARGO").unwrap_or("cargo".into()))
+            .args(["metadata", "--format-version", "1", "--locked", ek, "--filter-platform"])
+            .arg(std::env::var("TARGET").unwrap()) // öbür platformların paketleri indirilmiş olmayabilir
+            .arg("--manifest-path")
+            .arg(Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("Cargo.toml"))
+            .output()
+            .expect("cargo metadata")
+    };
+    // Temiz bir bilgisayarda `cargo build` yalnızca kendine gerekeni indirir; `metadata` fazladan paket (ör. test
+    // bağımlılığı) isterse ağı kullanmasına izin ver.
+    let mut r = calistir("--offline");
+    if !r.status.success() {
+        r = calistir("--quiet");
+    }
     assert!(r.status.success(), "cargo metadata: {}", String::from_utf8_lossy(&r.stderr));
     let j: serde_json::Value = serde_json::from_slice(&r.stdout).expect("cargo metadata");
     let toml = j["packages"]
