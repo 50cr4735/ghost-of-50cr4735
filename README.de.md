@@ -14,6 +14,7 @@ Die App ist bewusst einfach gehalten, aber alles, was über die Gesprächsqualit
 |---|---|
 | **Opus** (48 kHz, Vollband, 20 ms, VBR, Komplexität 10) | Weit besser als Telefonqualität bei geringer Bandbreite (~40 kbit/s Sprache, ~80 kbit/s mit Redundanz) |
 | **DeepFilterNet3-Rauschunterdrückung** (CPU, 10 ms Latenz) | Entfernt Hintergrundgeräusche wie Lüfter, Verkehr, Brummen, Tastatur- und Mausklicks, ohne die Sprache anzutasten. Fällt auf RNNoise zurück, wenn es nicht starten kann |
+| **Echounterdrückung** | Du kannst über Lautsprecher sprechen: Was sie abspielen, wird gelernt und aus dem Mikrofon entfernt, sodass andere sich nicht selbst hören. Mit Kopfhörern bleibt der Ton unverändert. Fügt 2,7 ms hinzu |
 | **Automatische Verstärkungsregelung (AGC) + Limiter** | Hebt leise Mikrofone auf einen Standardpegel (~-18 dBFS). Passt sich nur beim Sprechen an, pumpt kein Rauschen hoch und übersteuert nie |
 | **Adaptiver Jitter-Puffer** | Sortiert verspätete oder vertauschte Pakete. Wächst, wenn das Netz schlechter wird, und schrumpft, wenn es sich erholt |
 | **Paketredundanz** | Jedes Paket trägt zusätzlich eine Kopie des vorherigen Frames, so werden einzelne Paketverluste in **voller Qualität** wiederhergestellt |
@@ -432,7 +433,7 @@ des Weges sieht (Warteschlangenverzögerung). Der Streamer stellt die Bitrate f�
 (senken, wenn die Schlange 60 ms übersteigt, langsam anheben unter 35 ms ohne Verlust). Fehlende Teile werden per
 NACK angefordert. Das Zuschauerfenster dekodiert die Frames auf der Grafikkarte mit dem **WebCodecs**-Decoder von
 WebView2. Anders als das Hauptfenster läuft es in einer eigenen WebView2-Umgebung mit aktivierter GPU. Computer-Audio
-wird mit WASAPI *Process Loopback* aufgenommen (ohne den eigenen Prozessbaum der App), mit Opus (96 kbit/s) kodiert
+wird mit WASAPI *Process Loopback* aufgenommen (ohne den eigenen Prozessbaum der App), in Stereo mit Opus (128 kbit/s; 96 kbit/s in Ghost-Räumen) kodiert
 und nur an Zuschauer gesendet.
 
 Auf diesem Computer gemessen: Intel Iris Xe (Quick Sync) kodiert 1920×1080 mit 60 und 120 FPS (355/355 Frames bei
@@ -530,6 +531,7 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "gemeinsames-passwort"
 | `-b, --bitrate` | 40 | kbit/s. 24 ist gut, 32–48 sehr gut, 64+ für Musik |
 | `-g, --gecikme` | 60 | Anfänglicher Jitter-Puffer (ms). Passt sich selbst an |
 | `--gurultu-kapali` | — | Schaltet die Rauschunterdrückung (DeepFilterNet3) aus, z. B. beim Musizieren |
+| `--yanki-kapali` | — | Schaltet die Echounterdrückung aus |
 | `--agc-kapali` | — | Schaltet die automatische Mikrofonverstärkung aus |
 | `--ses` | 100 | Lautsprecherlautstärke (%), 0–800 |
 | `--giris`, `--cikis` | Standard | Teil des Ein-/Ausgabegerätenamens, z. B. `--giris "USB"` |
@@ -542,7 +544,7 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "gemeinsames-passwort"
 ## Architektur
 
 ```
-Mikro ─► Ringpuffer ─► auf 48 kHz umtasten ─► DeepFilterNet3 ─► AGC ─► Stimmeffekt ─► Opus kodieren ─► [verschlüsseln] ─► UDP an alle im Raum ──┐
+Mikro ─► Ringpuffer ─► auf 48 kHz umtasten ─► Echounterdrückung ─► DeepFilterNet3 ─► AGC ─► Stimmeffekt ─► Opus kodieren ─► [verschlüsseln] ─► UDP an alle im Raum ──┐
                                                                                                                                                   │
 Lautsprecher ◄─ Ringpuffer ◄─ auf Geräterate umtasten ◄─ mischen ◄─ pro Person: Opus dekodieren / PLC ◄─ Jitter ◄─ [entschlüsseln] ◄─────────────┘
 ```
@@ -567,7 +569,7 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/main.rs`: die Kommandozeilenversion
 - `gui/`: die Tauri-App (`src/main.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/yayin.rs` Befehle der
   Bildschirmfreigabe, `ui/` HTML/CSS/JS; `ui/izle.*` das Zuschauerfenster, `ui/i18n.js` Übersetzungen)
-- `src/audio.rs`: Mikrofon/Lautsprecher (cpal, WASAPI), Mono-Umwandlung
+- `src/audio.rs`: Mikrofon/Lautsprecher (cpal, WASAPI), Mono-Mikrofon, Stereo-Ausgabe
 - `src/codec.rs`: Einstellungen des Opus-Encoders/-Decoders
 - `src/jitter.rs`: adaptiver Jitter-Puffer, Wiederherstellung aus der Redundanz
 - `src/plc.rs`: Verschleierung von Paketverlusten (Tonhöhenwiederholung + weiche Übergänge)
@@ -575,9 +577,13 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/cue.rs`: App-Töne (im Code erzeugte Benachrichtigungstöne, in die Lautsprecherausgabe des Anrufs gemischt)
 - `src/voice/`: Stimmverzerrer: `psola.rs` (impulsausgerichtetes TD-PSOLA mit Zieltonhöhe), `pitch.rs` (Tonhöhendetektor),
   `vocoder.rs` (LPC-Vocoder: Roboter, 8-Bit, Flüstern), `fx.rs` (Filter, FDN-Hall, Walkie-Talkie-Squelch…), `mod.rs` (Effektrezepte)
-- `src/denoise.rs`: DeepFilterNet3-Rauschunterdrückung (ihre Lizenzen liegen im Ordner `lisanslar/`)
+- `src/yanki.rs`: Echounterdrückung: Taktabgleich zwischen Mikrofon und Lautsprecher, partitionierter
+  Block-Kalman-Filter im Frequenzbereich, Restechounterdrücker
+- `src/denoise.rs`: DeepFilterNet3-Rauschunterdrückung (ihre Lizenzen liegen im Ordner `lisanslar/`). `build.rs` und
+  `src/yarim.rs` betten das Modell mit 16-Bit-Gewichten ein, was seine Größe halbiert (Ausgabe weicht um −81 dB ab).
+  Das Modell schläft, solange nichts lauter als das Raumrauschen ist
 - `paketle.ps1`: baut und bereitet den zu verschickenden Ordner vor
-- `src/resample.rs`: kubischer Abtastratenwandler
+- `src/resample.rs`: Abtastratenwandler mit gefenstertem Sinc (Verzerrung unter −70 dB)
 - `src/crypto.rs`: Passwort → Schlüssel, Raumname + Passwort → Audio-/Treffpunktschlüssel und Thema, ChaCha20-Poly1305
 - `src/keyring.rs`: anrufbezogene Schlüssel (X25519 + HKDF, Senderschlüssel, Erneuerung), Sicherheitscode
 - `src/stun.rs`: Ermittlung der öffentlichen Adresse (STUN) und Erkennung des NAT-Typs
@@ -587,8 +593,8 @@ langsamer werden.
 
 ## Bekannte Einschränkungen
 
-- **Keine Echounterdrückung (AEC).** Sprichst du über Lautsprecher, hört die Gegenseite sich eventuell selbst.
-  **Nutze Kopfhörer.**
+- Die Echounterdrückung entfernt nur, was die App selbst abspielt, nicht den Ton anderer Programme (Spiele, Musik). Bei
+  sehr lauten Lautsprechern kann etwas Echo bleiben, wenn beide gleichzeitig sprechen. Am saubersten klingen Kopfhörer.
 - Ohne Passwort werden Pakete nicht verschlüsselt. Nutze über das Internet immer `--sifre`. Das Passwort wird mit
   Argon2id abgeleitet (64 MB Speicher pro Versuch, 256 MB in Ghost), wähle trotzdem keine kurzen oder erratbaren
   Passwörter: Wer das Passwort kennt, kann dem Raum beitreten.

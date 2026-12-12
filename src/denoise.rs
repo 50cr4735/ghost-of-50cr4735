@@ -7,6 +7,7 @@
 
 use df::tract::{DfParams, DfTract, RuntimeParams};
 use ndarray::{ArrayView2, ArrayViewMut2};
+use std::io::Read;
 
 /// DeepFilterNet3'ün adım boyu (48 kHz'de 10 ms)
 pub const HOP: usize = 480;
@@ -18,11 +19,35 @@ pub struct Denoiser {
     pub lsnr: f32,
 }
 
+/// Gömülü modeli (DeepFilterNet3-LL, 16 bit ağırlıklar) açar.
+fn model() -> Result<DfParams, String> {
+    let hata = |e: &dyn std::fmt::Display| format!("Gürültü modeli açılamadı: {e}");
+    let mut paket = Vec::new();
+    flate2::read::DeflateDecoder::new(&include_bytes!(concat!(env!("OUT_DIR"), "/dfn3ll.bin"))[..])
+        .read_to_end(&mut paket)
+        .map_err(|e| hata(&e))?;
+    let dosyalar = crate::yarim::ac(&paket).ok_or_else(|| hata(&"paket bozuk"))?;
+    drop(paket);
+    // Kütüphane modeli yalnızca .tar.gz olarak alıyor: bellekte sıkıştırmadan paketle.
+    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::none()));
+    for (ad, veri) in dosyalar {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(veri.len() as u64);
+        h.set_mode(0o644);
+        tar.append_data(&mut h, ad, &veri[..]).map_err(|e| hata(&e))?;
+    }
+    let gz = tar.into_inner().and_then(|g| g.finish()).map_err(|e| hata(&e))?;
+    // SAFETY: `from_bytes` imzası 'static istiyor ama veriyi okuyup kopyalıyor, hiçbir yerde saklamıyor
+    // (deep_filter v0.5.6, sürüm sabit). `gz` çağrı boyunca yaşıyor.
+    let s: &'static [u8] = unsafe { std::slice::from_raw_parts(gz.as_ptr(), gz.len()) };
+    DfParams::from_bytes(s).map_err(|e| hata(&e))
+}
+
 impl Denoiser {
     /// `atten_db`: gürültünün en fazla ne kadar kısılacağı (100 = sınırsız). Çok sert bastırma
     /// sessizlikte "boşluk" hissi verir; 30–40 dB doğaldır.
     pub fn new(atten_db: f32) -> Result<Self, String> {
-        Self::with_params(DfParams::default(), atten_db)
+        Self::with_params(model()?, atten_db)
     }
 
     pub fn with_params(p: DfParams, atten_db: f32) -> Result<Self, String> {
@@ -50,6 +75,175 @@ impl Denoiser {
                 // Model hatası olursa sesi kesmek yerine işlenmemiş sesi geçir.
                 Err(_) => self.lsnr = 0.0,
             }
+        }
+    }
+}
+
+/// Uyanırken modele yeniden dinletilen geçmiş (5 × 10 ms): iç durumu güncel sese otursun.
+const ISINMA: usize = 5;
+/// Bu kadar adım (1 sn) ses çıkmazsa uyu.
+const UYKU: u32 = 100;
+
+/// Konuşulmuyorken gürültü modelini durduran sarmalayıcı. Model sessizlikte de aynı işi yapar (bir çekirdeğin
+/// ~%11–17'si) ama sonucu hep "hiçbir şey"dir. Burada ucuz bir algılayıcı oda gürültüsünün düzeyini band band
+/// izler: herhangi bir bandda onun üstüne çıkan ilk 10 ms'de model uyanır, o 10 ms de işlenir (sözcük başı
+/// kaybolmaz). Uykudaki çıkış, modelin gürültüye uyguladığı en çok kısmadır.
+pub struct Uyuyan {
+    d: Denoiser,
+    fft: crate::yanki::Fft,
+    t: Vec<f32>,
+    f: Vec<realfft::num_complex::Complex32>,
+    pencere: Vec<f32>,
+    gecmis: std::collections::VecDeque<[f32; HOP]>,
+    taban: [f32; BAND.len()],
+    sessiz: u32,
+    kis: f32,
+    uyuyor: bool,
+}
+
+/// Algılama bandları (50 Hz'lik frekans sırası): 100 Hz – 16 kHz
+const BAND: [(usize, usize); 9] = [(2, 8), (8, 16), (16, 26), (26, 40), (40, 60), (60, 90), (90, 140), (140, 210), (210, 320)];
+
+impl Uyuyan {
+    pub fn new(atten_db: f32) -> Result<Self, String> {
+        Ok(Uyuyan {
+            d: Denoiser::new(atten_db)?,
+            fft: crate::yanki::Fft::new(2 * HOP),
+            t: vec![0.0; 2 * HOP],
+            f: vec![Default::default(); HOP + 1],
+            pencere: (0..2 * HOP).map(|i| (std::f32::consts::PI * (i as f32 + 0.5) / (2 * HOP) as f32).sin().powi(2)).collect(),
+            gecmis: Default::default(),
+            taban: [0.0; BAND.len()],
+            sessiz: 0,
+            kis: 10f32.powf(-atten_db / 20.0),
+            uyuyor: false,
+        })
+    }
+
+    pub fn uyuyor(&self) -> bool {
+        self.uyuyor
+    }
+
+    /// Oda gürültüsünün üstünde bir ses var mı?
+    fn ses_var(&mut self, x: &[f32]) -> bool {
+        match self.gecmis.back() {
+            Some(g) => self.t[..HOP].copy_from_slice(g),
+            None => self.t[..HOP].fill(0.0),
+        }
+        self.t[HOP..].copy_from_slice(x);
+        self.t.iter_mut().zip(&self.pencere).for_each(|(a, b)| *a *= b);
+        self.fft.ileri(&mut self.t, &mut self.f);
+        let mut var = false;
+        for (t, (a, b)) in self.taban.iter_mut().zip(BAND) {
+            // 1e-6·genişlik: ~ -95 dBFS; bunun altı (sayısal sessizlik) ses sayılmaz
+            let e = self.f[a..b].iter().map(|c| c.norm_sqr()).sum::<f32>() + 1e-6 * (b - a) as f32;
+            if *t == 0.0 {
+                *t = e;
+            }
+            // Dar (pes) bandların enerjisi daha çok dalgalanır: eşikleri daha yüksek.
+            let esik = if b - a < 12 { 8.0 } else { 5.0 };
+            var |= e > esik * *t;
+            // Gürültü düzeyi: altındaysa hızla in, biraz üstündeyse ortala, çok üstündeyse (ses) ağır ağır çık.
+            *t = if e < *t * 3.0 { *t + 0.05 * (e - *t) } else { *t * 1.005 };
+        }
+        var
+    }
+
+    /// `x` HOP uzunluğunda; yerinde işler.
+    pub fn process(&mut self, x: &mut [f32]) {
+        let mut ham = [0f32; HOP];
+        ham.copy_from_slice(x);
+        let var = self.ses_var(x);
+        if self.uyuyor && var {
+            self.uyuyor = false;
+            self.sessiz = 0;
+            for g in self.gecmis.iter_mut() {
+                self.d.process(g); // çıktısı gerekmez (g zaten atılacak)
+            }
+            self.gecmis.clear();
+        }
+        if self.uyuyor {
+            x.iter_mut().for_each(|v| *v *= self.kis);
+        } else {
+            self.d.process(x);
+            let guc = x.iter().map(|v| v * v).sum::<f32>() / HOP as f32;
+            self.sessiz = if var || guc > 1e-6 { 0 } else { self.sessiz + 1 };
+            self.uyuyor = self.sessiz >= UYKU;
+        }
+        if self.gecmis.len() == ISINMA {
+            self.gecmis.pop_front();
+        }
+        self.gecmis.push_back(ham);
+    }
+}
+
+/// Uyuyan model sürekli çalışanla aynı konuşmayı vermeli.
+/// `MOKOKO_TEMIZ=konusma48k.wav cargo test --release uyku_konusmayi -- --ignored --nocapture`
+#[cfg(test)]
+mod uyku {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn uyku_konusmayi_bozmaz() {
+        let Ok(p) = std::env::var("MOKOKO_TEMIZ") else { return };
+        let raw = std::fs::read(p).unwrap();
+        let at = raw.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let c: Vec<f32> = raw[at..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+        // 3 sn konuşma, 5 sn sessizlik
+        let mut temiz = Vec::new();
+        for k in c.chunks(144_000).take(12) {
+            temiz.extend_from_slice(k);
+            temiz.resize(temiz.len() + 240_000, 0.0);
+        }
+        temiz.truncate(temiz.len() / HOP * HOP);
+        for (ad, gur, kis) in [("sessiz oda", 0.0001f32, 0.3f32), ("fan", 0.004, 1.0), ("fan, kısık ses", 0.004, 0.15), ("gürültülü fan", 0.02, 1.0)] {
+            let (mut s, mut lp) = (9u32, 0f32);
+            let x: Vec<f32> = temiz
+                .iter()
+                .map(|t| {
+                    s ^= s << 13;
+                    s ^= s >> 17;
+                    s ^= s << 5;
+                    let r = s as f32 / u32::MAX as f32 * 2.0 - 1.0;
+                    lp += 0.1 * (r - lp);
+                    t * kis + gur * (lp * 4.0 + r * 0.3)
+                })
+                .collect();
+            let (mut a, mut b) = (Denoiser::new(60.0).unwrap(), Uyuyan::new(60.0).unwrap());
+            let (mut ya, mut yb) = (x.clone(), x.clone());
+            let t = std::time::Instant::now();
+            a.process(&mut ya);
+            let ta = t.elapsed().as_secs_f64();
+            let (mut uyku, mut enk) = (0, 0f64);
+            let t = std::time::Instant::now();
+            for h in yb.chunks_exact_mut(HOP) {
+                let t = std::time::Instant::now();
+                b.process(h);
+                enk = enk.max(t.elapsed().as_secs_f64() * 1e3);
+                uyku += b.uyuyor() as usize;
+            }
+            let tb = t.elapsed().as_secs_f64();
+            let sn = x.len() as f64 / 48_000.0;
+            let e = |v: &[f32]| v.iter().map(|x| (x * x) as f64).sum::<f64>();
+            // Konuşma içeren (sürekli modelin çıktısında > -50 dBFS) 10 ms'lerde fark
+            let (mut ses, mut fark, mut kayip, mut say) = (0.0, 0.0, 0, 0);
+            for (p, q) in ya.chunks_exact(HOP).zip(yb.chunks_exact(HOP)) {
+                if e(p) > 1e-5 * HOP as f64 {
+                    ses += e(p);
+                    fark += p.iter().zip(q).map(|(a, b)| ((a - b) * (a - b)) as f64).sum::<f64>();
+                    say += 1;
+                    kayip += (e(q) < 0.25 * e(p)) as usize;
+                }
+            }
+            println!(
+                "{ad:16} işlemci %{:.1} → %{:.1}, uyku %{:.0}, en yavaş 10 ms: {enk:.1} ms, konuşmada fark {:.1} dB, kayıp {kayip}/{say}",
+                ta / sn * 100.0,
+                tb / sn * 100.0,
+                uyku as f64 * 100.0 / (x.len() / HOP) as f64,
+                10.0 * (fark / ses).log10()
+            );
+            assert!(kayip * 200 <= say, "konuşma parçaları kayboldu");
         }
     }
 }
@@ -178,6 +372,44 @@ mod tests {
         }
         assert!(s2 < s1 - 10.0, "DeepFilterNet tıkırtıları RNNoise'dan belirgin daha iyi bastırmalı");
         assert!(p2 > p1, "konuşma kalitesi RNNoise'dan iyi olmalı");
+    }
+}
+
+/// Yarı hassasiyette gömülen modelin çıktısı, kütüphanedeki asıl (36 MB) modelinkiyle aynı mı?
+/// `MOKOKO_ASIL=…/DeepFilterNet3_ll_onnx.tar.gz MOKOKO_TEMIZ=konusma48k.wav cargo test --release yari_hassas -- --ignored --nocapture`
+#[cfg(test)]
+mod yarim {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn yari_hassas_model_ayni() {
+        let (Ok(asil), Ok(p)) = (std::env::var("MOKOKO_ASIL"), std::env::var("MOKOKO_TEMIZ")) else { return };
+        let raw = std::fs::read(p).unwrap();
+        let at = raw.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let mut s = 7u32;
+        let mut x: Vec<f32> = raw[at..]
+            .chunks_exact(2)
+            .map(|b| {
+                s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+                i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0 + ((s >> 16) as f32 / 65536.0 - 0.5) * 0.02
+            })
+            .collect();
+        x.truncate(x.len() / HOP * HOP);
+        let mut y = x.clone();
+        let b: &'static [u8] = Box::leak(std::fs::read(asil).unwrap().into_boxed_slice());
+        let t = std::time::Instant::now();
+        let mut a = Denoiser::with_params(DfParams::from_bytes(b).unwrap(), 60.0).unwrap();
+        let ta = t.elapsed();
+        let t = std::time::Instant::now();
+        let mut k = Denoiser::new(60.0).unwrap();
+        println!("açılış: asıl {ta:?}, yarı hassas {:?}", t.elapsed());
+        a.process(&mut x);
+        k.process(&mut y);
+        let guc = |v: &mut dyn Iterator<Item = f32>| v.map(|x| (x * x) as f64).sum::<f64>();
+        let fark = 10.0 * (guc(&mut x.iter().zip(&y).map(|(a, b)| a - b)) / guc(&mut x.iter().copied())).log10();
+        println!("iki modelin çıktısı arasındaki fark: {fark:.1} dB");
+        assert!(fark < -50.0);
     }
 }
 

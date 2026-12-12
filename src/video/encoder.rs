@@ -37,6 +37,14 @@ pub struct HwEncoder {
 
 unsafe impl Send for HwEncoder {}
 
+/// Ayar değeri; ölçüm testlerinde ortam değişkeniyle değiştirilebilir (bkz. `kalite.rs`).
+fn deney(ad: &str, varsayilan: u32) -> u32 {
+    if !cfg!(test) {
+        return varsayilan;
+    }
+    std::env::var(ad).ok().and_then(|x| x.parse().ok()).unwrap_or(varsayilan)
+}
+
 fn pack(hi: u32, lo: u32) -> u64 {
     ((hi as u64) << 32) | lo as u64
 }
@@ -135,7 +143,7 @@ impl HwEncoder {
             let mut vbr = false;
             let fixed_rate = codec.is_none();
             if let Some(c) = &codec {
-                // Ağ için sabit bit hızı, B kare yok, düşük gecikme, anahtar kare yalnızca istenince (+10 sn'de bir).
+                // Ağ için sabit bit hızı, B kare yok, düşük gecikme, anahtar kare yalnızca istenince.
                 let forced: Option<u32> = if cfg!(test) { std::env::var("MOKOKO_RC").ok().and_then(|x| x.parse().ok()) } else { None };
                 // Intel Quick Sync sabit bit hızı kipinde hızı sonradan değiştirmeyi kabul eder görünür ama
                 // uygulamaz (ölçüldü). Tepe sınırlı değişken kipte (tepe = ortalama) değişiklik hemen uygulanır.
@@ -149,11 +157,19 @@ impl HwEncoder {
                     let _ = c.SetValue(&CODECAPI_AVEncCommonMaxBitRate, &VARIANT::from(kbps * 1000));
                 }
                 let _ = c.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
-                let _ = c.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(fps * 10));
+                // Düzenli anahtar kare yok denecek kadar seyrek (5 dk): yeni izleyici, kayıp ve çözücü hatası zaten
+                // anahtar kare istiyor. 10 sn'de birken her seferinde bütçeyi yiyip görüntüyü bulanıklaştırıyordu
+                // (ölçüldü: yazıda ortalama 3,2 dB, en kötü karelerde 8 dB kayıp; oyunda 1,9 / 6,9 dB).
+                if c.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(fps * deney("MOKOKO_GOP", 300))).is_err() {
+                    let _ = c.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(fps * 10));
+                }
                 let _ = c.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &VARIANT::from(0u32));
                 // Kare başına tampon: anahtar kareler bile ağı uzun süre tıkamasın.
                 let _ = c.SetValue(&CODECAPI_AVEncCommonBufferSize, &VARIANT::from(kbps * 1000 / fps.max(1) * 4));
-                let _ = c.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &VARIANT::from(50u32));
+                // Intel'de 1080p60'a kadar daha özenli kodlama: aynı hız sınırında ~1–1,8 dB daha iyi, kare başına
+                // ~2,5 ms daha uzun (ölçüldü). Daha büyük yayınlarda kare yetişmesi daha önemli.
+                let kalite = if gpu.vendor == 0x8086 && width * height * fps <= 1920 * 1080 * 60 { 75 } else { 50 };
+                let _ = c.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &VARIANT::from(deney("MOKOKO_KALITE", kalite)));
             }
 
             let out = MFCreateMediaType().map_err(|e| err("Ortam türü", e))?;

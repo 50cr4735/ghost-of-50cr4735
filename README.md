@@ -14,6 +14,7 @@ The app is kept simple, but the parts that decide call quality are all there:
 |---|---|
 | **Opus** (48 kHz, fullband, 20 ms, VBR, complexity 10) | Far better than phone quality at low bandwidth (~40 kbps voice, ~80 kbps with redundancy) |
 | **DeepFilterNet3 noise suppression** (CPU, 10 ms latency) | Removes background noise such as fans, traffic, hum, and keyboard and mouse clicks, without touching speech. Falls back to RNNoise if it can't start |
+| **Echo cancellation** | You can talk over speakers: what they play is learned and removed from your microphone, so others don't hear themselves. With headphones the sound passes through untouched. Adds 2.7 ms |
 | **Automatic gain control (AGC) + limiter** | Raises quiet microphones to a standard level (~-18 dBFS). It adapts only while you speak, doesn't pump up noise, and never clips |
 | **Adaptive jitter buffer** | Reorders late or out-of-order packets. It grows when the network gets worse and shrinks when it recovers |
 | **Packet redundancy** | Each packet also carries a copy of the previous frame, so single packet losses are recovered at **full quality** |
@@ -402,7 +403,9 @@ The streamer sets the bit rate for the worst viewer (lower it if the queue excee
 35 ms with no loss). Missing chunks are requested with NACKs. The viewer window decodes frames on the graphics card
 with WebView2's **WebCodecs** decoder. Unlike the main window, it runs in a separate WebView2 environment with the
 GPU enabled. Computer audio is captured with WASAPI *process loopback* (excluding the app's own process tree),
-encoded with Opus (96 kbps) and sent only to viewers.
+encoded in stereo with Opus (128 kbps; 96 kbps in Ghost rooms) and sent only to viewers. While nobody is watching,
+the screen isn't captured or encoded at all. There are no periodic keyframes; they are sent only when a viewer needs
+one, so the picture doesn't blur every few seconds.
 
 Measured on this computer: Intel Iris Xe (Quick Sync) encoding 1920×1080 at 60 and 120 FPS (355/355 frames
 delivered at 120 FPS), ~0.6 s to start a stream; Quick Sync also accepts 2560×1440 and 3840×2160 at 120 FPS.
@@ -496,6 +499,7 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "shared-password"
 | `-b, --bitrate` | 40 | kbps. 24 is good, 32–48 very good, 64+ for music |
 | `-g, --gecikme` | 60 | Initial jitter buffer (ms). Adjusts itself |
 | `--gurultu-kapali` | — | Turns off noise suppression (DeepFilterNet3), e.g. while playing music |
+| `--yanki-kapali` | — | Turns off echo cancellation |
 | `--agc-kapali` | — | Turns off automatic microphone gain |
 | `--ses` | 100 | Speaker volume (%), 0–800 |
 | `--giris`, `--cikis` | default | Part of the input/output device name, e.g. `--giris "USB"` |
@@ -508,7 +512,7 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "shared-password"
 ## Architecture
 
 ```
-Mic ─► ring buffer ─► resample to 48 kHz ─► DeepFilterNet3 ─► AGC ─► voice effect ─► Opus encode ─► [encrypt] ─► UDP to everyone in the room ──┐
+Mic ─► ring buffer ─► resample to 48 kHz ─► echo cancellation ─► DeepFilterNet3 ─► AGC ─► voice effect ─► Opus encode ─► [encrypt] ─► UDP to everyone in the room ──┐
                                                                                                                                                │
 Speaker ◄─ ring buffer ◄─ resample to device rate ◄─ mix ◄─ per person: Opus decode / PLC ◄─ jitter ◄─ [decrypt] ◄─────────────────────────────┘
 ```
@@ -533,7 +537,7 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/main.rs`: the command-line version
 - `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/yayin.rs` screen sharing commands, `ui/` HTML/CSS/JS;
   `ui/izle.*` the stream viewer window, `ui/i18n.js` translations)
-- `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono conversion
+- `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono microphone, stereo output
 - `src/codec.rs`: Opus encoder/decoder settings
 - `src/jitter.rs`: adaptive jitter buffer, recovery from redundancy
 - `src/plc.rs`: packet loss concealment (pitch repetition + smooth transitions)
@@ -541,9 +545,13 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/cue.rs`: app sounds (notification sounds generated in code, mixed into the call's speaker output)
 - `src/voice/`: voice changer: `psola.rs` (pulse-aligned TD-PSOLA with target pitch), `pitch.rs` (pitch detector),
   `vocoder.rs` (LPC vocoder: robot, 8-bit, whisper), `fx.rs` (filters, FDN reverb, walkie-talkie squelch…), `mod.rs` (effect recipes)
-- `src/denoise.rs`: DeepFilterNet3 noise suppression (its licenses are in the `lisanslar/` folder)
+- `src/yanki.rs`: echo cancellation: clock matching between microphone and speaker, partitioned-block frequency-domain
+  Kalman filter, residual echo suppressor
+- `src/denoise.rs`: DeepFilterNet3 noise suppression (its licenses are in the `lisanslar/` folder). `build.rs` and
+  `src/yarim.rs` embed the model with 16-bit weights, which halves its size (output differs by −81 dB).
+  The model sleeps while there is no sound above the room noise
 - `paketle.ps1`: builds and prepares the folder to send
-- `src/resample.rs`: cubic sample rate converter
+- `src/resample.rs`: windowed-sinc sample rate converter (distortion below −70 dB)
 - `src/crypto.rs`: password → key, room name + password → audio/meeting keys and topic, ChaCha20-Poly1305
 - `src/keyring.rs`: per-call keys (X25519 + HKDF, sender keys, renewal), safety code
 - `src/stun.rs`: public address discovery (STUN) and NAT type detection
@@ -552,7 +560,8 @@ Audio callbacks use lock-free ring buffers, so the audio doesn't stutter even if
 
 ## Known limitations
 
-- **No echo cancellation (AEC).** If you talk over speakers, the other side may hear themselves. **Use headphones.**
+- Echo cancellation removes only what the app itself plays, not other programs' sound (games, music). At very high speaker
+  volume, some echo may remain while both sides talk at once. Headphones always sound cleanest.
 - Without a password, packets aren't encrypted. Always use `--sifre` over the internet. The password is derived
   with Argon2id (64 MB of memory per attempt, 256 MB in Ghost), but still don't pick short or guessable passwords:
   anyone who knows the password can join the room.

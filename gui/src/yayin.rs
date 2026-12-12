@@ -6,7 +6,7 @@
 
 use crate::{blocking, AppState};
 use mokoko::engine::Engine;
-use mokoko::video::loopback::Loopback;
+use mokoko::video::loopback::{self, Loopback};
 use mokoko::video::pencere::{self, Kaynak};
 use mokoko::video::pipeline::Pipeline;
 use mokoko::video::{gpu, EncodedFrame, StreamIn, StreamInfo, StreamOut, VideoHub, QUALITIES};
@@ -225,7 +225,7 @@ pub async fn yayin_baslat(app: AppHandle, ekran: usize, pencere: Option<String>,
                 Kaynak::Pencere { hwnd, .. } => pencere::ses_pid(hwnd).map(Some),
                 Kaynak::Ekran(_) => Ok(None),
             };
-            match pid.and_then(|p| Loopback::start(eng.net(), out.clone(), p)) {
+            match pid.and_then(|p| Loopback::start(eng.net(), out.clone(), p, if tor { loopback::KBPS_TOR } else { loopback::KBPS })) {
                 Ok(l) => {
                     out.set_audio(true);
                     Some(l)

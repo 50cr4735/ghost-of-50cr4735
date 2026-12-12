@@ -119,16 +119,17 @@ impl Drop for ActiveGuard {
     }
 }
 
-/// 48 kHz'lik bir kareye sırada bekleyen sesleri ekler (`gain` ile çarparak).
-pub fn mix_into(buf: &mut [f32], gain: f32) {
+/// 48 kHz'lik bir kareye (iki kulağa da) sırada bekleyen sesleri ekler (`gain` ile çarparak).
+pub fn mix_into(sol: &mut [f32], sag: &mut [f32], gain: f32) {
     let Ok(mut q) = QUEUE.try_lock() else { return }; // ses iş parçacığı hiç beklemesin
     if q.is_empty() {
         return;
     }
     for p in q.iter_mut() {
-        let n = (p.pcm.len() - p.pos).min(buf.len());
-        for (b, s) in buf[..n].iter_mut().zip(&p.pcm[p.pos..p.pos + n]) {
-            *b += s * gain;
+        let n = (p.pcm.len() - p.pos).min(sol.len());
+        for ((l, r), s) in sol.iter_mut().zip(sag.iter_mut()).zip(&p.pcm[p.pos..p.pos + n]) {
+            *l += s * gain;
+            *r += s * gain;
         }
         p.pos += n;
     }
@@ -141,12 +142,12 @@ pub fn play_standalone(pcm: &[f32], device: Option<&str>) -> Result<(), String> 
     use cpal::traits::StreamTrait;
     use ringbuf::traits::{Producer, Split};
     // Cihaz hızı akış açılınca belli olur: 192 kHz'e kadar yetecek yer ayır.
-    let (mut prod, cons) = ringbuf::HeapRb::<f32>::new(pcm.len() * 4 + 8192).split();
-    let (stream, rate, _) = match crate::audio::start_output(device, cons) {
+    let (mut prod, cons) = ringbuf::HeapRb::<f32>::new(pcm.len() * 8 + 8192).split();
+    let (stream, rate, _) = match crate::audio::start_output(device, cons, None) {
         Ok(v) => v,
         Err(e) if device.is_some() => {
-            let (mut p2, c2) = ringbuf::HeapRb::<f32>::new(pcm.len() * 4 + 8192).split();
-            let v = crate::audio::start_output(None, c2).map_err(|_| e)?;
+            let (mut p2, c2) = ringbuf::HeapRb::<f32>::new(pcm.len() * 8 + 8192).split();
+            let v = crate::audio::start_output(None, c2, None).map_err(|_| e)?;
             std::mem::swap(&mut prod, &mut p2);
             v
         }
@@ -154,7 +155,9 @@ pub fn play_standalone(pcm: &[f32], device: Option<&str>) -> Result<(), String> 
     };
     let mut out = Vec::with_capacity(pcm.len() * rate as usize / 48_000 + 64);
     crate::resample::Resampler::new(SR as u32, rate).process(pcm, &mut out);
-    prod.push_slice(&out);
+    // Hoparlör stereo bekler: iki kulağa da aynı ses
+    let iki: Vec<f32> = out.iter().flat_map(|v| [*v, *v]).collect();
+    prod.push_slice(&iki);
     stream.play().map_err(|e| e.to_string())?;
     std::thread::sleep(std::time::Duration::from_millis(out.len() as u64 * 1000 / rate.max(1) as u64 + 150));
     drop(stream);
@@ -344,12 +347,22 @@ mod tests {
 
     #[test]
     fn kuyruk_yalnizca_gorusmede_calisir() {
+        // Kuyruk bütün süreçte ortak: aynı anda süren motor testleri karışmasın diye ayrı süreçte sına.
+        if std::env::var_os("MOKOKO_TEK").is_none() {
+            let r = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "cue::tests::kuyruk_yalnizca_gorusmede_calisir"])
+                .env("MOKOKO_TEK", "1")
+                .output()
+                .unwrap();
+            assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
+            return;
+        }
         assert!(!enqueue(samples(Cue::Ac)));
         let g = ActiveGuard::new();
         assert!(enqueue(samples(Cue::Ac)));
-        let mut b = vec![0f32; 960];
-        mix_into(&mut b, 1.0);
-        assert!(b.iter().any(|v| v.abs() > 0.01));
+        let (mut sol, mut sag) = (vec![0f32; 960], vec![0f32; 960]);
+        mix_into(&mut sol, &mut sag, 1.0);
+        assert!(sol.iter().any(|v| v.abs() > 0.01) && sol == sag);
         drop(g);
         assert!(!engine_active());
     }

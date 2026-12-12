@@ -1,0 +1,291 @@
+//! Ölçüm aracı (yalnızca test): yapay görüntüyü gerçek ekran kartında ölçekler, kodlar, çözer ve aslıyla
+//! karşılaştırır. Kodlayıcı/ölçekleme ayarlarını tahmine göre değil ölçüme göre seçmek için.
+//! `cargo test --release -p mokoko --lib kalite -- --ignored --nocapture --test-threads=1`
+
+use super::encoder::HwEncoder;
+use super::gpu::{adapter_luids, Converter, Gpu};
+use std::time::Instant;
+use windows::core::GUID;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+
+/// Gri tonlamalı sahne. 0: kayan yazı/pencere (masaüstü), 1: hızlı hareketli, ayrıntılı oyun görüntüsü.
+fn sahne(tur: u32, w: usize, h: usize, k: usize) -> Vec<u8> {
+    let gur = |x: usize, y: usize| ((x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) >> 7) as u32 & 255;
+    let mut v = vec![0u8; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            v[y * w + x] = if tur == 0 {
+                // 12×20 piksellik harfler: satır satır kayar (her 20 karede bir satır)
+                let yy = y + k / 20 * 20;
+                let (sx, sy) = (x / 12, yy / 20);
+                let g = gur(sx, sy);
+                let dolu = g % 6 != 0 && yy % 20 < 14 && x % 12 < 9 && (g >> ((x % 12 / 3) + (yy % 20 / 5) * 2)) & 1 == 1;
+                if x < w / 6 { 60 } else if dolu { 25 } else { 240 }
+            } else {
+                let (kx, ky) = (x + k * 9, y + k * 3);
+                let buyuk = (((kx as f32) * 0.011).sin() * ((ky as f32) * 0.017).cos() * 60.0) as i32;
+                let ince = (gur(kx / 3, ky / 3) % 48) as i32;
+                (110 + buyuk + ince).clamp(16, 235) as u8
+            };
+        }
+    }
+    v
+}
+
+fn bgra(g: &[u8]) -> Vec<u8> {
+    g.iter().flat_map(|v| [*v, *v, *v, 255]).collect()
+}
+
+fn doku(gpu: &Gpu, px: &[u8], w: u32, h: u32) -> ID3D11Texture2D {
+    let d = D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+        ..Default::default()
+    };
+    let s = D3D11_SUBRESOURCE_DATA { pSysMem: px.as_ptr() as *const _, SysMemPitch: w * 4, SysMemSlicePitch: 0 };
+    let mut t = None;
+    unsafe { gpu.device.CreateTexture2D(&d, Some(&s), Some(&mut t)).unwrap() };
+    t.unwrap()
+}
+
+/// NV12 dokusunun parlaklık düzlemi
+fn parlaklik(gpu: &Gpu, t: &ID3D11Texture2D) -> Vec<u8> {
+    unsafe {
+        let mut d = D3D11_TEXTURE2D_DESC::default();
+        t.GetDesc(&mut d);
+        let (w, h) = (d.Width as usize, d.Height as usize);
+        d.Usage = D3D11_USAGE_STAGING;
+        d.BindFlags = 0;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+        let mut s = None;
+        gpu.device.CreateTexture2D(&d, None, Some(&mut s)).unwrap();
+        let s = s.unwrap();
+        gpu.context.CopyResource(&s, t);
+        let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+        gpu.context.Map(&s, 0, D3D11_MAP_READ, 0, Some(&mut m)).unwrap();
+        let mut v = Vec::with_capacity(w * h);
+        for y in 0..h {
+            v.extend_from_slice(std::slice::from_raw_parts((m.pData as *const u8).add(y * m.RowPitch as usize), w));
+        }
+        gpu.context.Unmap(&s, 0);
+        v
+    }
+}
+
+fn psnr(a: &[u8], b: &[u8]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    let e: f64 = a.iter().zip(b).map(|(x, y)| (*x as f64 - *y as f64).powi(2)).sum::<f64>() / a.len() as f64;
+    10.0 * (255.0 * 255.0 / e.max(1e-6)).log10()
+}
+
+/// Windows'un yazılım H.264 çözücüsü: Annex B kare → parlaklık düzlemi
+struct Cozucu(IMFTransform, usize, usize);
+
+impl Cozucu {
+    fn new(w: usize, h: usize) -> Cozucu {
+        const ID: GUID = GUID::from_u128(0x62CE7E72_4C71_4D20_B15D_452831A87D9D);
+        unsafe {
+            let t: IMFTransform = CoCreateInstance(&ID, None, CLSCTX_INPROC_SERVER).unwrap();
+            t.GetAttributes().unwrap().SetUINT32(&MF_LOW_LATENCY, 1).unwrap();
+            let i = MFCreateMediaType().unwrap();
+            i.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).unwrap();
+            i.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264).unwrap();
+            i.SetUINT64(&MF_MT_FRAME_SIZE, (w as u64) << 32 | h as u64).unwrap();
+            t.SetInputType(0, &i, 0).unwrap();
+            let c = Cozucu(t, w, h);
+            c.tur();
+            c
+        }
+    }
+    fn tur(&self) {
+        unsafe {
+            let mut k = 0;
+            while let Ok(o) = self.0.GetOutputAvailableType(0, k) {
+                if o.GetGUID(&MF_MT_SUBTYPE).unwrap() == MFVideoFormat_NV12 {
+                    self.0.SetOutputType(0, &o, 0).unwrap();
+                    return;
+                }
+                k += 1;
+            }
+            panic!("NV12 yok");
+        }
+    }
+    fn coz(&self, d: &[u8], i: usize) -> Vec<Vec<u8>> {
+        unsafe {
+            let b = MFCreateMemoryBuffer(d.len() as u32).unwrap();
+            let mut p = std::ptr::null_mut();
+            b.Lock(&mut p, None, None).unwrap();
+            std::ptr::copy_nonoverlapping(d.as_ptr(), p, d.len());
+            b.Unlock().unwrap();
+            b.SetCurrentLength(d.len() as u32).unwrap();
+            let s = MFCreateSample().unwrap();
+            s.AddBuffer(&b).unwrap();
+            s.SetSampleTime(i as i64 * 166_667).unwrap();
+            self.0.ProcessInput(0, &s, 0).unwrap();
+            let mut out = Vec::new();
+            loop {
+                let n = self.0.GetOutputStreamInfo(0).unwrap().cbSize;
+                let s = MFCreateSample().unwrap();
+                let b = MFCreateMemoryBuffer(n).unwrap();
+                s.AddBuffer(&b).unwrap();
+                let mut o = [MFT_OUTPUT_DATA_BUFFER { pSample: std::mem::ManuallyDrop::new(Some(s)), ..Default::default() }];
+                let mut st = 0;
+                match self.0.ProcessOutput(0, &mut o, &mut st) {
+                    Ok(()) => {
+                        let t = self.0.GetOutputCurrentType(0).unwrap();
+                        let fs = t.GetUINT64(&MF_MT_FRAME_SIZE).unwrap();
+                        let sw = (fs >> 32) as usize;
+                        let mut p = std::ptr::null_mut();
+                        b.Lock(&mut p, None, None).unwrap();
+                        out.push((0..self.2).flat_map(|y| std::slice::from_raw_parts(p.add(y * sw), self.1).to_vec()).collect());
+                        b.Unlock().unwrap();
+                    }
+                    Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => self.tur(),
+                    Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => break,
+                    Err(e) => panic!("{e}"),
+                }
+                std::mem::ManuallyDrop::drop(&mut o[0].pSample);
+            }
+            out
+        }
+    }
+}
+
+/// Alan ortalamasıyla (başvuru) küçültme
+fn kucult(g: &[u8], w: usize, h: usize, ow: usize, oh: usize) -> Vec<u8> {
+    let (fx, fy) = (w as f64 / ow as f64, h as f64 / oh as f64);
+    let agirlik = |i: usize, f: f64| {
+        let (a, b) = (i as f64 * f, (i + 1) as f64 * f);
+        (a as usize..(b.ceil() as usize)).map(move |k| (k, (b.min(k as f64 + 1.0) - a.max(k as f64)).max(0.0)))
+    };
+    let mut v = Vec::with_capacity(ow * oh);
+    for y in 0..oh {
+        for x in 0..ow {
+            let (mut s, mut t) = (0.0, 0.0);
+            for (j, wy) in agirlik(y, fy).filter(|a| a.0 < h) {
+                for (i, wx) in agirlik(x, fx).filter(|a| a.0 < w) {
+                    s += g[j * w + i] as f64 * wx * wy;
+                    t += wx * wy;
+                }
+            }
+            v.push((16.0 + s / t * 219.0 / 255.0).round() as u8);
+        }
+    }
+    v
+}
+
+#[test]
+#[ignore]
+fn kalite_olcekleme() {
+    super::capture::init_thread();
+    for luid in adapter_luids() {
+        let Ok(gpu) = Gpu::new(Some(luid)) else { continue };
+        for (tur, ad) in [(0, "yazı"), (1, "oyun")] {
+            for (w, h, ow, oh) in [(2560usize, 1440usize, 1920usize, 1080usize), (1920, 1080, 1280, 720), (3840, 2160, 1920, 1080)] {
+                let g = sahne(tur, w, h, 3);
+                let t = doku(&gpu, &bgra(&g), w as u32, h as u32);
+                let asil = kucult(&g, w, h, ow, oh);
+                let mut c = Converter::new(&gpu, w as u32, h as u32, ow as u32, oh as u32, 60, 2).unwrap();
+                c.load(&t);
+                let y = parlaklik(&gpu, &c.convert().unwrap());
+                println!("{} | {ad} {w}×{h} → {ow}×{oh}: {:.1} dB", gpu.adapter_name, psnr(&asil, &y));
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn kalite_kodlama() {
+    super::capture::init_thread();
+    const N: usize = 360;
+    let (w, h, fps) = (1920usize, 1080usize, 30usize);
+    for luid in adapter_luids() {
+        let Ok(gpu) = Gpu::new(Some(luid)) else { continue };
+        for (tur, ad, kbps) in [(0u32, "yazı", 3000u32), (1, "oyun", 6000)] {
+            let adim = if tur == 0 { 240 } else { 96 };
+            let mut conv = Converter::new(&gpu, w as u32, h as u32, w as u32, h as u32, fps as u32, 6).unwrap();
+            let onbellek: Vec<(ID3D11Texture2D, Vec<u8>)> = {
+                let es = if tur == 0 { 20 } else { 1 };
+                (0..adim / es)
+                    .map(|i| {
+                        let g = sahne(tur, w, h, i * es);
+                        let t = doku(&gpu, &bgra(&g), w as u32, h as u32);
+                        conv.load(&t);
+                        let y = parlaklik(&gpu, &conv.convert().unwrap());
+                        (t, y)
+                    })
+                    .collect()
+            };
+            let es = if tur == 0 { 20 } else { 1 };
+            // Oyun sahnesi ileri-geri oynar ki ek yerinde sahne kesintisi olmasın
+            let sec = |k: usize| {
+                let n = onbellek.len();
+                let j = k / es;
+                let t = j % (2 * n - 2);
+                if t < n { t } else { 2 * n - 2 - t }
+            };
+            for (gop, hiz) in [("10", "50"), ("300", "50"), ("300", "75"), ("300", "100")] {
+                std::env::set_var("MOKOKO_GOP", gop);
+                std::env::set_var("MOKOKO_KALITE", hiz);
+                let mut e = match HwEncoder::new(&gpu, w as u32, h as u32, fps as u32, kbps) {
+                    Ok(e) => e,
+                    Err(x) => {
+                        println!("{}: {x}", gpu.adapter_name);
+                        continue;
+                    }
+                };
+                let (mut kareler, mut sure) = (Vec::new(), 0f64);
+                for k in 0..N {
+                    conv.load(&onbellek[sec(k)].0);
+                    let nv = conv.convert().unwrap();
+                    while !e.wants_input() {
+                        kareler.extend(e.poll().unwrap());
+                        std::thread::sleep(std::time::Duration::from_micros(200));
+                    }
+                    let t = Instant::now();
+                    e.encode(&nv, (k * 1000 / fps) as u64, k == 0).unwrap();
+                    while kareler.len() <= k && t.elapsed().as_millis() < 100 {
+                        kareler.extend(e.poll().unwrap());
+                        std::thread::sleep(std::time::Duration::from_micros(200));
+                    }
+                    sure += t.elapsed().as_secs_f64() * 1000.0;
+                }
+                let anahtar = kareler.iter().filter(|f| f.key).count();
+                let bayt: usize = kareler.iter().map(|f| f.data.len()).sum();
+                let en_buyuk = kareler.iter().skip(1).map(|f| f.data.len()).max().unwrap_or(0);
+                let c = Cozucu::new(w, h);
+                let mut p = Vec::new();
+                for (i, f) in kareler.iter().enumerate() {
+                    for y in c.coz(&f.data, i) {
+                        p.push(psnr(&onbellek[sec(p.len())].1, &y));
+                    }
+                }
+                let q: Vec<f64> = p.iter().skip(60).copied().collect();
+                let ort = q.iter().sum::<f64>() / q.len().max(1) as f64;
+                let mut s = q.clone();
+                s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                println!(
+                    "{} | {ad} anahtar {gop} sn, kalite {hiz}: ortalama {ort:.2} dB, en kötü %5 {:.2} dB, {:.0} kbps, anahtar {anahtar}, en büyük kare {} KB, kodlama {:.1} ms ({} kare)",
+                    e.name,
+                    s.get(s.len() / 20).copied().unwrap_or(0.0),
+                    bayt as f64 * 8.0 / (N as f64 / fps as f64) / 1000.0,
+                    en_buyuk / 1024,
+                    sure / N as f64,
+                    p.len()
+                );
+            }
+        }
+    }
+    std::env::remove_var("MOKOKO_GOP");
+    std::env::remove_var("MOKOKO_KALITE");
+}

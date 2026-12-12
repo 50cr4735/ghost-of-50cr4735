@@ -221,6 +221,7 @@ impl Converter {
                 OutputFrameRate: DXGI_RATIONAL { Numerator: fps, Denominator: 1 },
                 OutputWidth: out_w,
                 OutputHeight: out_h,
+                // "Kalite" kipi Intel ve NVIDIA'da birebir aynı görüntüyü veriyor (ölçüldü).
                 Usage: D3D11_VIDEO_USAGE_OPTIMAL_SPEED,
             };
             let en = vdev.CreateVideoProcessorEnumerator(&desc).map_err(|e| err("Video işlemcisi", e))?;

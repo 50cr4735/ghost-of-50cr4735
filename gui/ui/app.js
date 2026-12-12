@@ -10,7 +10,7 @@ const ui = {
   kod: $("kod"), kopyala: $("kopyala"), nat: $("nat"),
   hedef: $("hedef"), sifre: $("sifre"), goz: $("goz"),
   baglan: $("baglan"), bekle: $("bekle"), hata: $("hata"),
-  giris: $("giris"), cikis: $("cikis"), bitrate: $("bitrate"), gurultu: $("gurultu"), agc: $("agc"),
+  giris: $("giris"), cikis: $("cikis"), bitrate: $("bitrate"), gurultu: $("gurultu"), agc: $("agc"), yanki: $("yanki"),
   avatar: $("avatar"), pDurum: $("p-durum"), pAdres: $("p-adres"), sure: $("sure"),
   bekleme: $("bekleme"), beklemeMetin: $("bekleme-metin"), kod2: $("kod2"), kopyala2: $("kopyala2"), ipuclari: $("ipuclari"),
   mMik: $("m-mik"), mHop: $("m-hop"),
@@ -180,6 +180,7 @@ function settings() {
     bitrate: Number(ui.bitrate.value),
     gurultu: ui.gurultu.checked,
     agc: ui.agc.checked,
+    yanki: ui.yanki.checked,
     ses: Number(ui.vol.value) / 100,
     ...fx,
   };
@@ -191,6 +192,7 @@ function saveSettings() {
   store.set("bitrate", ui.bitrate.value);
   store.set("gurultu", ui.gurultu.checked);
   store.set("agc", ui.agc.checked);
+  store.set("yanki", ui.yanki.checked);
 }
 
 async function connect(waitOnly) {
@@ -1305,7 +1307,7 @@ for (const el of [ui.giris, ui.cikis, ui.gurultu, ui.agc]) {
   el.addEventListener("change", () => { if (testing) setTesting(true); });
 }
 ui.hedef.addEventListener("input", () => { ui.hedef.removeAttribute("aria-invalid"); showError(""); });
-for (const el of [ui.giris, ui.cikis, ui.bitrate, ui.gurultu, ui.agc]) el.addEventListener("change", saveSettings);
+for (const el of [ui.giris, ui.cikis, ui.bitrate, ui.gurultu, ui.agc, ui.yanki]) el.addEventListener("change", saveSettings);
 
 // Kaydırıcı: her harekette değil, kare başına en fazla bir komut gönder.
 let volRaf = 0;
@@ -1743,6 +1745,7 @@ invoke("surum").then((s) => gunYaz(`Sürüm ${s}`)).catch(() => gunYaz("")).then
 ui.bitrate.value = store.get("bitrate", "40");
 ui.gurultu.checked = store.get("gurultu", true);
 ui.agc.checked = store.get("agc", true);
+ui.yanki.checked = store.get("yanki", true);
 setVolume(store.get("ses", 100), false);
 kullaniciAdi = String(store.get("ad", "") || "").trim();
 syncProfil();

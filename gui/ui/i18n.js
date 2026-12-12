@@ -203,7 +203,9 @@
     "Otomatik ses yükseltme": ["Automatic gain", "Automatische Verstärkung", "Автоусиление"],
     "Kısık mikrofonu normal seviyeye çıkarır": ["Brings a quiet mic up to a normal level", "Hebt ein leises Mikrofon auf normale Lautstärke", "Поднимает тихий микрофон до нормального уровня"],
     "Efektler sese ~35 ms gecikme ekler. Görüşme sırasında da değiştirebilirsin.": ["Effects add ~35 ms of delay to your voice. You can change them during a call too.", "Effekte verzögern die Stimme um ~35 ms. Du kannst sie auch während eines Anrufs wechseln.", "Эффекты добавляют к голосу ~35 мс задержки. Менять их можно и во время звонка."],
-    "Kulaklık kullanın — hoparlörden konuşursanız yankı olur.": ["Use headphones — speakers cause echo.", "Nutzt Kopfhörer — über Lautsprecher entsteht ein Echo.", "Используйте наушники — через динамики будет эхо."],
+    "Yankı engelleme": ["Echo cancellation", "Echounterdrückung", "Эхоподавление"],
+    "Hoparlörle konuşurken karşı taraf kendini duymaz": ["Others don't hear themselves when you use speakers", "Andere hören sich nicht selbst, wenn du Lautsprecher nutzt", "Собеседники не слышат себя, когда ты говоришь через динамики"],
+    "En temiz ses kulaklıkla olur; hoparlörde yankı engelleme devreye girer.": ["Headphones sound cleanest; with speakers, echo cancellation kicks in.", "Mit Kopfhörern klingt es am saubersten; bei Lautsprechern greift die Echounterdrückung.", "Чище всего звук в наушниках; с динамиками включается эхоподавление."],
     // Efekt adları (arka uçtan)
     "Orijinal": ["Original", "Original", "Оригинал"],
     "Anime kızı": ["Anime girl", "Anime-Mädchen", "Аниме-девушка"],

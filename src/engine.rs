@@ -18,6 +18,7 @@ use crate::jitter::{Frame, JitterBuffer};
 use crate::plc::Concealer;
 use crate::resample::Resampler;
 use crate::stun;
+use crate::yanki;
 use crate::voice::{VoiceChanger, VoiceSettings};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::HeapRb;
@@ -75,6 +76,8 @@ pub struct Config {
     pub jitter_ms: u32,
     pub denoise: bool,
     pub agc: bool,
+    /// Yankı engelleme: hoparlörle konuşurken karşı taraf kendini duymasın
+    pub aec: bool,
     /// Hoparlör ses çarpanı (1.0 = %100)
     pub volume: f32,
     pub input_device: Option<String>,
@@ -87,6 +90,8 @@ pub struct Config {
     pub voice: VoiceSettings,
     /// Testler için: ses kartı yerine sanal giriş/çıkış
     pub virtual_io: Option<VirtualIo>,
+    /// Testler için: sanal hoparlöre giden stereo ses (sol, sağ…). `VirtualIo::output` bunun tek kanala inmişidir.
+    pub virtual_stereo: Option<Arc<Mutex<Vec<f32>>>>,
     /// Testler için: yavaş yükleme hattı benzetimi (kbps, 0 = yok) ve modemin tamponu (ms).
     /// Ev modemleri paketi atmadan önce uzun süre biriktirir ("bufferbloat"); bu onu taklit eder.
     pub shaper_kbps: u32,
@@ -102,6 +107,7 @@ impl Default for Config {
             jitter_ms: 60,
             denoise: true,
             agc: true,
+            aec: true,
             volume: 1.0,
             input_device: None,
             output_device: None,
@@ -109,6 +115,7 @@ impl Default for Config {
             echo_test: false,
             voice: VoiceSettings::default(),
             virtual_io: None,
+            virtual_stereo: None,
             shaper_kbps: 0,
             shaper_queue_ms: 0,
             ghost: false,
@@ -1081,16 +1088,24 @@ impl Engine {
         // Ses akışları her platformda iş parçacıkları arası taşınamadığı için
         // kendi iş parçacığında açılır ve motor durana kadar orada yaşar.
         let (in_prod, in_cons) = HeapRb::<f32>::new(192_000).split();
-        let (out_prod, out_cons) = HeapRb::<f32>::new(192_000).split();
+        let (out_prod, out_cons) = HeapRb::<f32>::new(384_000).split(); // stereo
+        // Yankı engelleme için: hoparlöre verilen ses (4 sn) ve iki cihazın geri çağırma zamanları (~10 sn).
+        // Yankı testinde kendi sesimiz hoparlörden gelir, onu silmek istemeyiz.
+        let aec = cfg.aec && !cfg.echo_test;
+        let (ref_prod, ref_cons) = HeapRb::<f32>::new(if aec { 384_000 } else { 2 }).split();
+        let (hd_prod, hd_cons) = HeapRb::<yanki::Damga>::new(1024).split();
+        let (md_prod, md_cons) = HeapRb::<yanki::Damga>::new(1024).split();
+        let dinleme = aec.then_some(audio::Dinleme { ses: ref_prod, damga: hd_prod });
+        let md_prod = aec.then_some(md_prod);
         let (tx, rx) = mpsc::sync_channel::<Result<DeviceInfo, String>>(1);
         let mut handles = Vec::new();
         {
             let s = shared.clone();
             let (inp, outp) = (cfg.input_device.clone(), cfg.output_device.clone());
-            let vio = cfg.virtual_io.clone();
+            let (vio, vst) = (cfg.virtual_io.clone(), cfg.virtual_stereo.clone());
             handles.push(spawn_named("mokoko-cihaz", move || match vio {
-                Some(v) => virtual_device_loop(s, v, in_prod, out_cons, tx),
-                None => device_loop(s, inp, outp, in_prod, out_cons, tx),
+                Some(v) => virtual_device_loop(s, v, vst, in_prod, out_cons, md_prod, dinleme, tx),
+                None => device_loop(s, inp, outp, in_prod, out_cons, md_prod, dinleme, tx),
             }));
         }
         let devices = match rx.recv() {
@@ -1109,7 +1124,8 @@ impl Engine {
         {
             let s = shared.clone();
             let (rate, dn, ag) = (devices.input_rate, cfg.denoise, cfg.agc);
-            handles.push(spawn_named("mokoko-mikrofon", move || capture_loop(s, in_cons, rate, enc, dn, ag)));
+            let es = aec.then(|| yanki::Esitleyici::new(ref_cons, hd_cons, devices.output_rate, md_cons, rate));
+            handles.push(spawn_named("mokoko-mikrofon", move || capture_loop(s, in_cons, rate, enc, dn, ag, es)));
         }
         {
             let s = shared.clone();
@@ -1372,12 +1388,14 @@ fn device_loop(
     outp: Option<String>,
     in_prod: ringbuf::HeapProd<f32>,
     out_cons: ringbuf::HeapCons<f32>,
+    damga: Option<ringbuf::HeapProd<yanki::Damga>>,
+    dinleme: Option<audio::Dinleme>,
     tx: mpsc::SyncSender<Result<DeviceInfo, String>>,
 ) {
     use cpal::traits::StreamTrait;
     let opened = (|| {
-        let (is, ir, iname) = audio::start_input(inp.as_deref(), in_prod)?;
-        let (os, or, oname) = audio::start_output(outp.as_deref(), out_cons)?;
+        let (is, ir, iname) = audio::start_input(inp.as_deref(), in_prod, damga)?;
+        let (os, or, oname) = audio::start_output(outp.as_deref(), out_cons, dinleme)?;
         is.play().map_err(|e| e.to_string())?;
         os.play().map_err(|e| e.to_string())?;
         Ok((is, os, DeviceInfo { input_name: iname, input_rate: ir, output_name: oname, output_rate: or }))
@@ -1401,8 +1419,11 @@ fn device_loop(
 fn virtual_device_loop(
     s: Arc<Shared>,
     v: VirtualIo,
+    stereo: Option<Arc<Mutex<Vec<f32>>>>,
     mut in_prod: ringbuf::HeapProd<f32>,
     mut out_cons: ringbuf::HeapCons<f32>,
+    mut damga: Option<ringbuf::HeapProd<yanki::Damga>>,
+    mut dinleme: Option<audio::Dinleme>,
     tx: mpsc::SyncSender<Result<DeviceInfo, String>>,
 ) {
     let _ = tx.send(Ok(DeviceInfo {
@@ -1412,16 +1433,24 @@ fn virtual_device_loop(
         output_rate: SAMPLE_RATE,
     }));
     let mut buf = [0f32; 480];
+    let mut cift = [0f32; 960];
     let t0 = Instant::now();
     let mut k = 0u64;
     while s.running.load(Ordering::Relaxed) {
         (v.input.lock().unwrap())(&mut buf);
-        in_prod.push_slice(&buf);
-        let n = out_cons.pop_slice(&mut buf);
-        let mut o = v.output.lock().unwrap();
-        o.extend_from_slice(&buf[..n]);
-        o.extend(std::iter::repeat(0.0).take(480 - n)); // boşalma = sessizlik
-        drop(o);
+        let n = in_prod.push_slice(&buf);
+        if let Some(d) = damga.as_mut() {
+            let _ = d.try_push((Instant::now(), n as u32));
+        }
+        let n = out_cons.pop_slice(&mut cift);
+        cift[n..].fill(0.0); // boşalma = sessizlik
+        if let Some(d) = dinleme.as_mut() {
+            d.ekle(&cift);
+        }
+        v.output.lock().unwrap().extend(cift.chunks(2).map(|c| (c[0] + c[1]) * 0.5));
+        if let Some(s) = &stereo {
+            s.lock().unwrap().extend_from_slice(&cift);
+        }
         k += 1;
         if let Some(d) = (t0 + Duration::from_millis(10 * k)).checked_duration_since(Instant::now()) {
             thread::sleep(d);
@@ -1432,7 +1461,7 @@ fn virtual_device_loop(
 /// Gürültünün en fazla kısılacağı miktar (dB). Sonsuz bastırma sessizlikte "vakum" hissi verir.
 const NOISE_ATTEN_DB: f32 = 60.0;
 
-/// Mikrofon → 48 kHz → gürültü bastırma (DeepFilterNet3) → AGC → Opus → herkese
+/// Mikrofon → 48 kHz → yankı engelleme → gürültü bastırma (DeepFilterNet3) → AGC → Opus → herkese
 fn capture_loop(
     s: Arc<Shared>,
     mut cons: ringbuf::HeapCons<f32>,
@@ -1440,6 +1469,7 @@ fn capture_loop(
     mut enc: Encoder,
     denoise: bool,
     use_agc: bool,
+    mut es: Option<yanki::Esitleyici>,
 ) {
     let _oncelik = crate::oncelik::ses();
     let mut agc = use_agc.then(Agc::new);
@@ -1451,7 +1481,7 @@ fn capture_loop(
     // Asıl gürültü bastırıcı DeepFilterNet3 (klavye/fare tıkırtıları dahil). Açılamazsa RNNoise.
     // RNNoise her durumda AGC'nin konuşma algılaması için çalışır.
     let mut dfn = if denoise {
-        match crate::denoise::Denoiser::new(NOISE_ATTEN_DB) {
+        match crate::denoise::Uyuyan::new(NOISE_ATTEN_DB) {
             Ok(d) => Some(d),
             Err(e) => {
                 (s.events)(Event::Warning(format!("{e}; daha basit gürültü bastırma kullanılıyor")));
@@ -1461,6 +1491,8 @@ fn capture_loop(
     } else {
         None
     };
+    let mut aec = yanki::Yanki::new();
+    let mut hop = [[0f32; yanki::ADIM]; 2];
     let mut dn_in = [0f32; nnnoiseless::DenoiseState::FRAME_SIZE];
     let mut dn_out = [0f32; nnnoiseless::DenoiseState::FRAME_SIZE];
     let mut frame = [0f32; FRAME];
@@ -1481,6 +1513,16 @@ fn capture_loop(
             frame.copy_from_slice(&pcm48[..FRAME]);
             pcm48.drain(..FRAME);
 
+            // Mikrofon kapalıyken de sürer: açılınca yankı yolu öğrenilmiş olsun.
+            let mut yankili = [false; FRAME / yanki::ADIM];
+            if let Some(es) = es.as_mut() {
+                for (b, y) in frame.chunks_exact_mut(yanki::ADIM).zip(yankili.iter_mut()) {
+                    es.al(&mut hop);
+                    aec.isle(b.try_into().unwrap(), &hop);
+                    *y = aec.yanki_baskin();
+                }
+            }
+
             if s.voice_dirty.swap(false, Ordering::Acquire) {
                 voice.set(*s.voice.lock().unwrap());
             }
@@ -1496,7 +1538,7 @@ fn capture_loop(
                 // RNNoise 10 ms'lik (480 örnek) parçalar ve 16-bit ölçek bekler.
                 // Gürültü bastırma kapalı olsa da AGC'nin konuşma algılaması (VAD) için çalıştırılır;
                 // ikisi de kapalıysa hiç çalıştırılmaz.
-                for chunk in frame.chunks_mut(nnnoiseless::DenoiseState::FRAME_SIZE) {
+                for (chunk, yankili) in frame.chunks_mut(nnnoiseless::DenoiseState::FRAME_SIZE).zip(yankili) {
                     if !denoise && agc.is_none() {
                         chunk.iter_mut().for_each(|x| *x = agc::soft_limit(*x));
                         continue;
@@ -1507,7 +1549,13 @@ fn capture_loop(
                     for (d, x) in dn_in.iter_mut().zip(chunk.iter()) {
                         *d = *x * 32767.0;
                     }
-                    let vad = dn.process_frame(&mut dn_out, &dn_in);
+                    let mut vad = 0.0;
+                    if !dfn.as_ref().is_some_and(|d| d.uyuyor()) {
+                        vad = dn.process_frame(&mut dn_out, &dn_in);
+                    }
+                    if yankili {
+                        vad = 0.0; // kalan yankı konuşma sanılıp yükseltilmesin
+                    }
                     if denoise && dfn.is_none() {
                         for (x, d) in chunk.iter_mut().zip(dn_out.iter()) {
                             *x = *d / 32767.0;
@@ -1604,17 +1652,20 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, out_rate: u32)
     let _oncelik = crate::oncelik::ses();
     // Bu döngü yaşadıkça uygulama sesleri (katılma, mesaj...) bu hoparlöre karışır.
     let _cues = crate::cue::ActiveGuard::new();
-    let mut rs = Resampler::new(SAMPLE_RATE, out_rate);
-    // (kişi, yayın sesi mi) → çözücü
-    let mut decs: HashMap<(u64, bool), (Decoder, Concealer)> = HashMap::new();
+    let mut rs = [Resampler::new(SAMPLE_RATE, out_rate), Resampler::new(SAMPLE_RATE, out_rate)];
+    // Konuşma: kişi → çözücü (mono). Yayın sesi: kişi → çözücü (stereo, kanal başına kayıp gizleyici).
+    let mut decs: HashMap<(u64, bool), (Decoder, Vec<Concealer>)> = HashMap::new();
     let mut vol = load_f32(&s.volume);
-    let mut pcm = [0f32; FRAME * 6];
-    let mut mix = [0f32; FRAME];
-    let mut out: Vec<f32> = Vec::with_capacity(FRAME * 2);
+    let mut pcm = [0f32; FRAME * 2];
+    let mut kanal = [[0f32; FRAME]; 2];
+    // Sol ve sağ kulak
+    let mut mix = [[0f32; FRAME]; 2];
+    let mut out: [Vec<f32>; 2] = std::array::from_fn(|_| Vec::with_capacity(FRAME * 2));
+    let mut cift: Vec<f32> = Vec::with_capacity(FRAME * 4);
     let mut frames: Vec<(u64, bool, Frame, f32)> = Vec::with_capacity(MAX_PEOPLE * 2);
     let mut levels: Vec<(u64, f32)> = Vec::with_capacity(MAX_PEOPLE);
-    // Cihaz tamponunda ~40 ms ses tut (Windows uyku hassasiyeti ~15 ms).
-    let low_water = (out_rate as usize * 40) / 1000;
+    // Cihaz tamponunda ~40 ms ses tut (Windows uyku hassasiyeti ~15 ms). Stereo: örnek sayısı iki kat.
+    let low_water = (out_rate as usize * 40) / 1000 * 2;
 
     while s.running.load(Ordering::Relaxed) {
         while prod.occupied_len() < low_water {
@@ -1633,33 +1684,40 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, out_rate: u32)
                 }
             }
             decs.retain(|k, _| frames.iter().any(|f| f.0 == k.0 && f.1 == k.1));
-            mix.fill(0.0);
+            mix.iter_mut().for_each(|m| m.fill(0.0));
             levels.clear();
             for (id, stream, frame, pv) in frames.drain(..) {
+                let ch = if stream { 2 } else { 1 };
                 let (dec, plc) = match decs.entry((id, stream)) {
                     std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => match Decoder::new() {
-                        Ok(d) => e.insert((d, Concealer::new())),
+                    std::collections::hash_map::Entry::Vacant(e) => match if stream { Decoder::new_stereo() } else { Decoder::new() } {
+                        Ok(d) => e.insert((d, (0..ch).map(|_| Concealer::new()).collect())),
                         Err(_) => continue,
                     },
                 };
-                let x = &mut pcm[..FRAME];
-                match frame {
-                    Frame::Silence => plc.silence(x),
-                    Frame::Packet { data, jump } => {
-                        if jump {
-                            plc.discontinuity();
+                if let Frame::Packet { data, .. } = &frame {
+                    dec.decode(data, &mut pcm);
+                }
+                for (c, (x, plc)) in kanal.iter_mut().zip(plc.iter_mut()).enumerate() {
+                    match &frame {
+                        Frame::Silence => plc.silence(x),
+                        Frame::Packet { jump, .. } => {
+                            if *jump {
+                                plc.discontinuity();
+                            }
+                            x.iter_mut().zip(pcm[c..].iter().step_by(ch)).for_each(|(a, b)| *a = *b);
+                            plc.good(x);
                         }
-                        dec.decode(&data, &mut pcm);
-                        plc.good(&mut pcm[..FRAME]);
+                        Frame::Lost => plc.conceal(x),
                     }
-                    Frame::Lost => plc.conceal(x),
                 }
                 if !stream {
-                    levels.push((id, rms(&pcm[..FRAME])));
+                    levels.push((id, rms(&kanal[0])));
                 }
-                for (m, v) in mix.iter_mut().zip(pcm[..FRAME].iter()) {
-                    *m += v * pv;
+                for (c, m) in mix.iter_mut().enumerate() {
+                    for (m, v) in m.iter_mut().zip(&kanal[c.min(ch - 1)]) {
+                        *m += v * pv;
+                    }
                 }
             }
             if !levels.is_empty() {
@@ -1672,20 +1730,28 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, out_rate: u32)
             }
             // Ana ses düzeyi: kare boyunca yumuşak geçiş + sınırlayıcı (birkaç kişi aynı anda konuşsa da kırpmaz).
             let target_vol = load_f32(&s.volume);
-            for (i, x) in mix.iter_mut().enumerate() {
-                let v = vol + (target_vol - vol) * (i as f32 + 1.0) / FRAME as f32;
-                *x *= v;
+            for m in mix.iter_mut() {
+                for (i, x) in m.iter_mut().enumerate() {
+                    *x *= vol + (target_vol - vol) * (i as f32 + 1.0) / FRAME as f32;
+                }
             }
             // Uygulama sesleri: hoparlör kısıksa onlar da kısık, ama %100'ün üstüne çıkmaz.
-            crate::cue::mix_into(&mut mix, target_vol.min(1.0));
-            for x in mix.iter_mut() {
+            let [sol, sag] = &mut mix;
+            crate::cue::mix_into(sol, sag, target_vol.min(1.0));
+            for x in mix.iter_mut().flatten() {
                 *x = agc::soft_limit(*x);
             }
             vol = target_vol;
-            store_f32(&s.speaker_now, rms(&mix));
-            out.clear();
-            rs.process(&mix, &mut out);
-            prod.push_slice(&out);
+            store_f32(&s.speaker_now, rms(&mix[0]).max(rms(&mix[1])));
+            for c in 0..2 {
+                out[c].clear();
+                rs[c].process(&mix[c], &mut out[c]);
+            }
+            cift.clear();
+            cift.extend(out[0].iter().zip(&out[1]).flat_map(|(l, r)| [*l, *r]));
+            if prod.vacant_len() >= cift.len() {
+                prod.push_slice(&cift);
+            }
         }
         // 40 ms tampon, 8 ms'lik uykuya rahatça yeter.
         thread::sleep(Duration::from_millis(8));
@@ -1856,6 +1922,119 @@ mod tests {
         }
         thread::sleep(Duration::from_millis(300));
         assert_eq!(a.peer_count(), 0, "BYE ile herkes ayrılmış olmalı");
+    }
+
+    /// Hoparlörle konuşan birinin mikrofonu hoparlörünü de duyar: karşı taraf kendi sesini geri duymamalı.
+    #[test]
+    fn hoparlorden_yanki_donmez() {
+        let dene = |aec: bool| {
+            let key = [5u8; 32];
+            let mk = |input: Box<dyn FnMut(&mut [f32]) + Send>, output: Arc<Mutex<Vec<f32>>>, targets: Vec<SocketAddr>| {
+                let sock = bind_socket(Some(0), false).unwrap();
+                let port = sock.local_addr().unwrap().port();
+                let cfg = Config {
+                    denoise: false,
+                    agc: false,
+                    aec,
+                    virtual_io: Some(VirtualIo { input: Arc::new(Mutex::new(input)), output }),
+                    ..Config::default()
+                };
+                (Engine::start(sock, Session { name: "x".into(), security: Security::RoomKey(key), targets }, cfg, Arc::new(|_| {})).unwrap(), port)
+            };
+            // Ahmet hoparlörle: mikrofonu, 45 ms önce çalınanın yarısını duyar.
+            let hop = Arc::new(Mutex::new(Vec::<f32>::new()));
+            let h = hop.clone();
+            let mik = move |b: &mut [f32]| {
+                let h = h.lock().unwrap();
+                let n = h.len();
+                for (i, x) in b.iter_mut().enumerate() {
+                    *x = if n >= 2400 { 0.5 * h[n - 2160 + i] } else { 0.0 };
+                }
+            };
+            let (a, pa) = mk(Box::new(mik), hop, vec![]);
+            // Berna konuşur: kesik kesik, konuşma gibi geniş bandlı ses
+            let (mut s, mut lp, mut k) = (77u32, 0f32, 0u32);
+            let ses = move |b: &mut [f32]| {
+                for x in b.iter_mut() {
+                    s ^= s << 13;
+                    s ^= s >> 17;
+                    s ^= s << 5;
+                    lp += 0.2 * (s as f32 / u32::MAX as f32 * 2.0 - 1.0 - lp);
+                    k += 1;
+                    let zarf = (k as f32 / 48_000.0 * std::f32::consts::TAU * 2.0).sin().max(0.0);
+                    *x = 0.5 * lp * zarf;
+                }
+            };
+            let duyulan = Arc::new(Mutex::new(Vec::new()));
+            let (b, _) = mk(Box::new(ses), duyulan.clone(), vec![SocketAddr::from(([127, 0, 0, 1], pa))]);
+            thread::sleep(Duration::from_millis(6000));
+            duyulan.lock().unwrap().clear();
+            thread::sleep(Duration::from_millis(2000));
+            let r = rms(&duyulan.lock().unwrap());
+            a.stop();
+            b.stop();
+            r
+        };
+        let (kapali, acik) = (dene(false), dene(true));
+        let db = 20.0 * (acik / kapali).log10();
+        println!("geri dönen ses: engelleme kapalı {kapali:.4}, açık {acik:.5} ({db:.1} dB)");
+        assert!(kapali > 0.01 && db < -25.0);
+    }
+
+    /// Yayın sesi izleyicinin hoparlörüne stereo ulaşır; aynı anda süren konuşma iki kulakta da duyulur.
+    #[test]
+    fn yayin_sesi_stereo() {
+        let key = [3u8; 32];
+        let mk = |hz: f32, targets: Vec<SocketAddr>, st: Option<Arc<Mutex<Vec<f32>>>>| {
+            let sock = bind_socket(Some(0), false).unwrap();
+            let port = sock.local_addr().unwrap().port();
+            let mut ph = 0f32;
+            let gen = move |b: &mut [f32]| {
+                for x in b.iter_mut() {
+                    *x = if hz > 0.0 { 0.2 * (ph * std::f32::consts::TAU).sin() } else { 0.0 };
+                    ph = (ph + hz / 48_000.0).fract();
+                }
+            };
+            let cfg = Config {
+                denoise: false,
+                agc: false,
+                virtual_io: Some(VirtualIo { input: Arc::new(Mutex::new(gen)), output: Arc::new(Mutex::new(Vec::new())) }),
+                virtual_stereo: st,
+                ..Config::default()
+            };
+            (Engine::start(sock, Session { name: "x".into(), security: Security::RoomKey(key), targets }, cfg, Arc::new(|_| {})).unwrap(), port)
+        };
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let (b, pb) = mk(0.0, vec![], Some(out.clone()));
+        let (a, _) = mk(2000.0, vec![SocketAddr::from(([127, 0, 0, 1], pb))], None);
+        thread::sleep(Duration::from_millis(1500));
+        // Yayıncının gönderdiği biçimde: solda 440, sağda 1000 Hz
+        let mut enc = Encoder::new_music(128).unwrap();
+        let mut opus = [0u8; 580];
+        let (t0, net) = (Instant::now(), a.net());
+        for k in 0..100u32 {
+            let s = |i: usize, hz: f32| 0.3 * (std::f32::consts::TAU * hz * (k as usize * FRAME + i) as f32 / 48_000.0).sin();
+            let x: Vec<f32> = (0..FRAME).flat_map(|i| [s(i, 440.0), s(i, 1000.0)]).collect();
+            let n = enc.encode(&x, &mut opus).unwrap();
+            let mut body = k.to_be_bytes().to_vec();
+            body.extend_from_slice(&(n as u16).to_be_bytes());
+            body.extend_from_slice(&opus[..n]);
+            net.send_many(&[b.my_id()], KIND_STREAM_AUDIO, &body);
+            if k == 50 {
+                out.lock().unwrap().clear();
+            }
+            if let Some(d) = (t0 + Duration::from_millis(20 * (k as u64 + 1))).checked_duration_since(Instant::now()) {
+                thread::sleep(d);
+            }
+        }
+        let x = out.lock().unwrap().clone();
+        let [sol, sag]: [Vec<f32>; 2] = std::array::from_fn(|c| x[..48_000].iter().skip(c).step_by(2).copied().collect());
+        let g = |x: &[f32]| [440.0, 1000.0, 2000.0].map(|hz| guc(x, hz));
+        println!("sol {:.3?} sağ {:.3?}", g(&sol), g(&sag));
+        let (l, r) = (g(&sol), g(&sag));
+        assert!(l[0] > 0.08 && l[1] < 0.01, "sol: {l:?}");
+        assert!(r[1] > 0.08 && r[0] < 0.01, "sağ: {r:?}");
+        assert!(l[2] > 0.05 && (l[2] - r[2]).abs() < 0.01, "konuşma iki kulakta da aynı olmalı: {l:?} {r:?}");
     }
 
     /// A ile C arasında doğrudan yol yok (birbirlerinin adresini hiç öğrenmezler ve bilmedikleri

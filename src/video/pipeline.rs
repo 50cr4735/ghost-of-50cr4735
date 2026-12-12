@@ -1,5 +1,5 @@
 //! Ekran yayını hattı: yakala → (ekran kartında) NV12'ye dönüştür/ölçekle → donanım H.264 → `StreamOut`.
-//! Kendi iş parçacığında çalışır. İzleyici yokken kodlama yapılmaz (ekran kartı boşta kalır).
+//! Kendi iş parçacığında çalışır. İzleyici yokken ekran yakalanmaz ve kodlama yapılmaz (ekran kartı boşta kalır).
 
 use super::capture::{init_thread, Capture, Frame};
 use super::encoder::HwEncoder;
@@ -35,11 +35,18 @@ pub struct Pipeline {
 /// (Kenarından sürüklenirken her karede kodlayıcı kurulmasın.)
 const PENCERE_DURULMA: Duration = Duration::from_millis(250);
 
+/// İzleyici bu kadar süre yoksa yakalama kapatılır; gelince yeniden açılır (ilk kare hemen gelir).
+const BOSTA_KAPAT: Duration = Duration::from_secs(2);
+/// İzleyici yokken döngü aralığı (yeni izleyici en çok bu kadar bekler)
+const BOSTA_UYKU: Duration = Duration::from_millis(20);
+
 struct Parts {
     /// Paylaşılan pencere (yoksa tüm ekran)
     win: Option<(isize, u32)>,
+    mon: Monitor,
     gpu: Gpu,
-    cap: Capture,
+    /// İzleyici yokken kapalı
+    cap: Option<Capture>,
     conv: Converter,
     enc: HwEncoder,
 }
@@ -60,7 +67,17 @@ fn build(mon: &Monitor, win: Option<(isize, u32)>, luid: Option<(u32, i32)>, max
         Err(e) if fps > 60 => HwEncoder::new(&gpu, w, h, 60, kbps).map_err(|_| e)?,
         Err(e) => return Err(e),
     };
-    Ok(Parts { win, gpu, cap, conv, enc })
+    Ok(Parts { win, mon: mon.clone(), gpu, cap: Some(cap), conv, enc })
+}
+
+/// İzleyici geldi: yakalamayı yeniden aç.
+fn yeniden_yakala(p: &mut Parts) -> Result<Capture, String> {
+    let win = p.win.map(|w| w.0);
+    Capture::new(&p.gpu, &p.mon, win).or_else(|e| {
+        // Arada ekran ayarları değiştiyse ekranın kimliği yenilenmiştir.
+        p.mon = monitors()?.into_iter().nth(p.mon.index).ok_or(e)?;
+        Capture::new(&p.gpu, &p.mon, win)
+    })
 }
 
 impl Pipeline {
@@ -168,6 +185,7 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
     // Boyutu değişen pencerenin son karesi ve bu boyutun ilk görüldüğü an
     let mut bekleyen: Option<(Frame, Instant)> = None;
     let mut pencere_bak = start;
+    let mut son_izleyici = start;
     while running.load(Ordering::Relaxed) {
         for f in p.enc.poll()? {
             out.push(f);
@@ -198,8 +216,35 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
             }
         }
 
+        // İzleyici yoksa ekranı boşuna yakalama.
+        if out.watchers() > 0 || force {
+            son_izleyici = Instant::now();
+            if p.cap.is_none() {
+                match yeniden_yakala(p) {
+                    Ok(c) => p.cap = Some(c),
+                    // Pencere duruyor ama şu an yakalanamıyor (ör. simge durumunda): yayını bitirme, sonra dene.
+                    Err(_) if p.win.is_some_and(|(h, pid)| pencere::acik(h, pid)) => {
+                        thread::sleep(Duration::from_millis(300));
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                }
+                have_frame = false; // eski görüntü gönderilmesin
+                pending_key = true;
+            }
+        } else if p.cap.is_some() && son_izleyici.elapsed() > BOSTA_KAPAT {
+            p.cap = None;
+            bekleyen = None;
+        }
+        let Some(cap) = p.cap.as_mut() else {
+            fps_now.store(0, Ordering::Relaxed);
+            count = 0;
+            thread::sleep(BOSTA_UYKU);
+            continue;
+        };
+
         // En yeni ekran karesini al (yalnızca ekran değiştiyse gelir).
-        let mut kare = p.cap.latest();
+        let mut kare = cap.latest();
         if p.win.is_some() {
             if let Some(f) = kare.take() {
                 if (f.width, f.height) == (p.conv.in_w, p.conv.in_h) {
@@ -332,6 +377,66 @@ mod tests {
         assert!(n.load(Ordering::Relaxed) >= 3);
         thread::sleep(Duration::from_millis(300));
         assert!(hb.streams().iter().all(|(_, i)| i.width == 0 || i.ended), "izleyici yayının bittiğini öğrenmedi");
+        hb.stop();
+        ha.stop();
+    }
+
+    /// İzleyici yokken yakalama kapanır; izleyici gelince durağan pencerenin güncel (arada değişmiş) görüntüsü
+    /// hemen gitmeli. İzleyici gidip dönünce de aynısı olmalı.
+    #[test]
+    #[ignore]
+    fn izleyici_gelince_baslar() {
+        let mk = |targets: Vec<SocketAddr>| {
+            let sock = engine::bind_socket(Some(0), false).unwrap();
+            let port = sock.local_addr().unwrap().port();
+            let cfg = Config {
+                denoise: false,
+                agc: false,
+                virtual_io: Some(VirtualIo { input: Arc::new(Mutex::new(|b: &mut [f32]| b.fill(0.0))), output: Arc::new(Mutex::new(Vec::new())) }),
+                ..Config::default()
+            };
+            (Engine::start(sock, Session { name: "x".into(), security: Security::RoomKey([1; 32]), targets }, cfg, Arc::new(|_| {})).unwrap(), port)
+        };
+        let (a, pa) = mk(vec![]);
+        let (b, _) = mk(vec![SocketAddr::from(([127, 0, 0, 1], pa))]);
+        let (ha, hb) = (VideoHub::start(a.net()), VideoHub::start(b.net()));
+        // 5 sn sonra (kimse izlemezken) büyür, sonra hiç değişmez, 25 sn sonra kapanır.
+        let kod = r"Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = 'mokoko-bosta-testi'; $f.TopMost = $true;
+            $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.Location = '40,40'; $f.Size = '640,360'; $f.BackColor = 'Red'; $script:n = 0;
+            $t = New-Object Windows.Forms.Timer; $t.Interval = 5000; $t.Add_Tick({ $script:n++; if ($script:n -eq 1) { $f.Size = '1000,700' } elseif ($script:n -eq 5) { $f.Close() } });
+            $f.Add_Shown({ $t.Start() }); [Windows.Forms.Application]::Run($f)";
+        let mut c = std::process::Command::new("powershell").args(["-NoProfile", "-Command", kod]).spawn().unwrap();
+        let t = Instant::now();
+        let p = loop {
+            assert!(t.elapsed() < Duration::from_secs(15), "pencere açılmadı");
+            if let Some(p) = pencere::pencereler().unwrap().into_iter().find(|p| p.baslik == "mokoko-bosta-testi") {
+                break p;
+            }
+            thread::sleep(Duration::from_millis(50));
+        };
+        let out = Arc::new(StreamOut::start(a.net(), StreamInfo { id: 9, width: 0, height: 0, fps: 60, kbps: 9000, audio: false, ended: false }));
+        ha.set_out(Some(out.clone()));
+        let pipe = Pipeline::start(out.clone(), Kaynak::Pencere { hwnd: p.hwnd, pid: p.pid }, 1080, 60, 9000).unwrap();
+        thread::sleep(Duration::from_secs(7));
+        for tur in 1..=2 {
+            let ilk = Arc::new(Mutex::new(None));
+            let (k, t) = (ilk.clone(), Instant::now());
+            let rx = hb.watch(a.my_id(), Box::new(move |f: EncodedFrame| {
+                k.lock().unwrap().get_or_insert((t.elapsed(), f.key));
+            }));
+            thread::sleep(Duration::from_millis(1500));
+            let i = out.info();
+            println!("{tur}. izleme: ilk kare {:?}, boyut {}x{}, hata {:?}", ilk.lock().unwrap(), i.width, i.height, pipe.error.lock().unwrap());
+            let (s, key) = ilk.lock().unwrap().expect("görüntü gelmedi");
+            assert!(key && s < Duration::from_millis(1400));
+            assert_eq!((i.width, i.height), (1000, 700));
+            rx.stop();
+            thread::sleep(Duration::from_secs(4));
+            assert_eq!(out.watchers(), 0);
+        }
+        let _ = c.kill();
+        let _ = c.wait();
+        pipe.stop();
         hb.stop();
         ha.stop();
     }

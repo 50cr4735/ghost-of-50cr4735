@@ -2,9 +2,25 @@
 
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
-use ringbuf::traits::{Consumer, Producer};
+use ringbuf::traits::{Consumer, Observer, Producer};
 use ringbuf::{HeapCons, HeapProd};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Yankı engelleme için hoparlöre gerçekten verilen ses (sol, sağ…) ve geri çağırma zamanları.
+pub struct Dinleme {
+    pub ses: HeapProd<f32>,
+    pub damga: HeapProd<crate::yanki::Damga>,
+}
+
+impl Dinleme {
+    pub fn ekle(&mut self, cift: &[f32]) {
+        let n = cift.len().min(self.ses.vacant_len()) / 2 * 2;
+        self.ses.push_slice(&cift[..n]);
+        if n > 0 {
+            let _ = self.damga.try_push((std::time::Instant::now(), (n / 2) as u32));
+        }
+    }
+}
 
 /// Hoparlör geri çağırmasında veri yetişmediği (sıfır basıldığı) olay sayısı.
 pub static UNDERRUNS: AtomicU64 = AtomicU64::new(0);
@@ -95,22 +111,28 @@ fn choose_config(
 pub fn start_input(
     name: Option<&str>,
     prod: HeapProd<f32>,
+    damga: Option<HeapProd<crate::yanki::Damga>>,
 ) -> Result<(Stream, u32, String), String> {
     let dev = pick(true, name)?;
     let dname = dev.name().unwrap_or_default();
     let (cfg, fmt) = choose_config(&dev, true)?;
     let rate = cfg.sample_rate.0;
     let stream = match fmt {
-        SampleFormat::F32 => build_in::<f32>(&dev, &cfg, prod),
-        SampleFormat::I16 => build_in::<i16>(&dev, &cfg, prod),
-        SampleFormat::U16 => build_in::<u16>(&dev, &cfg, prod),
-        SampleFormat::I32 => build_in::<i32>(&dev, &cfg, prod),
+        SampleFormat::F32 => build_in::<f32>(&dev, &cfg, prod, damga),
+        SampleFormat::I16 => build_in::<i16>(&dev, &cfg, prod, damga),
+        SampleFormat::U16 => build_in::<u16>(&dev, &cfg, prod, damga),
+        SampleFormat::I32 => build_in::<i32>(&dev, &cfg, prod, damga),
         f => return Err(format!("Desteklenmeyen mikrofon örnek biçimi: {f:?}")),
     }?;
     Ok((stream, rate, dname))
 }
 
-fn build_in<T>(dev: &Device, cfg: &StreamConfig, mut prod: HeapProd<f32>) -> Result<Stream, String>
+fn build_in<T>(
+    dev: &Device,
+    cfg: &StreamConfig,
+    mut prod: HeapProd<f32>,
+    mut damga: Option<HeapProd<crate::yanki::Damga>>,
+) -> Result<Stream, String>
 where
     T: SizedSample,
     f32: FromSample<T>,
@@ -119,10 +141,15 @@ where
     dev.build_input_stream(
         cfg,
         move |data: &[T], _| {
+            let simdi = std::time::Instant::now();
+            let mut n = 0;
             for frame in data.chunks(ch) {
                 // Kanalları tek kanala (mono) indir.
                 let s: f32 = frame.iter().map(|&x| f32::from_sample(x)).sum::<f32>() / ch as f32;
-                let _ = prod.try_push(s);
+                n += prod.try_push(s).is_ok() as u32;
+            }
+            if let Some(d) = damga.as_mut() {
+                let _ = d.try_push((simdi, n));
             }
         },
         |e| eprintln!("Mikrofon hatası: {e}"),
@@ -131,46 +158,70 @@ where
     .map_err(|e| e.to_string())
 }
 
-/// Hoparlörü açar; mono örnekleri `cons`'tan okur. (akış, örnekleme hızı, cihaz adı) döner.
+/// Hoparlörü açar; stereo örnekleri (sol, sağ, sol, sağ…) `cons`'tan okur. (akış, örnekleme hızı, cihaz adı) döner.
 pub fn start_output(
     name: Option<&str>,
     cons: HeapCons<f32>,
+    dinleme: Option<Dinleme>,
 ) -> Result<(Stream, u32, String), String> {
     let dev = pick(false, name)?;
     let dname = dev.name().unwrap_or_default();
     let (cfg, fmt) = choose_config(&dev, false)?;
     let rate = cfg.sample_rate.0;
     let stream = match fmt {
-        SampleFormat::F32 => build_out::<f32>(&dev, &cfg, cons),
-        SampleFormat::I16 => build_out::<i16>(&dev, &cfg, cons),
-        SampleFormat::U16 => build_out::<u16>(&dev, &cfg, cons),
-        SampleFormat::I32 => build_out::<i32>(&dev, &cfg, cons),
+        SampleFormat::F32 => build_out::<f32>(&dev, &cfg, cons, dinleme),
+        SampleFormat::I16 => build_out::<i16>(&dev, &cfg, cons, dinleme),
+        SampleFormat::U16 => build_out::<u16>(&dev, &cfg, cons, dinleme),
+        SampleFormat::I32 => build_out::<i32>(&dev, &cfg, cons, dinleme),
         f => return Err(format!("Desteklenmeyen hoparlör örnek biçimi: {f:?}")),
     }?;
     Ok((stream, rate, dname))
 }
 
-fn build_out<T>(dev: &Device, cfg: &StreamConfig, mut cons: HeapCons<f32>) -> Result<Stream, String>
+fn build_out<T>(
+    dev: &Device,
+    cfg: &StreamConfig,
+    mut cons: HeapCons<f32>,
+    mut dinleme: Option<Dinleme>,
+) -> Result<Stream, String>
 where
     T: SizedSample + FromSample<f32>,
 {
     let ch = cfg.channels as usize;
+    let mut calinan: Vec<f32> = Vec::with_capacity(9600);
     dev.build_output_stream(
         cfg,
         move |data: &mut [T], _| {
             let mut short = false;
+            calinan.clear();
             for frame in data.chunks_mut(ch) {
-                let s = match cons.try_pop() {
-                    Some(v) => v,
-                    None => {
-                        short = true;
-                        0.0
-                    }
-                };
-                let v = T::from_sample(s.clamp(-1.0, 1.0));
-                for x in frame {
-                    *x = v;
+                // Üretici hep çift sayıda örnek yazar: ya ikisi de vardır ya hiçbiri (kanallar yer değiştirmez).
+                let mut s = [0f32; 2];
+                if cons.occupied_len() >= 2 {
+                    cons.pop_slice(&mut s);
+                } else {
+                    short = true;
                 }
+                let [l, r] = s.map(|v| v.clamp(-1.0, 1.0));
+                if dinleme.is_some() {
+                    calinan.extend([l, r]);
+                }
+                let orta = (l + r) * 0.5;
+                if let [x] = frame {
+                    *x = T::from_sample(orta);
+                    continue;
+                }
+                for (i, x) in frame.iter_mut().enumerate() {
+                    // Çok kanallı düzen: sol, sağ, orta, bas, arka sol, arka sağ…
+                    *x = T::from_sample(match i {
+                        2 | 3 => orta,
+                        i if i % 2 == 0 => l,
+                        _ => r,
+                    });
+                }
+            }
+            if let Some(d) = dinleme.as_mut() {
+                d.ekle(&calinan);
             }
             if short {
                 UNDERRUNS.fetch_add(1, Ordering::Relaxed);

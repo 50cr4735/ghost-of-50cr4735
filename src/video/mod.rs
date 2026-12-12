@@ -8,6 +8,8 @@ pub mod transport;
 pub mod capture;
 #[cfg(windows)]
 pub mod encoder;
+#[cfg(test)]
+mod kalite;
 #[cfg(windows)]
 pub mod gpu;
 #[cfg(windows)]

@@ -527,7 +527,8 @@ impl OutInner {
                 };
                 self.sent_bytes.fetch_add(n, Ordering::Relaxed);
             }
-            thread::sleep(Duration::from_millis(1));
+            // İzleyici yokken gönderilecek bir şey de yok: saniyede bin kez uyanma.
+            thread::sleep(Duration::from_millis(if watchers.is_empty() { 20 } else { 1 }));
         }
     }
 }

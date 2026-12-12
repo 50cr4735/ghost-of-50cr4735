@@ -14,6 +14,7 @@ Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
 |---|---|
 | **Opus** (48 kHz, tam bant, 20 ms, VBR, karmaşıklık 10) | Telefon kalitesinin çok üstünde, düşük bant genişliği (~40 kbps ses, yedekle birlikte ~80 kbps) |
 | **DeepFilterNet3 gürültü bastırma** (işlemcide, 10 ms gecikme) | Klavye ve fare tıkırtıları dahil fan, trafik, uğultu gibi tüm arka plan seslerini siler; konuşmaya dokunmaz. Açılamazsa RNNoise'a düşer |
+| **Yankı engelleme** | Hoparlörle konuşabilirsiniz: hoparlörün çaldığı ses öğrenilip mikrofondan çıkarılır, karşı taraf kendini duymaz. Kulaklıkta sese dokunulmaz. 2,7 ms gecikme ekler |
 | **Otomatik kazanç (AGC) + sınırlayıcı** | Kısık mikrofonlarda konuşmayı standart seviyeye (~-18 dBFS) yükseltir. Yalnızca konuşurken uyarlanır, gürültüyü şişirmez, asla kırpmaz |
 | **Uyarlanabilir jitter tamponu** | Sırası karışan/gecikmeli paketleri düzene sokar; hat titreyince geç paketi bekleyerek gerçekten derinleşir, sakinleşince fazlası yavaşça erir |
 | **Paket yedekleme** | Her paket bir önceki karenin kopyasını da taşır: tek paket kayıpları **tam kaliteyle** kurtarılır |
@@ -381,7 +382,9 @@ ve kaybı 250 ms'de bir bildirir; yayıncı en kötü izleyiciye göre bit hız�
 düşür, 35 ms'nin altında ve kayıp yoksa yavaşça artır). Eksik parçalar NACK ile istenir.
 İzleme penceresi kareleri WebView2'nin **WebCodecs** çözücüsüyle ekran kartında çözer. Bu pencere, ana pencereden
 farklı olarak ekran kartı açık ayrı bir WebView2 ortamında çalışır. Bilgisayar sesi WASAPI *process loopback*
-(uygulamanın işlem ağacı hariç) ile alınır, Opus (96 kbps) ile kodlanıp yalnızca izleyenlere gider.
+(uygulamanın işlem ağacı hariç) ile alınır, Opus ile stereo (128 kbps; Ghost odalarında 96 kbps) kodlanıp yalnızca izleyenlere gider. Kimse izlemezken ekran hiç
+yakalanmaz ve kodlanmaz. Düzenli anahtar kare yoktur, yalnızca izleyiciye gerektiğinde gönderilir; böylece görüntü
+birkaç saniyede bir bulanıklaşmaz.
 
 Bu bilgisayarda ölçülen: Intel Iris Xe (Quick Sync) ile 1920×1080 60 ve 120 FPS kodlama (120 FPS'de 355/355
 kare iletildi), yayına başlama ~0,6 sn; Quick Sync 2560×1440 ve 3840×2160 120 FPS'yi de kabul ediyor.
@@ -469,6 +472,7 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "ortak-parola"
 | `-b, --bitrate` | 40 | kbps. 24 iyi, 32–48 çok iyi, 64+ müzik için |
 | `-g, --gecikme` | 60 | Başlangıç jitter tamponu (ms). Kendini ayarlar |
 | `--gurultu-kapali` | — | Gürültü bastırmayı (DeepFilterNet3) kapatır (ör. müzik çalarken) |
+| `--yanki-kapali` | — | Yankı engellemeyi kapatır |
 | `--agc-kapali` | — | Otomatik mikrofon kazancını kapatır |
 | `--ses` | 100 | Hoparlör ses düzeyi (%), 0–800 |
 | `--giris`, `--cikis` | varsayılan | Cihaz adının bir parçası, ör. `--giris "USB"` |
@@ -481,7 +485,7 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "ortak-parola"
 ## Mimari
 
 ```
-Mikrofon ─► halka tampon ─► 48 kHz'e dönüştür ─► DeepFilterNet3 ─► AGC ─► ses efekti ─► Opus kodla ─► [şifrele] ─► UDP, odadaki herkese ──┐
+Mikrofon ─► halka tampon ─► 48 kHz'e dönüştür ─► yankı engelleme ─► DeepFilterNet3 ─► AGC ─► ses efekti ─► Opus kodla ─► [şifrele] ─► UDP, odadaki herkese ──┐
                                                                                                                                           │
 Hoparlör ◄─ halka tampon ◄─ cihaz hızına dönüştür ◄─ karıştır ◄─ kişi başına: Opus çöz / PLC ◄─ jitter ◄─ [çöz] ◄─────────────────────────┘
 ```
@@ -506,7 +510,7 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/main.rs`: komut satırı sürümü
 - `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/guncelle.rs` güncelleme, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/yayin.rs` ekran paylaşımı komutları, `ui/` HTML/CSS/JS;
   `ui/izle.*` yayın izleme penceresi, `ui/i18n.js` çeviriler)
-- `src/audio.rs`: mikrofon/hoparlör (cpal, WASAPI), mono dönüşüm
+- `src/audio.rs`: mikrofon/hoparlör (cpal, WASAPI), mono mikrofon, stereo çıkış
 - `src/codec.rs`: Opus kodlayıcı/çözücü ayarları
 - `src/jitter.rs`: uyarlanabilir jitter tamponu, yedekten kurtarma
 - `src/plc.rs`: paket kaybı gizleme (perde tekrarı + yumuşak geçişler)
@@ -514,9 +518,13 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/cue.rs`: uygulama sesleri (kodla üretilen bildirim sesleri; görüşmenin hoparlör karışımına eklenir)
 - `src/voice/`: ses değiştirici — `psola.rs` (darbe hizalı, hedef perdeli TD-PSOLA), `pitch.rs` (perde bulucu),
   `vocoder.rs` (LPC ses kodlayıcı: robot, 8-bit, fısıltı), `fx.rs` (filtre, FDN yankı, telsiz susturucusu…), `mod.rs` (efekt tarifleri)
-- `src/denoise.rs`: DeepFilterNet3 gürültü bastırma (lisansı `lisanslar/` klasöründe)
+- `src/yanki.rs`: yankı engelleme: mikrofon ve hoparlör saatlerini eşitleme, frekans bölgesinde parçalı blok Kalman
+  süzgeci, kalan yankı bastırıcı
+- `src/denoise.rs`: DeepFilterNet3 gürültü bastırma (lisansı `lisanslar/` klasöründe). `build.rs` ve `src/yarim.rs`
+  modeli 16 bitlik ağırlıklarla gömer, boyutu yarıya iner (çıktı farkı −81 dB). Oda gürültüsünün
+  üstünde ses yokken model uyur
 - `paketle.ps1`: derleyip gönderilecek klasörü hazırlar
-- `src/resample.rs`: kübik örnekleme hızı dönüştürücü
+- `src/resample.rs`: pencerelenmiş sinc örnekleme hızı dönüştürücü (bozulma −70 dB'nin altında)
 - `src/crypto.rs`: parola → anahtar, oda adı + parola → ses / buluşma anahtarı ve konu, ChaCha20-Poly1305
 - `src/keyring.rs`: görüşmeye özel anahtarlar (X25519 + HKDF, gönderici anahtarları, yenileme), güvenlik kodu
 - `src/stun.rs`: dış adres bulma (STUN) ve NAT türü tespiti
@@ -525,7 +533,8 @@ Ses geri çağırmaları kilitsiz halka tamponlarla çalışır. Bu sayede ağ v
 
 ## Bilinen sınırlamalar
 
-- **Yankı giderme (AEC) yok.** Hoparlörle konuşursanız karşı taraf kendi sesini duyabilir. **Kulaklık kullanın.**
+- Yankı engelleme yalnızca uygulamanın çaldığı sesi siler, başka programlarınkini (oyun, müzik) silmez. Hoparlör çok
+  yüksekken iki taraf aynı anda konuşursa biraz yankı kalabilir. En temiz ses her zaman kulaklıkla olur.
 - Parolasız modda paketler şifrelenmez. İnternet üzerinden her zaman `--sifre` kullanın.
   Parola Argon2id ile türetilir (deneme başına 64 MB / Ghost'ta 256 MB bellek), yine de kısa ve tahmin
   edilebilir parolalar seçmeyin: parolayı bilen herkes odaya girebilir.

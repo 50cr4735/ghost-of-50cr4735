@@ -52,6 +52,10 @@ struct Args {
     #[arg(long)]
     agc_kapali: bool,
 
+    /// Yankı engellemeyi (hoparlörle konuşma) kapat
+    #[arg(long)]
+    yanki_kapali: bool,
+
     /// Hoparlör ses düzeyi (%). Görüşme sırasında + / - ile de değiştirilebilir
     #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(0..=800))]
     ses: u32,
@@ -277,6 +281,7 @@ fn run(mut args: Args) -> Result<(), String> {
         jitter_ms: args.gecikme,
         denoise: !args.gurultu_kapali,
         agc: !args.agc_kapali,
+        aec: !args.yanki_kapali,
         volume: args.ses as f32 / 100.0,
         input_device: args.giris.clone(),
         output_device: args.cikis.clone(),

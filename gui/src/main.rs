@@ -103,6 +103,9 @@ struct Ayarlar {
     bitrate: i32,
     gurultu: bool,
     agc: bool,
+    /// Yankı engelleme
+    #[serde(default = "evet")]
+    yanki: bool,
     ses: f32,
     #[serde(default)]
     efekt: Option<String>,
@@ -113,6 +116,10 @@ struct Ayarlar {
     /// Ghost modu (en üst düzey gizlilik)
     #[serde(default)]
     ghost: bool,
+}
+
+fn evet() -> bool {
+    true
 }
 
 fn ses_ayari(efekt: Option<&str>, perde: f32, tini: f32) -> VoiceSettings {
@@ -348,6 +355,7 @@ fn call_config(a: Ayarlar) -> Config {
         bitrate_kbps: a.bitrate.clamp(6, 256),
         denoise: a.gurultu,
         agc: a.agc,
+        aec: a.yanki,
         volume: a.ses.clamp(0.0, 4.0),
         input_device: a.giris.filter(|s| !s.is_empty()),
         output_device: a.cikis.filter(|s| !s.is_empty()),

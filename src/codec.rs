@@ -8,6 +8,8 @@ pub const FRAME: usize = 960;
 
 pub struct Encoder {
     st: *mut opus::OpusEncoder,
+    /// Kanal sayısı (stereoda örnekler sol, sağ, sol, sağ…)
+    ch: usize,
 }
 
 // Kodlayıcı yalnızca tek bir iş parçacığında kullanılıyor.
@@ -15,19 +17,16 @@ unsafe impl Send for Encoder {}
 
 impl Encoder {
     pub fn new(bitrate_kbps: i32) -> Result<Self, String> {
+        Self::create(bitrate_kbps, 1, opus::OPUS_APPLICATION_VOIP)
+    }
+
+    fn create(bitrate_kbps: i32, ch: usize, application: i32) -> Result<Self, String> {
         let mut err = 0i32;
-        let st = unsafe {
-            opus::opus_encoder_create(
-                SAMPLE_RATE as i32,
-                1,
-                opus::OPUS_APPLICATION_VOIP,
-                &mut err,
-            )
-        };
+        let st = unsafe { opus::opus_encoder_create(SAMPLE_RATE as i32, ch as i32, application, &mut err) };
         if st.is_null() || err != opus::OPUS_OK {
             return Err(format!("Opus kodlayıcı oluşturulamadı (hata {err})"));
         }
-        let enc = Encoder { st };
+        let enc = Encoder { st, ch };
         unsafe {
             opus::opus_encoder_ctl!(st, opus::OPUS_SET_BITRATE_REQUEST, bitrate_kbps * 1000);
             opus::opus_encoder_ctl!(st, opus::OPUS_SET_VBR_REQUEST, 1);
@@ -49,9 +48,10 @@ impl Encoder {
         Ok(enc)
     }
 
-    /// Müzik/oyun sesi için (yayının bilgisayar sesi): konuşma varsayımı yok.
+    /// Müzik/oyun sesi için (yayının bilgisayar sesi): stereo, konuşma varsayımı yok.
+    /// Mono çözücü kullanan eski sürümler bu paketleri kendiliğinden tek kanala indirir.
     pub fn new_music(bitrate_kbps: i32) -> Result<Self, String> {
-        let e = Encoder::new(bitrate_kbps)?;
+        let e = Encoder::create(bitrate_kbps, 2, opus::OPUS_APPLICATION_AUDIO)?;
         unsafe {
             opus::opus_encoder_ctl!(e.st, opus::OPUS_SET_SIGNAL_REQUEST, opus::OPUS_SIGNAL_MUSIC);
         }
@@ -66,9 +66,10 @@ impl Encoder {
         }
     }
 
-    /// `pcm` tam olarak FRAME örnek olmalı, [-1, 1] aralığında.
+    /// `pcm` kanal başına tam olarak FRAME örnek olmalı, [-1, 1] aralığında.
+    /// Paket `out`tan büyük olmaz (gerekirse kalitesi düşürülür).
     pub fn encode(&mut self, pcm: &[f32], out: &mut [u8]) -> Result<usize, String> {
-        debug_assert_eq!(pcm.len(), FRAME);
+        assert_eq!(pcm.len(), FRAME * self.ch);
         let n = unsafe {
             opus::opus_encode_float(
                 self.st,
@@ -94,23 +95,34 @@ impl Drop for Encoder {
 
 pub struct Decoder {
     st: *mut opus::OpusDecoder,
+    ch: usize,
 }
 
 unsafe impl Send for Decoder {}
 
 impl Decoder {
     pub fn new() -> Result<Self, String> {
+        Self::create(1)
+    }
+
+    /// Stereo çıkış (sol, sağ, sol, sağ…). Mono paketler iki kanala da aynen yazılır.
+    pub fn new_stereo() -> Result<Self, String> {
+        Self::create(2)
+    }
+
+    fn create(ch: usize) -> Result<Self, String> {
         let mut err = 0i32;
-        let st = unsafe { opus::opus_decoder_create(SAMPLE_RATE as i32, 1, &mut err) };
+        let st = unsafe { opus::opus_decoder_create(SAMPLE_RATE as i32, ch as i32, &mut err) };
         if st.is_null() || err != opus::OPUS_OK {
             return Err(format!("Opus çözücü oluşturulamadı (hata {err})"));
         }
-        Ok(Decoder { st })
+        Ok(Decoder { st, ch })
     }
 
-    /// Normal çözme. `out` en az FRAME uzunluğunda olmalı.
+    /// Normal çözme. `out` kanal başına en az FRAME örnek olmalı. Kanal başına çözülen örneği döner.
     /// Kayıp kareler için bu çözücüyü ÇAĞIRMAYIN (bkz. plc.rs): sadece gelen paketleri verin.
     pub fn decode(&mut self, packet: &[u8], out: &mut [f32]) -> usize {
+        assert!(out.len() >= FRAME * self.ch);
         let n = unsafe {
             opus::opus_decode_float(
                 self.st,
@@ -122,7 +134,7 @@ impl Decoder {
             )
         };
         if n < 0 {
-            out[..FRAME].fill(0.0);
+            out[..FRAME * self.ch].fill(0.0);
             FRAME
         } else {
             n as usize
@@ -189,6 +201,49 @@ mod tests {
         let peak = out.iter().fold(0f32, |m, x| m.max(x.abs()));
         assert!(peak < 0.6, "tepe {peak}");
         assert!(max_jump(&out) < max_jump(&src) * 2.5 + 0.02);
+    }
+
+    /// Yayın sesi: sol ve sağ birbirine karışmamalı; eski sürümün mono çözücüsü ikisini birden duymalı,
+    /// eski sürümün mono paketi de yeni sürümde iki kulakta duyulmalı.
+    #[test]
+    fn stereo_yayin_sesi() {
+        let guc = |x: &[f32], hz: f32| {
+            let (mut s, mut c) = (0f32, 0f32);
+            for (i, v) in x.iter().enumerate() {
+                let (a, b) = (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin_cos();
+                s += v * a;
+                c += v * b;
+            }
+            (s * s + c * c).sqrt() * 2.0 / x.len() as f32
+        };
+        let ses = |i: usize, hz: f32| 0.3 * (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin();
+        let mut en = Encoder::new_music(128).unwrap();
+        let mut mono_en = Encoder::new(40).unwrap();
+        let (mut st, mut mono, mut st2) = (Decoder::new_stereo().unwrap(), Decoder::new().unwrap(), Decoder::new_stereo().unwrap());
+        let mut buf = [0u8; 580];
+        let (mut l, mut r, mut m, mut m2) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for k in 0..100 {
+            let at = k * FRAME;
+            let x: Vec<f32> = (at..at + FRAME).flat_map(|i| [ses(i, 440.0), ses(i, 1000.0)]).collect();
+            let n = en.encode(&x, &mut buf).unwrap();
+            let mut o = [0f32; FRAME * 2];
+            assert_eq!(st.decode(&buf[..n], &mut o), FRAME);
+            l.extend(o.iter().step_by(2));
+            r.extend(o.iter().skip(1).step_by(2));
+            assert_eq!(mono.decode(&buf[..n], &mut o[..FRAME]), FRAME);
+            m.extend_from_slice(&o[..FRAME]);
+            let y: Vec<f32> = (at..at + FRAME).map(|i| ses(i, 440.0)).collect();
+            let n = mono_en.encode(&y, &mut buf).unwrap();
+            st2.decode(&buf[..n], &mut o);
+            assert!(o.chunks(2).all(|c| c[0] == c[1]));
+            m2.extend(o.iter().step_by(2));
+        }
+        let (l, r, m, m2) = (&l[9600..], &r[9600..], &m[9600..], &m2[9600..]);
+        println!("sol {:.3}/{:.3} sağ {:.3}/{:.3} mono {:.3}/{:.3} eski {:.3}", guc(l, 440.0), guc(l, 1000.0), guc(r, 440.0), guc(r, 1000.0), guc(m, 440.0), guc(m, 1000.0), guc(m2, 440.0));
+        assert!(guc(l, 440.0) > 0.28 && guc(l, 1000.0) < 0.01);
+        assert!(guc(r, 1000.0) > 0.28 && guc(r, 440.0) < 0.01);
+        assert!(guc(m, 440.0) > 0.12 && guc(m, 1000.0) > 0.12);
+        assert!(guc(m2, 440.0) > 0.25);
     }
 
     #[test]

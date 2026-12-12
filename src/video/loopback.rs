@@ -20,7 +20,12 @@ use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, WaitF
 use windows::Win32::System::Variant::VT_BLOB;
 
 const RATE: u32 = 48_000;
-const KBPS: i32 = 96;
+/// Stereo. Her paket bir öncekinin yedeğini de taşıdığı için hattaki veri bunun iki katıdır.
+pub const KBPS: i32 = 128;
+/// Ghost odasında (Tor) hat dardır.
+pub const KBPS_TOR: i32 = 96;
+/// Yedekle birlikte tek UDP paketine sığsın (~1200 bayt)
+const EN_BUYUK: usize = 580;
 
 #[implement(IActivateAudioInterfaceCompletionHandler, IAgileObject)]
 struct Done(Mutex<Option<mpsc::Sender<()>>>);
@@ -102,7 +107,7 @@ pub struct Loopback {
 
 impl Loopback {
     /// Bilgisayar sesini (`pid` verilirse yalnızca o programınkini) yakalayıp `out`'un izleyicilerine göndermeye başlar.
-    pub fn start(net: Net, out: Arc<StreamOut>, pid: Option<u32>) -> Result<Loopback, String> {
+    pub fn start(net: Net, out: Arc<StreamOut>, pid: Option<u32>, kbps: i32) -> Result<Loopback, String> {
         let running = Arc::new(AtomicBool::new(true));
         let r = running.clone();
         let level = Arc::new(AtomicU32::new(0));
@@ -139,7 +144,7 @@ impl Loopback {
                         return;
                     }
                 };
-                run(&cap, ev, float, &net, &out, &r, &lv);
+                run(&cap, ev, float, kbps, &net, &out, &r, &lv);
                 unsafe {
                     let _ = client.Stop();
                     let _ = CloseHandle(ev);
@@ -178,10 +183,11 @@ unsafe fn finish(client: IAudioClient, float: bool) -> Result<(IAudioClient, IAu
     Ok((client, cap, ev, float))
 }
 
-fn run(cap: &IAudioCaptureClient, ev: HANDLE, float: bool, net: &Net, out: &StreamOut, running: &AtomicBool, level: &AtomicU32) {
-    let Ok(mut enc) = Encoder::new_music(KBPS) else { return };
-    let mut pcm: Vec<f32> = Vec::with_capacity(FRAME * 4);
-    let mut opus = vec![0u8; 1500];
+#[allow(clippy::too_many_arguments)]
+fn run(cap: &IAudioCaptureClient, ev: HANDLE, float: bool, kbps: i32, net: &Net, out: &StreamOut, running: &AtomicBool, level: &AtomicU32) {
+    let Ok(mut enc) = Encoder::new_music(kbps) else { return };
+    let mut pcm: Vec<f32> = Vec::with_capacity(FRAME * 8); // sol, sağ, sol, sağ…
+    let mut opus = vec![0u8; EN_BUYUK];
     let mut prev: Vec<u8> = Vec::new();
     let mut seq: u32 = 0;
     while running.load(Ordering::Relaxed) {
@@ -202,22 +208,22 @@ fn run(cap: &IAudioCaptureClient, ev: HANDLE, float: bool, net: &Net, out: &Stre
             let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
             for i in 0..frames as usize {
                 let v = if silent || data.is_null() {
-                    0.0
+                    [0.0; 2]
                 } else if float {
                     let p = data as *const f32;
-                    unsafe { (*p.add(i * 2) + *p.add(i * 2 + 1)) * 0.5 }
+                    unsafe { [*p.add(i * 2), *p.add(i * 2 + 1)] }
                 } else {
                     let p = data as *const i16;
-                    unsafe { (*p.add(i * 2) as f32 + *p.add(i * 2 + 1) as f32) / 65536.0 }
+                    unsafe { [*p.add(i * 2) as f32 / 32768.0, *p.add(i * 2 + 1) as f32 / 32768.0] }
                 };
-                pcm.push(v);
+                pcm.extend_from_slice(&v);
             }
             unsafe {
                 let _ = cap.ReleaseBuffer(frames);
             }
         }
-        while pcm.len() >= FRAME {
-            let frame: Vec<f32> = pcm.drain(..FRAME).map(|x| x.clamp(-1.0, 1.0)).collect();
+        while pcm.len() >= FRAME * 2 {
+            let frame: Vec<f32> = pcm.drain(..FRAME * 2).map(|x| x.clamp(-1.0, 1.0)).collect();
             level.store(frame.iter().fold(0f32, |m, x| m.max(x.abs())).to_bits(), Ordering::Relaxed);
             let watchers = out.watcher_ids();
             if watchers.is_empty() {
@@ -279,7 +285,7 @@ mod tests {
         };
         let mut sessiz = ps("Start-Sleep 8");
         let pid = sec.then(|| if calan { child.id() } else { sessiz.id() });
-        let lb = Loopback::start(e.net(), out.clone(), pid).unwrap();
+        let lb = Loopback::start(e.net(), out.clone(), pid, KBPS).unwrap();
         for _ in 0..140 {
             thread::sleep(Duration::from_millis(50));
             peak = peak.max(f32::from_bits(lb.level.load(Ordering::Relaxed)));
