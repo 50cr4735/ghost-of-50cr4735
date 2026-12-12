@@ -2,6 +2,25 @@
 
 **English** | [Türkçe](README.tr.md) | [Deutsch](README.de.md) | [Русский](README.ru.md)
 
+## Download
+
+**[⬇ Download Ghost50cr4735.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/Ghost50cr4735.exe)** (Windows 10/11, 64-bit) ·
+[all versions](https://github.com/50cr4735/ghost-of-50cr4735/releases)
+
+No installation, no building: download the exe, double-click it, done. It's a single file; everything it needs is
+inside, and WebView2 already comes with Windows 10/11. Put it in a folder of your own (for example
+`Documents\Ghost50cr4735`) rather than Program Files, so the built-in updater can replace it.
+
+- **"Windows protected your PC" (SmartScreen):** the exe isn't signed with a paid certificate, so Windows may warn
+  the first time. Click **More info → Run anyway**.
+- **Firewall:** if Windows asks, choose **Allow**; calls can't connect otherwise.
+- **Updates:** the app tells you at startup when a new version is out; press *Update* if you want it.
+- Every release is built from this repository's source code by GitHub Actions (see `.github/workflows/release.yml`),
+  and the release notes list the exe's SHA-256 checksum. Only Windows is supported for now; other platforms will
+  get their own downloads here later.
+
+## What is it?
+
 *Stream • Voice • Ghost Mode.* (Formerly known as Mokoko.)
 
 A serverless calling app that connects computers directly over UDP. It has **rooms of up to 8 people** and
@@ -30,23 +49,6 @@ The app is kept simple, but the parts that decide call quality are all there:
 | **Pure Rust** | No CMake or C compiler needed (`unsafe-libopus` is used for Opus) |
 
 On a lossless network, mouth-to-ear latency is about **60–100 ms**.
-
-## Download
-
-**[⬇ Download Ghost50cr4735.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/Ghost50cr4735.exe)** (Windows 10/11, 64-bit) ·
-[all versions](https://github.com/50cr4735/ghost-of-50cr4735/releases)
-
-No installation, no building: download the exe, double-click it, done. It's a single file; everything it needs is
-inside, and WebView2 already comes with Windows 10/11. Put it in a folder of your own (for example
-`Documents\Ghost50cr4735`) rather than Program Files, so the built-in updater can replace it.
-
-- **"Windows protected your PC" (SmartScreen):** the exe isn't signed with a paid certificate, so Windows may warn
-  the first time. Click **More info → Run anyway**.
-- **Firewall:** if Windows asks, choose **Allow**; calls can't connect otherwise.
-- **Updates:** the app tells you at startup when a new version is out; press *Update* if you want it.
-- Every release is built from this repository's source code by GitHub Actions (see `.github/workflows/release.yml`),
-  and the release notes list the exe's SHA-256 checksum. Only Windows is supported for now; other platforms will
-  get their own downloads here later.
 
 ## Building
 

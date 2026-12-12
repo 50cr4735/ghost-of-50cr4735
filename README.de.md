@@ -2,6 +2,26 @@
 
 [English](README.md) | [Türkçe](README.tr.md) | **Deutsch** | [Русский](README.ru.md)
 
+## Download
+
+**[⬇ Ghost50cr4735.exe herunterladen](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/Ghost50cr4735.exe)**
+(Windows 10/11, 64 Bit) · [alle Versionen](https://github.com/50cr4735/ghost-of-50cr4735/releases)
+
+Keine Installation, kein Kompilieren: exe herunterladen, doppelklicken, fertig. Es ist eine einzige Datei; alles
+Nötige steckt darin, und WebView2 ist in Windows 10/11 bereits enthalten. Lege sie in einen eigenen Ordner (z. B.
+`Dokumente\Ghost50cr4735`) statt nach „Programme“, damit die eingebaute Aktualisierung sie ersetzen kann.
+
+- **„Der Computer wurde durch Windows geschützt“ (SmartScreen):** Die exe ist nicht mit einem kostenpflichtigen
+  Zertifikat signiert, daher warnt Windows beim ersten Start eventuell. Klicke auf **Weitere Informationen →
+  Trotzdem ausführen**.
+- **Firewall:** Wenn Windows fragt, wähle **Zulassen**; sonst können Anrufe keine Verbindung aufbauen.
+- **Updates:** Die App meldet beim Start, wenn es eine neue Version gibt; wenn du willst, drückst du *Aktualisieren*.
+- Jede Version wird von GitHub Actions aus dem Quellcode dieses Repositorys gebaut (siehe
+  `.github/workflows/release.yml`), und die Versionshinweise nennen die SHA-256-Prüfsumme der exe. Vorerst wird nur
+  Windows unterstützt; andere Plattformen bekommen später hier ihre eigenen Downloads.
+
+## Was ist das?
+
 *Stream • Voice • Ghost Mode.* (Früher Mokoko.)
 
 Eine serverlose Anruf-App, die Computer direkt über UDP verbindet. Es gibt **Räume für bis zu 8 Personen** und
@@ -30,24 +50,6 @@ Die App ist bewusst einfach gehalten, aber alles, was über die Gesprächsqualit
 | **Reines Rust** | Kein CMake und kein C-Compiler nötig (für Opus wird `unsafe-libopus` verwendet) |
 
 In einem verlustfreien Netz liegt die Mund-zu-Ohr-Latenz bei etwa **60–100 ms**.
-
-## Download
-
-**[⬇ Ghost50cr4735.exe herunterladen](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/Ghost50cr4735.exe)**
-(Windows 10/11, 64 Bit) · [alle Versionen](https://github.com/50cr4735/ghost-of-50cr4735/releases)
-
-Keine Installation, kein Kompilieren: exe herunterladen, doppelklicken, fertig. Es ist eine einzige Datei; alles
-Nötige steckt darin, und WebView2 ist in Windows 10/11 bereits enthalten. Lege sie in einen eigenen Ordner (z. B.
-`Dokumente\Ghost50cr4735`) statt nach „Programme“, damit die eingebaute Aktualisierung sie ersetzen kann.
-
-- **„Der Computer wurde durch Windows geschützt“ (SmartScreen):** Die exe ist nicht mit einem kostenpflichtigen
-  Zertifikat signiert, daher warnt Windows beim ersten Start eventuell. Klicke auf **Weitere Informationen →
-  Trotzdem ausführen**.
-- **Firewall:** Wenn Windows fragt, wähle **Zulassen**; sonst können Anrufe keine Verbindung aufbauen.
-- **Updates:** Die App meldet beim Start, wenn es eine neue Version gibt; wenn du willst, drückst du *Aktualisieren*.
-- Jede Version wird von GitHub Actions aus dem Quellcode dieses Repositorys gebaut (siehe
-  `.github/workflows/release.yml`), und die Versionshinweise nennen die SHA-256-Prüfsumme der exe. Vorerst wird nur
-  Windows unterstützt; andere Plattformen bekommen später hier ihre eigenen Downloads.
 
 ## Kompilieren
 

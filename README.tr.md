@@ -2,6 +2,25 @@
 
 [English](README.md) | **Türkçe** | [Deutsch](README.de.md) | [Русский](README.ru.md)
 
+## İndir
+
+**[⬇ Ghost50cr4735.exe'yi indir](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/Ghost50cr4735.exe)** (Windows 10/11, 64 bit) ·
+[tüm sürümler](https://github.com/50cr4735/ghost-of-50cr4735/releases)
+
+Kurulum ya da derleme gerekmez: exe'yi indir, çift tıkla, bu kadar. Tek bir dosyadır; gereken her şey içindedir,
+WebView2 de Windows 10/11 ile zaten gelir. Yerleşik güncellemenin dosyayı değiştirebilmesi için Program Files yerine
+kendi klasörlerinden birine koy (ör. `Belgeler\Ghost50cr4735`).
+
+- **"Windows bilgisayarınızı korudu" (SmartScreen):** exe ücretli bir sertifikayla imzalı olmadığı için Windows ilk
+  açılışta uyarabilir. **Ek bilgi → Yine de çalıştır**'a tıkla.
+- **Güvenlik duvarı:** Windows sorarsa **İzin ver**'i seç; yoksa görüşme bağlanamaz.
+- **Güncelleme:** yeni sürüm çıkınca uygulama açılışta haber verir; istersen *Güncelle*'ye basarsın.
+- Her sürüm bu deponun kaynak kodundan GitHub Actions ile derlenir (bkz. `.github/workflows/release.yml`); sürüm
+  notlarında exe'nin SHA-256 özeti yazar. Şimdilik yalnızca Windows destekleniyor; diğer platformların indirmeleri
+  ileride buraya eklenecek.
+
+## Nedir?
+
 *Stream • Voice • Ghost Mode.* (Önceki adı: Mokoko.)
 
 Sunucusuz, bilgisayarlar arasında doğrudan (UDP) çalışan bir görüşme programı:
@@ -30,23 +49,6 @@ Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
 | **Saf Rust** | CMake veya C derleyicisi gerekmez (Opus için `unsafe-libopus` kullanıldı) |
 
 Kayıp olmayan bir ağda ağızdan kulağa gecikme yaklaşık **60–100 ms** olur.
-
-## İndir
-
-**[⬇ Ghost50cr4735.exe'yi indir](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/Ghost50cr4735.exe)** (Windows 10/11, 64 bit) ·
-[tüm sürümler](https://github.com/50cr4735/ghost-of-50cr4735/releases)
-
-Kurulum ya da derleme gerekmez: exe'yi indir, çift tıkla, bu kadar. Tek bir dosyadır; gereken her şey içindedir,
-WebView2 de Windows 10/11 ile zaten gelir. Yerleşik güncellemenin dosyayı değiştirebilmesi için Program Files yerine
-kendi klasörlerinden birine koy (ör. `Belgeler\Ghost50cr4735`).
-
-- **"Windows bilgisayarınızı korudu" (SmartScreen):** exe ücretli bir sertifikayla imzalı olmadığı için Windows ilk
-  açılışta uyarabilir. **Ek bilgi → Yine de çalıştır**'a tıkla.
-- **Güvenlik duvarı:** Windows sorarsa **İzin ver**'i seç; yoksa görüşme bağlanamaz.
-- **Güncelleme:** yeni sürüm çıkınca uygulama açılışta haber verir; istersen *Güncelle*'ye basarsın.
-- Her sürüm bu deponun kaynak kodundan GitHub Actions ile derlenir (bkz. `.github/workflows/release.yml`); sürüm
-  notlarında exe'nin SHA-256 özeti yazar. Şimdilik yalnızca Windows destekleniyor; diğer platformların indirmeleri
-  ileride buraya eklenecek.
 
 ## Derleme
 
