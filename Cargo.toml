@@ -1,6 +1,6 @@
 [package]
 name = "mokoko"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 description = "Ghost of 50cr4735 — simple, high-quality, end-to-end encrypted P2P voice chat"
 license = "MIT"
