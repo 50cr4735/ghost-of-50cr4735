@@ -41,6 +41,7 @@ let pencereGizli = false;
 const gorunmuyor = () => minimized || pencereGizli || document.hidden;
 let meterMik = 0, meterHop = 0;
 let wasConnected = false;
+let baglaniyor = false; // odaya/koda bağlanma isteği sürüyor: bu sırada mod değiştirilemez
 let testing = false;
 let meterDene = 0;
 let fxList = [];
@@ -152,15 +153,17 @@ async function loadDevices() {
   }
 }
 
-// ── Mod: Normal (performans) / Ghost (gizlilik). Seçim kaydedilmez; uygulama hep Normal başlar. ──
+// ── Mod: Normal (performans) / Ghost (gizlilik). Girişten sonraki ekranda her açılışta seçilir, kaydedilmez. ──
 let ghost = false;
 function setPrivacy(g) {
   ghost = g;
-  $("m-normal").setAttribute("aria-checked", String(!g));
-  $("m-ghost").setAttribute("aria-checked", String(g));
-  document.body.classList.toggle("ghost", g);
+  document.body.classList.toggle("tema-ghost", g);
+  document.body.classList.toggle("tema-normal", !g);
   setHidden($("ghost-not"), !g);
-  setHidden($("ghost-rozet"), !g);
+  const simge = $("mod-simge");
+  simge.firstElementChild.src = g ? "img/ghost.png" : "img/logo.png";
+  simge.title = tx(g ? "Ghost modu açık" : "Normal mod açık");
+  simge.setAttribute("aria-label", simge.title);
   // Ghost'ta yalnızca oda (Tor); bağlantı kodu IP adresini açığa vurur
   setHidden(ui.tKod, g);
   setHidden(ui.kur, !g);
@@ -168,8 +171,6 @@ function setPrivacy(g) {
   // Ghost'ta önceki normal oturumdan kalan oda adı alana gelmesin
   ui.oda.value = g ? "" : store.get("oda", "");
 }
-$("m-normal").addEventListener("click", () => { if (ghost) sfx("normal"); setPrivacy(false); });
-$("m-ghost").addEventListener("click", () => { if (!ghost) sfx("ghost"); setPrivacy(true); });
 
 function settings() {
   return {
@@ -209,6 +210,7 @@ async function connect(waitOnly) {
   ui.baglan.disabled = ui.bekle.disabled = true;
   btn.classList.add("loading");
   saveSettings();
+  baglaniyor = true;
   try {
     const b = await invoke("baglan", { hedef, sifre: ui.sifre.value, ayarlar: settings() });
     enterCall(b);
@@ -216,6 +218,7 @@ async function connect(waitOnly) {
     showError(String(e));
     if (String(e).includes("Kod")) ui.hedef.setAttribute("aria-invalid", "true");
   } finally {
+    baglaniyor = false;
     btn.classList.remove("loading");
     ui.baglan.disabled = ui.bekle.disabled = false;
   }
@@ -265,7 +268,7 @@ async function copyText(text, btn, msg) {
 }
 
 function inviteText(oda, sifre) {
-  if (ghost) return t("Ghost of 50cr4735 — Ghost odama gel!\nOda adı: {0}\nParola: {1}\n(Uygulamayı aç → üstte \"Ghost\" modunu seç → bu oda adını ve parolayı yaz → \"Odaya katıl\". Bağlantı Tor üzerinden olur, ilk seferde 10–60 sn sürebilir.)\nBu mesajı güvenli bir yoldan gönder ve okuduktan sonra sil.", oda, sifre);
+  if (ghost) return t("Ghost of 50cr4735 — Ghost odama gel!\nOda adı: {0}\nParola: {1}\n(Uygulamayı aç → \"Ghost\" modunu seç → bu oda adını ve parolayı yaz → \"Odaya katıl\". Bağlantı Tor üzerinden olur, ilk seferde 10–60 sn sürebilir.)\nBu mesajı güvenli bir yoldan gönder ve okuduktan sonra sil.", oda, sifre);
   return t("Ghost of 50cr4735 odama gel!\nOda adı: {0}\nParola: {1}\n(Ghost of 50cr4735 uygulamasını aç → \"Oda\" → bu oda adını ve parolayı yaz → \"Odaya katıl\")", oda, sifre);
 }
 
@@ -291,6 +294,7 @@ async function joinRoom(kur) {
   ui.katil.disabled = ui.kur.disabled = true;
   btn.classList.add("loading");
   btn.lastElementChild.textContent = ghost ? "Hazırlanıyor" : "Odaya bağlanılıyor";
+  baglaniyor = true;
   try {
     const b = await invoke("odaya_katil", { oda, sifre, ad, ayarlar: settings(), kur: ghost ? kur : null });
     room = { ad: b.oda, sifre, en_fazla: b.en_fazla, benim: ad };
@@ -299,6 +303,7 @@ async function joinRoom(kur) {
   } catch (e) {
     showRoomError(String(e), String(e).includes("Oda adı") ? ui.oda : null);
   } finally {
+    baglaniyor = false;
     btn.classList.remove("loading");
     btn.lastElementChild.textContent = label;
     ui.katil.disabled = ui.kur.disabled = false;
@@ -726,12 +731,16 @@ async function setTesting(on) {
   ui.dene.lastElementChild.textContent = testing ? "Denemeyi bitir" : "Sesimi dene";
   if (testing) toast("Konuş: kendi sesini efektle birlikte duyacaksın (kulaklık tak).");
   if (!testing) { meterDene = 0; meter(ui.mDene, 0); }
+  muzikGuncelle(); // kendi sesini denerken müzik susar
   schedule(0);
 }
 
 // ── Görüşme ──────────────────────────────────────────────────
 function enterCall(b) {
   inCall = true;
+  muzikGuncelle();
+  setHidden($("ust-muzik"), true);
+  gunKartGizle();
   $("profil").disabled = true;
   testing = false; // arka uç denemeyi görüşme başlarken kapatır
   ui.dene.setAttribute("aria-pressed", "false");
@@ -801,6 +810,9 @@ async function leaveCall() {
   meter(ui.mMik, 0);
   meter(ui.mHop, 0);
   prepare(); // yeni soket → kod değişebilir
+  muzikGuncelle();
+  setHidden($("ust-muzik"), false);
+  gunKartGoster();
 }
 
 function schedule(ms) {
@@ -1356,7 +1368,7 @@ function playIntro() {
   try { v.currentTime = 0; } catch {}
   const p = v.play();
   if (p) p.catch(introTitle);
-  muzikBaslat();
+  muzikGuncelle(true);
 }
 // Videodaki eski yazı kutusunun belirdiği anda (~4. sn) bizim başlığımız gelir. Video bitince son karede durur.
 intro.video.addEventListener("timeupdate", () => { if (intro.video.currentTime >= 3.95) introTitle(); });
@@ -1364,7 +1376,7 @@ intro.video.addEventListener("ended", introTitle);
 intro.video.addEventListener("error", introTitle);
 
 function focusSetup() {
-  (mode === "oda" ? (ui.oda.value ? ui.odaSifre : ui.oda) : ui.hedef).focus();
+  (mode === "oda" ? (ui.oda.value ? ui.odaSifre : ui.oda) : ui.hedef).focus({ preventScroll: true });
 }
 function syncProfil() {
   const b = $("marka-ad");
@@ -1380,8 +1392,11 @@ function introErr(msg) {
 }
 function showIntro() {
   if (inCall) return toast("Görüşme sürerken giriş ekranına dönülemez", "warn");
+  if (baglaniyor) return toast("Bağlanırken geri dönülemez", "warn");
   if (!intro.el.hidden && !intro.el.classList.contains("leaving")) return;
   clearTimeout(introTimer);
+  if (testing) setTesting(false);
+  secimKapat();
   intro.ad.value = kullaniciAdi;
   introErr("");
   intro.el.classList.remove("leaving");
@@ -1400,16 +1415,59 @@ function closeIntro() {
   syncProfil();
   intro.el.classList.add("leaving");
   intro.video.pause();
-  muzikDur();
   clearTimeout(introTimer);
   introTimer = setTimeout(() => setHidden(intro.el, true), 260);
-  document.body.classList.remove("intro-acik");
-  focusSetup();
+  showSecim();
 }
+
+// ── Mod seçimi: ikiye bölünmüş ekran. Seçilen taraf bütün pencereyi kaplar ve uygulamanın teması olur. ──
+const secim = { el: $("secim"), normal: $("sc-normal"), ghost: $("sc-ghost"), z1: 0, z2: 0 };
+const secimGorunur = () => !secim.el.hidden && !secim.el.classList.contains("leaving");
+function secimKapat() {
+  clearTimeout(secim.z1);
+  clearTimeout(secim.z2);
+  setHidden(secim.el, true);
+  secim.el.classList.remove("leaving", "bitti");
+  for (const b of [secim.normal, secim.ghost]) b.classList.remove("sonuk");
+}
+function showSecim() {
+  if (inCall) return toast("Görüşme sürerken mod değiştirilemez", "warn");
+  if (baglaniyor) return toast("Bağlanırken geri dönülemez", "warn");
+  if (testing) setTesting(false);
+  secimKapat();
+  setHidden(secim.el, false);
+  document.body.classList.add("intro-acik");
+  muzikGuncelle();
+  (ghost ? secim.ghost : secim.normal).focus({ focusVisible: false });
+}
+function modSec(g) {
+  if (secim.el.classList.contains("bitti")) return;
+  secim.el.classList.add("bitti");
+  (g ? secim.normal : secim.ghost).classList.add("sonuk");
+  sfx(g ? "ghost" : "normal");
+  if (g !== ghost) setPrivacy(g); // aynı moda dönülünce yazılan oda adı silinmesin
+  secim.z1 = setTimeout(() => {
+    secim.el.classList.add("leaving");
+    document.body.classList.remove("intro-acik");
+    window.scrollTo(0, 0);
+    muzikGuncelle();
+    focusSetup();
+    secim.z2 = setTimeout(secimKapat, 360);
+  }, 520);
+}
+secim.normal.addEventListener("click", () => modSec(false));
+secim.ghost.addEventListener("click", () => modSec(true));
+$("sc-geri").addEventListener("click", showIntro);
+secim.el.addEventListener("keydown", (e) => {
+  if (secim.el.classList.contains("bitti")) return;
+  if (e.key === "ArrowLeft") secim.normal.focus();
+  else if (e.key === "ArrowRight") secim.ghost.focus();
+  else if (e.key === "Escape") showIntro();
+});
 intro.devam.addEventListener("click", closeIntro);
 intro.ad.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); closeIntro(); } });
 intro.ad.addEventListener("input", () => { if (!$("g-hata").hidden) introErr(""); });
-$("profil").addEventListener("click", showIntro);
+$("profil").addEventListener("click", showSecim);
 $("g-github").addEventListener("click", () => invoke("github_ac").catch(() => toast("GitHub açılamadı", "warn")));
 $("marka").addEventListener("click", showIntro);
 $("marka").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showIntro(); } });
@@ -1433,70 +1491,94 @@ function chatGorunur() {
   invoke("sohbet_gorunuyor", { acik: v }).catch(() => {});
 }
 
-// Giriş müziği: videonun kendi film müziği. Video sessiz oynar; müzik Web Audio ile videoyla aynı anda
-// başlar, video bitince (~10 sn) sakin bölüm (5,0–9,5 sn) uçları birbirine yumuşakça karıştırılmış bir
-// döngü olarak, giriş ekranında kalındığı sürece kesintisiz çalar. Pencere gizlenince duraklar.
-const muzik = { ctx: null, buf: null, loop: null, gain: null, src: [], yukleme: null, token: 0, acik: store.get("muzik", true) };
-const MUZIK_A = 5.0, MUZIK_B = 9.5, MUZIK_XF = 0.5, MUZIK_SES = 0.8;
-function muzikDongu(ctx, b) {
-  const sr = b.sampleRate, a = Math.round(MUZIK_A * sr), e = Math.round(MUZIK_B * sr), f = Math.round(MUZIK_XF * sr);
-  const n = e - a;
-  const out = ctx.createBuffer(b.numberOfChannels, n, sr);
-  for (let c = 0; c < b.numberOfChannels; c++) {
-    const x = b.getChannelData(c), y = out.getChannelData(c);
-    y.set(x.subarray(a, e));
-    // Döngünün başı, bitişin devamıyla (e..e+f) eşit güçte karışır: dönüş noktasında tık ya da boşluk olmaz.
-    for (let i = 0; i < f; i++) {
-      const th = (i / f) * Math.PI / 2;
-      y[i] = x[a + i] * Math.sin(th) + (x[e + i] || 0) * Math.cos(th);
-    }
-  }
-  return out;
+// Fon müziği. Açılışta videonun kendi film müziği: video sessiz oynar, müzik Web Audio ile aynı anda başlar. Sonuna
+// doğru aynı tondaki uzun parçaya (ses/giris.ogg, 96 sn) yumuşakça geçer; giriş ve mod seçiminde o sürer.
+// Mod seçilince o modun müziği (ses/normal.ogg, ses/ghost.ogg) devralır ve görüşme başlayana kadar döner.
+// Üçünü de araclar/fon_muzigi.py üretir. Pencere gizlenince müzik duraklar; çalmayan parça bellekte tutulmaz.
+const muzik = { ctx: null, gain: null, src: [], calan: null, token: 0, acik: store.get("muzik", true), parca: null };
+const MUZIK_SES = 0.8, GECIS_A = 6.5, GECIS_B = 10; // açılış müziğinden uzun parçaya geçiş (videonun saniyesi)
+const muzikCtx = () => (muzik.ctx = muzik.ctx || new AudioContext({ latencyHint: "playback" }));
+async function sesOku(yol, ctx) {
+  return ctx.decodeAudioData(await (await fetch(yol)).arrayBuffer());
 }
-function muzikYukle() {
-  if (!muzik.yukleme) {
-    muzik.yukleme = (async () => {
-      muzik.ctx = muzik.ctx || new AudioContext({ latencyHint: "playback" });
-      const data = await (await fetch("img/giris.mp4")).arrayBuffer();
-      muzik.buf = await muzik.ctx.decodeAudioData(data);
-      muzik.loop = muzikDongu(muzik.ctx, muzik.buf);
-    })();
-    muzik.yukleme.catch(() => { muzik.yukleme = null; });
+// Uzun parçalar döngüdür; dosyanın başında ve sonunda 0,5 sn devamı vardır (dönüşte boşluk olmaz).
+// 24 kHz'te çözülür: içlerinde 5 kHz üstü yok, bellek yarıya iner (12–18 MB).
+const DONGU_PAY = 0.5, DONGU_SURE = { giris: 96, normal: 64, ghost: 64 }, MOD_SES = 0.75;
+async function parcaYukle(ad) {
+  if (!muzik.parca || muzik.parca.ad !== ad) {
+    muzik.parca = null;
+    muzik.parca = { ad, buf: await sesOku(`ses/${ad}.ogg`, new OfflineAudioContext(2, 1, 24000)) };
   }
-  return muzik.yukleme;
+  return muzik.parca.buf;
 }
 const introGorunur = () => !intro.el.hidden && !intro.el.classList.contains("leaving");
-async function muzikBaslat() {
-  muzikDur(0);
-  if (!muzik.acik || !introGorunur()) return;
+/** Şu an hangi müzik çalmalı? */
+function muzikHedef() {
+  if (!muzik.acik || inCall || testing) return null;
+  if (introGorunur() || secimGorunur()) return "giris";
+  return ghost ? "ghost" : "normal";
+}
+/** Çalan müziği duruma uydurur; zaten doğrusu çalıyorsa dokunmaz. `bastan`: giriş videosuyla birlikte yeniden başlat. */
+async function muzikGuncelle(bastan = false) {
+  const hedef = muzikHedef();
+  if (hedef === muzik.calan && !bastan) return;
+  muzikDur(bastan ? 0.15 : hedef ? 1.6 : 0.5);
+  muzik.calan = hedef;
   const token = muzik.token;
-  try { await muzikYukle(); } catch { return; }
-  if (token !== muzik.token || !muzik.acik || !introGorunur()) return;
-  const ctx = muzik.ctx;
+  if (inCall) muzik.parca = null;
+  if (!hedef) {
+    // Çalacak bir şey yokken ses aygıtı boşuna açık kalmasın
+    setTimeout(() => { if (token === muzik.token && muzik.ctx) muzik.ctx.suspend().catch(() => {}); }, 700);
+    return;
+  }
+  let veri, acilis = null;
+  try {
+    // Açılış müziği yalnızca video oynarken gerekir
+    [veri, acilis] = await Promise.all([parcaYukle(hedef),
+      hedef === "giris" && introGorunur() && !intro.video.ended ? sesOku("img/giris.mp4", muzikCtx()) : null]);
+  }
+  catch { if (token === muzik.token) muzik.calan = null; return; }
+  if (token !== muzik.token) return;
+  const ctx = muzikCtx();
   if (gorunmuyor()) await ctx.suspend().catch(() => {});
   else if (ctx.state !== "running") await ctx.resume().catch(() => {});
   if (token !== muzik.token) return;
-  // Video nerede ise müzik oradan: ilk açılışta çözme süresi kadar gecikse de görüntüyle aynı yerde olur.
-  const off = intro.video.ended ? MUZIK_B : Math.min(intro.video.currentTime || 0, MUZIK_B);
   const g = ctx.createGain();
   g.connect(ctx.destination);
   const t0 = ctx.currentTime + 0.03;
   g.gain.setValueAtTime(0, t0);
-  g.gain.linearRampToValueAtTime(MUZIK_SES, t0 + (off > 0.25 ? 0.6 : 0.02));
   const src = [];
-  if (off < MUZIK_B - 0.05) {
-    const s = ctx.createBufferSource();
-    s.buffer = muzik.buf;
-    s.connect(g);
-    s.start(t0, off, MUZIK_B - off);
-    src.push(s);
+  const kaynak = (buf, cikis) => {
+    const x = ctx.createBufferSource();
+    x.buffer = buf;
+    x.connect(cikis);
+    src.push(x);
+    return x;
+  };
+  const uzun = kaynak(veri, g);
+  uzun.loop = true;
+  uzun.loopStart = DONGU_PAY;
+  uzun.loopEnd = DONGU_PAY + DONGU_SURE[hedef];
+  // Video nerede ise müzik oradan: ilk açılışta çözme süresi kadar gecikse de görüntüyle aynı yerde olur.
+  const off = acilis && introGorunur() ? intro.video.currentTime || 0 : GECIS_B;
+  if (off < GECIS_A) {
+    g.gain.linearRampToValueAtTime(MUZIK_SES, t0 + (off > 0.25 ? 0.6 : 0.02));
+    // Eşit güçlü çapraz geçiş: düzey düşmeden biri söner, öbürü açılır
+    const egri = (f) => Float32Array.from({ length: 64 }, (_, i) => f((i / 63) * Math.PI / 2));
+    const a = ctx.createGain(), b = ctx.createGain(), t1 = t0 + GECIS_A - off;
+    a.connect(g);
+    b.connect(g);
+    a.gain.setValueCurveAtTime(egri(Math.cos), t1, GECIS_B - GECIS_A);
+    b.gain.setValueAtTime(0, t0);
+    b.gain.setValueCurveAtTime(egri(Math.sin), t1, GECIS_B - GECIS_A);
+    kaynak(acilis, a).start(t0, off);
+    uzun.disconnect();
+    uzun.connect(b);
+    uzun.start(t1, DONGU_PAY);
+  } else {
+    g.gain.linearRampToValueAtTime(hedef === "giris" ? MUZIK_SES : MOD_SES, t0 + 2);
+    uzun.start(t0, DONGU_PAY);
   }
-  const l = ctx.createBufferSource();
-  l.buffer = muzik.loop;
-  l.loop = true;
-  l.connect(g);
-  l.start(t0 + Math.max(0, MUZIK_B - off)); // örnek hassasiyetinde: girişin bittiği anda döngü başlar
-  src.push(l);
   muzik.gain = g;
   muzik.src = src;
 }
@@ -1520,19 +1602,20 @@ function muzikGorunurluk() {
 function muzikDugme() {
   const acik = muzik.acik;
   $("muzik").checked = acik;
-  const b = $("g-muzik");
-  b.setAttribute("aria-pressed", String(acik));
-  b.title = tx(acik ? "Giriş müziğini kapat" : "Giriş müziğini aç");
-  b.querySelector("use").setAttribute("href", acik ? "#i-volume" : "#i-volume-off");
+  for (const b of document.querySelectorAll(".muzik-dugme")) {
+    b.setAttribute("aria-pressed", String(acik));
+    b.title = tx(acik ? "Fon müziğini kapat" : "Fon müziğini aç");
+    b.setAttribute("aria-label", b.title);
+    b.querySelector("use").setAttribute("href", acik ? "#i-volume" : "#i-volume-off");
+  }
 }
 function muzikAyarla(acik) {
   muzik.acik = acik;
   store.set("muzik", acik);
   muzikDugme();
-  if (acik) muzikBaslat();
-  else muzikDur();
+  muzikGuncelle();
 }
-$("g-muzik").addEventListener("click", () => muzikAyarla(!muzik.acik));
+for (const b of document.querySelectorAll(".muzik-dugme")) b.addEventListener("click", () => muzikAyarla(!muzik.acik));
 $("muzik").addEventListener("change", (e) => muzikAyarla(e.target.checked));
 $("efekt-ses").checked = efekt.acik;
 $("efekt-ses").addEventListener("change", (e) => {
@@ -1543,8 +1626,9 @@ $("efekt-ses").addEventListener("change", (e) => {
 ui.cikis.addEventListener("change", sesAyar);
 document.addEventListener("dil", muzikDugme);
 
-// ── Güncelleme (giriş ekranı): GitHub'daki son sürümü denetler, varsa indirip kurar ──
-// Kendiliğinden denetlemez: GitHub'a istek yalnızca düğmeye basınca gider (gizlilik; Ghost kullananlar için önemli).
+// ── Güncelleme: GitHub'daki son sürümü denetler, varsa indirip kurar ──
+// Uygulama açılınca bir kez kendiliğinden denetler (ayarlardan kapatılabilir). Yeni sürüm varsa üstte bir bildirim
+// çıkar; kurmak kullanıcının kararıdır. Bildirim görüşme sırasında gösterilmez.
 const gun = { yazi: $("g-guncel-yazi"), btn: $("g-guncel-btn") };
 let gunAdim = "denetle"; // düğmenin yapacağı iş: denetle | guncelle | sayfa
 let gunSayfa = "";
@@ -1562,7 +1646,16 @@ function gunBtn(adim, label, primary = false) {
   gun.btn.classList.toggle("primary", primary);
   gun.btn.disabled = false;
 }
-async function gunDenetle() {
+const ys = { el: $("yeni-surum"), baslik: $("ys-baslik"), yazi: $("ys-yazi"), cubuk: $("ys-cubuk"), dugmeler: $("ys-dugmeler"), bekliyor: false };
+function ysYaz(text, kind = "") {
+  put(ys.yazi, text);
+  ys.yazi.dataset.kind = kind;
+}
+function gunKartGoster() {
+  if (ys.bekliyor && !inCall) setHidden(ys.el, false);
+}
+function gunKartGizle() { setHidden(ys.el, true); }
+async function gunDenetle(oto = false) {
   gun.btn.disabled = true;
   gunYaz("Denetleniyor…");
   try {
@@ -1574,21 +1667,42 @@ async function gunDenetle() {
       gunSayfa = d.sayfa || "";
       if (d.indirilebilir) gunBtn("guncelle", "Güncelle", true);
       else gunBtn(gunSayfa ? "sayfa" : "denetle", gunSayfa ? "Sayfayı aç" : "Tekrar dene");
+      // İmzası henüz yayımlanmamış sürüm kurulamaz: onu kendiliğinden duyurma.
+      if (oto && d.indirilebilir && d.imzali) {
+        put(ys.baslik, `Yeni sürüm var: ${d.son}`);
+        ysYaz(`Sende ${d.simdiki} yüklü. Güncellersen indirilir ve uygulama yeniden başlar.`);
+        ys.bekliyor = true;
+        gunKartGoster();
+      }
     }
   } catch (e) {
+    if (oto) { // internet yoksa açılışta hata gösterme
+      const v = await invoke("surum").catch(() => "");
+      gunYaz(v ? `Sürüm ${v}` : "");
+      return gunBtn("denetle", "Güncellemeleri denetle");
+    }
     gunYaz(`Denetlenemedi: ${e}`, "err");
     gunBtn("denetle", "Tekrar dene");
   }
+}
+function gunHata(e) {
+  gunYaz(`Güncellenemedi: ${e}`, "err");
+  gunBtn("denetle", "Tekrar dene");
+  ysYaz(`Güncellenemedi: ${e}`, "err");
+  setHidden(ys.cubuk, true);
+  setHidden(ys.dugmeler, false);
+  put($("ys-guncelle").firstElementChild, "Tekrar dene");
 }
 async function gunKur() {
   gun.btn.disabled = true;
   try {
     await invoke("guncelle");
   } catch (e) {
-    gunYaz(`Güncellenemedi: ${e}`, "err");
-    return gunBtn("denetle", "Tekrar dene");
+    return gunHata(e);
   }
   setHidden(gun.btn, true);
+  setHidden(ys.dugmeler, true);
+  setHidden(ys.cubuk, false);
   clearInterval(gunTimer);
   gunTimer = setInterval(async () => {
     let p;
@@ -1596,13 +1710,18 @@ async function gunKur() {
     if (p.durum === "iniyor") {
       const yuzde = p.toplam ? Math.min(99, Math.floor((p.inen / p.toplam) * 100)) : 0;
       gunYaz(`İndiriliyor… ${i18n.pct(yuzde)}`, "new");
+      ysYaz(`İndiriliyor… ${i18n.pct(yuzde)}`);
+      meter(ys.cubuk.firstElementChild, yuzde / 100);
+    } else if (p.durum === "bekliyor") {
+      gunYaz("Güncelleme hazır; görüşme bitince yeniden başlayacak", "ok");
+      ysYaz("Güncelleme hazır; görüşme bitince yeniden başlayacak");
     } else if (p.durum === "bitti") {
       clearInterval(gunTimer);
       gunYaz("Güncellendi, yeniden başlatılıyor…", "ok");
+      ysYaz("Güncellendi, yeniden başlatılıyor…");
     } else if (p.durum === "hata") {
       clearInterval(gunTimer);
-      gunYaz(`Güncellenemedi: ${p.hata || ""}`, "err");
-      gunBtn("denetle", "Tekrar dene");
+      gunHata(p.hata || "");
     }
   }, 300);
 }
@@ -1611,7 +1730,14 @@ gun.btn.addEventListener("click", () => {
   else if (gunAdim === "sayfa") invoke("guncelleme_sayfasi").catch(() => toast("GitHub açılamadı", "warn"));
   else gunDenetle();
 });
-invoke("surum").then((s) => gunYaz(`Sürüm ${s}`)).catch(() => gunYaz(""));
+$("ys-guncelle").addEventListener("click", gunKur);
+$("ys-sonra").addEventListener("click", () => { ys.bekliyor = false; gunKartGizle(); });
+$("ys-neler").addEventListener("click", () => invoke("guncelleme_sayfasi").catch(() => toast("GitHub açılamadı", "warn")));
+$("oto-guncel").checked = store.get("otoGuncelleme", true);
+$("oto-guncel").addEventListener("change", (e) => store.set("otoGuncelleme", e.target.checked));
+invoke("surum").then((s) => gunYaz(`Sürüm ${s}`)).catch(() => gunYaz("")).then(() => {
+  if (store.get("otoGuncelleme", true)) gunDenetle(true);
+});
 
 // ── Başlangıç ────────────────────────────────────────────────
 ui.bitrate.value = store.get("bitrate", "40");
@@ -1621,6 +1747,7 @@ setVolume(store.get("ses", 100), false);
 kullaniciAdi = String(store.get("ad", "") || "").trim();
 syncProfil();
 ui.oda.value = store.get("oda", "");
+setPrivacy(false);
 setMode(mode);
 intro.ad.value = kullaniciAdi;
 document.body.classList.add("intro-acik");

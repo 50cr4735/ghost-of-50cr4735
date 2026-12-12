@@ -43,7 +43,7 @@ Nötige steckt darin, und WebView2 ist in Windows 10/11 bereits enthalten. Lege 
   Zertifikat signiert, daher warnt Windows beim ersten Start eventuell. Klicke auf **Weitere Informationen →
   Trotzdem ausführen**.
 - **Firewall:** Wenn Windows fragt, wähle **Zulassen**; sonst können Anrufe keine Verbindung aufbauen.
-- **Updates:** auf dem Startbildschirm *Nach Updates suchen* → *Aktualisieren*.
+- **Updates:** Die App meldet beim Start, wenn es eine neue Version gibt; wenn du willst, drückst du *Aktualisieren*.
 - Jede Version wird von GitHub Actions aus dem Quellcode dieses Repositorys gebaut (siehe
   `.github/workflows/release.yml`), und die Versionshinweise nennen die SHA-256-Prüfsumme der exe. Vorerst wird nur
   Windows unterstützt; andere Plattformen bekommen später hier ihre eigenen Downloads.
@@ -72,21 +72,30 @@ klein und leicht). Node.js wird nicht gebraucht.
 
 **Startbildschirm:** Jeder Start beginnt mit einer kurzen Intro-Animation (die Steinbüste verwandelt sich in den
 Geist und endet auf dem Titel „GHOST OF 50cr4735“), deinem Benutzernamen, der Sprachauswahl mit Flaggen, einer
-Update-Prüfung und einem Link zu dieser GitHub-Seite. Name und Sprache werden nur hier abgefragt; um sie zu ändern,
-drücke oben den Knopf **← Zurück** (außerhalb eines Anrufs).
+Update-Prüfung und einem Link zu dieser GitHub-Seite. Name und Sprache werden nur hier abgefragt.
 
-**Töne:** Die Musik des Startbildschirms läuft, solange du dort bleibst (nach dem Intro läuft der ruhige Teil nahtlos
-in Schleife; bei ausgeblendetem Fenster pausiert sie). Kurze Töne begleiten Beitreten und Verlassen, neue
-Nachrichten, Stummschalten und Modiwechsel (Ghost hat einen eigenen, unheimlichen Ton). Sie werden im Code erzeugt,
+**Moduswahl:** Nach *Weiter* teilt sich der Bildschirm: links das dunkelgrüne **Normal**, rechts das dunkelrote
+**Ghost**. Farben und Landschaft der gewählten Seite werden zum Design der App. Außerhalb eines Anrufs führt **← Zurück**
+oben hierher und der Zurück-Knopf hier zum Startbildschirm.
+
+**Töne:** Auf dem Startbildschirm und bei der Moduswahl läuft zuerst die Musik des Intros und geht dann sanft in ein ruhiges, 96 Sekunden langes Stück über. Nach der Wahl übernimmt die
+Hintergrundmusik des Modus (friedlich in Normal, dunkel und geheimnisvoll in Ghost) und läuft nahtlos in Schleife, bis du
+einen Raum oder ein Gespräch betrittst; danach kehrt sie zurück, bei ausgeblendetem Fenster pausiert sie. Alle drei Stücke wurden für dieses Projekt im Code erzeugt (`araclar/fon_muzigi.py`). Kurze Töne begleiten Beitreten und Verlassen, neue
+Nachrichten, Stummschalten und Modiwechsel (der von Ghost ist eine tiefere, dunklere Version des Normal-Tons). Sie werden im Code erzeugt,
 laufen im Anruf über die gewählten Kopfhörer und sind auch zu hören, wenn das Fenster im Infobereich ist. Ist der
-Chat vor dir, bleibt der Nachrichtenton aus. Der 🔊-Knopf auf dem Startbildschirm schaltet die Musik stumm; in den
+Chat vor dir, bleibt der Nachrichtenton aus. Der 🔊-Knopf oben schaltet die Musik stumm; in den
 *Audioeinstellungen* gibt es Schalter für beides.
 
-**Updates:** *Nach Updates suchen* auf dem Startbildschirm fragt GitHub nach der neuesten Version. Ist sie neuer und
-enthält sie eine Datei `Ghost50cr4735.exe`, lädt *Aktualisieren* sie herunter (HTTPS, nur aus den Releases dieses
+**Updates:** Beim Öffnen fragt die App GitHub nach der neuesten Version; gibt es eine neuere, erscheint oben ein Hinweis.
+Ob du sie installierst, entscheidest du: *Später* blendet ihn bis zum nächsten Start aus. *Aktualisieren* lädt die neue exe
+herunter (HTTPS, nur aus den Releases dieses
 Repositorys; Größe und Dateityp werden geprüft, ohne gültige **Ed25519-Signatur** des Entwicklers
 wird nichts installiert), setzt sie an die Stelle der laufenden exe und startet die App neu.
-GitHub wird **nur beim Drücken des Knopfes** kontaktiert, nie automatisch. Liegt die App in einem Ordner ohne
+Betrittst du während des Downloads ein Gespräch, wartet der Neustart, bis es endet.
+
+Die Prüfung beim Start geht direkt an GitHub (nicht über Tor); GitHub kann also deine IP-Adresse sehen und dass du die App
+geöffnet hast. Wenn du das nicht willst, schalte *Audioeinstellungen* → *Beim Start nach Updates suchen* aus: Dann wird
+GitHub nur kontaktiert, wenn du auf dem Startbildschirm *Nach Updates suchen* drückst. Liegt die App in einem Ordner ohne
 Schreibrecht (z. B. „Programme“), sagt sie das.
 
 Der Signaturschlüssel liegt nur auf dem Computer des Entwicklers, nicht auf GitHub: Selbst wenn das GitHub-Konto
@@ -195,9 +204,9 @@ ihn direkt.
 
 ## Modi: Normal und Ghost
 
-Der Modus wird oben auf dem Einrichtungsbildschirm gewählt. **Normal** zielt wie bisher auf beste Geschwindigkeit
+Der Modus wird auf dem geteilten Bildschirm nach dem Startbildschirm gewählt. **Normal** zielt wie bisher auf beste Geschwindigkeit
 und Qualität. **Ghost** entscheidet sich bei jeder Frage für die Privatsphäre und nimmt dafür mehr Latenz und
-geringere Qualität in Kauf. Die Wahl wird nicht gespeichert; die App öffnet immer in Normal. **Ghost-Räume sind von
+geringere Qualität in Kauf. Die Wahl wird nicht gespeichert; die App fragt bei jedem Start. **Ghost-Räume sind von
 normalen Räumen getrennt:** Alle müssen Ghost wählen, um sich zu treffen, selbst mit demselben Namen und Passwort.
 Ghost kennt nur Räume (der Verbindungscode ist deaktiviert, weil er deine IP-Adresse enthält).
 
@@ -220,7 +229,7 @@ Dein Benutzername wird in beiden Modi auf dem Startbildschirm gespeichert.
 
 ### Einen Ghost-Raum einrichten
 
-1. Alle wählen oben **Ghost** und geben Raumnamen und Passwort ein. Schick den Einladungstext über einen sicheren
+1. Alle wählen bei der Moduswahl **Ghost** und geben Raumnamen und Passwort ein. Schick den Einladungstext über einen sicheren
    Kanal.
 2. **Eine Person drückt „Raum erstellen“.** Die anderen drücken **„Raum beitreten“**. Der Raum besteht, solange sein
    Ersteller online ist; geht der Ersteller, warten die anderen und verbinden sich automatisch neu, sobald der Raum
@@ -287,8 +296,7 @@ Schlüssel werden nur im Arbeitsspeicher gehalten. Stürzt die App ab oder schal
 
 ## Raumanrufe (bis zu 8 Personen)
 
-1. Alle **setzen Kopfhörer auf** und öffnen `Ghost50cr4735.exe`. Auf dem Startbildschirm gibst du einmal deinen
-   Benutzernamen ein. Der Reiter **Raum** ist standardmäßig offen.
+1. Alle **setzen Kopfhörer auf** und öffnen `Ghost50cr4735.exe`. Auf dem Startbildschirm gibst du einmal deinen Benutzernamen ein, dann wählst du den Modus. Der Reiter **Raum** ist standardmäßig offen.
 2. Einer von euch füllt **Raumname** und **Raumpasswort** aus. Der 🎲-Knopf erzeugt einen zufälligen Raumnamen und
    ein starkes Passwort. Mit *Einladungstext kopieren* schickst du Raumnamen und Passwort über WhatsApp o. Ä.
 3. Alle geben **denselben Raumnamen und dasselbe Passwort** ein und drücken **Raum beitreten**. Kein Austausch von

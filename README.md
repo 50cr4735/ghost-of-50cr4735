@@ -42,7 +42,7 @@ inside, and WebView2 already comes with Windows 10/11. Put it in a folder of you
 - **"Windows protected your PC" (SmartScreen):** the exe isn't signed with a paid certificate, so Windows may warn
   the first time. Click **More info → Run anyway**.
 - **Firewall:** if Windows asks, choose **Allow**; calls can't connect otherwise.
-- **Updates:** on the start screen, *Check for updates* → *Update*.
+- **Updates:** the app tells you at startup when a new version is out; press *Update* if you want it.
 - Every release is built from this repository's source code by GitHub Actions (see `.github/workflows/release.yml`),
   and the release notes list the exe's SHA-256 checksum. Only Windows is supported for now; other platforms will
   get their own downloads here later.
@@ -70,19 +70,27 @@ with Windows 10/11 (Chromium isn't bundled, which keeps it small and light). Nod
 
 **Start screen:** every launch opens with a short intro animation (the stone bust turning into the ghost,
 ending on the "GHOST OF 50cr4735" title), your username, language selection with flags, an update check and a link
-to this GitHub page. The name and language are asked only here; to change them, press the **← Back** button
-at the top (outside a call).
+to this GitHub page. The name and language are asked only here.
 
-**Sounds:** the start screen's music keeps playing as long as you stay on it (after the intro the calm part loops
-seamlessly; it pauses while the window is hidden). Short sounds mark joining and leaving, new messages, muting and
-unmuting, and switching modes (Ghost has its own eerie one). They're generated in code, play through the selected
+**Mode selection:** after *Continue* the screen splits in two: dark green **Normal** on the left, dark red **Ghost**
+on the right. The colors and scenery of the side you choose become the app's theme. Outside a call, **← Back** at the
+top returns here, and the back button here returns to the start screen.
+
+**Sounds:** on the start and mode selection screens the intro's music plays first, then blends into a calm 96-second piece. Once you choose a mode, its own background
+music takes over (peaceful in Normal, dark and mysterious in Ghost) and loops seamlessly until you enter a room or a
+call; it returns when the call ends and pauses while the window is hidden. All three pieces were generated in code for this
+project (`araclar/fon_muzigi.py`). Short sounds mark joining and leaving, new messages, muting and
+unmuting, and switching modes (Ghost's is a deeper, darker version of Normal's). They're generated in code, play through the selected
 headphones during a call and are heard even when the window is in the tray. The message sound is skipped while the
-chat is in front of you. The 🔊 button on the start screen mutes the music; *Audio settings* has switches for both.
+chat is in front of you. The 🔊 button at the top mutes the music; *Audio settings* has switches for both.
 
-**Updates:** *Check for updates* on the start screen asks GitHub for the latest release. If it's newer and has a
-`Ghost50cr4735.exe` file, *Update* downloads it (HTTPS, only from this repository's releases; size and file type are
-checked, and it isn't installed without the developer's valid **Ed25519 signature**), puts it in place of the running exe and restarts the app. GitHub is contacted **only when you press the
-button**, never automatically. If the app sits in a folder you can't write to (e.g. Program Files), it says so.
+**Updates:** when the app opens it asks GitHub for the latest release; if there's a newer one, a notice appears at the
+top. Installing is up to you: *Later* hides it until the next launch. *Update* downloads the new exe (HTTPS, only from this repository's releases; size and file type are
+checked, and it isn't installed without the developer's valid **Ed25519 signature**), puts it in place of the running exe and restarts the app. If you enter a call while it's downloading, the restart waits until the call ends.
+
+The startup check goes to GitHub directly (not through Tor), so GitHub can see your IP address and that you opened the
+app. If you don't want that, turn off *Audio settings* → *Check for updates at startup*: GitHub is then contacted only
+when you press *Check for updates* on the start screen. If the app sits in a folder you can't write to (e.g. Program Files), it says so.
 
 The signing key exists only on the developer's computer, not on GitHub: even if the GitHub account is taken over, the
 app won't install an unsigned exe. The signature also covers the version number, so an old exe can't be passed off as a
@@ -183,9 +191,8 @@ During a call **e + Enter** switches to the next effect, and typing an effect na
 
 ## Modes: Normal and Ghost
 
-The mode is chosen at the top of the setup screen. **Normal** aims for the best speed and quality, as before.
-**Ghost** picks privacy in every decision, accepting more latency and lower quality. The choice isn't saved; the
-app always opens in Normal. **Ghost rooms are separate from normal rooms:** everyone must choose Ghost to meet,
+The mode is chosen on the split screen after the start screen. **Normal** aims for the best speed and quality, as before.
+**Ghost** picks privacy in every decision, accepting more latency and lower quality. The choice isn't saved; the app asks at every launch. **Ghost rooms are separate from normal rooms:** everyone must choose Ghost to meet,
 even with the same name and password. Ghost has rooms only (the connection code is disabled because it contains
 your IP address).
 
@@ -208,7 +215,7 @@ Your username is saved on the start screen in both modes.
 
 ### Setting up a Ghost room
 
-1. Everyone selects **Ghost** at the top and enters the room name and the password. Send the invite
+1. Everyone chooses **Ghost** on the mode selection screen and enters the room name and the password. Send the invite
    text over a secure channel.
 2. **One person presses "Create room".** The others press **"Join room"**. The room exists as long as its creator
    stays online; if the creator leaves, the others wait and reconnect automatically once the room is created again.
@@ -270,7 +277,7 @@ the next time the app starts.
 
 ## Room calls (up to 8 people)
 
-1. Everyone **puts on headphones** and opens `Ghost50cr4735.exe`. You enter your username once on the start screen. The **Room** tab is open by default.
+1. Everyone **puts on headphones** and opens `Ghost50cr4735.exe`. You enter your username once on the start screen, then choose the mode. The **Room** tab is open by default.
 2. One of you fills in **Room name** and **Room password**. The 🎲 button generates a random room
    name and a strong password. Use *Copy invite text* to send the room name and password over WhatsApp or similar.
 3. Everyone enters **the same room name and the same password** and presses **Join room**. No codes to exchange.

@@ -2,7 +2,8 @@
 //! çalışan exe'nin yerine koyar ve uygulamayı yeniden başlatır.
 //!
 //! İstekler Windows'un kendi `curl.exe`'siyle yapılır (Windows 10 1803 ve sonrası; ek kütüphane yok).
-//! GitHub'a yalnızca kullanıcı "Güncellemeleri denetle"ye basınca gidilir.
+//! GitHub'a uygulama açılınca (ayarlardan kapatılabilir) ve "Güncellemeleri denetle"ye basınca gidilir;
+//! indirme ve kurma yalnızca kullanıcı "Güncelle"ye basınca yapılır.
 //! İndirilen exe, geliştiricinin çevrimdışı anahtarıyla imzalanmamışsa kurulmaz (bkz. `imza.rs`).
 
 use serde::Serialize;
@@ -51,11 +52,13 @@ pub struct Denetim {
     sayfa: Option<String>,
     /// Yeni sürümde indirilebilir exe var mı
     indirilebilir: bool,
+    /// İmzası yayımlanmış mı (yayımlanmadan kurulamaz)
+    imzali: bool,
 }
 
 #[derive(Serialize, Clone)]
 pub struct Ilerleme {
-    /// "yok" | "iniyor" | "bitti" | "hata"
+    /// "yok" | "iniyor" | "bekliyor" (görüşmenin bitmesini) | "bitti" | "hata"
     durum: &'static str,
     inen: u64,
     toplam: u64,
@@ -115,7 +118,7 @@ fn denetle() -> Result<Denetim, String> {
         "200" => {}
         // Depoda henüz yayımlanmış sürüm yok
         "404" => {
-            return Ok(Denetim { simdiki: SURUM, son: None, yeni: false, sayfa: None, indirilebilir: false });
+            return Ok(Denetim { simdiki: SURUM, son: None, yeni: false, sayfa: None, indirilebilir: false, imzali: false });
         }
         k => return Err(format!("GitHub yanıtı: {k}")),
     }
@@ -135,12 +138,14 @@ fn denetle() -> Result<Denetim, String> {
     });
     let indirilebilir = yeni && varlik.is_some();
     *BEKLEYEN.lock().unwrap() = if yeni { varlik } else { None };
+    let imzali = indirilebilir && imza_al(&son).is_ok();
     Ok(Denetim {
         simdiki: SURUM,
         son: Some(son),
         yeni,
         sayfa: v["html_url"].as_str().filter(|u| u.starts_with("https://github.com/")).map(String::from),
         indirilebilir,
+        imzali,
     })
 }
 
@@ -188,13 +193,18 @@ pub fn guncelle(app: AppHandle) -> Result<(), String> {
     if app.state::<crate::AppState>().inner.lock().unwrap().engine.is_some() {
         return Err("Görüşme sürerken güncellenemez".into());
     }
-    if ILERLEME.lock().unwrap().durum == "iniyor" {
+    if matches!(ILERLEME.lock().unwrap().durum, "iniyor" | "bekliyor") {
         return Ok(());
     }
     let b = BEKLEYEN.lock().unwrap().take().ok_or("Önce güncellemeleri denetle")?;
     ilerleme("iniyor", b.boyut, None);
     std::thread::spawn(move || match indir_ve_kur(&b) {
         Ok(exe) => {
+            // İndirme sürerken bir görüşmeye girildiyse onu kesme: bitince yeniden başlat.
+            while app.state::<crate::AppState>().inner.lock().unwrap().engine.is_some() {
+                ilerleme("bekliyor", b.boyut, None);
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
             ilerleme("bitti", b.boyut, None);
             std::thread::sleep(std::time::Duration::from_millis(700));
             // Yeni exe, bu süreç kapanana kadar bekleyip açılır (tek kopya kuralı yüzünden).
@@ -206,7 +216,10 @@ pub fn guncelle(app: AppHandle) -> Result<(), String> {
             let _ = c.spawn();
             crate::cik(&app);
         }
-        Err(e) => ilerleme("hata", b.boyut, Some(e)),
+        Err(e) => {
+            ilerleme("hata", b.boyut, Some(e));
+            *BEKLEYEN.lock().unwrap() = Some(b); // "Tekrar dene" yeniden denetlemeden çalışsın
+        }
     });
     Ok(())
 }

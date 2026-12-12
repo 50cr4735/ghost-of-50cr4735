@@ -42,7 +42,7 @@ kendi klasörlerinden birine koy (ör. `Belgeler\Ghost50cr4735`).
 - **"Windows bilgisayarınızı korudu" (SmartScreen):** exe ücretli bir sertifikayla imzalı olmadığı için Windows ilk
   açılışta uyarabilir. **Ek bilgi → Yine de çalıştır**'a tıkla.
 - **Güvenlik duvarı:** Windows sorarsa **İzin ver**'i seç; yoksa görüşme bağlanamaz.
-- **Güncelleme:** giriş ekranında *Güncellemeleri denetle* → *Güncelle*.
+- **Güncelleme:** yeni sürüm çıkınca uygulama açılışta haber verir; istersen *Güncelle*'ye basarsın.
 - Her sürüm bu deponun kaynak kodundan GitHub Actions ile derlenir (bkz. `.github/workflows/release.yml`); sürüm
   notlarında exe'nin SHA-256 özeti yazar. Şimdilik yalnızca Windows destekleniyor; diğer platformların indirmeleri
   ileride buraya eklenecek.
@@ -69,19 +69,26 @@ WebView2'yi kullanır (Chromium'u paketlemez, bu yüzden küçük ve hafiftir). 
 
 **Giriş ekranı:** her açılışta kısa bir açılış animasyonu (taş büstün hayalete dönüşmesi, sonunda
 "GHOST OF 50cr4735" yazısı), kullanıcı adın, bayraklı dil seçimi, güncelleme denetimi ve bu GitHub sayfasının
-bağlantısı gelir. Ad ve dil yalnızca burada sorulur; değiştirmek için görüşme dışında üstteki **← Geri**
-düğmesine bas.
+bağlantısı gelir. Ad ve dil yalnızca burada sorulur.
 
-**Sesler:** giriş ekranının müziği orada kaldığın sürece çalar (açılıştan sonra sakin bölüm kesintisiz döner;
-pencere gizliyken durur). Katılma ve ayrılma, yeni mesaj, mikrofonu kapatıp açma ve mod değiştirme kısa seslerle
-duyulur (Ghost'un kendine özgü ürpertici bir sesi var). Sesler kodla üretilir, görüşmede seçili kulaklıktan çıkar ve
-pencere tepsideyken de duyulur. Sohbet önündeyken mesaj sesi çalmaz. Giriş ekranındaki 🔊 düğmesi müziği kapatır;
+**Mod seçimi:** *Devam et*'ten sonra ekran ikiye bölünür: solda koyu yeşil **Normal**, sağda koyu kırmızı **Ghost**.
+Seçtiğin tarafın renkleri ve manzarası uygulamanın teması olur. Görüşme dışında üstteki **← Geri** bu ekrana,
+oradaki geri düğmesi de giriş ekranına döner.
+
+**Sesler:** giriş ve mod seçimi ekranlarında önce açılışın müziği, sonra onu yumuşakça devralan 96 saniyelik sakin bir parça çalar. Mod seçince o modun fon müziği başlar (Normal'de
+huzurlu, Ghost'ta karanlık ve gizemli) ve bir odaya ya da görüşmeye girene kadar kesintisiz döner; görüşme bitince geri
+gelir, pencere gizliyken durur. Üç parça da bu proje için kodla üretildi (`araclar/fon_muzigi.py`). Katılma ve ayrılma, yeni mesaj, mikrofonu kapatıp açma ve mod değiştirme kısa seslerle
+duyulur (Ghost'unki Normal'in sesinin daha kalın ve karanlık hali). Sesler kodla üretilir, görüşmede seçili kulaklıktan çıkar ve
+pencere tepsideyken de duyulur. Sohbet önündeyken mesaj sesi çalmaz. Üstteki 🔊 düğmesi müziği kapatır;
 *Ses ayarları*'nda ikisi için de anahtar var.
 
-**Güncelleme:** giriş ekranındaki *Güncellemeleri denetle* GitHub'daki son sürümü sorar. Daha yeniyse ve içinde
-`Ghost50cr4735.exe` dosyası varsa *Güncelle* onu indirir (HTTPS, yalnızca bu deponun sürümlerinden; boyut ve dosya
-türü denetlenir; geliştiricinin **Ed25519 imzası** yoksa ya da uymuyorsa kurulmaz), çalışan exe'nin yerine koyar ve uygulamayı yeniden başlatır. GitHub'a **yalnızca düğmeye
-basınca** gidilir, kendiliğinden hiç gidilmez. Uygulama yazma izni olmayan bir klasördeyse (ör. Program Files) bunu söyler.
+**Güncelleme:** uygulama açılınca GitHub'daki son sürümü sorar; daha yenisi varsa üstte bir bildirim çıkar. Kurmak senin
+kararın: *Daha sonra* dersen bir sonraki açılışa kadar sormaz. *Güncelle* yeni exe'yi indirir (HTTPS, yalnızca bu deponun sürümlerinden; boyut ve dosya
+türü denetlenir; geliştiricinin **Ed25519 imzası** yoksa ya da uymuyorsa kurulmaz), çalışan exe'nin yerine koyar ve uygulamayı yeniden başlatır. İndirme sürerken görüşmeye girersen yeniden başlatma görüşmenin bitmesini bekler.
+
+Açılıştaki denetim GitHub'a doğrudan (Tor'dan geçmeden) yapılır; yani GitHub, IP adresini ve uygulamayı açtığını
+görebilir. Bunu istemiyorsan *Ses ayarları* → *Açılışta güncelleme denetimi*'ni kapat: o zaman GitHub'a yalnızca giriş
+ekranındaki *Güncellemeleri denetle* düğmesine basınca gidilir. Uygulama yazma izni olmayan bir klasördeyse (ör. Program Files) bunu söyler.
 
 İmza anahtarı yalnızca geliştiricinin bilgisayarındadır, GitHub'da yoktur: GitHub hesabı ele geçirilse bile uygulama
 imzasız bir exe'yi kurmaz. İmza sürüm numarasını da kapsar; eski bir exe yeni sürüm diye sunulamaz. (İlk indirmeyi ve
@@ -177,9 +184,8 @@ Görüşme sırasında **e + Enter** sıradaki efekte geçer, efekt adını yaz�
 
 ## Modlar: Normal ve Ghost
 
-Kurulum ekranının üstünde mod seçilir. **Normal** bugüne kadarki gibi en iyi hızı ve kaliteyi hedefler.
-**Ghost** her kararda gizliliği seçer (gecikme ve kalite kaybını kabul ederek). Seçim kaydedilmez; uygulama hep
-Normal açılır. **Ghost odaları normal odalardan ayrıdır:** aynı ad ve parolayla bile buluşmak için herkes
+Mod, giriş ekranından sonraki ikiye bölünmüş ekranda seçilir. **Normal** bugüne kadarki gibi en iyi hızı ve kaliteyi hedefler.
+**Ghost** her kararda gizliliği seçer (gecikme ve kalite kaybını kabul ederek). Seçim kaydedilmez; her açılışta yeniden sorulur. **Ghost odaları normal odalardan ayrıdır:** aynı ad ve parolayla bile buluşmak için herkes
 Ghost'u seçmeli. Ghost'ta yalnızca oda vardır (bağlantı kodu IP adresini içerdiği için kapalıdır).
 
 | | Normal | Ghost |
@@ -201,7 +207,7 @@ Kullanıcı adın iki modda da giriş ekranında kaydedilir.
 
 ### Ghost odası nasıl kurulur
 
-1. Herkes üstten **Ghost**'u seçer, oda adını ve parolayı yazar. Davet metnini güvenli bir yoldan gönderin.
+1. Herkes mod seçiminde **Ghost**'u seçer, oda adını ve parolayı yazar. Davet metnini güvenli bir yoldan gönderin.
 2. **Bir kişi "Odayı kur"a basar.** Diğerleri **"Odaya katıl"**a basar. Oda, kuran kişi açık kaldıkça vardır;
    kuran ayrılırsa diğerleri bekler ve oda yeniden kurulunca kendiliğinden bağlanır.
 3. İlk bağlantı Tor yüzünden 10–60 saniye sürebilir. Odanın kartında Tor durumu yazar.
@@ -258,7 +264,7 @@ kalan geçici klasörler programın bir sonraki açılışında silinir.
 
 ## Odada görüşme (8 kişiye kadar)
 
-1. Herkes **kulaklık taksın** ve `Ghost50cr4735.exe`'yi açsın. Kullanıcı adını bir kez giriş ekranında yazarsın. **Oda** sekmesi açık gelir.
+1. Herkes **kulaklık taksın** ve `Ghost50cr4735.exe`'yi açsın. Kullanıcı adını bir kez giriş ekranında yazarsın, sonra modu seçersin. **Oda** sekmesi açık gelir.
 2. Biriniz **Oda adı** ve **Oda parolası** alanlarını doldursun. 🎲 düğmesi rastgele bir oda adı ve
    güçlü bir parola üretir. *Davet metnini kopyala* ile oda adını ve parolayı WhatsApp vb. ile gönderin.
 3. Herkes **aynı oda adını ve aynı parolayı** yazıp **Odaya katıl**'a bassın. Kod alışverişi yok.

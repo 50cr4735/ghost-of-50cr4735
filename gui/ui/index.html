@@ -52,11 +52,11 @@
   </svg>
 
   <!-- ───────────── Giriş ekranı (her açılışta) ───────────── -->
-  <section id="acilis" class="intro" aria-label="Giriş ekranı">
+  <section id="acilis" class="intro koyu" aria-label="Giriş ekranı">
     <div class="intro-hero">
       <video id="g-video" src="img/giris.mp4" muted playsinline preload="auto" disablepictureinpicture disableremoteplayback aria-hidden="true"></video>
       <div id="g-baslik" class="intro-title" translate="no"><span>GHOST OF</span><b>50cr4735</b></div>
-      <button id="g-muzik" class="intro-sound" type="button" aria-pressed="true" title="Giriş müziğini kapat"><svg><use href="#i-volume"/></svg></button>
+      <button id="g-muzik" class="intro-sound muzik-dugme" type="button" aria-pressed="true"><svg><use href="#i-volume"/></svg></button>
     </div>
     <div class="intro-body">
       <label class="field">
@@ -86,12 +86,36 @@
     </div>
   </section>
 
+  <!-- ───────────── Mod seçimi: girişten sonra ───────────── -->
+  <section id="secim" class="secim koyu" aria-label="Mod seçimi" hidden>
+    <div class="secim-ust">
+      <button id="sc-geri" type="button" title="Giriş ekranına dön" aria-label="Giriş ekranına dön"><svg><use href="#i-back"/></svg></button>
+      <h1>Modunu seç</h1>
+      <button id="sc-muzik" class="muzik-dugme" type="button" aria-pressed="true"><svg><use href="#i-volume"/></svg></button>
+    </div>
+    <button id="sc-normal" class="yan yan-normal" type="button">
+      <span class="simge"><img src="img/logo.png" alt=""></span>
+      <b>Normal</b>
+      <span class="alt">Performans ve kalite</span>
+      <span class="ozet"><span>En düşük gecikme</span><span>Akıcı ekran paylaşımı</span><span>Oda ya da bağlantı kodu</span></span>
+      <span class="sec">Seç</span>
+    </button>
+    <button id="sc-ghost" class="yan yan-ghost" type="button">
+      <span class="simge"><img src="img/ghost.png" alt=""></span>
+      <b>Ghost</b>
+      <span class="alt">En üst düzey gizlilik</span>
+      <span class="ozet"><span>Her şey Tor üzerinden</span><span>IP adresini kimse görmez</span><span>Ses biraz gecikir</span></span>
+      <span class="sec">Seç</span>
+    </button>
+  </section>
+
   <header class="top">
     <div id="marka" class="brand" role="button" tabindex="0" title="Giriş ekranına dön"><img class="logo" src="img/marka.png" alt=""><span class="ad" translate="no"><small>Ghost of</small><b id="marka-ad">50cr4735</b></span></div>
     <div class="top-bar">
-      <button id="profil" class="profile-btn" type="button" title="Giriş ekranına dön (ad ve dil)"><svg><use href="#i-back"/></svg><span>Geri</span></button>
+      <button id="profil" class="profile-btn" type="button" title="Mod seçimine dön"><svg><use href="#i-back"/></svg><span>Geri</span></button>
+      <div id="mod-simge" class="mod-simge" role="img"><img src="img/logo.png" alt=""></div>
       <div class="top-right">
-        <div id="ghost-rozet" class="ghost-badge" hidden title="Ghost modu açık"><img src="img/ghost.png" alt=""></div>
+        <button id="ust-muzik" class="muzik-btn muzik-dugme" type="button" aria-pressed="true"><svg><use href="#i-volume"/></svg></button>
         <div id="chip" class="chip" data-kind="wait"><i></i><span>Hazırlanıyor</span></div>
       </div>
     </div>
@@ -100,14 +124,6 @@
   <main>
     <!-- ───────────── Kurulum ───────────── -->
     <section id="kurulum" class="view">
-      <div class="modes" role="radiogroup" aria-label="Mod">
-        <button id="m-normal" class="mode" role="radio" aria-checked="true" type="button">
-          <img src="img/logo.png" alt=""><span><b>Normal</b><small>Performans ve kalite</small></span>
-        </button>
-        <button id="m-ghost" class="mode" role="radio" aria-checked="false" type="button">
-          <img src="img/ghost.png" alt=""><span><b>Ghost</b><small>En üst düzey gizlilik</small></span>
-        </button>
-      </div>
       <div id="ghost-not" class="card ghost-note" hidden>
         <p class="gn-title">Ghost modu</p>
         <ul class="gn-list">
@@ -210,7 +226,8 @@
           <label class="toggle"><input type="checkbox" id="gurultu" checked><span class="sw"></span><span class="t">Gürültü bastırma<small>Fan, klavye, trafik sesini temizler</small></span></label>
           <label class="toggle"><input type="checkbox" id="agc" checked><span class="sw"></span><span class="t">Otomatik ses yükseltme<small>Kısık mikrofonu normal seviyeye çıkarır</small></span></label>
           <label class="toggle"><input type="checkbox" id="efekt-ses" checked><span class="sw"></span><span class="t">Bildirim sesleri<small>Katılma, ayrılma, mesaj, mikrofon ve mod sesleri</small></span></label>
-          <label class="toggle"><input type="checkbox" id="muzik" checked><span class="sw"></span><span class="t">Giriş ekranı müziği<small>Giriş ekranında kaldıkça çalar</small></span></label>
+          <label class="toggle"><input type="checkbox" id="muzik" checked><span class="sw"></span><span class="t">Fon müziği<small>Görüşme başlayana kadar çalar; her modun kendi müziği var</small></span></label>
+          <label class="toggle"><input type="checkbox" id="oto-guncel" checked><span class="sw"></span><span class="t">Açılışta güncelleme denetimi<small>Uygulama açılınca GitHub'a yeni sürüm sorulur (Tor'dan geçmez)</small></span></label>
         </div>
       </details>
 
@@ -337,6 +354,16 @@
       </div>
     </section>
   </main>
+
+  <div id="yeni-surum" class="yeni-surum" role="status" hidden>
+    <div class="ys-ust"><svg><use href="#i-download"/></svg><div><b id="ys-baslik"></b><p id="ys-yazi"></p></div></div>
+    <div id="ys-cubuk" class="bar slim" hidden><i></i></div>
+    <div id="ys-dugmeler" class="ys-btn">
+      <button id="ys-neler" class="btn link" type="button">Neler yeni?</button>
+      <button id="ys-sonra" class="btn link" type="button">Daha sonra</button>
+      <button id="ys-guncelle" class="btn primary" type="button"><span>Güncelle</span></button>
+    </div>
+  </div>
 
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="i18n.js"></script>

@@ -201,15 +201,7 @@ fn bell(out: &mut [f32], at: f32, f: f32, dur: f32, amp: f32) {
     }
 }
 
-struct Lcg(u32);
-impl Lcg {
-    fn next(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        (self.0 >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0
-    }
-}
-
-/// Basit Schroeder yankısı (4 tarak + 2 tüm geçiren). Ghost sesinin "boş koridor" kuyruğu.
+/// Basit Schroeder yankısı (4 tarak + 2 tüm geçiren). Ghost sesinin karanlık kuyruğu.
 fn reverb(x: &mut [f32], wet: f32, fb: f32) {
     let combs = [1557usize, 1617, 1491, 1422].map(|n| n * 109 / 100);
     let mut out = vec![0f32; x.len()];
@@ -240,43 +232,15 @@ fn reverb(x: &mut [f32], wet: f32, fb: f32) {
     }
 }
 
-/// Ghost: rüzgâr gibi süpürülen nefes + aşağı kayan, titreyen bir hayalet uğultusu, uzun soğuk yankı.
+/// Ghost: Normal'in iki notası (do–sol), iki oktav aşağıdan ve daha ağır; altında kalın bir do,
+/// ikinci notanın arkasında kısık bir mi bemol (minör gölge) ve kısa, karanlık bir yankı.
 fn ghost() -> Vec<f32> {
-    let mut x = buf(3.2);
-    // 1) Süpürülen gürültü (bant geçiren, merkez 250 → 1800 → 450 Hz)
-    let mut rng = Lcg(0x6A09_E667);
-    let (mut low, mut band) = (0f32, 0f32);
-    let n_wind = (1.5 * SR) as usize;
-    for i in 0..n_wind {
-        let t = i as f32 / SR;
-        let fc = if t < 0.45 { 250.0 * (1800.0f32 / 250.0).powf(t / 0.45) } else { 1800.0 * (450.0f32 / 1800.0).powf(((t - 0.45) / 1.05).min(1.0)) };
-        let f = 2.0 * (PI * fc / SR).sin();
-        let q = 0.35;
-        let high = rng.next() - low - q * band;
-        band += f * high;
-        low += f * band;
-        let e = (t / 0.35).min(1.0).powi(2) * (1.0 - ((t - 0.35).max(0.0) / 1.15)).clamp(0.0, 1.0);
-        x[i] += band * e * 0.33;
+    let mut x = buf(1.3);
+    for (at, f, dur, amp) in [(0.0, 261.63, 0.34, 0.12), (0.09, 392.0, 0.62, 0.1), (0.09, 311.13, 0.62, 0.045), (0.0, 130.81, 0.7, 0.09)] {
+        note(&mut x, at, f, dur, amp, 0.3);
+        note(&mut x, at, f * 1.004, dur, amp * 0.4, 0.0); // hafif vuru: ses "soğur"
     }
-    // 2) Hayalet uğultusu: 740 → 440 Hz kayan, gittikçe titreyen iki yakın ses (vuru) + alt oktav + beşli
-    let n_wail = (2.1 * SR) as usize;
-    let s0 = (0.12 * SR) as usize;
-    let mut ph = [0f32; 4];
-    for i in 0..n_wail {
-        let t = i as f32 / SR;
-        let base = 740.0 * (440.0f32 / 740.0).powf((t / 1.7).min(1.0));
-        let vib = 1.0 + (0.004 + 0.014 * (t / 1.5).min(1.0)) * (2.0 * PI * 5.2 * t).sin();
-        let f = base * vib;
-        for (p, m) in ph.iter_mut().zip([1.0, 1.007, 0.5, 1.5]) {
-            *p += 2.0 * PI * f * m / SR;
-        }
-        let e = (t / 0.3).min(1.0) * if t < 0.7 { 1.0 } else { (-(t - 0.7) / 0.45).exp() };
-        let v = ph[0].sin() * 0.5 + ph[1].sin() * 0.5 + ph[2].sin() * 0.35 + ph[3].sin() * 0.12;
-        if let Some(o) = x.get_mut(s0 + i) {
-            *o += v * e * 0.16;
-        }
-    }
-    reverb(&mut x, 0.55, 0.86);
+    reverb(&mut x, 0.3, 0.72);
     x
 }
 
@@ -344,7 +308,7 @@ fn render(c: Cue) -> Vec<f32> {
         Cue::Ghost => ghost(),
     };
     // Tepe ~-9 dBFS: görüşmedeki seslerin (≈-18 dBFS) biraz üstünde ama rahatsız etmeyecek kadar
-    let target = if c == Cue::Ghost { 0.42 } else { 0.35 };
+    let target = 0.35;
     let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
     if peak > 0.0 {
         let g = target / peak;
