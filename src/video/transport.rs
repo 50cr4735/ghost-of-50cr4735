@@ -3,7 +3,7 @@
 //!
 //! Paketler (şifreli kanalın içinde, `[tür][gönderen]` başlığından sonra):
 //! - 22 BİLGİ    `[yayın:4][en:2][boy:2][fps:1][kbps:4][bayrak:1]`        her saniye herkese (bayrak b7 = bitti)
-//! - 23 İZLE     `[yayın:4][açık:1]`                                       izleyiciden her saniye
+//! - 23 İZLE     `[yayın:4][açık:1][çözebildiği:1]`                        izleyiciden her saniye (b0 = HEVC; eski sürümler göndermez)
 //! - 24 GÖRÜNTÜ  `[yayın:4][kare:4][parça:2][adet:2][bayrak:1][zaman:4][gönderim:4][veri]` (bayrak b0 = anahtar kare)
 //! - 25 EKSİK    `[yayın:4][n:1]{[kare:4][k:1][parça:2 × k]}`             k = 0: karenin tamamı
 //! - 26 BİLDİRİM `[yayın:4][alınan:4][kayıp:4][bayt:4][anahtar iste:1][kuyruk gecikmesi ms:2][süre ms:2]`
@@ -38,6 +38,9 @@ const WATCH_TIMEOUT: Duration = Duration::from_millis(3500);
 /// Yeniden gönderme için saklanan kare sayısı (~2 sn)
 const HISTORY: usize = 150;
 pub const MIN_KBPS: u32 = 400;
+/// İZLE paketindeki bayrak: bu izleyici HEVC çözebiliyor
+const COZER_HEVC: u8 = 1;
+const HEVC_BEKLE: Duration = Duration::from_secs(5);
 /// Gönderme kuyruğu bundan uzunsa (hedef hızla ms) yeni kare kodlanmaz, bekletilir. Kodlanmış veriyi
 /// atmak kare zincirini kırar (izleyici anahtar kare bekler, donar); kodlamadan önce bekletmek yalnızca
 /// kare hızını düşürür. Hızlı değişen oyun görüntüsünde kodlayıcı hedefin birkaç katını üretebiliyor.
@@ -45,7 +48,25 @@ pub const ENCODE_HOLD_MS: f64 = 100.0;
 /// Kuyrukta (yeni kare gelmeden önce) bu kadar birikme varsa artık gecikme demek: kuyruk boşaltılır.
 const FLUSH_MS: f64 = 3000.0;
 
-/// Kodlanmış bir kare (H.264 Annex B).
+/// Görüntünün sıkıştırma biçimi. Herkes H.264 çözebilir; HEVC aynı bit hızında daha iyi görüntü verir ama
+/// yalnızca bütün izleyiciler çözebildiğini bildirirse kullanılır.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Bicim {
+    #[default]
+    H264,
+    Hevc,
+}
+
+impl Bicim {
+    pub fn ad(self) -> &'static str {
+        match self {
+            Bicim::H264 => "H.264",
+            Bicim::Hevc => "HEVC",
+        }
+    }
+}
+
+/// Kodlanmış bir kare (H.264 ya da HEVC, Annex B).
 #[derive(Clone, Debug)]
 pub struct EncodedFrame {
     pub data: Vec<u8>,
@@ -105,6 +126,8 @@ struct Watcher {
     last: Instant,
     loss: f64,
     fb_at: Instant,
+    /// HEVC çözebildiğini bildirdi
+    hevc: bool,
     /// Yolda biriken kuyruk gecikmesi (ms)
     qdelay: f64,
     /// İzleyiciye ulaşan veri hızı (kbps)
@@ -126,6 +149,8 @@ pub(crate) struct OutState {
     history: VecDeque<(u32, Vec<Arc<Vec<u8>>>)>,
     pub(crate) next_frame: u32,
     last_key_req: Instant,
+    /// HEVC çözemeyen bir izleyicinin son görüldüğü an
+    h264_gerek: Option<Instant>,
     /// Son düşürme ve son artırma
     last_rate_change: Instant,
     last_inc: Instant,
@@ -168,6 +193,7 @@ impl StreamOut {
                 history: VecDeque::new(),
                 next_frame: 0,
                 last_key_req: now - Duration::from_secs(10),
+                h264_gerek: None,
                 last_rate_change: now,
                 last_inc: now,
                 produced: 0,
@@ -212,6 +238,20 @@ impl StreamOut {
 
     pub fn watchers(&self) -> usize {
         self.inner.watcher_count.load(Ordering::Relaxed)
+    }
+
+    /// Kodlanacak biçim: HEVC yalnızca şu anki izleyicilerin hepsi çözebiliyorsa. Çözemeyen biri gelince hemen
+    /// H.264'e dönülür; o gidince biçim ileri geri oynamasın diye `HEVC_BEKLE` kadar beklenir.
+    pub fn bicim(&self) -> Bicim {
+        let mut st = self.inner.st.lock().unwrap();
+        if st.watchers.values().any(|w| !w.hevc) {
+            st.h264_gerek = Some(Instant::now());
+        }
+        if st.watchers.is_empty() || st.h264_gerek.is_some_and(|t| t.elapsed() < HEVC_BEKLE) {
+            Bicim::H264
+        } else {
+            Bicim::Hevc
+        }
     }
 
     /// Şu an izleyenlerin kimlikleri.
@@ -334,12 +374,14 @@ impl OutInner {
             return;
         }
         let now = Instant::now();
+        let hevc = b.get(5).is_some_and(|x| x & COZER_HEVC != 0);
         if b[4] == 0 {
             st.watchers.remove(&from);
         } else if let Some(w) = st.watchers.get_mut(&from) {
             w.last = now;
+            w.hevc = hevc;
         } else {
-            st.watchers.insert(from, Watcher { last: now, loss: 0.0, fb_at: now - Duration::from_secs(10), qdelay: 0.0, recv_kbps: 0.0 });
+            st.watchers.insert(from, Watcher { last: now, loss: 0.0, fb_at: now - Duration::from_secs(10), hevc, qdelay: 0.0, recv_kbps: 0.0 });
             self.key_wanted.store(true, Ordering::Release); // yeni izleyici anahtar kareyle başlasın
         }
         self.watcher_count.store(st.watchers.len(), Ordering::Relaxed);
@@ -585,6 +627,8 @@ pub(crate) struct InInner {
     sink: Mutex<FrameSink>,
     running: AtomicBool,
     start: Instant,
+    /// Bu izleyici HEVC çözebiliyor
+    hevc: AtomicBool,
 }
 
 /// İzleyici tarafı taşıma: bir kişinin yayınını alır, kareleri sırayla `sink`'e verir.
@@ -601,7 +645,7 @@ pub struct InStats {
 }
 
 impl StreamIn {
-    pub fn start(net: Net, from: u64, sink: FrameSink) -> StreamIn {
+    pub fn start(net: Net, from: u64, hevc: bool, sink: FrameSink) -> StreamIn {
         let inner = Arc::new(InInner {
             net,
             from,
@@ -626,6 +670,7 @@ impl StreamIn {
             sink: Mutex::new(sink),
             running: AtomicBool::new(true),
             start: Instant::now(),
+            hevc: AtomicBool::new(hevc),
         });
         let i = inner.clone();
         let t = thread::Builder::new()
@@ -652,6 +697,12 @@ impl StreamIn {
             st.last_key_req = Instant::now();
         }
         self.inner.feedback(true);
+    }
+
+    /// HEVC bu bilgisayarda çözülemedi: yayıncıdan H.264'e dönmesini iste.
+    pub fn hevc_yok(&self) {
+        self.inner.hevc.store(false, Ordering::Relaxed);
+        self.inner.izle();
     }
 
     pub fn stop(&self) {
@@ -880,6 +931,17 @@ impl InInner {
         self.net.send(self.from, KIND_FEEDBACK, &b);
     }
 
+    /// "İzliyorum" bildirimi (yayının kimliğini hub, bilgi paketinden öğrenip `set_stream` ile verir).
+    fn izle(&self) {
+        let s = self.st.lock().unwrap().stream;
+        if let Some(s) = s {
+            let mut b = s.to_be_bytes().to_vec();
+            b.push(1);
+            b.push(if self.hevc.load(Ordering::Relaxed) { COZER_HEVC } else { 0 });
+            self.net.send(self.from, KIND_WATCH, &b);
+        }
+    }
+
     /// Eksik parçaları iste (NACK), izlemeyi canlı tut, bildirim gönder.
     fn run(self: Arc<Self>) {
         let mut last_watch = Instant::now() - Duration::from_secs(5);
@@ -888,14 +950,7 @@ impl InInner {
             let now = Instant::now();
             if now - last_watch >= Duration::from_secs(1) {
                 last_watch = now;
-                let s = self.st.lock().unwrap().stream;
-                // Yayın kimliğini henüz bilmiyorsak 0 gönderilir; yayıncı kimliği eşleştirmez,
-                // bu yüzden hub bilgi paketinden kimliği öğrenince `set_stream` çağırır.
-                if let Some(s) = s {
-                    let mut b = s.to_be_bytes().to_vec();
-                    b.push(1);
-                    self.net.send(self.from, KIND_WATCH, &b);
-                }
+                self.izle();
             }
             if now - last_fb >= FEEDBACK_EVERY {
                 last_fb = now;

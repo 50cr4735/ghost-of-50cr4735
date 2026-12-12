@@ -27,11 +27,51 @@ function status(text, done = false) {
   shown = false;
 }
 
-// Anahtar karedeki SPS'ten çözücü kimliği: avc1.PPCCLL (profil, kısıtlar, seviye)
+// HEVC SPS'i (NAL başlığından sonrası) → çözücü kimliği (hev1.<profil>.<uyumluluk>.<kademe+düzey>.<kısıtlar>) ve
+// görünen boyut (kodlanan görüntü 8'in katına tamamlanır; fazlalık yeşil görünür, çizerken kırpılır).
+let gorunen = null; // [en, boy]
+function hevcKimlik(d) {
+  const r = [];
+  for (const b of d) {
+    const n = r.length;
+    if (b === 3 && n > 1 && !r[n - 1] && !r[n - 2] && !r.atlandi) { r.atlandi = true; continue; }
+    r.atlandi = false;
+    r.push(b);
+  }
+  if (r.length < 13) return null;
+  gorunen = null;
+  let p = 13 * 8;
+  const bit = () => { const v = (r[p >> 3] >> (7 - (p & 7))) & 1; p++; return v; };
+  const ue = () => {
+    let z = 0, v = 1;
+    while (z < 32 && p < r.length * 8 && !bit()) z++;
+    for (let i = 0; i < z; i++) v = v * 2 + bit();
+    return v - 1;
+  };
+  ue();
+  if (((r[0] >> 1) & 7) === 0 && ue() === 1) {
+    let en = ue(), boy = ue();
+    if (bit()) { const k = [ue(), ue(), ue(), ue()]; if (!k[0] && !k[2]) { en -= 2 * k[1]; boy -= 2 * k[3]; } }
+    gorunen = [en, boy];
+  }
+  let u = 0; // uyumluluk bitleri ters sırada yazılır
+  for (let i = 0; i < 32; i++) u = (u | (((r[2 + (i >> 3)] >> (7 - (i & 7))) & 1) << i)) >>> 0;
+  const kisit = r.slice(6, 12);
+  while (kisit.length > 1 && kisit[kisit.length - 1] === 0) kisit.pop();
+  return `hev1.${["", "A", "B", "C"][r[1] >> 6]}${r[1] & 31}.${u.toString(16).toUpperCase()}.${r[1] & 32 ? "H" : "L"}${r[12]}.`
+    + kisit.map((b) => b.toString(16).toUpperCase()).join(".");
+}
+
+// Anahtar karedeki SPS'ten çözücü kimliği: avc1.PPCCLL (profil, kısıtlar, seviye) ya da hev1…
+// İlk birim HEVC'de VPS/SPS/AUD'dir (0x40/0x42/0x46); bu değerler H.264'te geçersizdir.
 function codecOf(d) {
+  let hevc = null;
   for (let i = 0; i + 6 < d.length; i++) {
     if (d[i] === 0 && d[i + 1] === 0 && d[i + 2] === 1) {
-      if ((d[i + 3] & 31) === 7) {
+      if (hevc === null) hevc = [0x40, 0x42, 0x46].includes(d[i + 3]);
+      if (hevc) {
+        if (((d[i + 3] >> 1) & 63) === 33) return hevcKimlik(d.subarray(i + 5, i + 64));
+      } else if ((d[i + 3] & 31) === 7) {
         const h = (b) => b.toString(16).padStart(2, "0");
         return "avc1." + h(d[i + 4]) + h(d[i + 5]) + h(d[i + 6]);
       }
@@ -43,6 +83,34 @@ function codecOf(d) {
 
 /** Çözme nerede yapılıyor: "gpu" (ekran kartı), "cpu" (işlemci) */
 let decodeOn = "";
+
+/** Bu bilgisayar HEVC'yi ekran kartında çözebiliyor mu? (yayıncı biçimi buna göre seçer) */
+async function hevcVar() {
+  try {
+    const cfg = { codec: "hev1.1.6.L153.B0", codedWidth: 3840, codedHeight: 2160, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" };
+    return (await VideoDecoder.isConfigSupported(cfg)).supported === true;
+  } catch {
+    return false;
+  }
+}
+
+// Destekleniyor göründüğü halde çözülemiyorsa (30 sn'de 3 hata ya da hiç görüntü çıkmaması) H.264 iste.
+const hevcHata = [];
+let verilen = 0; // çözücü kurulduğundan beri verilen / çıkan kare
+let cikan = 0;
+function hevcYok() {
+  invoke("yayin_hevc_yok").catch(() => {});
+  resync();
+}
+function cozucuHata() {
+  if (codec.startsWith("hev1")) {
+    const now = performance.now();
+    hevcHata.push(now);
+    while (now - hevcHata[0] > 30000) hevcHata.shift();
+    if (hevcHata.length >= 3) return hevcYok();
+  }
+  resync();
+}
 
 async function configFor(c) {
   for (const hardwareAcceleration of ["prefer-hardware", "no-preference"]) {
@@ -56,8 +124,9 @@ async function configFor(c) {
 
 function newDecoder() {
   if (dec && dec.state !== "closed") { try { dec.close(); } catch {} }
-  dec = new VideoDecoder({ output: onFrame, error: () => resync() });
+  dec = new VideoDecoder({ output: onFrame, error: cozucuHata });
   codec = "";
+  verilen = cikan = 0;
 }
 
 // Çözücü hata verdi ya da geride kaldı: baştan kur, yayıncıdan anahtar kare iste.
@@ -71,6 +140,7 @@ function onFrame(f) {
   if (pending) pending.close();
   pending = f;
   stat.frames++;
+  cikan++;
   if (!drawing) { drawing = true; requestAnimationFrame(draw); }
 }
 
@@ -79,11 +149,15 @@ function draw() {
   const f = pending;
   pending = null;
   if (!f) return;
-  if (canvas.width !== f.displayWidth || canvas.height !== f.displayHeight) {
-    canvas.width = f.displayWidth;
-    canvas.height = f.displayHeight;
+  // HEVC'de çözücü görünen boyutu bildirmiyor (varsayılan 1280×720) ve kodlama fazlalığını kırpmıyor: boyut SPS'ten alınır.
+  const v = f.visibleRect;
+  let en = v.width, boy = v.height;
+  if (gorunen && codec.startsWith("hev1") && en >= gorunen[0] && en - gorunen[0] < 64 && boy >= gorunen[1] && boy - gorunen[1] < 64) [en, boy] = gorunen;
+  if (canvas.width !== en || canvas.height !== boy) {
+    canvas.width = en;
+    canvas.height = boy;
   }
-  g.drawImage(f, 0, 0);
+  g.drawImage(f, 0, 0, (f.displayWidth * en) / v.width, (f.displayHeight * boy) / v.height, 0, 0, en, boy);
   f.close();
   if (!shown) { shown = true; $("durum").hidden = true; }
 }
@@ -135,6 +209,7 @@ async function loop() {
         if (c && (c !== codec || dec.state !== "configured")) {
           const cfg = await configFor(c);
           if (!cfg) {
+            if (c.startsWith("hev1")) { hevcYok(); continue; }
             status(`Bu bilgisayar bu yayını çözemiyor (${c}). Windows ve Microsoft Edge WebView2 güncel mi?`, true);
             continue;
           }
@@ -150,8 +225,9 @@ async function loop() {
       if (dec.decodeQueueSize > Math.max(12, ((info && info.fps) || 60) / 5)) { resync(); continue; }
       try {
         dec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: ts * 1000, data }));
+        verilen++;
       } catch {
-        resync();
+        cozucuHata();
       }
     }
   }
@@ -159,12 +235,13 @@ async function loop() {
 
 // Ölçüm: gelen kare hızı ve veri hızı
 setInterval(() => {
+  if (codec.startsWith("hev1") && verilen > 20 && cikan === 0) hevcYok();
   const now = performance.now();
   const s = (now - stat.t) / 1000;
   const fps = Math.round(stat.frames / s);
   const mbps = (stat.bytes * 8) / s / 1e6;
   stat.frames = 0; stat.bytes = 0; stat.t = now;
-  $("olcum").textContent = ended ? "" : `${fps} FPS · ${mbps.toFixed(1)} Mbps` + (decodeOn === "gpu" ? " · ekran kartı" : decodeOn === "cpu" ? " · işlemci" : "");
+  $("olcum").textContent = ended ? "" : `${fps} FPS · ${mbps.toFixed(1)} Mbps` + (decodeOn === "gpu" ? " · ekran kartı" : decodeOn === "cpu" ? " · işlemci" : "") + (codec.startsWith("hev1") ? " · HEVC" : codec ? " · H.264" : "");
   $("olcum").title = decodeOn === "cpu"
     ? "Görüntü işlemciyle çözülüyor (ekran kartı bu biçimi çözemiyor). Yüksek çözünürlükte bilgisayarı yorabilir; daha düşük kalite iste."
     : "Gelen kare hızı ve veri hızı. Görüntü ekran kartıyla çözülüyor (Görev Yöneticisi'nde GPU → \"Video Decode\" grafiği).";
@@ -223,7 +300,7 @@ document.addEventListener("keydown", async (e) => {
     return;
   }
   try {
-    info = await invoke("yayin_izle");
+    info = await invoke("yayin_izle", { hevc: await hevcVar() });
   } catch (e) {
     status(String(e), true);
     return;

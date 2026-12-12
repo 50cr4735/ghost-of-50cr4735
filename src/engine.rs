@@ -14,6 +14,7 @@ use crate::agc::{self, Agc};
 use crate::audio;
 use crate::codec::{Decoder, Encoder, FRAME, SAMPLE_RATE};
 use crate::keyring::{Keyring, WRAP_LEN};
+use crate::esnek::Esnek;
 use crate::jitter::{Frame, JitterBuffer};
 use crate::plc::Concealer;
 use crate::resample::Resampler;
@@ -50,6 +51,10 @@ pub const KIND_STREAM_AUDIO: u8 = 21;
 pub const KIND_EXT_MIN: u8 = 7;
 /// Ekran görüntüsü parçaları (video::transport): başkası üzerinden aktarılmaz.
 pub const KIND_VIDEO_DATA: u8 = 24;
+/// [bayrak:1] b0 = bana sesin yedek kopyasını da yolla. Saniyede bir ve kayıp görülünce hemen gönderilir.
+const KIND_SES_RAPOR: u8 = 27;
+/// Bu kadar süre kayıp görülmezse yedek kopya istenmez
+const YEDEK_SURE_MS: u64 = if cfg!(test) { 3_000 } else { 30_000 };
 
 /// Bir ek kanal paketini işleyen fonksiyon: (gönderen kimliği, başlıktan sonraki gövde).
 /// Alıcı iş parçacığında çağrılır: hızlı olmalı, beklememeli.
@@ -272,6 +277,12 @@ struct Peer {
     stream_jitter: Option<JitterBuffer>,
     stream_last: u64,
     stream_volume: f32,
+    /// Aldığımız son ses sırası: konuşma, yayın sesi
+    son_sira: [Option<u32>; 2],
+    /// Bu kişiden gelen seste son kaybı gördüğümüz an
+    kayip_an: u64,
+    /// Bu kişinin son raporu: (an, yedek kopya istiyor mu). Eski sürümler rapor yollamaz: hep yedekli gönderilir.
+    rapor: Option<(u64, bool)>,
     /// Geçici X25519 açık anahtarı (ping'den) ve güvenlik kodu
     dh_pub: Option<[u8; 32]>,
     safety: Option<String>,
@@ -298,12 +309,32 @@ impl Peer {
             stream_jitter: None,
             stream_last: 0,
             stream_volume: 1.0,
+            son_sira: [None; 2],
+            kayip_an: now,
+            rapor: None,
             dh_pub: None,
             safety: None,
         }
     }
     fn direct_ok(&self, now: u64) -> bool {
         self.addr.is_some() && self.last_direct != 0 && now.saturating_sub(self.last_direct) < DIRECT_TIMEOUT_MS
+    }
+    /// Gelen ses sırasını izler; arada boşluk varsa (kayıp) true.
+    fn sira_geldi(&mut self, akis: usize, seq: u32) -> bool {
+        let son = &mut self.son_sira[akis];
+        let bosluk = son.is_some_and(|s| seq > s + 1 && seq - s < 500);
+        if son.is_none_or(|s| seq > s || s - seq > 500) {
+            *son = Some(seq);
+        }
+        bosluk
+    }
+    /// Bu kişiden yedek kopya istiyor muyuz?
+    fn yedek_iste(&self, now: u64) -> bool {
+        now.saturating_sub(self.kayip_an) < YEDEK_SURE_MS
+    }
+    /// Bu kişiye sesin yedek kopyası da gitmeli mi? (son raporu eskiyse ya da hiç yoksa: evet)
+    fn yedek_gerek(&self, now: u64) -> bool {
+        self.rapor.is_none_or(|(an, ister)| ister || now.saturating_sub(an) > 3500)
     }
     fn alive(&self, now: u64) -> bool {
         self.last_any != 0 && now.saturating_sub(self.last_any) <= 3000
@@ -325,6 +356,8 @@ struct Shared {
     /// Şifre doğrulandığı için kimliği bilinmeyenlerden de paket kabul edilir
     room_mode: bool,
     echo_test: bool,
+    /// Ghost: ses paketleri hep aynı boyda olmalı; yedek kopya hiç kesilmez, rapor da yollanmaz
+    ghost: bool,
     jitter_ms: u32,
     peers: Mutex<Vec<Peer>>,
     /// Henüz yanıt vermemiş doğrudan hedefler (ping gönderilir)
@@ -455,7 +488,23 @@ impl Shared {
     }
 
     /// Ses paketini odadaki herkese gönderir. Doğrudan gidenler için tek şifreleme yeterli.
-    fn broadcast(&self, plain: &[u8]) {
+    /// Bu andan sonra ses kaybı görülürse: yedek kopyayı hemen iste (saniyelik raporu bekleme).
+    fn kayip_gorundu(&self, peers: &mut [Peer], i: usize, now: u64) {
+        let yeni = !peers[i].yedek_iste(now);
+        peers[i].kayip_an = now;
+        if yeni && !self.ghost {
+            self.send_peer(peers, &peers[i], &self.ses_raporu(&peers[i], now), now);
+        }
+    }
+
+    fn ses_raporu(&self, p: &Peer, now: u64) -> Vec<u8> {
+        let mut v = header(KIND_SES_RAPOR, self.my_id);
+        v.push(p.yedek_iste(now) as u8);
+        v
+    }
+
+    /// Ses paketini herkese yollar; yedek kopya istemeyenlere yalnızca ilk `kisa` bayt gider.
+    fn broadcast(&self, plain: &[u8], kisa: usize) {
         if self.loss_pct > 0 && self.rand_pct() < self.loss_pct {
             return; // yapay kayıp
         }
@@ -466,22 +515,25 @@ impl Shared {
             let peers = self.peers.lock().unwrap();
             for p in peers.iter() {
                 match Self::route(&peers, p, now) {
-                    Some((a, None)) => direct.push(a),
-                    Some((a, Some(to))) => relayed.push((a, to)),
+                    Some((a, None)) => direct.push((a, self.ghost || p.yedek_gerek(now))),
+                    Some((a, Some(to))) => relayed.push((a, to, self.ghost || p.yedek_gerek(now))),
                     None => {}
                 }
             }
         }
-        if !direct.is_empty() {
-            let pkt = self.seal(plain);
-            for a in direct {
-                self.raw_send(pkt.clone(), a);
+        let icerik = |yedek: bool| if yedek { plain } else { &plain[..kisa] };
+        for yedek in [false, true] {
+            if direct.iter().any(|d| d.1 == yedek) {
+                let pkt = self.seal(icerik(yedek));
+                for (a, _) in direct.iter().filter(|d| d.1 == yedek) {
+                    self.raw_send(pkt.clone(), *a);
+                }
             }
         }
-        for (a, to) in relayed {
+        for (a, to, yedek) in relayed {
             let mut w = header(KIND_RELAY, self.my_id);
             w.extend_from_slice(&to.to_be_bytes());
-            w.extend_from_slice(plain);
+            w.extend_from_slice(icerik(yedek));
             self.send_to(&w, a);
         }
     }
@@ -603,10 +655,14 @@ impl Shared {
                 if len == 0 || len > body.len() {
                     return;
                 }
+                if peers[i].sira_geldi(0, seq) {
+                    self.kayip_gorundu(&mut peers, i, now);
+                }
+                let an = self.start.elapsed().as_secs_f64() * 1000.0;
                 let j = &mut peers[i].jitter;
-                j.insert(seq, body[..len].to_vec());
+                j.insert(seq, body[..len].to_vec(), an);
                 if body.len() > len && seq > 0 {
-                    j.insert_redundant(seq - 1, body[len..].to_vec());
+                    j.insert_redundant(seq - 1, body[len..].to_vec(), an);
                 }
             }
             KIND_PING if plain.len() >= HDR + 9 => {
@@ -693,14 +749,22 @@ impl Shared {
                 if len == 0 || len > body.len() {
                     return;
                 }
+                if peers[i].sira_geldi(1, seq) {
+                    self.kayip_gorundu(&mut peers, i, now);
+                }
+                let an = self.start.elapsed().as_secs_f64() * 1000.0;
                 let jitter_ms = self.jitter_ms;
                 let p = &mut peers[i];
                 p.stream_last = now;
                 let j = p.stream_jitter.get_or_insert_with(|| JitterBuffer::new(jitter_ms));
-                j.insert(seq, body[..len].to_vec());
+                j.insert(seq, body[..len].to_vec(), an);
                 if body.len() > len && seq > 0 {
-                    j.insert_redundant(seq - 1, body[len..].to_vec());
+                    j.insert_redundant(seq - 1, body[len..].to_vec(), an);
                 }
+            }
+            KIND_SES_RAPOR if plain.len() > HDR => {
+                self.touch(&mut peers[i], src, via, now);
+                peers[i].rapor = Some((now, plain[HDR] & 1 != 0));
             }
             k if k >= KIND_EXT_MIN => {
                 self.touch(&mut peers[i], src, via, now);
@@ -959,6 +1023,11 @@ impl Net {
         self.0.running.load(Ordering::Relaxed)
     }
     /// `kind` (≥ `KIND_EXT_MIN`) türündeki paketler bu fonksiyona gelir.
+    /// Bu kişiye sesin yedek kopyası da gitmeli mi? (ses kaybı bildirdiyse ya da durumunu bilmiyorsak)
+    pub fn yedek_gerek(&self, id: u64) -> bool {
+        let now = self.0.now_ms();
+        self.0.ghost || self.0.peers.lock().unwrap().iter().find(|p| p.id == id).is_none_or(|p| p.yedek_gerek(now))
+    }
     pub fn set_handler(&self, kind: u8, h: PacketHandler) {
         assert!(kind >= KIND_EXT_MIN && kind != KIND_STREAM_AUDIO);
         self.0.handlers.write().unwrap().insert(kind, h);
@@ -1053,6 +1122,7 @@ impl Engine {
             crypto,
             room_mode,
             echo_test: cfg.echo_test,
+            ghost: cfg.ghost,
             jitter_ms: cfg.jitter_ms,
             peers: Mutex::new(Vec::new()),
             targets: Mutex::new(session.targets.clone()),
@@ -1290,7 +1360,7 @@ impl Engine {
                 rtt += p.rtt;
                 loss += p.jitter.loss_pct();
                 st.recovered += p.jitter.recovered;
-                st.concealed += p.jitter.concealed;
+                st.concealed += p.jitter.concealed();
                 st.late += p.jitter.late;
                 st.buffer_ms = st.buffer_ms.max(p.jitter.depth_ms());
                 st.target_ms = st.target_ms.max(p.jitter.target_ms());
@@ -1585,8 +1655,9 @@ fn capture_loop(
                     pkt.extend_from_slice(&seq.to_be_bytes());
                     pkt.extend_from_slice(&(len as u16).to_be_bytes());
                     pkt.extend_from_slice(&opus_buf[..len]);
+                    let kisa = pkt.len();
                     pkt.extend_from_slice(&prev);
-                    s.broadcast(&pkt);
+                    s.broadcast(&pkt, kisa);
                     prev.clear();
                     prev.extend_from_slice(&opus_buf[..len]);
                     seq = seq.wrapping_add(1);
@@ -1647,92 +1718,143 @@ fn receiver_loop(s: Arc<Shared>) {
     }
 }
 
-/// Her kişinin jitter tamponu → Opus çözme / PLC → kişi ses düzeyi → karıştır → hoparlör
+/// Karıştırma adımı (5 ms): ses kartı tamponu gereğinden fazla dolmasın, gecikme ince ayarlansın.
+const BLOK: usize = 240;
+/// Ses kartı tamponunda tutulan ses (ms). Windows uykudan geç uyandırır ya da kart büyük parça isterse kendiliğinden büyür.
+const KART_MS: usize = 30;
+const KART_EN_COK_MS: usize = 80;
+
+/// Ses kartı tamponunun hedefi: her boşalmada 10 ms büyür, uzun süre boşalmazsa küçülür.
+struct KartTampon {
+    ms: usize,
+    bosalma: u64,
+    an: Instant,
+}
+
+impl KartTampon {
+    fn guncelle(&mut self, bosalma: u64) {
+        if bosalma > self.bosalma {
+            // İlk saniyede tampon zaten boştur; peş peşe boşalmalar tek sayılır.
+            if self.an.elapsed() > Duration::from_secs(1) {
+                self.ms = (self.ms + 10).min(KART_EN_COK_MS);
+                self.an = Instant::now();
+            }
+            self.bosalma = bosalma;
+        } else if self.ms > KART_MS && self.an.elapsed() > Duration::from_secs(300) {
+            self.ms -= 10;
+            self.an = Instant::now();
+        }
+    }
+}
+
+/// Bir kişinin çalınan akışı (konuşması ya da yayınının sesi)
+struct Calan {
+    dec: Decoder,
+    /// Kanal başına kayıp gizleyici
+    plc: Vec<Concealer>,
+    ses: Esnek,
+    /// Son ayarda sesin kısaltıldığı süre (ms)
+    uygulanan: f64,
+}
+
+/// Her kişinin jitter tamponu → Opus çözme / PLC → hız ayarı → kişi ses düzeyi → karıştır → hoparlör
 fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, out_rate: u32) {
     let _oncelik = crate::oncelik::ses();
     // Bu döngü yaşadıkça uygulama sesleri (katılma, mesaj...) bu hoparlöre karışır.
     let _cues = crate::cue::ActiveGuard::new();
     let mut rs = [Resampler::new(SAMPLE_RATE, out_rate), Resampler::new(SAMPLE_RATE, out_rate)];
-    // Konuşma: kişi → çözücü (mono). Yayın sesi: kişi → çözücü (stereo, kanal başına kayıp gizleyici).
-    let mut decs: HashMap<(u64, bool), (Decoder, Vec<Concealer>)> = HashMap::new();
+    // Konuşma: kişi → çözücü (mono). Yayın sesi: kişi → çözücü (stereo).
+    let mut calanlar: HashMap<(u64, bool), Calan> = HashMap::new();
     let mut vol = load_f32(&s.volume);
     let mut pcm = [0f32; FRAME * 2];
     let mut kanal = [[0f32; FRAME]; 2];
+    let mut blok = [[0f32; BLOK]; 2];
     // Sol ve sağ kulak
-    let mut mix = [[0f32; FRAME]; 2];
+    let mut mix = [[0f32; BLOK]; 2];
     let mut out: [Vec<f32>; 2] = std::array::from_fn(|_| Vec::with_capacity(FRAME * 2));
     let mut cift: Vec<f32> = Vec::with_capacity(FRAME * 4);
-    let mut frames: Vec<(u64, bool, Frame, f32)> = Vec::with_capacity(MAX_PEOPLE * 2);
-    let mut levels: Vec<(u64, f32)> = Vec::with_capacity(MAX_PEOPLE);
-    // Cihaz tamponunda ~40 ms ses tut (Windows uyku hassasiyeti ~15 ms). Stereo: örnek sayısı iki kat.
-    let low_water = (out_rate as usize * 40) / 1000 * 2;
+    let mut akislar: Vec<(u64, bool, f32)> = Vec::with_capacity(MAX_PEOPLE * 2);
+    // Düzey göstergeleri 20 ms'de bir güncellenir: kişi başına ve toplam kare toplamı
+    let mut duzey: HashMap<u64, f32> = HashMap::new();
+    let mut toplam = [0f32; 2];
+    let mut sayac = 0;
+    let mut kart = KartTampon { ms: KART_MS, bosalma: audio::UNDERRUNS.load(Ordering::Relaxed), an: Instant::now() };
 
     while s.running.load(Ordering::Relaxed) {
-        while prod.occupied_len() < low_water {
-            frames.clear();
+        kart.guncelle(audio::UNDERRUNS.load(Ordering::Relaxed));
+        // Stereo: örnek sayısı iki kat.
+        while prod.occupied_len() < out_rate as usize * kart.ms / 1000 * 2 {
+            let now = s.start.elapsed().as_secs_f64() * 1000.0;
+            akislar.clear();
             {
                 let mut peers = s.peers.lock().unwrap();
-                let now = s.now_ms();
                 for p in peers.iter_mut() {
-                    frames.push((p.id, false, p.jitter.pop(), p.volume));
-                    if p.stream_jitter.is_some() && now.saturating_sub(p.stream_last) > 3000 {
+                    akislar.push((p.id, false, p.volume));
+                    if p.stream_jitter.is_some() && (now as u64).saturating_sub(p.stream_last) > 3000 {
                         p.stream_jitter = None; // yayın bitti ya da izlemeyi bıraktık
                     }
-                    if let Some(j) = p.stream_jitter.as_mut() {
-                        frames.push((p.id, true, j.pop(), p.stream_volume * p.volume.min(1.0)));
+                    if p.stream_jitter.is_some() {
+                        akislar.push((p.id, true, p.stream_volume * p.volume.min(1.0)));
                     }
                 }
             }
-            decs.retain(|k, _| frames.iter().any(|f| f.0 == k.0 && f.1 == k.1));
+            calanlar.retain(|k, _| akislar.iter().any(|f| f.0 == k.0 && f.1 == k.1));
             mix.iter_mut().for_each(|m| m.fill(0.0));
-            levels.clear();
-            for (id, stream, frame, pv) in frames.drain(..) {
+            for &(id, stream, pv) in &akislar {
                 let ch = if stream { 2 } else { 1 };
-                let (dec, plc) = match decs.entry((id, stream)) {
+                let c = match calanlar.entry((id, stream)) {
                     std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                     std::collections::hash_map::Entry::Vacant(e) => match if stream { Decoder::new_stereo() } else { Decoder::new() } {
-                        Ok(d) => e.insert((d, (0..ch).map(|_| Concealer::new()).collect())),
+                        Ok(dec) => e.insert(Calan { dec, plc: (0..ch).map(|_| Concealer::new()).collect(), ses: Esnek::new(ch), uygulanan: 0.0 }),
                         Err(_) => continue,
                     },
                 };
-                if let Frame::Packet { data, .. } = &frame {
-                    dec.decode(data, &mut pcm);
-                }
-                for (c, (x, plc)) in kanal.iter_mut().zip(plc.iter_mut()).enumerate() {
-                    match &frame {
-                        Frame::Silence => plc.silence(x),
-                        Frame::Packet { jump, .. } => {
-                            if *jump {
-                                plc.discontinuity();
-                            }
-                            x.iter_mut().zip(pcm[c..].iter().step_by(ch)).for_each(|(a, b)| *a = *b);
-                            plc.good(x);
+                while c.ses.len() < BLOK {
+                    let frame = {
+                        let mut peers = s.peers.lock().unwrap();
+                        let j = peers.iter_mut().find(|p| p.id == id).and_then(|p| if stream { p.stream_jitter.as_mut() } else { Some(&mut p.jitter) });
+                        j.map_or(Frame::Silence, |j| j.pop(now, std::mem::take(&mut c.uygulanan)))
+                    };
+                    let (n, ayar) = match &frame {
+                        Frame::Silence => (BLOK, 0.0),
+                        Frame::Lost(ms) => (((ms * SAMPLE_RATE as f64 / 1000.0) as usize).clamp(1, FRAME), 0.0),
+                        Frame::Packet { data, ayar, .. } => {
+                            c.dec.decode(data, &mut pcm);
+                            (FRAME, *ayar)
                         }
-                        Frame::Lost => plc.conceal(x),
+                    };
+                    for (i, (x, plc)) in kanal.iter_mut().zip(c.plc.iter_mut()).enumerate() {
+                        let x = &mut x[..n];
+                        match &frame {
+                            Frame::Silence => plc.silence(x),
+                            Frame::Packet { jump, .. } => {
+                                if *jump {
+                                    plc.discontinuity();
+                                }
+                                x.iter_mut().zip(pcm[i..].iter().step_by(ch)).for_each(|(a, b)| *a = *b);
+                                plc.good(x);
+                            }
+                            Frame::Lost(_) => plc.conceal(x),
+                        }
                     }
+                    let parca = [&kanal[0][..n], &kanal[1][..n]];
+                    c.uygulanan = c.ses.ekle(&parca[..ch], ayar);
                 }
+                c.ses.al(&mut blok);
                 if !stream {
-                    levels.push((id, rms(&kanal[0])));
+                    *duzey.entry(id).or_default() += blok[0].iter().map(|x| x * x).sum::<f32>();
                 }
-                for (c, m) in mix.iter_mut().enumerate() {
-                    for (m, v) in m.iter_mut().zip(&kanal[c.min(ch - 1)]) {
+                for (m, b) in mix.iter_mut().zip(&blok) {
+                    for (m, v) in m.iter_mut().zip(b) {
                         *m += v * pv;
                     }
                 }
             }
-            if !levels.is_empty() {
-                let mut peers = s.peers.lock().unwrap();
-                for (id, l) in &levels {
-                    if let Some(p) = peers.iter_mut().find(|p| p.id == *id) {
-                        p.level = *l;
-                    }
-                }
-            }
-            // Ana ses düzeyi: kare boyunca yumuşak geçiş + sınırlayıcı (birkaç kişi aynı anda konuşsa da kırpmaz).
-            let target_vol = load_f32(&s.volume);
+            // Ana ses düzeyi: blok boyunca yumuşak geçiş + sınırlayıcı (birkaç kişi aynı anda konuşsa da kırpmaz).
+            let target_vol = vol + (load_f32(&s.volume) - vol).clamp(-0.25, 0.25);
             for m in mix.iter_mut() {
                 for (i, x) in m.iter_mut().enumerate() {
-                    *x *= vol + (target_vol - vol) * (i as f32 + 1.0) / FRAME as f32;
+                    *x *= vol + (target_vol - vol) * (i as f32 + 1.0) / BLOK as f32;
                 }
             }
             // Uygulama sesleri: hoparlör kısıksa onlar da kısık, ama %100'ün üstüne çıkmaz.
@@ -1742,7 +1864,21 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, out_rate: u32)
                 *x = agc::soft_limit(*x);
             }
             vol = target_vol;
-            store_f32(&s.speaker_now, rms(&mix[0]).max(rms(&mix[1])));
+            for (t, m) in toplam.iter_mut().zip(&mix) {
+                *t += m.iter().map(|x| x * x).sum::<f32>();
+            }
+            sayac += 1;
+            if sayac == FRAME / BLOK {
+                sayac = 0;
+                let t = std::mem::take(&mut toplam);
+                store_f32(&s.speaker_now, (t[0].max(t[1]) / FRAME as f32).sqrt());
+                let mut peers = s.peers.lock().unwrap();
+                for (id, e) in duzey.drain() {
+                    if let Some(p) = peers.iter_mut().find(|p| p.id == id) {
+                        p.level = (e / FRAME as f32).sqrt();
+                    }
+                }
+            }
             for c in 0..2 {
                 out[c].clear();
                 rs[c].process(&mix[c], &mut out[c]);
@@ -1753,7 +1889,7 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, out_rate: u32)
                 prod.push_slice(&cift);
             }
         }
-        // 40 ms tampon, 8 ms'lik uykuya rahatça yeter.
+        // 30 ms tampon, 8 ms'lik uykuya yeter.
         thread::sleep(Duration::from_millis(8));
     }
 }
@@ -1804,6 +1940,9 @@ fn ping_loop(s: Arc<Shared>) {
 
             let ping = s.ping_packet(&peers, now);
             for p in peers.iter() {
+                if tick % 4 == 0 && !s.ghost && p.alive(now) {
+                    s.send_peer(&peers, p, &s.ses_raporu(p, now), now);
+                }
                 if p.direct_ok(now) {
                     if tick % 4 == 0 {
                         s.send_to(&ping, p.addr.unwrap());
@@ -1840,6 +1979,36 @@ fn ping_loop(s: Arc<Shared>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Yedek kopya: temiz hatta bir süre sonra kesilir; kayıplı hatta ve Ghost'ta hep gider.
+    #[test]
+    fn yedek_kopya_yalnizca_kayipta() {
+        let mk = |targets: Vec<SocketAddr>, kayip: u8, ghost: bool| {
+            let sock = bind_socket(Some(0), false).unwrap();
+            let port = sock.local_addr().unwrap().port();
+            let cfg = Config {
+                denoise: false,
+                agc: false,
+                loss_pct: kayip,
+                ghost,
+                virtual_io: Some(VirtualIo { input: Arc::new(Mutex::new(|b: &mut [f32]| b.fill(0.0))), output: Arc::new(Mutex::new(Vec::new())) }),
+                ..Config::default()
+            };
+            (Engine::start(sock, Session { name: "x".into(), security: Security::RoomKey([1; 32]), targets }, cfg, Arc::new(|_| {})).unwrap(), port)
+        };
+        // (a'nın yapay kaybı, Ghost) → a, b'ye yedek yollamalı mı
+        for (kayip, ghost, beklenen) in [(0, false, false), (10, false, true), (0, true, true)] {
+            let (a, pa) = mk(vec![], kayip, ghost);
+            let (b, _) = mk(vec![SocketAddr::from(([127, 0, 0, 1], pa))], 0, ghost);
+            thread::sleep(Duration::from_millis(1500));
+            assert!(a.net().yedek_gerek(b.my_id()), "başta yedekli olmalı");
+            thread::sleep(Duration::from_millis(5500));
+            assert_eq!(a.net().yedek_gerek(b.my_id()), beklenen, "kayıp %{kayip}, ghost {ghost}");
+            assert!(!b.net().yedek_gerek(a.my_id()) || ghost, "b'nin yolunda kayıp yok");
+            a.stop();
+            b.stop();
+        }
+    }
 
     /// Sanal ses kartlı bir katılımcı: belirli frekansta sinüs "konuşur", duyduğunu biriktirir.
     fn katilimci(

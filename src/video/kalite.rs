@@ -4,6 +4,7 @@
 
 use super::encoder::HwEncoder;
 use super::gpu::{adapter_luids, Converter, Gpu};
+use super::transport::Bicim;
 use std::time::Instant;
 use windows::core::GUID;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -87,18 +88,27 @@ fn psnr(a: &[u8], b: &[u8]) -> f64 {
     10.0 * (255.0 * 255.0 / e.max(1e-6)).log10()
 }
 
-/// Windows'un yazılım H.264 çözücüsü: Annex B kare → parlaklık düzlemi
+/// Windows'un H.264 / HEVC çözücüsü (donanımsız): Annex B kare → parlaklık düzlemi
 struct Cozucu(IMFTransform, usize, usize);
 
 impl Cozucu {
-    fn new(w: usize, h: usize) -> Cozucu {
+    fn new(w: usize, h: usize, bicim: Bicim) -> Cozucu {
         const ID: GUID = GUID::from_u128(0x62CE7E72_4C71_4D20_B15D_452831A87D9D);
+        let alt = if bicim == Bicim::Hevc { MFVideoFormat_HEVC } else { MFVideoFormat_H264 };
         unsafe {
-            let t: IMFTransform = CoCreateInstance(&ID, None, CLSCTX_INPROC_SERVER).unwrap();
-            t.GetAttributes().unwrap().SetUINT32(&MF_LOW_LATENCY, 1).unwrap();
+            let t: IMFTransform = if bicim == Bicim::Hevc {
+                let i = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: alt };
+                let (mut arr, mut n) = (std::ptr::null_mut::<Option<IMFActivate>>(), 0u32);
+                MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, Some(&i), None, &mut arr, &mut n).unwrap();
+                assert!(n > 0, "Windows'ta HEVC çözücü yok");
+                (*arr).as_ref().unwrap().ActivateObject().unwrap()
+            } else {
+                CoCreateInstance(&ID, None, CLSCTX_INPROC_SERVER).unwrap()
+            };
+            let _ = t.GetAttributes().unwrap().SetUINT32(&MF_LOW_LATENCY, 1);
             let i = MFCreateMediaType().unwrap();
             i.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).unwrap();
-            i.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264).unwrap();
+            i.SetGUID(&MF_MT_SUBTYPE, &alt).unwrap();
             i.SetUINT64(&MF_MT_FRAME_SIZE, (w as u64) << 32 | h as u64).unwrap();
             t.SetInputType(0, &i, 0).unwrap();
             let c = Cozucu(t, w, h);
@@ -211,7 +221,7 @@ fn kalite_kodlama() {
     let (w, h, fps) = (1920usize, 1080usize, 30usize);
     for luid in adapter_luids() {
         let Ok(gpu) = Gpu::new(Some(luid)) else { continue };
-        for (tur, ad, kbps) in [(0u32, "yazı", 3000u32), (1, "oyun", 6000)] {
+        for (tur, ad, kbps) in [(0u32, "yazı", 3000u32), (0, "yazı", 1000), (1, "oyun", 6000), (1, "oyun", 3000)] {
             let adim = if tur == 0 { 240 } else { 96 };
             let mut conv = Converter::new(&gpu, w as u32, h as u32, w as u32, h as u32, fps as u32, 6).unwrap();
             let onbellek: Vec<(ID3D11Texture2D, Vec<u8>)> = {
@@ -234,10 +244,10 @@ fn kalite_kodlama() {
                 let t = j % (2 * n - 2);
                 if t < n { t } else { 2 * n - 2 - t }
             };
-            for (gop, hiz) in [("10", "50"), ("300", "50"), ("300", "75"), ("300", "100")] {
+            for (bicim, gop, hiz) in [(Bicim::H264, "300", "75"), (Bicim::Hevc, "300", "50"), (Bicim::Hevc, "300", "75"), (Bicim::Hevc, "300", "100")] {
                 std::env::set_var("MOKOKO_GOP", gop);
                 std::env::set_var("MOKOKO_KALITE", hiz);
-                let mut e = match HwEncoder::new(&gpu, w as u32, h as u32, fps as u32, kbps) {
+                let mut e = match HwEncoder::new(&gpu, bicim, w as u32, h as u32, fps as u32, kbps) {
                     Ok(e) => e,
                     Err(x) => {
                         println!("{}: {x}", gpu.adapter_name);
@@ -263,7 +273,7 @@ fn kalite_kodlama() {
                 let anahtar = kareler.iter().filter(|f| f.key).count();
                 let bayt: usize = kareler.iter().map(|f| f.data.len()).sum();
                 let en_buyuk = kareler.iter().skip(1).map(|f| f.data.len()).max().unwrap_or(0);
-                let c = Cozucu::new(w, h);
+                let c = Cozucu::new(w, h, bicim);
                 let mut p = Vec::new();
                 for (i, f) in kareler.iter().enumerate() {
                     for y in c.coz(&f.data, i) {
@@ -275,7 +285,7 @@ fn kalite_kodlama() {
                 let mut s = q.clone();
                 s.sort_by(|a, b| a.partial_cmp(b).unwrap());
                 println!(
-                    "{} | {ad} anahtar {gop} sn, kalite {hiz}: ortalama {ort:.2} dB, en kötü %5 {:.2} dB, {:.0} kbps, anahtar {anahtar}, en büyük kare {} KB, kodlama {:.1} ms ({} kare)",
+                    "{} | {ad} {kbps} kbps, kalite {hiz}: ortalama {ort:.2} dB, en kötü %5 {:.2} dB, {:.0} kbps, anahtar {anahtar}, en büyük kare {} KB, kodlama {:.1} ms ({} kare)",
                     e.name,
                     s.get(s.len() / 20).copied().unwrap_or(0.0),
                     bayt as f64 * 8.0 / (N as f64 / fps as f64) / 1000.0,
@@ -288,4 +298,87 @@ fn kalite_kodlama() {
     }
     std::env::remove_var("MOKOKO_GOP");
     std::env::remove_var("MOKOKO_KALITE");
+}
+
+/// HEVC SPS'i: (en çok bekleyen kare, yeniden sıralama, en çok gecikme, kimlik baytları)
+fn hevc_sps(d: &[u8]) -> Option<(u32, u32, u32, Vec<u8>)> {
+    let i = (0..d.len().saturating_sub(4)).find(|&i| d[i..i + 3] == [0, 0, 1] && d[i + 3] >> 1 & 0x3f == 33)? + 5;
+    let mut r = Vec::new();
+    for &b in &d[i..(i + 80).min(d.len())] {
+        if !(b == 3 && r.ends_with(&[0, 0])) {
+            r.push(b);
+        }
+    }
+    let mut p = 8 * 13; // kimlik + profil/düzey
+    let bit = |p: &mut usize| {
+        let v = r[*p / 8] >> (7 - *p % 8) & 1;
+        *p += 1;
+        v as u32
+    };
+    let ue = |p: &mut usize| {
+        let mut z = 0;
+        while bit(p) == 0 {
+            z += 1;
+        }
+        (0..z).fold(1, |v, _| v << 1 | bit(p)) - 1
+    };
+    ue(&mut p);
+    ue(&mut p);
+    let (w, h) = (ue(&mut p), ue(&mut p));
+    if bit(&mut p) == 1 {
+        for _ in 0..4 {
+            ue(&mut p);
+        }
+    }
+    let _ = (ue(&mut p), ue(&mut p), ue(&mut p), bit(&mut p), w, h);
+    Some((ue(&mut p) + 1, ue(&mut p), ue(&mut p), r[..13].to_vec()))
+}
+
+/// HEVC: çözücüyü bekleten bir sıralama bildiriyor mu, hız kodlama sürerken gerçekten değişiyor mu?
+#[test]
+#[ignore]
+fn hevc_gecikme_hiz() {
+    super::capture::init_thread();
+    let gpu = Gpu::new(Some(adapter_luids()[0])).unwrap();
+    let (w, h, fps) = (1920usize, 1080usize, 30usize);
+    let mut conv = Converter::new(&gpu, w as u32, h as u32, w as u32, h as u32, fps as u32, 6).unwrap();
+    let t: Vec<_> = (0..48).map(|i| doku(&gpu, &bgra(&sahne(1, w, h, i * 7 % 48)), w as u32, h as u32)).collect();
+    for b in [Bicim::H264, Bicim::Hevc] {
+        let mut e = HwEncoder::new(&gpu, b, w as u32, h as u32, fps as u32, 8000).unwrap();
+        let mut bekleme = 0;
+        for hiz in [8000u32, 2000, 5000, 1000, 8000] {
+            e.set_bitrate(hiz);
+            let (mut n, mut top, mut anahtar) = (0, 0, 0);
+            for k in 0..90 {
+                conv.load(&t[k % 48]);
+                let nv = conv.convert().unwrap();
+                while !e.wants_input() {
+                    e.poll().unwrap();
+                }
+                e.encode(&nv, (n * 33) as u64, false).unwrap();
+                let s = Instant::now();
+                let mut geldi = false;
+                while !geldi && s.elapsed().as_millis() < 60 {
+                    for f in e.poll().unwrap() {
+                        geldi = true;
+                        if n == 0 && b == Bicim::Hevc {
+                            let x = hevc_sps(&f.data).unwrap();
+                            assert_eq!(x.1, 0, "çözücüyü bekleten sıralama: {x:?}");
+                        }
+                        anahtar += f.key as u32;
+                        if k < 2 {
+                            println!("  {k}. kare: {} KB, anahtar {}", f.data.len() / 1024, f.key);
+                        }
+                        if k >= 30 {
+                            top += f.data.len();
+                        }
+                    }
+                }
+                bekleme += !geldi as u32;
+                n += 1;
+            }
+            println!("{} hedef {hiz}: {:.0} kbps, anahtar {anahtar}, sabit {}", b.ad(), top as f64 * 8.0 / 2.0 / 1000.0, e.fixed_rate);
+        }
+        println!("{} zamanında çıkmayan kare {bekleme}", b.ad());
+    }
 }

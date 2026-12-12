@@ -1,11 +1,11 @@
-//! Donanım H.264 kodlayıcı (Media Foundation): Intel Quick Sync, NVIDIA NVENC ya da AMD AMF.
+//! Donanım H.264 / HEVC kodlayıcı (Media Foundation): Intel Quick Sync, NVIDIA NVENC ya da AMD AMF.
 //! Girdi ekran kartındaki NV12 dokusudur; görüntü işlemciye hiç inmez.
 //!
 //! Donanım kodlayıcılar eşzamansızdır: "girdi istiyorum" ve "çıktı hazır" olaylarıyla çalışır.
 //! Bu sınıf olayları beklemeden (yoklayarak) işler; çağıran döngü her turda `poll` çağırır.
 
 use super::gpu::{err, Gpu};
-use super::transport::EncodedFrame;
+use super::transport::{Bicim, EncodedFrame};
 use std::mem::ManuallyDrop;
 use windows::core::{Interface, GUID, PWSTR};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
@@ -14,6 +14,7 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::VARIANT;
 
 pub struct HwEncoder {
+    activate: IMFActivate,
     mft: IMFTransform,
     events: IMFMediaEventGenerator,
     codec: Option<ICodecAPI>,
@@ -27,6 +28,7 @@ pub struct HwEncoder {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    pub bicim: Bicim,
     kbps: u32,
     frame_dur: i64,
     /// Bit hızı kodlama sürerken değiştirilemiyor (değişince kodlayıcı yeniden kurulmalı)
@@ -62,16 +64,23 @@ unsafe fn attr_string(a: &IMFActivate, key: &GUID) -> Option<String> {
 /// Donanım H.264 kodlayıcıları: (ad, satıcı kimliği "VEN_8086" gibi).
 pub fn list_encoders() -> Vec<(String, String)> {
     unsafe {
-        enum_hw()
+        enum_hw(Bicim::H264)
             .into_iter()
             .map(|a| (attr_string(&a, &MFT_FRIENDLY_NAME_Attribute).unwrap_or_default(), attr_string(&a, &MFT_ENUM_HARDWARE_VENDOR_ID_Attribute).unwrap_or_default()))
             .collect()
     }
 }
 
-unsafe fn enum_hw() -> Vec<IMFActivate> {
+fn altbicim(b: Bicim) -> GUID {
+    match b {
+        Bicim::H264 => MFVideoFormat_H264,
+        Bicim::Hevc => MFVideoFormat_HEVC,
+    }
+}
+
+unsafe fn enum_hw(bicim: Bicim) -> Vec<IMFActivate> {
     let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_NV12 };
-    let output = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_H264 };
+    let output = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: altbicim(bicim) };
     let mut arr: *mut Option<IMFActivate> = std::ptr::null_mut();
     let mut n = 0u32;
     if MFTEnumEx(
@@ -92,12 +101,16 @@ unsafe fn enum_hw() -> Vec<IMFActivate> {
     list
 }
 
-/// Annex B akışında SPS (NAL tür 7) var mı?
-fn has_sps(d: &[u8]) -> bool {
+/// Annex B akışında SPS (H.264: NAL tür 7, HEVC: 33) var mı?
+fn has_sps(d: &[u8], bicim: Bicim) -> bool {
     let mut i = 0;
     while i + 3 < d.len() {
         if d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1 {
-            if d[i + 3] & 0x1f == 7 {
+            let sps = match bicim {
+                Bicim::H264 => d[i + 3] & 0x1f == 7,
+                Bicim::Hevc => d[i + 3] >> 1 & 0x3f == 33,
+            };
+            if sps {
                 return true;
             }
             i += 3;
@@ -110,19 +123,20 @@ fn has_sps(d: &[u8]) -> bool {
 
 impl HwEncoder {
     /// `gpu` ekran kartının donanım kodlayıcısını açar.
-    pub fn new(gpu: &Gpu, width: u32, height: u32, fps: u32, kbps: u32) -> Result<HwEncoder, String> {
+    pub fn new(gpu: &Gpu, bicim: Bicim, width: u32, height: u32, fps: u32, kbps: u32) -> Result<HwEncoder, String> {
+        let bad = bicim.ad();
         unsafe {
             let ven = format!("VEN_{:04X}", gpu.vendor);
-            let all = enum_hw();
-            if all.is_empty() {
+            let all = enum_hw(bicim);
+            if all.is_empty() && bicim == Bicim::H264 {
                 return Err("Bu bilgisayarda donanım H.264 kodlayıcı bulunamadı (ekran kartı sürücüsünü güncellemeyi dene).".into());
             }
             let activate = all
                 .iter()
                 .find(|a| attr_string(a, &MFT_ENUM_HARDWARE_VENDOR_ID_Attribute).is_some_and(|v| v.eq_ignore_ascii_case(&ven)))
-                .ok_or_else(|| format!("{} için donanım H.264 kodlayıcı yok", gpu.adapter_name))?
+                .ok_or_else(|| format!("{} için donanım {bad} kodlayıcı yok", gpu.adapter_name))?
                 .clone();
-            let name = attr_string(&activate, &MFT_FRIENDLY_NAME_Attribute).unwrap_or_else(|| "Donanım H.264".into());
+            let name = attr_string(&activate, &MFT_FRIENDLY_NAME_Attribute).unwrap_or_else(|| format!("Donanım {bad}"));
             let mft: IMFTransform = activate.ActivateObject().map_err(|e| err("Kodlayıcı açılamadı", e))?;
 
             let attrs = mft.GetAttributes().map_err(|e| err("Kodlayıcı", e))?;
@@ -174,13 +188,17 @@ impl HwEncoder {
 
             let out = MFCreateMediaType().map_err(|e| err("Ortam türü", e))?;
             out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| err("Ortam türü", e))?;
-            out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264).map_err(|e| err("Ortam türü", e))?;
+            out.SetGUID(&MF_MT_SUBTYPE, &altbicim(bicim)).map_err(|e| err("Ortam türü", e))?;
             out.SetUINT32(&MF_MT_AVG_BITRATE, kbps * 1000).map_err(|e| err("Ortam türü", e))?;
             out.SetUINT64(&MF_MT_FRAME_SIZE, pack(width, height)).map_err(|e| err("Ortam türü", e))?;
             out.SetUINT64(&MF_MT_FRAME_RATE, pack(fps, 1)).map_err(|e| err("Ortam türü", e))?;
             out.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1)).map_err(|e| err("Ortam türü", e))?;
             out.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| err("Ortam türü", e))?;
-            out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32).map_err(|e| err("Ortam türü", e))?;
+            let profil = match bicim {
+                Bicim::H264 => eAVEncH264VProfile_High.0 as u32,
+                Bicim::Hevc => eAVEncH265VProfile_Main_420_8.0 as u32,
+            };
+            out.SetUINT32(&MF_MT_MPEG2_PROFILE, profil).map_err(|e| err("Ortam türü", e))?;
             let _ = out.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32);
             let _ = out.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32);
             let _ = out.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32);
@@ -215,6 +233,7 @@ impl HwEncoder {
             mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0).map_err(|e| err("Kodlayıcı başlatılamadı", e))?;
 
             Ok(HwEncoder {
+                activate,
                 mft,
                 events,
                 codec,
@@ -227,6 +246,7 @@ impl HwEncoder {
                 width,
                 height,
                 fps,
+                bicim,
                 kbps,
                 frame_dur: 10_000_000 / fps.max(1) as i64,
                 fixed_rate,
@@ -302,7 +322,7 @@ impl HwEncoder {
             buffer.Lock(&mut p, None, Some(&mut len)).map_err(|e| err("Çıktı", e))?;
             let mut data = Vec::with_capacity(len as usize + self.seq_header.len());
             let bytes = std::slice::from_raw_parts(p, len as usize);
-            if key && !has_sps(bytes) && !self.seq_header.is_empty() {
+            if key && !has_sps(bytes, self.bicim) && !self.seq_header.is_empty() {
                 data.extend_from_slice(&self.seq_header);
             }
             data.extend_from_slice(bytes);
@@ -388,9 +408,7 @@ impl Drop for HwEncoder {
             let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
             let _ = self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
             let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
-            if let Ok(s) = self.mft.cast::<IMFShutdown>() {
-                let _ = s.Shutdown();
-            }
+            let _ = self.activate.ShutdownObject();
         }
     }
 }
@@ -398,6 +416,21 @@ impl Drop for HwEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intel'in HEVC kodlayıcısı kapanınca donanım oturumunu geri vermiyor; oturum D3D aygıtına bağlı (aynı
+    /// aygıtta 8. açılış başarısız). Her açılışta aygıt da yenilenince sınır yok (`pipeline::kodlayici_yenile`).
+    #[test]
+    #[ignore]
+    fn tekrar_tekrar_acilir() {
+        super::super::capture::init_thread();
+        let luid = super::super::gpu::adapter_luids()[0];
+        for b in [Bicim::H264, Bicim::Hevc] {
+            for i in 0..30u32 {
+                let gpu = Gpu::new(Some(luid)).unwrap();
+                HwEncoder::new(&gpu, b, 1280 + i * 16, 720, 30, 3000).unwrap_or_else(|e| panic!("{} {i}. açılış: {e}", b.ad()));
+            }
+        }
+    }
 
     /// Hangi hız denetimi kipinde bit hızı kodlama sırasında değiştirilebiliyor? (her ekran kartında)
     #[test]
@@ -408,7 +441,7 @@ mod tests {
             let Ok(gpu) = Gpu::new(Some(luid)) else { continue };
             for rc in [0u32, 1, 2, 4, 5, 6] {
                 std::env::set_var("MOKOKO_RC", rc.to_string());
-                match HwEncoder::new(&gpu, 1920, 1080, 60, 8000) {
+                match HwEncoder::new(&gpu, Bicim::H264, 1920, 1080, 60, 8000) {
                     Ok(e) => {
                         let c = e.codec.as_ref().unwrap();
                         let m = unsafe { c.IsModifiable(&CODECAPI_AVEncCommonMeanBitRate) };
@@ -421,7 +454,7 @@ mod tests {
                 }
             }
             std::env::remove_var("MOKOKO_RC");
-            match HwEncoder::new(&gpu, 1920, 1080, 60, 8000) {
+            match HwEncoder::new(&gpu, Bicim::H264, 1920, 1080, 60, 8000) {
                 Ok(mut e) => {
                     e.set_bitrate(3000);
                     let c = e.codec.as_ref().unwrap();
@@ -432,7 +465,7 @@ mod tests {
                 Err(x) => println!("{} | kendi seçimi: açılamadı {x}", gpu.adapter_name),
             }
             for (w, h, fps) in [(2560, 1440, 120), (3840, 2160, 60), (3840, 2160, 120)] {
-                let r = HwEncoder::new(&gpu, w, h, fps, 30_000).map(|e| e.name.clone());
+                let r = HwEncoder::new(&gpu, Bicim::H264, w, h, fps, 30_000).map(|e| e.name.clone());
                 println!("{} | {w}×{h} {fps} FPS: {:?}", gpu.adapter_name, r);
             }
         }

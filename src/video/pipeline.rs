@@ -1,11 +1,11 @@
-//! Ekran yayını hattı: yakala → (ekran kartında) NV12'ye dönüştür/ölçekle → donanım H.264 → `StreamOut`.
+//! Ekran yayını hattı: yakala → (ekran kartında) NV12'ye dönüştür/ölçekle → donanım H.264 / HEVC → `StreamOut`.
 //! Kendi iş parçacığında çalışır. İzleyici yokken ekran yakalanmaz ve kodlama yapılmaz (ekran kartı boşta kalır).
 
 use super::capture::{init_thread, Capture, Frame};
 use super::encoder::HwEncoder;
 use super::gpu::{monitors, target_size, window_size, Converter, Gpu, Monitor};
 use super::pencere::{self, Kaynak};
-use super::transport::{StreamOut, ENCODE_HOLD_MS};
+use super::transport::{Bicim, StreamOut, ENCODE_HOLD_MS};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -25,6 +25,8 @@ pub struct Pipeline {
     running: Arc<AtomicBool>,
     thread: Mutex<Option<JoinHandle<()>>>,
     pub info: PipeInfo,
+    /// Şu anki kodlayıcı (izleyicilere göre H.264 ↔ HEVC değişebilir)
+    pub kodlayici: Arc<Mutex<(String, Bicim)>>,
     /// Çalışırken oluşan hata (yayın durduysa)
     pub error: Arc<Mutex<Option<String>>>,
     /// Son saniyede kodlanan kare sayısı
@@ -35,6 +37,9 @@ pub struct Pipeline {
 /// (Kenarından sürüklenirken her karede kodlayıcı kurulmasın.)
 const PENCERE_DURULMA: Duration = Duration::from_millis(250);
 
+/// Kodlayıcının bit hızı en sık bu aralıkla artırılır.
+const HIZ_ARTIR: Duration = Duration::from_secs(2);
+
 /// İzleyici bu kadar süre yoksa yakalama kapatılır; gelince yeniden açılır (ilk kare hemen gelir).
 const BOSTA_KAPAT: Duration = Duration::from_secs(2);
 /// İzleyici yokken döngü aralığı (yeni izleyici en çok bu kadar bekler)
@@ -44,6 +49,8 @@ struct Parts {
     /// Paylaşılan pencere (yoksa tüm ekran)
     win: Option<(isize, u32)>,
     mon: Monitor,
+    /// Seçilen ekran kartı (None: kodlayıcısı olan ilk kart)
+    luid: Option<(u32, i32)>,
     gpu: Gpu,
     /// İzleyici yokken kapalı
     cap: Option<Capture>,
@@ -62,12 +69,31 @@ fn build(mon: &Monitor, win: Option<(isize, u32)>, luid: Option<(u32, i32)>, max
     let (w, h) = hedef(win.is_some(), sw, sh, max_h);
     let conv = Converter::new(&gpu, sw, sh, w, h, fps, 6)?;
     // 120 FPS'yi (özellikle 4K'da) her kodlayıcı desteklemez: olmazsa 60 FPS ile başla.
-    let enc = match HwEncoder::new(&gpu, w, h, fps, kbps) {
+    let enc = match HwEncoder::new(&gpu, Bicim::H264, w, h, fps, kbps) {
         Ok(e) => e,
-        Err(e) if fps > 60 => HwEncoder::new(&gpu, w, h, 60, kbps).map_err(|_| e)?,
+        Err(e) if fps > 60 => HwEncoder::new(&gpu, Bicim::H264, w, h, 60, kbps).map_err(|_| e)?,
         Err(e) => return Err(e),
     };
-    Ok(Parts { win, mon: mon.clone(), gpu, cap: Some(cap), conv, enc })
+    Ok(Parts { win, mon: mon.clone(), luid, gpu, cap: Some(cap), conv, enc })
+}
+
+/// Kodlayıcıyı başka biçim, boyut ya da hızla yeniden kurar. HEVC'ye geçerken ve HEVC'den ayrılırken ekran kartı
+/// aygıtı da yenilenir: Intel'in HEVC kodlayıcısı kapanınca oturumunu geri vermiyor, aynı aygıtta 8. açılış
+/// başarısız oluyor (ölçüldü). Aygıt değişince yakalama da yeniden açılmalı (`cap` boşaltılır).
+fn kodlayici_yenile(p: &mut Parts, bicim: Bicim, w: u32, h: u32, kbps: u32) -> Result<(), String> {
+    let fps = p.enc.fps;
+    if bicim == Bicim::H264 && p.enc.bicim == Bicim::H264 {
+        p.enc = HwEncoder::new(&p.gpu, bicim, w, h, fps, kbps)?;
+        return Ok(());
+    }
+    let gpu = Gpu::new(p.luid)?;
+    let conv = Converter::new(&gpu, p.conv.in_w, p.conv.in_h, w, h, fps, 6)?;
+    let enc = HwEncoder::new(&gpu, bicim, w, h, fps, kbps)?;
+    p.cap = None;
+    p.enc = enc;
+    p.conv = conv;
+    p.gpu = gpu;
+    Ok(())
 }
 
 /// İzleyici geldi: yakalamayı yeniden aç.
@@ -87,7 +113,8 @@ impl Pipeline {
         let error = Arc::new(Mutex::new(None));
         let fps_now = Arc::new(AtomicU32::new(0));
         let (tx, rx) = mpsc::channel::<Result<PipeInfo, String>>();
-        let (r, e, f) = (running.clone(), error.clone(), fps_now.clone());
+        let kodlayici = Arc::new(Mutex::new((String::new(), Bicim::H264)));
+        let (r, e, f, kd) = (running.clone(), error.clone(), fps_now.clone(), kodlayici.clone());
         let t = thread::Builder::new()
             .name("mokoko-ekran".into())
             .spawn(move || {
@@ -136,8 +163,9 @@ impl Pipeline {
                     adapter: p.gpu.adapter_name.clone(),
                 };
                 out.set_format(info.width as u16, info.height as u16, info.fps as u8);
+                *kd.lock().unwrap() = (info.encoder.clone(), Bicim::H264);
                 let _ = tx.send(Ok(info));
-                if let Err(x) = run(&mut p, &out, &r, &f, max_h) {
+                if let Err(x) = run(&mut p, &out, &r, &f, &kd, max_h) {
                     *e.lock().unwrap() = Some(x);
                     // Arayüz tepsideyken hatayı göremez: izleyicilere bittiğini buradan bildir.
                     out.stop();
@@ -152,7 +180,7 @@ impl Pipeline {
             }
             Err(_) => return Err("Ekran yayını başlatılamadı".into()),
         };
-        Ok(Pipeline { running, thread: Mutex::new(Some(t)), info, error, fps_now })
+        Ok(Pipeline { running, thread: Mutex::new(Some(t)), info, kodlayici, error, fps_now })
     }
 
     pub fn stop(&self) {
@@ -169,7 +197,7 @@ impl Drop for Pipeline {
     }
 }
 
-fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32, max_h: u32) -> Result<(), String> {
+fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32, kodlayici: &Mutex<(String, Bicim)>, max_h: u32) -> Result<(), String> {
     let interval = Duration::from_micros(1_000_000 / p.enc.fps as u64);
     // Test: ekran durağan olsa da her kareyi kodla (kodlayıcının gerçek hızını ölçmek için).
     let force = cfg!(test) && std::env::var("MOKOKO_ZORLA").is_ok();
@@ -186,22 +214,67 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
     let mut bekleyen: Option<(Frame, Instant)> = None;
     let mut pencere_bak = start;
     let mut son_izleyici = start;
+    // HEVC bu bilgisayarda çalışmadıysa yayın boyunca bir daha denenmez
+    let mut hevc_olur = std::env::var("MOKOKO_HEVC").map_or(true, |v| v != "0");
+    // Kodlayıcıya verilip henüz çıkmamış ilk karenin anı
+    let mut cikmayan: Option<Instant> = None;
+    let mut hiz_degisti = start;
     while running.load(Ordering::Relaxed) {
-        for f in p.enc.poll()? {
-            out.push(f);
+        let mut hata = None;
+        match p.enc.poll() {
+            Ok(v) => {
+                for f in v {
+                    cikmayan = None;
+                    out.push(f);
+                }
+            }
+            Err(e) => hata = Some(e),
         }
         let want = out.target_kbps();
+
+        // Biçim: bütün izleyiciler çözebiliyorsa HEVC. HEVC kodlayıcı hata verir ya da kare çıkarmazsa H.264'e dön.
+        if p.enc.bicim == Bicim::Hevc {
+            if hata.is_some() || cikmayan.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
+                hevc_olur = false;
+            }
+        } else if let Some(e) = hata {
+            return Err(e);
+        }
+        if out.watchers() > 0 {
+            let istenen = if hevc_olur { out.bicim() } else { Bicim::H264 };
+            if istenen != p.enc.bicim {
+                let (w, h) = (p.enc.width, p.enc.height);
+                match kodlayici_yenile(p, istenen, w, h, want) {
+                    Ok(()) => {
+                        *kodlayici.lock().unwrap() = (p.enc.name.clone(), istenen);
+                        have_frame = false;
+                        pending_key = true;
+                        cikmayan = None;
+                        bekleyen = None;
+                    }
+                    Err(_) if istenen == Bicim::Hevc => hevc_olur = false, // bu kart HEVC kodlayamıyor
+                    Err(e) => return Err(e),
+                }
+            }
+        }
         if p.enc.fixed_rate {
             // Bit hızı ancak kodlayıcıyı yeniden kurarak değişiyor: büyük farkta ve en fazla 3 sn'de bir.
             let have = p.enc.bitrate();
             let far = want * 10 < have * 8 || want * 10 > have * 13;
             if far && last_rebuild.elapsed() > Duration::from_secs(3) {
-                p.enc = HwEncoder::new(&p.gpu, p.enc.width, p.enc.height, p.enc.fps, want)?;
+                let (b, w, h) = (p.enc.bicim, p.enc.width, p.enc.height);
+                kodlayici_yenile(p, b, w, h, want)?;
+                have_frame &= p.cap.is_some();
                 last_rebuild = Instant::now();
                 pending_key = true;
             }
-        } else {
+        } else if want < p.enc.bitrate() || hiz_degisti.elapsed() > HIZ_ARTIR {
+            // Kodlayıcı (Intel'de ölçüldü) her hız değişiminde tam kare üretiyor: düşüş hemen, artışlar seyrek.
+            let once = p.enc.bitrate();
             p.enc.set_bitrate(want);
+            if p.enc.bitrate() != once {
+                hiz_degisti = Instant::now();
+            }
         }
         if out.take_key_request() {
             pending_key = true;
@@ -267,12 +340,17 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
                 // Ekran çözünürlüğü ya da pencere boyutu değişti: dönüştürücüyü (gerekirse kodlayıcıyı da) yeniden kur.
                 let (w, h) = hedef(p.win.is_some(), f.width, f.height, max_h);
                 p.conv = Converter::new(&p.gpu, f.width, f.height, w, h, p.enc.fps, 6)?;
-                if (w, h) != (p.enc.width, p.enc.height) {
-                    let kbps = p.enc.bitrate();
-                    p.enc = HwEncoder::new(&p.gpu, w, h, p.enc.fps, kbps)?;
-                    out.set_format(w as u16, h as u16, p.enc.fps as u8);
-                }
                 pending_key = true;
+                if (w, h) != (p.enc.width, p.enc.height) {
+                    let (b, kbps) = (p.enc.bicim, p.enc.bitrate());
+                    kodlayici_yenile(p, b, w, h, kbps)?;
+                    cikmayan = None;
+                    out.set_format(w as u16, h as u16, p.enc.fps as u8);
+                    if p.cap.is_none() {
+                        have_frame = false; // aygıt yenilendi: kare yeni yakalamadan gelecek
+                        continue;
+                    }
+                }
             }
             p.conv.load(&f.texture);
             have_frame = true;
@@ -288,7 +366,14 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
             let room = out.queue_ms() < ENCODE_HOLD_MS;
             if watchers && have_frame && room && p.enc.wants_input() && (fresh || pending_key || refresh || force) {
                 let tex = p.conv.convert()?;
-                p.enc.encode(&tex, (now - start).as_millis() as u64, pending_key)?;
+                if let Err(e) = p.enc.encode(&tex, (now - start).as_millis() as u64, pending_key) {
+                    if p.enc.bicim == Bicim::H264 {
+                        return Err(e);
+                    }
+                    hevc_olur = false; // sıradaki turda H.264'e geçilir
+                    continue;
+                }
+                cikmayan.get_or_insert(now);
                 pending_key = false;
                 fresh = false;
                 last_encode = now;
@@ -321,6 +406,11 @@ mod tests {
     #[test]
     #[ignore]
     fn gercek_pencere() {
+        gercek_pencere_dene(false);
+        gercek_pencere_dene(true);
+    }
+
+    fn gercek_pencere_dene(hevc: bool) {
         let mk = |targets: Vec<SocketAddr>| {
             let sock = engine::bind_socket(Some(0), false).unwrap();
             let port = sock.local_addr().unwrap().port();
@@ -357,7 +447,7 @@ mod tests {
         println!("{:?}", pipe.info);
         let n = Arc::new(AtomicU32::new(0));
         let k = n.clone();
-        let _rx = hb.watch(a.my_id(), Box::new(move |_| {
+        let _rx = hb.watch(a.my_id(), hevc, Box::new(move |_| {
             k.fetch_add(1, Ordering::Relaxed);
         }));
         let mut boyutlar = vec![];
@@ -371,6 +461,8 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         let _ = c.wait();
+        println!("{:?}", pipe.kodlayici.lock().unwrap());
+        assert_eq!(pipe.kodlayici.lock().unwrap().1 == Bicim::Hevc, hevc);
         println!("bitti {:?}: {:?}, {} kare", t.elapsed(), pipe.error.lock().unwrap(), n.load(Ordering::Relaxed));
         assert_eq!(boyutlar, [(640, 360), (1000, 700), (400, 300)]);
         assert_eq!(pipe.error.lock().unwrap().as_deref(), Some("Paylaşılan pencere kapandı"));
@@ -379,6 +471,89 @@ mod tests {
         assert!(hb.streams().iter().all(|(_, i)| i.width == 0 || i.ended), "izleyici yayının bittiğini öğrenmedi");
         hb.stop();
         ha.stop();
+    }
+
+    /// Biçim izleyicilere göre: HEVC çözen tek izleyiciye HEVC; çözemeyen biri (ör. eski sürüm) gelince herkese
+    /// H.264; o gidince yeniden HEVC; izleyici "çözemedim" derse kalıcı H.264. Her geçiş anahtar kareyle başlamalı.
+    #[test]
+    #[ignore]
+    fn hevc_izleyicilere_gore() {
+        let mk = |targets: Vec<SocketAddr>| {
+            let sock = engine::bind_socket(Some(0), false).unwrap();
+            let port = sock.local_addr().unwrap().port();
+            let cfg = Config {
+                denoise: false,
+                agc: false,
+                virtual_io: Some(VirtualIo { input: Arc::new(Mutex::new(|b: &mut [f32]| b.fill(0.0))), output: Arc::new(Mutex::new(Vec::new())) }),
+                ..Config::default()
+            };
+            (Engine::start(sock, Session { name: "x".into(), security: Security::RoomKey([1; 32]), targets }, cfg, Arc::new(|_| {})).unwrap(), port)
+        };
+        let (a, pa) = mk(vec![]);
+        let (b, _) = mk(vec![SocketAddr::from(([127, 0, 0, 1], pa))]);
+        let (c, _) = mk(vec![SocketAddr::from(([127, 0, 0, 1], pa))]);
+        let (ha, hb, hc) = (VideoHub::start(a.net()), VideoHub::start(b.net()), VideoHub::start(c.net()));
+        let kod = r"Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = 'mokoko-hevc-testi'; $f.TopMost = $true;
+            $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.Location = '40,40'; $f.Size = '800,600'; $script:n = 0;
+            $t = New-Object Windows.Forms.Timer; $t.Interval = 50; $t.Add_Tick({ $script:n++; $f.BackColor = [Drawing.Color]::FromArgb($script:n * 5 % 255, 90, 60); if ($script:n -gt 600) { $f.Close() } });
+            $f.Add_Shown({ $t.Start() }); [Windows.Forms.Application]::Run($f)";
+        let mut ps = std::process::Command::new("powershell").args(["-NoProfile", "-Command", kod]).spawn().unwrap();
+        let t = Instant::now();
+        let p = loop {
+            assert!(t.elapsed() < Duration::from_secs(15), "pencere açılmadı");
+            if let Some(p) = pencere::pencereler().unwrap().into_iter().find(|p| p.baslik == "mokoko-hevc-testi") {
+                break p;
+            }
+            thread::sleep(Duration::from_millis(50));
+        };
+        let out = Arc::new(StreamOut::start(a.net(), StreamInfo { id: 7, width: 0, height: 0, fps: 30, kbps: 5000, audio: false, ended: false }));
+        ha.set_out(Some(out.clone()));
+        let pipe = Pipeline::start(out.clone(), Kaynak::Pencere { hwnd: p.hwnd, pid: p.pid }, 1080, 30, 5000).unwrap();
+        // Gelen kareler: (an, HEVC mi, anahtar mı). HEVC karesi VPS (0x40) ile, H.264 karesi SPS (0x67/0x27) ile başlar.
+        let izle = |h: &Arc<VideoHub>, hevc: bool| {
+            let v = Arc::new(Mutex::new(Vec::<(Instant, bool, bool)>::new()));
+            let k = v.clone();
+            let mut son = false;
+            let rx = h.watch(a.my_id(), hevc, Box::new(move |f: EncodedFrame| {
+                if f.key {
+                    let i = f.data.windows(3).position(|w| w == [0, 0, 1]).unwrap();
+                    son = matches!(f.data[i + 3], 0x40 | 0x42 | 0x46);
+                }
+                k.lock().unwrap().push((Instant::now(), son, f.key));
+            }));
+            (rx, v)
+        };
+        let bekle = |ad: &str, hevc: bool, en_cok: f64| {
+            let t = Instant::now();
+            while (pipe.kodlayici.lock().unwrap().1 == Bicim::Hevc) != hevc {
+                assert!(t.elapsed().as_secs_f64() < en_cok, "{ad}: biçim değişmedi");
+                thread::sleep(Duration::from_millis(10));
+            }
+            println!("{ad}: {:?} sonra {:?}", t.elapsed(), pipe.kodlayici.lock().unwrap());
+        };
+        let (rb, vb) = izle(&hb, true);
+        bekle("HEVC izleyici", true, 3.0);
+        thread::sleep(Duration::from_secs(3));
+        let (rc, vc) = izle(&hc, false);
+        bekle("eski izleyici geldi", false, 2.0);
+        thread::sleep(Duration::from_secs(3));
+        rc.stop();
+        bekle("eski izleyici gitti", true, 10.0);
+        thread::sleep(Duration::from_secs(2));
+        rb.hevc_yok();
+        bekle("çözemedim", false, 2.0);
+        thread::sleep(Duration::from_secs(2));
+        let vb = vb.lock().unwrap();
+        let en_uzun = vb.windows(2).map(|w| w[1].0 - w[0].0).max().unwrap();
+        println!("{} kare, en uzun ara {en_uzun:?}, hata {:?}", vb.len(), pipe.error.lock().unwrap());
+        assert!(vb.windows(2).all(|w| w[0].1 == w[1].1 || w[1].2), "biçim anahtar kare olmadan değişti");
+        assert!(en_uzun < Duration::from_millis(1200) && vb.len() > 150);
+        assert!(vc.lock().unwrap().iter().all(|x| !x.1), "eski izleyiciye HEVC gitti");
+        pipe.stop();
+        let _ = ps.kill();
+        for h in [hc, hb, ha] {
+            h.stop();
+        }
     }
 
     /// İzleyici yokken yakalama kapanır; izleyici gelince durağan pencerenin güncel (arada değişmiş) görüntüsü
@@ -421,7 +596,7 @@ mod tests {
         for tur in 1..=2 {
             let ilk = Arc::new(Mutex::new(None));
             let (k, t) = (ilk.clone(), Instant::now());
-            let rx = hb.watch(a.my_id(), Box::new(move |f: EncodedFrame| {
+            let rx = hb.watch(a.my_id(), false, Box::new(move |f: EncodedFrame| {
                 k.lock().unwrap().get_or_insert((t.elapsed(), f.key));
             }));
             thread::sleep(Duration::from_millis(1500));
@@ -475,7 +650,7 @@ mod tests {
         let times: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
         let (fr, tm) = (frames.clone(), times.clone());
         let w0 = Instant::now();
-        let rx = hb.watch(a.my_id(), Box::new(move |f| {
+        let rx = hb.watch(a.my_id(), false, Box::new(move |f| {
             fr.lock().unwrap().push(f);
             tm.lock().unwrap().push(Instant::now());
         }));

@@ -236,8 +236,14 @@ fn run(cap: &IAudioCaptureClient, ev: HANDLE, float: bool, kbps: i32, net: &Net,
             body.extend_from_slice(&seq.to_be_bytes());
             body.extend_from_slice(&(len as u16).to_be_bytes());
             body.extend_from_slice(&opus[..len]);
-            body.extend_from_slice(&prev);
-            net.send_many(&watchers, KIND_STREAM_AUDIO, &body);
+            let (yedekli, yedeksiz): (Vec<u64>, Vec<u64>) = watchers.iter().partition(|w| net.yedek_gerek(**w));
+            if !yedeksiz.is_empty() {
+                net.send_many(&yedeksiz, KIND_STREAM_AUDIO, &body);
+            }
+            if !yedekli.is_empty() {
+                body.extend_from_slice(&prev);
+                net.send_many(&yedekli, KIND_STREAM_AUDIO, &body);
+            }
             prev.clear();
             prev.extend_from_slice(&opus[..len]);
             seq = seq.wrapping_add(1);

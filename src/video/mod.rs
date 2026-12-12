@@ -1,6 +1,6 @@
-//! Ekran yayını: yakalama (Windows Graphics Capture) → GPU'da NV12'ye dönüştürme → donanım H.264
+//! Ekran yayını: yakalama (Windows Graphics Capture) → GPU'da NV12'ye dönüştürme → donanım H.264 / HEVC
 //! kodlayıcı (Media Foundation: Intel Quick Sync / NVIDIA NVENC / AMD AMF) → `transport` ile izleyicilere.
-//! İzleyici tarafında kareler arayüze (WebView2 içindeki donanım H.264 çözücüsüne) verilir.
+//! İzleyici tarafında kareler arayüze (WebView2 içindeki donanım çözücüsüne) verilir.
 
 pub mod transport;
 
@@ -23,7 +23,7 @@ use crate::engine::Net;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
-pub use transport::{EncodedFrame, FrameSink, StreamIn, StreamInfo, StreamOut};
+pub use transport::{Bicim, EncodedFrame, FrameSink, StreamIn, StreamInfo, StreamOut};
 use transport::{KIND_FEEDBACK, KIND_INFO, KIND_NACK, KIND_VIDEO, KIND_WATCH};
 
 /// Yayın kalitesi seçenekleri: (kimlik, ad, yükseklik, fps, en yüksek kbps).
@@ -129,8 +129,9 @@ impl VideoHub {
     }
 
     /// `from` kişisinin yayınını izlemeye başlar; kareler sırayla `sink`'e gelir.
-    pub fn watch(&self, from: u64, sink: FrameSink) -> Arc<StreamIn> {
-        let i = Arc::new(StreamIn::start(self.net.clone(), from, sink));
+    /// `hevc`: bu bilgisayar HEVC çözebiliyor (yayıncı buna göre biçim seçer).
+    pub fn watch(&self, from: u64, hevc: bool, sink: FrameSink) -> Arc<StreamIn> {
+        let i = Arc::new(StreamIn::start(self.net.clone(), from, hevc, sink));
         if let Some(info) = self.stream_of(from) {
             i.set_stream(info.id);
         }
@@ -261,7 +262,7 @@ mod tests {
         }
         let got = Arc::new(Mutex::new(0u32));
         let g = got.clone();
-        let rx = hc.watch(a.my_id(), Box::new(move |_f: EncodedFrame| *g.lock().unwrap() += 1));
+        let rx = hc.watch(a.my_id(), false, Box::new(move |_f: EncodedFrame| *g.lock().unwrap() += 1));
         out_c.lock().unwrap().clear();
         let total = 30 * 20u32; // 20 sn
         let start = Instant::now();
@@ -322,6 +323,7 @@ mod tests {
         let a_id = a.my_id();
         let rx = hb.watch(
             a_id,
+            false,
             Box::new(move |f: EncodedFrame| {
                 let n = u32::from_be_bytes(f.data[..4].try_into().unwrap());
                 let ok = f.data == sahte(n, f.key, f.data.len() - 4).data;
@@ -403,7 +405,7 @@ mod tests {
         thread::sleep(Duration::from_millis(1200));
         let got = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let g = got.clone();
-        let _rx = hb.watch(a.my_id(), Box::new(move |_f: EncodedFrame| {
+        let _rx = hb.watch(a.my_id(), false, Box::new(move |_f: EncodedFrame| {
             g.fetch_add(1, Ordering::Relaxed);
         }));
         let secs = 14u32;

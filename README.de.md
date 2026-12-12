@@ -32,18 +32,18 @@ Die App ist bewusst einfach gehalten, aber alles, was über die Gesprächsqualit
 
 | Funktion | Was sie tut |
 |---|---|
-| **Opus** (48 kHz, Vollband, 20 ms, VBR, Komplexität 10) | Weit besser als Telefonqualität bei geringer Bandbreite (~40 kbit/s Sprache, ~80 kbit/s mit Redundanz) |
+| **Opus** (48 kHz, Vollband, 20 ms, VBR, Komplexität 10) | Weit besser als Telefonqualität bei geringer Bandbreite (~40 kbit/s Sprache, ~80 kbit/s mit Redundanz bei Verlust) |
 | **DeepFilterNet3-Rauschunterdrückung** (CPU, 10 ms Latenz) | Entfernt Hintergrundgeräusche wie Lüfter, Verkehr, Brummen, Tastatur- und Mausklicks, ohne die Sprache anzutasten. Fällt auf RNNoise zurück, wenn es nicht starten kann |
 | **Echounterdrückung** | Du kannst über Lautsprecher sprechen: Was sie abspielen, wird gelernt und aus dem Mikrofon entfernt, sodass andere sich nicht selbst hören. Mit Kopfhörern bleibt der Ton unverändert. Fügt 2,7 ms hinzu |
 | **Automatische Verstärkungsregelung (AGC) + Limiter** | Hebt leise Mikrofone auf einen Standardpegel (~-18 dBFS). Passt sich nur beim Sprechen an, pumpt kein Rauschen hoch und übersteuert nie |
-| **Adaptiver Jitter-Puffer** | Sortiert verspätete oder vertauschte Pakete. Wächst, wenn das Netz schlechter wird, und schrumpft, wenn es sich erholt |
-| **Paketredundanz** | Jedes Paket trägt zusätzlich eine Kopie des vorherigen Frames, so werden einzelne Paketverluste in **voller Qualität** wiederhergestellt |
+| **Adaptiver Jitter-Puffer** | Sortiert verspätete oder vertauschte Pakete. Die Verzögerung folgt dem Netz auf die Millisekunde: Sie wächst genau so weit, wie Pakete sich verspäten; überflüssige Verzögerung wird durch unmerklich schnelleres Sprechen (gleiche Tonhöhe) abgebaut, statt Ton wegzulassen |
+| **Paketredundanz** | Solange Pakete verloren gehen, trägt jedes Paket zusätzlich eine Kopie des vorherigen Frames, so werden einzelne Verluste in **voller Qualität** wiederhergestellt. Nach 30 s ohne Verlust entfällt die Kopie, das spart Upload. Ghost-Räume senden sie immer, damit die Paketgröße nichts verrät |
 | **Eigene PLC** (Tonhöhenwiederholung) | Bei aufeinanderfolgenden Verlusten wird die letzte Grundperiode wiederholt und sanft ausgeblendet, danach weich in echtes Audio übergeblendet. Kein Klicken oder Knacken |
 | **Taktdrift-Korrektur** | Die Latenz wächst nicht mit der Zeit, wenn zwei Soundkarten mit leicht unterschiedlichem Takt laufen |
 | **Stimmverzerrer** (18 Effekte) | Anime-Mädchen, Roboter, Cyborg, Dämon, Walkie-Talkie, Höhle… Sofort umschaltbar während des Anrufs; die Gegenseite hört die veränderte Stimme |
 | **Räume (bis zu 8 Personen)** | Alle, die denselben Raumnamen und dasselbe Passwort eingeben, landen im selben Anruf. Jeder hört jeden direkt; können sich zwei nicht direkt verbinden, wird ihr Audio automatisch über ein anderes Mitglied weitergeleitet |
 | **Chat** | Textnachrichten, Bilder (mit Vorschau im Chat) und Dateien bis 8 GB, von Person zu Person, Ende-zu-Ende-verschlüsselt und mit SHA-256 geprüft |
-| **Bildschirmfreigabe** (720p30 bis 4K60) | GPU-Aufnahme + Hardware-H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), Hardware-Dekodierung bei den Zuschauern. Kann Computer-Audio einschließen |
+| **Bildschirmfreigabe** (720p30 bis 4K60) | GPU-Aufnahme + Hardware-HEVC oder -H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), Hardware-Dekodierung bei den Zuschauern. Kann Computer-Audio einschließen |
 | **ChaCha20-Poly1305 + Forward Secrecy** | Das Passwort wird mit Argon2id zu einem Schlüssel. Sprache, Chat, Dateien und Video werden mit anrufbezogenen Schlüsseln verschlüsselt, die regelmäßig erneuert werden. Ein Sicherheitscode zeigt, ob jemand dazwischensitzt |
 | **4 Sprachen** | Die Oberfläche gibt es auf Türkisch, Englisch, Deutsch und Russisch (Auswahl auf dem Startbildschirm). Standard ist die Windows-Sprache |
 | **Ping/RTT- und Verluststatistik** | Verbindungsstatus alle 5 Sekunden |
@@ -324,8 +324,8 @@ Raumschlüssels). Die Raummitglieder sehen ihn nie.
   verschlüsselte Nachrichten hin und her gehen. **Audio läuft nie über diese Server.** Einer von drei
   funktionierenden Servern reicht.
 - **Audio:** Jeder kodiert seine Stimme einmal und sendet sie direkt per UDP an alle im Raum (UDP-Hole-Punching, wie
-  bei Einzelgesprächen). ~80–110 kbit/s pro Person; in einem vollen Raum mit 8 Personen beträgt der Upload
-  ~0,8 Mbit/s. Jede Person hat ihren eigenen Jitter-Puffer und Decoder; die Stimmen werden gemischt und durch einen
+  bei Einzelgesprächen). ~50–70 kbit/s pro Person bei sauberer Leitung, ~80–110 kbit/s bei Paketverlust; in einem
+  vollen Raum mit 8 Personen beträgt der Upload ~0,5–0,8 Mbit/s. Jede Person hat ihren eigenen Jitter-Puffer und Decoder; die Stimmen werden gemischt und durch einen
   Limiter geführt.
 - **Weiterleitung:** Können sich zwei Personen nicht direkt verbinden (z. B. beide hinter symmetrischem NAT), leitet
   ein anderes Mitglied, das mit beiden verbunden ist, ihre Pakete weiter. Die Liste zeigt *„über …“*. Weil die
@@ -426,8 +426,9 @@ Maximum pro Zuschauer:
   einer kurzen Pause (beschädigte oder grüne Bilder werden nie gezeigt).
 
 **Wie funktioniert das?** Windows Graphics Capture nimmt den Bildschirm (mit Mauszeiger) in den Grafikspeicher auf →
-der Direct3D-11-Videoprozessor wandelt ihn in NV12 um und skaliert ihn → ein **Hardware-H.264**-Encoder über Media
-Foundation (geringe Latenz, keine B-Frames; spitzenbegrenztes VBR auf Intel, weil Quick Sync Bitratenänderungen im
+der Direct3D-11-Videoprozessor wandelt ihn in NV12 um und skaliert ihn → ein **Hardware-HEVC- oder -H.264**-Encoder über
+Media Foundation (HEVC, wenn die Computer aller Zuschauer es dekodieren können, weil es bei gleicher Bitrate deutlich
+besser aussieht; sonst H.264, der Wechsel geschieht im laufenden Stream; geringe Latenz, keine B-Frames; spitzenbegrenztes VBR auf Intel, weil Quick Sync Bitratenänderungen im
 CBR-Modus ignoriert) → jeder Frame wird in 1120-Byte-Teile zerlegt und in gleichmäßigen Abständen mit der 1,25-fachen
 Bitrate gesendet (Pacing, Bursts von höchstens ~5 ms). Das Bild geht nie durch die CPU. Jeder Teil trägt seine
 Sendezeit; alle 250 ms meldet der Zuschauer Verluste und wie viel zusätzliche Verzögerung er gegenüber dem Minimum
@@ -555,7 +556,8 @@ Pakete (innerhalb der Verschlüsselung) sehen so aus: `[Typ:1][Absender-ID:8][�
 Namen und die Personen, die direkt erreichbar sind), 3 Pong, 4 Weiterleitung, 5 weitergeleitet, 6 verlassen; Chat:
 7 Nachricht, 8 Nachrichtenbestätigung, 9 Dateiteil-Anforderung, 10 Dateiteil, 11 Datei nicht mehr verfügbar;
 Bildschirmfreigabe: 21 Stream-Computer-Audio, 22 Stream-Info, 23 schaut zu/schaut nicht mehr zu, 24 Videoteil (mit
-Sendezeit), 25 Anforderung fehlender Teile (NACK), 26 Verlust- und Warteschlangenbericht / Schlüsselbild-Anforderung.
+Sendezeit), 25 Anforderung fehlender Teile (NACK), 26 Verlust- und Warteschlangenbericht / Schlüsselbild-Anforderung,
+27 „schick mir die redundante Audiokopie“ ja/nein.
 (16–20 waren das frühere Stream-Format; sie werden nicht mehr genutzt, und Streams können nicht mit alten Versionen
 geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 
@@ -566,7 +568,7 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/tor.rs`: Ghost-Modus: Tor-(Arti-)Onion-Dienst und -Client, lokale UDP-Brücke, Auffüllen mit konstanter Rate
 - `src/video/`: Bildschirmfreigabe: `transport.rs` (Zerlegen, gleichmäßiges Senden, NACK, Bitratensteuerung, Zustellung in
   Reihenfolge), `gpu.rs` (Bildschirme, Direct3D 11, NV12-Umwandlung), `capture.rs` (Windows Graphics Capture),
-  `encoder.rs` (Media-Foundation-Hardware-H.264), `pipeline.rs` (Aufnahme → Umwandlung → Kodierung → Senden),
+  `encoder.rs` (Media-Foundation-Hardware-H.264/HEVC), `pipeline.rs` (Aufnahme → Umwandlung → Kodierung → Senden),
   `loopback.rs` (Computer-Audio), `pencere.rs` (teilbare Fenster), `mod.rs` (`VideoHub`: wer streamt, wer schaut zu)
 - `src/main.rs`: die Kommandozeilenversion
 - `gui/`: die Tauri-App (`src/main.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/yayin.rs` Befehle der
@@ -574,6 +576,7 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/audio.rs`: Mikrofon/Lautsprecher (cpal, WASAPI), Mono-Mikrofon, Stereo-Ausgabe
 - `src/codec.rs`: Einstellungen des Opus-Encoders/-Decoders
 - `src/jitter.rs`: adaptiver Jitter-Puffer, Wiederherstellung aus der Redundanz
+- `src/esnek.rs`: Kürzen/Dehnen der Sprache ohne Änderung der Tonhöhe, um die Verzögerung anzupassen
 - `src/plc.rs`: Verschleierung von Paketverlusten (Tonhöhenwiederholung + weiche Übergänge)
 - `src/agc.rs`: automatische Verstärkungsregelung und weicher Limiter
 - `src/cue.rs`: App-Töne (im Code erzeugte Benachrichtigungstöne, in die Lautsprecherausgabe des Anrufs gemischt)
@@ -601,7 +604,7 @@ langsamer werden.
   Argon2id abgeleitet (64 MB Speicher pro Versuch, 256 MB in Ghost), wähle trotzdem keine kurzen oder erratbaren
   Passwörter: Wer das Passwort kennt, kann dem Raum beitreten.
 - Ein Raum fasst höchstens 8 Personen. Weil jeder an jeden einzeln sendet (Mesh), wächst der Upload mit der Zahl der
-  Personen (~0,8 Mbit/s bei 8 Personen, für Heiminternet kein Problem).
+  Personen (bis ~0,8 Mbit/s bei 8 Personen, für Heiminternet kein Problem).
 - Bei der Bildschirmfreigabe sendet auch der Streamer an jeden Zuschauer einzeln: Mehrere Zuschauer in hoher Qualität
   brauchen einen schnellen Upload (siehe Tabelle oben). Bildschirmfreigabe funktioniert nur unter Windows und mit
   Grafikkarten mit Hardware-H.264-Encoder (Intel/NVIDIA/AMD-Karten etwa der letzten 10 Jahre). Geteilt wird der ganze

@@ -31,18 +31,18 @@ Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
 
 | Özellik | Ne işe yarar |
 |---|---|
-| **Opus** (48 kHz, tam bant, 20 ms, VBR, karmaşıklık 10) | Telefon kalitesinin çok üstünde, düşük bant genişliği (~40 kbps ses, yedekle birlikte ~80 kbps) |
+| **Opus** (48 kHz, tam bant, 20 ms, VBR, karmaşıklık 10) | Telefon kalitesinin çok üstünde, düşük bant genişliği (~40 kbps ses, kayıp varken yedekle birlikte ~80 kbps) |
 | **DeepFilterNet3 gürültü bastırma** (işlemcide, 10 ms gecikme) | Klavye ve fare tıkırtıları dahil fan, trafik, uğultu gibi tüm arka plan seslerini siler; konuşmaya dokunmaz. Açılamazsa RNNoise'a düşer |
 | **Yankı engelleme** | Hoparlörle konuşabilirsiniz: hoparlörün çaldığı ses öğrenilip mikrofondan çıkarılır, karşı taraf kendini duymaz. Kulaklıkta sese dokunulmaz. 2,7 ms gecikme ekler |
 | **Otomatik kazanç (AGC) + sınırlayıcı** | Kısık mikrofonlarda konuşmayı standart seviyeye (~-18 dBFS) yükseltir. Yalnızca konuşurken uyarlanır, gürültüyü şişirmez, asla kırpmaz |
-| **Uyarlanabilir jitter tamponu** | Sırası karışan/gecikmeli paketleri düzene sokar; hat titreyince geç paketi bekleyerek gerçekten derinleşir, sakinleşince fazlası yavaşça erir |
-| **Paket yedekleme** | Her paket bir önceki karenin kopyasını da taşır: tek paket kayıpları **tam kaliteyle** kurtarılır |
+| **Uyarlanabilir jitter tamponu** | Sırası karışan/gecikmeli paketleri düzene sokar. Gecikme ağı milisaniye düzeyinde izler: paket ne kadar geciktiyse o kadar artar, fazlası ses atılarak değil konuşma hissettirmeden hızlandırılarak (perde aynı kalır) eritilir |
+| **Paket yedekleme** | Hatta kayıp varken her paket bir önceki karenin kopyasını da taşır: tek paket kayıpları **tam kaliteyle** kurtarılır. 30 sn kayıp olmazsa kopya gönderilmez, yükleme azalır. Ghost odalarında hep gönderilir, paket boyu bir şey ele vermez |
 | **Kendi PLC'miz** (perde tekrarı) | Ardışık kayıplarda son sesin perde periyodu tekrarlanıp yumuşakça kısılır, gerçek sese geçişte yumuşak geçiş (crossfade) yapılır. Tık/patlama olmaz |
 | **Saat kayması düzeltmesi** | İki ses kartının saatleri farklıysa gecikme zamanla birikmez |
 | **Ses değiştirici** (18 efekt) | Anime kızı, robot, cyborg, iblis, telsiz, mağara… Görüşme sırasında anında değiştirilebilir; değişmiş sesi karşı taraf duyar |
 | **Odalar (8 kişiye kadar)** | Aynı oda adını ve parolayı yazan herkes aynı görüşmede. Herkes herkesi doğrudan duyar; doğrudan bağlanamayan iki kişinin sesi odadaki başka bir üye üzerinden otomatik aktarılır |
 | **Sohbet** | Yazılı mesajlar, görseller (sohbette önizlemeli) ve 8 GB'a kadar dosyalar; doğrudan kişiden kişiye, uçtan uca şifreli, SHA-256 ile doğrulanarak |
-| **Ekran paylaşımı** (720p30 – 4K60) | Ekran kartında yakalama + donanım H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
+| **Ekran paylaşımı** (720p30 – 4K60) | Ekran kartında yakalama + donanım HEVC ya da H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
 | **ChaCha20-Poly1305 + ileri gizlilik** | Parola Argon2id ile anahtara çevrilir; ses, sohbet, dosya ve görüntü her görüşmeye özel, düzenli yenilenen anahtarlarla şifrelenir; güvenlik koduyla araya giren olup olmadığı görülür |
 | **4 dil** | Arayüz Türkçe, İngilizce, Almanca ve Rusça kullanılabilir (giriş ekranında seçilir). İlk açılışta Windows'un dilini seçer |
 | **Ping/RTT, kayıp istatistiği** | 5 saniyede bir bağlantı durumu |
@@ -288,7 +288,8 @@ biri **başka bir odaya** düşer (parola oda anahtarının parçasıdır). Odad
   Sunucular oda adını, parolayı, kimin kim olduğunu ya da adresleri göremez; yalnızca şifreli küçük
   mesajların gidip geldiğini görür. **Ses bu sunuculardan geçmez.** Üç sunucudan biri çalışıyorsa yeterli.
 - **Ses:** Herkes sesini bir kez kodlar ve odadaki herkese doğrudan UDP ile gönderir (UDP hole punching,
-  bire bir görüşmedekiyle aynı). Kişi başı ~80–110 kbps, 8 kişilik dolu odada yükleme ~0,8 Mbps.
+  bire bir görüşmedekiyle aynı). Kişi başı temiz hatta ~50–70, kayıp varken
+  ~80–110 kbps; 8 kişilik dolu odada yükleme ~0,5–0,8 Mbps.
   Her kişinin kendi jitter tamponu ve çözücüsü vardır; sesler karıştırılıp sınırlayıcıdan geçer.
 - **Aktarma:** İki kişi arasında doğrudan yol kurulamazsa (ör. ikisi de simetrik NAT), ikisine de bağlı başka
   bir üye paketlerini aktarır. Listede *"… üzerinden"* yazar. Aktaran kişi odanın üyesi olduğu için aktardığı
@@ -375,8 +376,9 @@ sekmelerden gelir. Dosya Gezgini gibi başka programları başlatan programları
   bir anahtar kare ister ve görüntü kısa bir duraklamayla toparlanır (bozuk/yeşil görüntü gösterilmez).
 
 **Nasıl çalışıyor?** Windows Graphics Capture ekranı (fare imleci dahil) ekran kartı belleğine yakalar →
-Direct3D 11 video işlemcisi görüntüyü NV12'ye çevirip ölçekler → Media Foundation üzerinden **donanım H.264**
-kodlayıcı (düşük gecikme, B karesiz; Intel'de tepe sınırlı değişken bit hızı, çünkü Quick Sync sabit bit hızı
+Direct3D 11 video işlemcisi görüntüyü NV12'ye çevirip ölçekler → Media Foundation üzerinden **donanım HEVC ya da
+H.264** kodlayıcı (izleyenlerin hepsinin bilgisayarı çözebiliyorsa HEVC, çünkü aynı bit hızında belirgin daha iyi
+görünür; yoksa H.264, geçiş yayın sürerken olur; düşük gecikme, B karesiz; Intel'de tepe sınırlı değişken bit hızı, çünkü Quick Sync sabit bit hızı
 kipinde hız değişikliğini uygulamıyor) → kare 1120 baytlık parçalara bölünür ve bit hızının 1,25 katıyla
 düzgün aralıklarla (pacing, en fazla ~5 ms'lik yığın) gönderilir. Görüntü hiç işlemciye inmez. Her parçada
 gönderim anı vardır; izleyici yolun en kısa gecikmesine göre ne kadar fazladan beklendiğini (kuyruk gecikmesi)
@@ -496,7 +498,7 @@ Paketler (şifrelemenin içinde) `[tür:1][gönderen kimliği:8][…]` biçimind
 (adı ve doğrudan ulaşabildiği kişileri taşır), 3 pong, 4 aktar, 5 aktarıldı, 6 ayrıldım; sohbet: 7 mesaj,
 8 mesaj onayı, 9 dosya parçası isteği, 10 dosya parçası, 11 dosya artık yok; ekran paylaşımı: 21 yayının bilgisayar
 sesi, 22 yayın bilgisi, 23 izliyorum/bıraktım, 24 görüntü parçası (gönderim anıyla), 25 eksik parça isteği
-(NACK), 26 kayıp + kuyruk gecikmesi bildirimi / anahtar kare isteği. (16–20 önceki yayın biçimiydi; artık
+(NACK), 26 kayıp + kuyruk gecikmesi bildirimi / anahtar kare isteği; 27 "sesin yedek kopyasını da yolla" evet/hayır. (16–20 önceki yayın biçimiydi; artık
 kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilmedikleri türleri yok sayar.
 
 - `src/engine.rs`: ses motoru (kişi tablosu, mesh gönderim, aktarma, kişi başı jitter/çözücü, karıştırma, istatistikler). CLI ve arayüz bunu kullanır
@@ -506,7 +508,7 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/tor.rs`: Ghost modu — Tor (Arti) gizli hizmeti ve istemcisi, yerel UDP köprüsü, sabit hızlı dolgu
 - `src/video/`: ekran paylaşımı — `transport.rs` (parçalama, hızlı gönderim, NACK, bit hızı denetimi, sıralı teslim),
   `gpu.rs` (ekranlar, Direct3D 11, NV12 dönüşümü), `capture.rs` (Windows Graphics Capture), `encoder.rs`
-  (Media Foundation donanım H.264), `pipeline.rs` (yakala → dönüştür → kodla → gönder), `loopback.rs` (bilgisayar sesi),
+  (Media Foundation donanım H.264 / HEVC), `pipeline.rs` (yakala → dönüştür → kodla → gönder), `loopback.rs` (bilgisayar sesi),
   `pencere.rs` (paylaşılabilecek pencereler),
   `mod.rs` (`VideoHub`: kim yayında, kim izliyor)
 - `src/main.rs`: komut satırı sürümü
@@ -515,6 +517,7 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/audio.rs`: mikrofon/hoparlör (cpal, WASAPI), mono mikrofon, stereo çıkış
 - `src/codec.rs`: Opus kodlayıcı/çözücü ayarları
 - `src/jitter.rs`: uyarlanabilir jitter tamponu, yedekten kurtarma
+- `src/esnek.rs`: sesi perdesini değiştirmeden kısaltma/uzatma (gecikme ayarı)
 - `src/plc.rs`: paket kaybı gizleme (perde tekrarı + yumuşak geçişler)
 - `src/agc.rs`: otomatik kazanç kontrolü ve yumuşak sınırlayıcı
 - `src/cue.rs`: uygulama sesleri (kodla üretilen bildirim sesleri; görüşmenin hoparlör karışımına eklenir)
@@ -541,7 +544,7 @@ Ses geri çağırmaları kilitsiz halka tamponlarla çalışır. Bu sayede ağ v
   Parola Argon2id ile türetilir (deneme başına 64 MB / Ghost'ta 256 MB bellek), yine de kısa ve tahmin
   edilebilir parolalar seçmeyin: parolayı bilen herkes odaya girebilir.
 - Oda en fazla 8 kişidir. Herkes herkese ayrı gönderdiği için (mesh) yükleme hızı kişi sayısıyla artar
-  (8 kişide ~0,8 Mbps, ev interneti için sorun değil).
+  (8 kişide en çok ~0,8 Mbps, ev interneti için sorun değil).
 - Ekran paylaşımında da yayıncı her izleyiciye ayrı gönderir: yüksek kalitede birden çok izleyici, yüksek
   yükleme hızı ister (yukarıdaki tablo). Ekran paylaşımı yalnızca Windows'ta ve donanım H.264 kodlayıcısı olan
   ekran kartlarında (son ~10 yılın Intel/NVIDIA/AMD kartları) çalışır. Tek bir pencere değil, bütün ekran paylaşılır.

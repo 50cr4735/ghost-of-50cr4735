@@ -368,7 +368,7 @@ function renderPeople(d) {
   setRowName(me, benim, t("{0} (sen)", benim));
   put(me.state, d.sessiz ? "Mikrofonun kapalı" : "Sen");
   me.li.dataset.durum = "bagli";
-  me.meter = d.sessiz ? 0 : Math.max(level(d.mik_anlik), me.meter * 0.72);
+  me.meter = d.sessiz ? 0 : iner(level(d.mik_anlik), me.meter);
   me.av.classList.toggle("talking", me.meter > 0.45);
 
   const seen = new Set(["ben"]);
@@ -400,7 +400,7 @@ function renderPeople(d) {
     setHidden(r.code, !(ghost && k.guvenlik));
     const ipucu = kod ? tx(kod + " — karşı tarafta da aynı olmalı") : "";
     if (r.li.title !== ipucu) r.li.title = ipucu;
-    r.meter = Math.max(level(k.seviye), r.meter * 0.72);
+    r.meter = iner(level(k.seviye), r.meter);
     r.av.classList.toggle("talking", (k.durum === "bagli" || k.durum === "aktarmali") && r.meter > 0.45);
   }
   for (const [id, r] of rows) {
@@ -603,21 +603,24 @@ async function pollChat() {
   if (chat.busy) return;
   chat.busy = true;
   try {
-    const r = await invoke("sohbet", { sira: chat.sira });
-    for (const m of r.mesajlar) {
-      if (m.sira <= chat.sira) continue;
-      chat.sira = m.sira;
-      addMessage(m);
-    }
-    for (const a of r.aktarimlar) updateFile(a);
-    for (const [sira, d] of r.teslim) {
-      const tk = chat.ticks.get(sira);
-      if (!tk || tk.dataset.d === d) continue;
-      tk.dataset.d = d;
-      tk.textContent = t({ gonderiliyor: "gönderiliyor", iletildi: "✓ iletildi", kismen: "bazılarına iletilemedi", iletilemedi: "iletilemedi" }[d] || d);
-    }
+    renderChat(await invoke("sohbet", { sira: chat.sira }));
   } catch {}
   chat.busy = false;
+}
+
+function renderChat(r) {
+  for (const m of r.mesajlar) {
+    if (m.sira <= chat.sira) continue;
+    chat.sira = m.sira;
+    addMessage(m);
+  }
+  for (const a of r.aktarimlar) updateFile(a);
+  for (const [sira, d] of r.teslim) {
+    const tk = chat.ticks.get(sira);
+    if (!tk || tk.dataset.d === d) continue;
+    tk.dataset.d = d;
+    tk.textContent = t({ gonderiliyor: "gönderiliyor", iletildi: "✓ iletildi", kismen: "bazılarına iletilemedi", iletilemedi: "iletilemedi" }[d] || d);
+  }
 }
 
 async function sendMessage() {
@@ -750,6 +753,7 @@ function enterCall(b) {
   placeFx(true);
   ui.sesKart.open = false; // "Bitir" ekranın altına itilmesin; seçili efekt başlıkta görünür
   wasConnected = false;
+  imza = null;
   meterMik = meterHop = 0;
   ui.kurulum.hidden = true;
   ui.gorusme.hidden = false;
@@ -824,7 +828,7 @@ function schedule(ms) {
 }
 
 // DOM'a yalnızca değer değiştiğinde yaz: aynı değeri yeniden yazmak bile tarayıcıya stil/yerleşim/boyama
-// işi ve erişilebilirlik olayları ürettirir. Yoklama saniyede 5 kez çalıştığı için bu fark eder.
+// işi ve erişilebilirlik olayları ürettirir. Konuşulurken yoklama saniyede 5 kez çalıştığı için bu fark eder.
 function put(el, text) {
   const v = tx(text);
   if (el.textContent !== v) el.textContent = v;
@@ -855,9 +859,24 @@ function cls(el, v, good, mid) {
   if (el.className !== c) el.className = c;
 }
 
+let pollNo = 0;
+let imza = null; // son yanıtın imzası: arka uç yalnızca bir şey değişince (ya da saniyede bir) yanıtlar
+let oynuyor = false; // göstergeler hâlâ iniyor: beklemeden sor
+
+/** Gösterge hızlı yükselir, yavaş iner. */
+function iner(yeni, eski) {
+  const v = eski * 0.72;
+  if (v <= yeni + 0.02) return yeni;
+  oynuyor = true;
+  return v;
+}
+/** Bağlıyken göstergeler için 5 Hz, pencere arkadayken ya da beklerken daha seyrek. */
+const aralik = (bagli) => (!bagli ? 500 : document.hasFocus() ? 200 : 400);
+
 async function poll() {
+  const no = ++pollNo;
   let d;
-  try { d = await invoke("durum"); } catch { return schedule(1000); }
+  try { d = await invoke("durum", { bekle: !oynuyor, imza, sira: inCall ? chat.sira : null }); } catch { return schedule(1000); }
   if (!inCall) {
     if (!testing) return;
     if (!d.deneme) return setTesting(false);
@@ -866,13 +885,16 @@ async function poll() {
     return schedule(120);
   }
 
-  await pollChat();
-  renderShare(d);
+  try { if (d.sohbet) renderChat(d.sohbet); } catch {}
   for (const o of d.olaylar) {
     if (o.tur === "uyari") toast(o.mesaj, "warn");
     else if (room && o.tur === "katildi") toast(t("{0} bağlandı.", o.mesaj));
     else if (room && o.tur === "ayrildi") toast(t("{0} odadan ayrıldı.", o.mesaj));
   }
+  if (no !== pollNo) return; // bu arada yeni bir sorgu başladı (ör. pencere yeniden göründü)
+  imza = d.imza;
+  oynuyor = false;
+  renderShare(d);
 
   if (room) {
     renderPeople(d);
@@ -880,8 +902,8 @@ async function poll() {
     if (n > 0) setChip("live", `Odada · ${n + 1} kişi`);
     else if (d.kisiler.length) setChip("busy", "Bağlanıyor");
     else setChip("ok", "Odada yalnızsın");
-    meterMik = d.sessiz ? 0 : Math.max(level(d.mik_anlik), meterMik * 0.72);
-    meterHop = Math.max(level(d.hop_anlik), meterHop * 0.72);
+    meterMik = d.sessiz ? 0 : iner(level(d.mik_anlik), meterMik);
+    meterHop = iner(level(d.hop_anlik), meterHop);
     meter(ui.mMik, meterMik);
     meter(ui.mHop, meterHop);
     if (d.bagli) {
@@ -895,7 +917,7 @@ async function poll() {
       setHidden(ui.mikUyari, d.mik_db >= -48);
     }
     syncMute(d.sessiz);
-    return schedule(d.bagli ? 200 : 500);
+    return schedule(aralik(d.bagli));
   }
 
   // Bağlantı durumu
@@ -925,8 +947,8 @@ async function poll() {
   if (d.hedef) put(ui.pAdres, d.hedef);
 
   // Seviye göstergeleri (hızlı yükselir, yavaş düşer)
-  meterMik = d.sessiz ? 0 : Math.max(level(d.mik_anlik), meterMik * 0.72);
-  meterHop = Math.max(level(d.hop_anlik), meterHop * 0.72);
+  meterMik = d.sessiz ? 0 : iner(level(d.mik_anlik), meterMik);
+  meterHop = iner(level(d.hop_anlik), meterHop);
   meter(ui.mMik, meterMik);
   meter(ui.mHop, meterHop);
   ui.avatar.classList.toggle("talking", d.bagli && meterHop > 0.35);
@@ -944,8 +966,7 @@ async function poll() {
   }
   syncMute(d.sessiz);
 
-  // Bağlıyken göstergeler için 5 Hz, beklerken 2 Hz
-  schedule(d.bagli ? 200 : 500);
+  schedule(aralik(d.bagli));
 }
 
 // ── Ekran paylaşımı ──────────────────────────────────────────
@@ -969,7 +990,7 @@ function resetShare() {
   yui.paylas.disabled = false;
 }
 
-const shortEnc = (n) => n.replace(/\s*H\.264\s+Encoder\s+MFT$/i, "").replace(/\s*Encoder\s+MFT$/i, "").replace(/\s*Video$/i, "");
+const shortEnc = (n) => n.replace(/(\s*Hardware)?\s*(H\.?26[45]|HEVC)?\s*Encoder(\s+MFT)?$/i, "").replace(/\s*Video$/i, "");
 const mbps = (kbps) => (kbps / 1000).toLocaleString(i18n.locale(), { minimumFractionDigits: kbps < 10000 ? 1 : 0, maximumFractionDigits: kbps < 10000 ? 1 : 0 });
 
 async function openShareForm() {
@@ -1151,10 +1172,10 @@ function renderShare(d) {
     put(yui.izleyici, y.izleyici ? t("{0} kişi izliyor", y.izleyici) : "Henüz izleyen yok");
     const enc = shortEnc(y.kodlayici);
     put(yui.bilgi, y.izleyici
-      ? `${y.genislik}×${y.yukseklik} · ${y.fps_anlik}/${y.fps} FPS · ${mbps(y.kbps)} Mbps · ${enc}`
+      ? `${y.genislik}×${y.yukseklik} · ${y.fps_anlik}/${y.fps} FPS · ${mbps(y.kbps)} Mbps · ${y.bicim} · ${enc}`
       : `${y.genislik}×${y.yukseklik} · ${y.fps} FPS · ${enc} · izleyen olunca gönderilir`);
     setHidden(yui.mSes.parentElement, !y.ses);
-    share.meter = Math.max(Math.min(1, y.ses_duzey * 1.6), share.meter * 0.72);
+    share.meter = iner(Math.min(1, y.ses_duzey * 1.6), share.meter);
     meter(yui.mSes, share.meter);
     if (y.hata && share.err !== y.hata) {
       share.err = y.hata;

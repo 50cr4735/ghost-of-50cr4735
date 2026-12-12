@@ -1,6 +1,6 @@
 //! Ekran paylaşımı (yayın) komutları.
 //!
-//! Yayıncı: ekran → donanım H.264 → yalnızca izleyenlere. İzleyici: her yayın ayrı bir pencerede
+//! Yayıncı: ekran → donanım H.264 ya da (izleyenlerin hepsi çözebiliyorsa) HEVC → yalnızca izleyenlere. İzleyici: her yayın ayrı bir pencerede
 //! (`yayin-<kimlik>`) açılır; o pencere ekran kartı açık ayrı bir WebView2 ortamında çalışır ve
 //! kareleri WebCodecs ile donanımda çözer. Kareler `yayin_kare` ile toplu çekilir.
 
@@ -22,7 +22,6 @@ pub struct Yayin {
     out: Arc<StreamOut>,
     pipe: Pipeline,
     ses: Option<Loopback>,
-    kodlayici: String,
     pencere: bool,
 }
 
@@ -251,11 +250,11 @@ pub async fn yayin_baslat(app: AppHandle, ekran: usize, pencere: Option<String>,
         if y.hub.as_ref().is_none_or(|h| !Arc::ptr_eq(h, &hub)) {
             // Bu arada görüşme bitti.
             drop(y);
-            Yayin { out, pipe, ses: lb, kodlayici: i.encoder, pencere: pencere.is_some() }.stop(None);
+            Yayin { out, pipe, ses: lb, pencere: pencere.is_some() }.stop(None);
             return Err("Görüşme bitti".into());
         }
         hub.set_out(Some(out.clone()));
-        y.benim = Some(Yayin { out, pipe, ses: lb, kodlayici: i.encoder, pencere: pencere.is_some() });
+        y.benim = Some(Yayin { out, pipe, ses: lb, pencere: pencere.is_some() });
         Ok(bilgi)
     })
     .await
@@ -287,6 +286,8 @@ pub struct Yayinim {
     kbps: u32,
     izleyici: usize,
     kodlayici: String,
+    /// "H.264" ya da "HEVC"
+    bicim: &'static str,
     ses: bool,
     ses_duzey: f32,
     /// Tüm ekran değil, tek pencere paylaşılıyor
@@ -312,6 +313,7 @@ pub fn durum(st: &AppState) -> (Option<Yayinim>, Vec<BaskaYayin>) {
     let y = st.yayin.lock().unwrap();
     let benim = y.benim.as_ref().map(|b| {
         let info = b.out.info();
+        let (kodlayici, bicim) = b.pipe.kodlayici.lock().unwrap().clone();
         Yayinim {
             genislik: info.width as u32,
             yukseklik: info.height as u32,
@@ -319,7 +321,8 @@ pub fn durum(st: &AppState) -> (Option<Yayinim>, Vec<BaskaYayin>) {
             fps_anlik: b.pipe.fps_now.load(Ordering::Relaxed),
             kbps: b.out.target_kbps(),
             izleyici: b.out.watchers(),
-            kodlayici: b.kodlayici.clone(),
+            kodlayici,
+            bicim: bicim.ad(),
             ses: b.ses.is_some(),
             ses_duzey: b.ses.as_ref().map_or(0.0, |s| f32::from_bits(s.level.load(Ordering::Relaxed))),
             pencere: b.pencere,
@@ -351,6 +354,17 @@ pub fn durum(st: &AppState) -> (Option<Yayinim>, Vec<BaskaYayin>) {
         })
         .unwrap_or_default();
     (benim, digerleri)
+}
+
+/// Arayüzde hemen görünmesi gereken yayın değişiklikleri (bkz. `durum_imzasi`)
+pub fn imza(benim: &Option<Yayinim>, digerleri: &[BaskaYayin], h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    if let Some(b) = benim {
+        (b.genislik, b.yukseklik, b.izleyici, b.bicim, &b.hata, (b.ses_duzey * 12.0) as u8).hash(h);
+    }
+    for y in digerleri {
+        (&y.id, &y.ad, y.genislik, y.yukseklik, y.fps, y.ses, y.izliyorum, y.dogrudan).hash(h);
+    }
 }
 
 /// İzleme penceresini açar (açıksa öne getirir).
@@ -406,9 +420,9 @@ fn from_label(app: &AppHandle, label: &str) -> Result<u64, String> {
         .map_err(|e| e.to_string())
 }
 
-/// İzleme penceresi açılınca çağırır: yayını almaya başlar.
+/// İzleme penceresi açılınca çağırır: yayını almaya başlar. `hevc`: bu pencere HEVC çözebiliyor.
 #[tauri::command]
-pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow) -> Result<IzlemeBilgi, String> {
+pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow, hevc: bool) -> Result<IzlemeBilgi, String> {
     let from = from_label(&app, window.label())?;
     blocking(move || {
         let st = app.state::<AppState>();
@@ -421,6 +435,7 @@ pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow) -> Result<
         let k = kuyruk.clone();
         let rx = hub.watch(
             from,
+            hevc,
             Box::new(move |f: EncodedFrame| {
                 let mut q = k.q.lock().unwrap();
                 if q.need_key {
@@ -521,6 +536,18 @@ pub async fn yayin_anahtar(app: AppHandle, window: tauri::WebviewWindow) -> Resu
             q.need_key = true;
         }
         i.rx.request_key();
+    }
+    Ok(())
+}
+
+/// Bu bilgisayar HEVC'yi çözemedi (destekliyor göründüğü halde): yayıncıdan H.264'e dönmesini iste.
+#[tauri::command]
+pub async fn yayin_hevc_yok(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    let from = from_label(&app, window.label())?;
+    let st = app.state::<AppState>();
+    let rx = st.yayin.lock().unwrap().izlemeler.get(&from).map(|i| i.rx.clone());
+    if let Some(r) = rx {
+        r.hevc_yok();
     }
     Ok(())
 }

@@ -31,18 +31,18 @@ The app is kept simple, but the parts that decide call quality are all there:
 
 | Feature | What it does |
 |---|---|
-| **Opus** (48 kHz, fullband, 20 ms, VBR, complexity 10) | Far better than phone quality at low bandwidth (~40 kbps voice, ~80 kbps with redundancy) |
+| **Opus** (48 kHz, fullband, 20 ms, VBR, complexity 10) | Far better than phone quality at low bandwidth (~40 kbps voice, ~80 kbps with redundancy while there is loss) |
 | **DeepFilterNet3 noise suppression** (CPU, 10 ms latency) | Removes background noise such as fans, traffic, hum, and keyboard and mouse clicks, without touching speech. Falls back to RNNoise if it can't start |
 | **Echo cancellation** | You can talk over speakers: what they play is learned and removed from your microphone, so others don't hear themselves. With headphones the sound passes through untouched. Adds 2.7 ms |
 | **Automatic gain control (AGC) + limiter** | Raises quiet microphones to a standard level (~-18 dBFS). It adapts only while you speak, doesn't pump up noise, and never clips |
-| **Adaptive jitter buffer** | Reorders late or out-of-order packets. It grows when the network gets worse and shrinks when it recovers |
-| **Packet redundancy** | Each packet also carries a copy of the previous frame, so single packet losses are recovered at **full quality** |
+| **Adaptive jitter buffer** | Reorders late or out-of-order packets. The delay follows the network to the millisecond: it grows just as much as packets are late, and extra delay is removed by speeding speech up imperceptibly (pitch unchanged) instead of dropping audio |
+| **Packet redundancy** | While there is packet loss, each packet also carries a copy of the previous frame, so single losses are recovered at **full quality**. After 30 s without loss the copy is no longer sent, which saves upload. Ghost rooms always send it, so packet sizes reveal nothing |
 | **Custom PLC** (pitch repetition) | During consecutive losses, the last pitch period is repeated and gently faded out, then crossfaded back into real audio. No clicks or pops |
 | **Clock drift correction** | Latency doesn't build up over time when two sound cards run at slightly different clock rates |
 | **Voice changer** (18 effects) | Anime girl, robot, cyborg, demon, walkie-talkie, cave… Switch instantly during a call; the other side hears the changed voice |
 | **Rooms (up to 8 people)** | Everyone who enters the same room name and password ends up in the same call. Everyone hears everyone directly; if two people can't connect directly, their audio is relayed automatically through another member |
 | **Chat** | Text messages, images (previewed in the chat) and files up to 8 GB, sent person to person, end-to-end encrypted and verified with SHA-256 |
-| **Screen sharing** (720p30 to 4K60) | GPU capture + hardware H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), hardware decoding for viewers. Can include computer audio |
+| **Screen sharing** (720p30 to 4K60) | GPU capture + hardware HEVC or H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), hardware decoding for viewers. Can include computer audio |
 | **ChaCha20-Poly1305 + forward secrecy** | The password is turned into a key with Argon2id. Voice, chat, files and video are encrypted with per-call keys that are renewed regularly. A safety code shows whether anyone is in the middle |
 | **4 languages** | The interface is available in Turkish, English, German and Russian (chosen on the start screen). Defaults to the Windows language |
 | **Ping/RTT and loss statistics** | Connection status every 5 seconds |
@@ -303,7 +303,8 @@ Room members never see them.
   see small encrypted messages going back and forth. **Audio never passes through these servers.** One working
   server out of three is enough.
 - **Audio:** everyone encodes their voice once and sends it directly over UDP to everyone in the room (UDP hole
-  punching, same as in one-to-one calls). ~80–110 kbps per person; in a full room of 8 the upload is ~0.8 Mbps.
+  punching, same as in one-to-one calls). ~50–70 kbps per person on a clean line, ~80–110 kbps
+  while there is packet loss; in a full room of 8 the upload is ~0.5–0.8 Mbps.
   Each person has their own jitter buffer and decoder; voices are mixed and passed through a limiter.
 - **Relaying:** if two people can't connect directly (e.g. both behind symmetric NAT), another member connected to
   both relays their packets. The list shows *"via …"*. Because the relaying person is a room member, they can
@@ -396,8 +397,9 @@ Maximum per viewer:
   green frames are never shown).
 
 **How does it work?** Windows Graphics Capture grabs the screen (mouse cursor included) into graphics memory →
-the Direct3D 11 video processor converts it to NV12 and scales it → a **hardware H.264** encoder via Media
-Foundation (low latency, no B-frames; peak-constrained VBR on Intel, because Quick Sync ignores bit rate changes
+the Direct3D 11 video processor converts it to NV12 and scales it → a **hardware HEVC or H.264** encoder via Media
+Foundation (HEVC when every viewer's computer can decode it, because it looks clearly better at the same bit rate;
+otherwise H.264, switching on the fly; low latency, no B-frames; peak-constrained VBR on Intel, because Quick Sync ignores bit rate changes
 in CBR mode) → each frame is split into 1120-byte chunks and sent at evenly spaced intervals at 1.25× the bit rate
 (pacing, bursts of at most ~5 ms). The image never goes through the CPU. Each chunk carries its send time; every
 250 ms the viewer reports loss and how much extra delay it sees compared to the path's minimum (queuing delay).
@@ -523,7 +525,7 @@ Packets (inside the encryption) look like `[type:1][sender id:8][…]`. Types: 1
 and the people it can reach directly), 3 pong, 4 relay, 5 relayed, 6 left; chat: 7 message, 8 message
 acknowledgement, 9 file chunk request, 10 file chunk, 11 file no longer available; screen sharing: 21 stream
 computer audio, 22 stream info, 23 watching/stopped watching, 24 video chunk (with send time), 25 missing chunk
-request (NACK), 26 loss + queuing delay report / keyframe request. (16–20 were the previous streaming format;
+request (NACK), 26 loss + queuing delay report / keyframe request; 27 "send me the redundant audio copy" yes/no. (16–20 were the previous streaming format;
 they're no longer used, and streams can't be shared with old versions.) Old versions ignore types they don't know.
 
 - `src/engine.rs`: audio engine (peer table, mesh sending, relaying, per-person jitter buffer and decoder, mixing, statistics). Used by both the CLI and the app
@@ -533,7 +535,7 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/tor.rs`: Ghost mode: Tor (Arti) onion service and client, local UDP bridge, constant-rate padding
 - `src/video/`: screen sharing: `transport.rs` (chunking, paced sending, NACK, bit rate control, in-order delivery),
   `gpu.rs` (screens, Direct3D 11, NV12 conversion), `capture.rs` (Windows Graphics Capture), `encoder.rs`
-  (Media Foundation hardware H.264), `pipeline.rs` (capture → convert → encode → send), `loopback.rs` (computer audio),
+  (Media Foundation hardware H.264 / HEVC), `pipeline.rs` (capture → convert → encode → send), `loopback.rs` (computer audio),
   `pencere.rs` (windows that can be shared),
   `mod.rs` (`VideoHub`: who is streaming, who is watching)
 - `src/main.rs`: the command-line version
@@ -542,6 +544,7 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono microphone, stereo output
 - `src/codec.rs`: Opus encoder/decoder settings
 - `src/jitter.rs`: adaptive jitter buffer, recovery from redundancy
+- `src/esnek.rs`: shortening/stretching speech without changing its pitch, to adjust the delay
 - `src/plc.rs`: packet loss concealment (pitch repetition + smooth transitions)
 - `src/agc.rs`: automatic gain control and soft limiter
 - `src/cue.rs`: app sounds (notification sounds generated in code, mixed into the call's speaker output)
@@ -568,7 +571,7 @@ Audio callbacks use lock-free ring buffers, so the audio doesn't stutter even if
   with Argon2id (64 MB of memory per attempt, 256 MB in Ghost), but still don't pick short or guessable passwords:
   anyone who knows the password can join the room.
 - A room holds at most 8 people. Because everyone sends to everyone separately (mesh), upload grows with the number
-  of people (~0.8 Mbps with 8 people, fine for home internet).
+  of people (up to ~0.8 Mbps with 8 people, fine for home internet).
 - In screen sharing the streamer also sends to each viewer separately: several viewers at high quality need a fast
   upload (see the table above). Screen sharing works only on Windows and on graphics cards with a hardware H.264
   encoder (Intel/NVIDIA/AMD cards from roughly the last 10 years). The whole screen is shared, not a single window.

@@ -295,19 +295,29 @@ mod tests {
         let mut j = JitterBuffer::new(60);
         // 0,1,2 gelir; 3 kaybolur ama 4 içinde yedeği var; 5 kaybolur, 6 hiç gelmez (yedek yok)
         for s in [0u32, 2, 1] {
-            j.insert(s, vec![s as u8]);
+            j.insert(s, vec![s as u8], s as f64 * 20.0);
         }
-        let kinds = |j: &mut JitterBuffer| match j.pop() {
-            Frame::Packet { data, .. } => format!("P{}", data[0]),
-            Frame::Lost => "L".into(),
-            Frame::Silence => "S".into(),
+        let mut now = 40.0;
+        let mut kinds = |j: &mut JitterBuffer| {
+            now += 20.0;
+            match j.pop(now, 0.0) {
+                Frame::Packet { data, .. } => format!("P{}", data[0]),
+                Frame::Lost(ms) => format!("L{ms}"),
+                Frame::Silence => "S".into(),
+            }
         };
         assert_eq!(kinds(&mut j), "P0");
-        j.insert(4, vec![4]);
-        j.insert_redundant(3, vec![3]);
-        let rest: Vec<String> = (0..5).map(|_| kinds(&mut j)).collect();
-        assert_eq!(rest, ["P1", "P2", "P3", "P4", "L"]);
+        j.insert(4, vec![4], 80.0);
+        j.insert_redundant(3, vec![3], 80.0);
+        let rest: Vec<String> = (0..6).map(|_| kinds(&mut j)).collect();
+        // Gelmeyen paket 10'ar ms tahminle beklenir
+        assert_eq!(rest, ["P1", "P2", "P3", "P4", "L10", "L10"]);
         assert_eq!(j.recovered, 1);
-        assert_eq!(j.concealed, 1);
+        assert_eq!(j.concealed(), 1);
+        // 7 ve 8 geldi, 5-6 yok: kaybın kalan 20 ms'si de gizlenir, sonra 7 çalınır (gecikme artmaz)
+        j.insert(7, vec![7], 150.0);
+        j.insert(8, vec![8], 150.0);
+        let rest: Vec<String> = (0..3).map(|_| kinds(&mut j)).collect();
+        assert_eq!(rest, ["L20", "P7", "P8"]);
     }
 }

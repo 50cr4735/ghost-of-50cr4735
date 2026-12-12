@@ -212,6 +212,10 @@ struct Durum {
     tor: Option<String>,
     /// Ghost odasını biz mi kurduk
     tor_kuran: bool,
+    /// Ekranda görünenlerin ve sohbetin özeti (bir sonraki sorguda geri verilir)
+    imza: (u32, u32),
+    /// Sohbetteki değişiklikler (istenirse ve değiştiyse)
+    sohbet: Option<SohbetDurum>,
 }
 
 fn blocking<T: Send + 'static>(
@@ -503,15 +507,72 @@ async fn kisi_ses(state: State<'_, AppState>, id: String, deger: f32) -> Result<
     Ok(())
 }
 
+/// Arayüzün en uzun ne kadar bekletileceği: süre, ping gibi yavaş değişenler bu aralıkla yenilenir.
+const DURUM_BEKLE: std::time::Duration = std::time::Duration::from_millis(750);
+
+/// Görüşmenin durumu. `bekle` yoksa hemen döner. Varsa, `imza`ya (son yanıttaki) göre ekranda görünen bir şey değişene
+/// kadar bekler: kimse konuşmuyorken arayüz saniyede 5 kez boşuna sormaz. `sira` verilirse sohbet de (değiştiyse) gelir.
 #[tauri::command]
-async fn durum(state: State<'_, AppState>) -> Result<Durum, String> {
+async fn durum(app: AppHandle, bekle: Option<bool>, imza: Option<(u32, u32)>, sira: Option<u64>) -> Result<Durum, String> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let bas = std::time::Instant::now();
+        loop {
+            let mut d = durum_al(&state);
+            let sohbet = sira.and_then(|s| Some(sohbet_al(&*chat_of(&state).ok()?, s)));
+            d.imza = (durum_imzasi(&d), sohbet.as_ref().map_or(0, sohbet_imzasi));
+            let ayni = imza == Some(d.imza) && state.events.lock().unwrap().is_empty();
+            if ayni && bekle == Some(true) && bas.elapsed() < DURUM_BEKLE {
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                continue;
+            }
+            d.olaylar = state.events.lock().unwrap().drain(..).collect();
+            d.sohbet = sohbet.filter(|_| imza.is_none_or(|i| i.1 != d.imza.1));
+            return Ok(d);
+        }
+    })
+    .await
+}
+
+fn ozet(yaz: impl FnOnce(&mut std::collections::hash_map::DefaultHasher)) -> u32 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    yaz(&mut h);
+    h.finish() as u32
+}
+
+/// Değişince arayüzün hemen yenilenmesi gerekenler. Ses düzeyleri kaba basamaklarla (~5 dB) sayılır.
+fn durum_imzasi(d: &Durum) -> u32 {
+    use std::hash::Hash;
+    let basamak = |rms: f32| ((20.0 * (rms + 1e-9).log10() + 60.0) / 5.0).clamp(0.0, 12.0) as u8;
+    ozet(|h| {
+        (d.aktif, d.bagli, &d.hedef, d.sessiz, d.sunucu, &d.tor).hash(h);
+        (if d.sessiz { 0 } else { basamak(d.mik_anlik) }, basamak(d.hop_anlik)).hash(h);
+        for k in &d.kisiler {
+            (&k.id, &k.ad, k.durum, &k.uzerinden, &k.guvenlik, basamak(k.seviye)).hash(h);
+        }
+        yayin::imza(&d.yayinim, &d.yayinlar, h);
+    })
+}
+
+fn sohbet_imzasi(s: &SohbetDurum) -> u32 {
+    use std::hash::Hash;
+    ozet(|h| {
+        s.mesajlar.len().hash(h);
+        s.teslim.hash(h);
+        for a in &s.aktarimlar {
+            (&a.id, a.durum, a.alinan, a.hiz as u64, &a.hata).hash(h);
+        }
+    })
+}
+
+fn durum_al(state: &AppState) -> Durum {
     let (eng, deneme, room, tor) = {
         let g = state.inner.lock().unwrap();
         (g.engine.clone(), g.deneme.clone(), g.room.clone(), g.tor.as_ref().map(|(ad, t)| (ad.clone(), t.status(), t.host)))
     };
-    let olaylar: Vec<Olay> = state.events.lock().unwrap().drain(..).collect();
     let Some(eng) = eng else {
-        let mut d = Durum { olaylar, ..Default::default() };
+        let mut d = Durum::default();
         if let Some(t) = deneme {
             let s = t.stats();
             d.deneme = true;
@@ -519,10 +580,10 @@ async fn durum(state: State<'_, AppState>) -> Result<Durum, String> {
             d.hop_anlik = s.speaker_now;
             d.sessiz = s.muted;
         }
-        return Ok(d);
+        return d;
     };
     let s = eng.stats();
-    let (yayinim, yayinlar) = yayin::durum(&state);
+    let (yayinim, yayinlar) = yayin::durum(state);
     let kisiler = s
         .peers
         .iter()
@@ -543,7 +604,7 @@ async fn durum(state: State<'_, AppState>) -> Result<Durum, String> {
             guvenlik: p.safety.clone(),
         })
         .collect();
-    Ok(Durum {
+    Durum {
         aktif: true,
         bagli: s.connected,
         hic_baglanmadi: s.never_connected,
@@ -564,7 +625,9 @@ async fn durum(state: State<'_, AppState>) -> Result<Durum, String> {
         sure_ms: s.connected_ms,
         bekleme_ms: s.uptime_ms,
         deneme: false,
-        olaylar,
+        olaylar: vec![],
+        imza: (0, 0),
+        sohbet: None,
         oda: room.as_ref().map(|r| r.name.clone()).or(tor.as_ref().map(|t| t.0.clone())),
         kisiler,
         sunucu: room.as_ref().map_or(if tor.is_some() { 1 } else { 0 }, |r| r.servers()),
@@ -573,7 +636,7 @@ async fn durum(state: State<'_, AppState>) -> Result<Durum, String> {
         yayinlar,
         tor_kuran: tor.as_ref().is_some_and(|t| t.2),
         tor: tor.map(|t| t.1),
-    })
+    }
 }
 
 #[tauri::command]
@@ -675,13 +738,16 @@ fn parse_id(id: &str) -> Result<u64, String> {
 
 #[tauri::command]
 async fn sohbet(state: State<'_, AppState>, sira: u64) -> Result<SohbetDurum, String> {
-    let c = chat_of(&state)?;
-    Ok(SohbetDurum {
+    Ok(sohbet_al(&*chat_of(&state)?, sira))
+}
+
+fn sohbet_al(c: &Chat, sira: u64) -> SohbetDurum {
+    SohbetDurum {
         mesajlar: c.messages_since(sira),
         aktarimlar: c.transfers(),
         teslim: c.delivery(),
         klasor: chat::default_dir().to_string_lossy().to_string(),
-    })
+    }
 }
 
 #[tauri::command]
@@ -1104,6 +1170,7 @@ fn main() {
             yayin::yayin_izle,
             yayin::yayin_kare,
             yayin::yayin_anahtar,
+            yayin::yayin_hevc_yok,
             yayin::yayin_ses
         ])
         .on_window_event(|w, e| {
