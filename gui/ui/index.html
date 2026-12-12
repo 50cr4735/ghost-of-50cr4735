@@ -28,6 +28,7 @@
     <symbol id="i-phone" viewBox="0 0 24 24"><path d="M21 15.5v3a2 2 0 0 1-2.2 2 19 19 0 0 1-8.3-3 18.6 18.6 0 0 1-5.7-5.7 19 19 0 0 1-3-8.3A2 2 0 0 1 3.8 1.5h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L7.8 9.2a15 15 0 0 0 5.7 5.7l1.2-1.2a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.5 2z"/></symbol>
     <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M3.5 15v-3a8.5 8.5 0 0 1 17 0v3"/><rect x="3" y="14" width="4.5" height="7" rx="1.8"/><rect x="16.5" y="14" width="4.5" height="7" rx="1.8"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M10.3 3h3.4l.5 2.6 1.8.8 2.2-1.5 2.4 2.4-1.5 2.2.8 1.8 2.6.5v3.4l-2.6.5-.8 1.8 1.5 2.2-2.4 2.4-2.2-1.5-1.8.8-.5 2.6h-3.4l-.5-2.6-1.8-.8-2.2 1.5-2.4-2.4 1.5-2.2-.8-1.8-2.6-.5v-3.4l2.6-.5.8-1.8-1.5-2.2 2.4-2.4L8 6.4l1.8-.8z" transform="translate(1.1 1) scale(.91)"/></symbol>
     <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18.5 6a8.5 8.5 0 0 1 0 12"/></symbol>
     <symbol id="i-volume-off" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
@@ -56,6 +57,7 @@
     <div class="intro-hero">
       <video id="g-video" src="img/giris.mp4" muted playsinline preload="auto" disablepictureinpicture disableremoteplayback aria-hidden="true"></video>
       <div id="g-baslik" class="intro-title" translate="no"><span>GHOST OF</span><b>50cr4735</b></div>
+      <button id="g-ayar" class="intro-sound sol" type="button" title="Ayarlar" aria-label="Ayarlar" aria-haspopup="dialog"><svg><use href="#i-gear"/></svg></button>
       <button id="g-muzik" class="intro-sound muzik-dugme" type="button" aria-pressed="true"><svg><use href="#i-volume"/></svg></button>
     </div>
     <div class="intro-body">
@@ -86,6 +88,14 @@
     </div>
   </section>
 
+  <!-- ───────────── Uygulama ayarları (giriş ekranının sol üstündeki düğme) ───────────── -->
+  <dialog id="uyg-ayar" class="uyg-ayar koyu" aria-labelledby="ua-baslik">
+    <div class="ua-ust"><h2 id="ua-baslik">Ayarlar</h2><button id="ua-kapat" type="button" title="Kapat" aria-label="Kapat"><svg><use href="#i-x"/></svg></button></div>
+    <label class="toggle"><input type="checkbox" id="efekt-ses" checked><span class="sw"></span><span class="t">Bildirim sesleri<small>Katılma, ayrılma, mesaj, mikrofon ve mod sesleri</small></span></label>
+    <label class="toggle"><input type="checkbox" id="muzik" checked><span class="sw"></span><span class="t">Fon müziği<small>Görüşme başlayana kadar çalar; her modun kendi müziği var</small></span></label>
+    <label class="toggle"><input type="checkbox" id="oto-guncel" checked><span class="sw"></span><span class="t">Açılışta güncelleme denetimi<small>Uygulama açılınca GitHub'a yeni sürüm sorulur (Tor'dan geçmez)</small></span></label>
+  </dialog>
+
   <!-- ───────────── Mod seçimi: girişten sonra ───────────── -->
   <section id="secim" class="secim koyu" aria-label="Mod seçimi" hidden>
     <div class="secim-ust">
@@ -113,7 +123,40 @@
     <div id="marka" class="brand" role="button" tabindex="0" title="Giriş ekranına dön"><img class="logo" src="img/marka.png" alt=""><span class="ad" translate="no"><small>Ghost of</small><b id="marka-ad">50cr4735</b></span></div>
     <div class="top-bar">
       <button id="profil" class="profile-btn" type="button" title="Mod seçimine dön"><svg><use href="#i-back"/></svg><span>Geri</span></button>
-      <div id="mod-simge" class="mod-simge" role="img"><img src="img/logo.png" alt=""></div>
+      <div class="mod-kutu">
+        <button id="mod-simge" class="mod-simge" type="button" title="Bu mod nasıl çalışır?" aria-expanded="false" aria-controls="mod-not"><img src="img/logo.png" alt=""></button>
+        <div id="mod-not" class="mod-not" hidden>
+          <div id="normal-not">
+            <p class="gn-title">Normal mod</p>
+            <ul class="gn-list">
+              <li class="on">Ses, görüntü ve mesajlar uçtan uca şifrelidir; doğrudan bilgisayarlar arasında gider, sunucudan geçmez</li>
+              <li class="on">En düşük gecikme ve en iyi ses kalitesi</li>
+              <li class="on">4K 120 FPS'ye kadar ekran paylaşımı; yalnızca izleyenlere gönderilir</li>
+              <li class="on">Oda: aynı ad ve parolayı yazan herkes buluşur (8 kişiye kadar); odayı kuran biri yoktur, herkes istediği an girip çıkar</li>
+              <li class="on">Bağlantı kodu: buluşma sunucusu olmadan bire bir görüşme</li>
+              <li class="on">Buluşma sunucuları yalnızca küçük şifreli mesajlar görür; oda adını, parolayı ve konuşmayı göremez</li>
+              <li class="on">Her görüşmeye özel anahtarlar, 30 dakikada bir yenilenir; güvenlik kodu kişinin üzerine gelince görünür</li>
+              <li class="off">IP adresini görüştüğün kişiler ve bağlantıya yardım eden sunucular görebilir</li>
+              <li class="off">Oda adın ve kişi ses ayarların bu bilgisayara, gelen dosyalar İndirilenler'e kaydedilir</li>
+            </ul>
+            <p class="gn-small" data-i18n>IP adresini gizlemek istiyorsan <b>Ghost</b>'u seç. Normal odalar Ghost odalarından ayrıdır: buluşmak için herkes aynı modu seçmeli.</p>
+          </div>
+          <div id="ghost-not" hidden>
+            <p class="gn-title">Ghost modu</p>
+            <ul class="gn-list">
+              <li class="on">Parola Argon2id ile türetilir (256 MB, parola denemek çok pahalı)</li>
+              <li class="on">Her görüşmeye özel anahtarlar; 2 dakikada bir yenilenir (görüşme bitince parola ele geçse bile kayıtlar çözülemez)</li>
+              <li class="on">Kişi listesinde güvenlik kodu: karşı tarafla sesli karşılaştırın, aynıysa araya giren yok</li>
+              <li class="on">Oda adın ve kişi ses ayarları bu bilgisayara kaydedilmez (kullanıcı adın giriş ekranında kaydedilir)</li>
+              <li class="on">Gelen dosyalar ve yapıştırdığın görseller geçici klasörde durur, görüşme bitince silinir (saklamak istediğini görüşme sırasında başka yere kopyala)</li>
+              <li class="on">Sahte trafik: ses sabit boyutlu paketlerle gider ve Tor'a hep aynı hızda veri akar; konuşup konuşmadığın, yazıp yazmadığın trafikten anlaşılmaz</li>
+              <li class="on">Tüm trafik Tor ağından geçer: IP adresini odadakiler dahil kimse görmez; buluşma sunucusu kullanılmaz</li>
+              <li class="on">Oda, ad ve paroladan türetilen gizli bir .onion adresidir; adres bilinmeden bulunamaz</li>
+            </ul>
+            <p class="gn-small" data-i18n>Bir kişi <b>Odayı kur</b>'a basar, diğerleri aynı ad ve parolayla <b>Odaya katıl</b>'a. Oda, kuran kişi açık kaldıkça vardır. Tor yüzünden ses biraz gecikir (yaklaşık yarım saniye) ve ekran paylaşımı yavaştır. Ghost odaları normal odalardan ayrıdır.</p>
+          </div>
+        </div>
+      </div>
       <div class="top-right">
         <button id="ust-muzik" class="muzik-btn muzik-dugme" type="button" aria-pressed="true"><svg><use href="#i-volume"/></svg></button>
         <div id="chip" class="chip" data-kind="wait"><i></i><span>Hazırlanıyor</span></div>
@@ -124,20 +167,6 @@
   <main>
     <!-- ───────────── Kurulum ───────────── -->
     <section id="kurulum" class="view">
-      <div id="ghost-not" class="card ghost-note" hidden>
-        <p class="gn-title">Ghost modu</p>
-        <ul class="gn-list">
-          <li class="on">Parola Argon2id ile türetilir (256 MB, parola denemek çok pahalı)</li>
-          <li class="on">Her görüşmeye özel anahtarlar; 2 dakikada bir yenilenir (görüşme bitince parola ele geçse bile kayıtlar çözülemez)</li>
-          <li class="on">Kişi listesinde güvenlik kodu: karşı tarafla sesli karşılaştırın, aynıysa araya giren yok</li>
-          <li class="on">Oda adın ve kişi ses ayarları bu bilgisayara kaydedilmez (kullanıcı adın giriş ekranında kaydedilir)</li>
-          <li class="on">Gelen dosyalar ve yapıştırdığın görseller geçici klasörde durur, görüşme bitince silinir (saklamak istediğini görüşme sırasında başka yere kopyala)</li>
-          <li class="on">Sahte trafik: ses sabit boyutlu paketlerle gider ve Tor'a hep aynı hızda veri akar; konuşup konuşmadığın, yazıp yazmadığın trafikten anlaşılmaz</li>
-          <li class="on">Tüm trafik Tor ağından geçer: IP adresini odadakiler dahil kimse görmez; buluşma sunucusu kullanılmaz</li>
-          <li class="on">Oda, ad ve paroladan türetilen gizli bir .onion adresidir; adres bilinmeden bulunamaz</li>
-        </ul>
-        <p class="gn-small" data-i18n>Bir kişi <b>Odayı kur</b>'a basar, diğerleri aynı ad ve parolayla <b>Odaya katıl</b>'a. Oda, kuran kişi açık kaldıkça vardır. Tor yüzünden ses biraz gecikir (yaklaşık yarım saniye) ve ekran paylaşımı yavaştır. Ghost odaları normal odalardan ayrıdır.</p>
-      </div>
       <div class="tabs" role="tablist" aria-label="Görüşme türü">
         <button id="t-oda" role="tab" aria-selected="true" type="button"><svg><use href="#i-users"/></svg>Oda <small>8 kişiye kadar</small></button>
         <button id="t-kod" role="tab" aria-selected="false" type="button"><svg><use href="#i-phone"/></svg>Bağlantı kodu <small>bire bir</small></button>
@@ -226,9 +255,6 @@
           <label class="toggle"><input type="checkbox" id="gurultu" checked><span class="sw"></span><span class="t">Gürültü bastırma<small>Fan, klavye, trafik sesini temizler</small></span></label>
           <label class="toggle"><input type="checkbox" id="yanki" checked><span class="sw"></span><span class="t">Yankı engelleme<small>Hoparlörle konuşurken karşı taraf kendini duymaz</small></span></label>
           <label class="toggle"><input type="checkbox" id="agc" checked><span class="sw"></span><span class="t">Otomatik ses yükseltme<small>Kısık mikrofonu normal seviyeye çıkarır</small></span></label>
-          <label class="toggle"><input type="checkbox" id="efekt-ses" checked><span class="sw"></span><span class="t">Bildirim sesleri<small>Katılma, ayrılma, mesaj, mikrofon ve mod sesleri</small></span></label>
-          <label class="toggle"><input type="checkbox" id="muzik" checked><span class="sw"></span><span class="t">Fon müziği<small>Görüşme başlayana kadar çalar; her modun kendi müziği var</small></span></label>
-          <label class="toggle"><input type="checkbox" id="oto-guncel" checked><span class="sw"></span><span class="t">Açılışta güncelleme denetimi<small>Uygulama açılınca GitHub'a yeni sürüm sorulur (Tor'dan geçmez)</small></span></label>
         </div>
       </details>
 

@@ -79,15 +79,16 @@ Update-Prüfung und einem Link zu dieser GitHub-Seite. Name und Sprache werden n
 
 **Moduswahl:** Nach *Weiter* teilt sich der Bildschirm: links das dunkelgrüne **Normal**, rechts das dunkelrote
 **Ghost**. Farben und Landschaft der gewählten Seite werden zum Design der App. Außerhalb eines Anrufs führt **← Zurück**
-oben hierher und der Zurück-Knopf hier zum Startbildschirm.
+oben hierher und der Zurück-Knopf hier zum Startbildschirm. Klicke oben auf das Logo des Modus, um zu sehen, wie er
+funktioniert.
 
 **Töne:** Auf dem Startbildschirm und bei der Moduswahl läuft zuerst die Musik des Intros und geht dann sanft in ein ruhiges, 96 Sekunden langes Stück über. Nach der Wahl übernimmt die
 Hintergrundmusik des Modus (friedlich in Normal, dunkel und geheimnisvoll in Ghost) und läuft nahtlos in Schleife, bis du
 einen Raum oder ein Gespräch betrittst; danach kehrt sie zurück, bei ausgeblendetem Fenster pausiert sie. Alle drei Stücke wurden für dieses Projekt im Code erzeugt (`araclar/fon_muzigi.py`). Kurze Töne begleiten Beitreten und Verlassen, neue
 Nachrichten, Stummschalten und Modiwechsel (der von Ghost ist eine tiefere, dunklere Version des Normal-Tons). Sie werden im Code erzeugt,
 laufen im Anruf über die gewählten Kopfhörer und sind auch zu hören, wenn das Fenster im Infobereich ist. Ist der
-Chat vor dir, bleibt der Nachrichtenton aus. Der 🔊-Knopf oben schaltet die Musik stumm; in den
-*Audioeinstellungen* gibt es Schalter für beides.
+Chat vor dir, bleibt der Nachrichtenton aus. Der 🔊-Knopf oben schaltet die Musik stumm; unter
+**⚙ Einstellungen** oben links auf dem Startbildschirm gibt es Schalter für beides.
 
 **Updates:** Beim Öffnen fragt die App GitHub nach der neuesten Version; gibt es eine neuere, erscheint oben ein Hinweis.
 Ob du sie installierst, entscheidest du: *Später* blendet ihn bis zum nächsten Start aus. *Aktualisieren* lädt die neue exe
@@ -97,7 +98,7 @@ wird nichts installiert), setzt sie an die Stelle der laufenden exe und startet 
 Betrittst du während des Downloads ein Gespräch, wartet der Neustart, bis es endet.
 
 Die Prüfung beim Start geht direkt an GitHub (nicht über Tor); GitHub kann also deine IP-Adresse sehen und dass du die App
-geöffnet hast. Wenn du das nicht willst, schalte *Audioeinstellungen* → *Beim Start nach Updates suchen* aus: Dann wird
+geöffnet hast. Wenn du das nicht willst, schalte auf dem Startbildschirm *⚙ Einstellungen* → *Beim Start nach Updates suchen* aus: Dann wird
 GitHub nur kontaktiert, wenn du auf dem Startbildschirm *Nach Updates suchen* drückst. Liegt die App in einem Ordner ohne
 Schreibrecht (z. B. „Programme“), sagt sie das.
 

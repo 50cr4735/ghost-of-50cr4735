@@ -77,7 +77,8 @@ to this GitHub page. The name and language are asked only here.
 
 **Mode selection:** after *Continue* the screen splits in two: dark green **Normal** on the left, dark red **Ghost**
 on the right. The colors and scenery of the side you choose become the app's theme. Outside a call, **← Back** at the
-top returns here, and the back button here returns to the start screen.
+top returns here, and the back button here returns to the start screen. Click the mode's logo at the top to see
+how that mode works.
 
 **Sounds:** on the start and mode selection screens the intro's music plays first, then blends into a calm 96-second piece. Once you choose a mode, its own background
 music takes over (peaceful in Normal, dark and mysterious in Ghost) and loops seamlessly until you enter a room or a
@@ -85,14 +86,15 @@ call; it returns when the call ends and pauses while the window is hidden. All t
 project (`araclar/fon_muzigi.py`). Short sounds mark joining and leaving, new messages, muting and
 unmuting, and switching modes (Ghost's is a deeper, darker version of Normal's). They're generated in code, play through the selected
 headphones during a call and are heard even when the window is in the tray. The message sound is skipped while the
-chat is in front of you. The 🔊 button at the top mutes the music; *Audio settings* has switches for both.
+chat is in front of you. The 🔊 button at the top mutes the music; **⚙ Settings** at the top left of the
+start screen has switches for both.
 
 **Updates:** when the app opens it asks GitHub for the latest release; if there's a newer one, a notice appears at the
 top. Installing is up to you: *Later* hides it until the next launch. *Update* downloads the new exe (HTTPS, only from this repository's releases; size and file type are
 checked, and it isn't installed without the developer's valid **Ed25519 signature**), puts it in place of the running exe and restarts the app. If you enter a call while it's downloading, the restart waits until the call ends.
 
 The startup check goes to GitHub directly (not through Tor), so GitHub can see your IP address and that you opened the
-app. If you don't want that, turn off *Audio settings* → *Check for updates at startup*: GitHub is then contacted only
+app. If you don't want that, turn off *⚙ Settings* → *Check for updates at startup* on the start screen: GitHub is then contacted only
 when you press *Check for updates* on the start screen. If the app sits in a folder you can't write to (e.g. Program Files), it says so.
 
 The signing key exists only on the developer's computer, not on GitHub: even if the GitHub account is taken over, the

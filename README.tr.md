@@ -76,21 +76,21 @@ bağlantısı gelir. Ad ve dil yalnızca burada sorulur.
 
 **Mod seçimi:** *Devam et*'ten sonra ekran ikiye bölünür: solda koyu yeşil **Normal**, sağda koyu kırmızı **Ghost**.
 Seçtiğin tarafın renkleri ve manzarası uygulamanın teması olur. Görüşme dışında üstteki **← Geri** bu ekrana,
-oradaki geri düğmesi de giriş ekranına döner.
+oradaki geri düğmesi de giriş ekranına döner. Üstteki mod logosuna tıklayınca o modun nasıl çalıştığı görünür.
 
 **Sesler:** giriş ve mod seçimi ekranlarında önce açılışın müziği, sonra onu yumuşakça devralan 96 saniyelik sakin bir parça çalar. Mod seçince o modun fon müziği başlar (Normal'de
 huzurlu, Ghost'ta karanlık ve gizemli) ve bir odaya ya da görüşmeye girene kadar kesintisiz döner; görüşme bitince geri
 gelir, pencere gizliyken durur. Üç parça da bu proje için kodla üretildi (`araclar/fon_muzigi.py`). Katılma ve ayrılma, yeni mesaj, mikrofonu kapatıp açma ve mod değiştirme kısa seslerle
 duyulur (Ghost'unki Normal'in sesinin daha kalın ve karanlık hali). Sesler kodla üretilir, görüşmede seçili kulaklıktan çıkar ve
 pencere tepsideyken de duyulur. Sohbet önündeyken mesaj sesi çalmaz. Üstteki 🔊 düğmesi müziği kapatır;
-*Ses ayarları*'nda ikisi için de anahtar var.
+giriş ekranının sol üstündeki **⚙ Ayarlar**'da ikisi için de anahtar var.
 
 **Güncelleme:** uygulama açılınca GitHub'daki son sürümü sorar; daha yenisi varsa üstte bir bildirim çıkar. Kurmak senin
 kararın: *Daha sonra* dersen bir sonraki açılışa kadar sormaz. *Güncelle* yeni exe'yi indirir (HTTPS, yalnızca bu deponun sürümlerinden; boyut ve dosya
 türü denetlenir; geliştiricinin **Ed25519 imzası** yoksa ya da uymuyorsa kurulmaz), çalışan exe'nin yerine koyar ve uygulamayı yeniden başlatır. İndirme sürerken görüşmeye girersen yeniden başlatma görüşmenin bitmesini bekler.
 
 Açılıştaki denetim GitHub'a doğrudan (Tor'dan geçmeden) yapılır; yani GitHub, IP adresini ve uygulamayı açtığını
-görebilir. Bunu istemiyorsan *Ses ayarları* → *Açılışta güncelleme denetimi*'ni kapat: o zaman GitHub'a yalnızca giriş
+görebilir. Bunu istemiyorsan giriş ekranındaki *⚙ Ayarlar* → *Açılışta güncelleme denetimi*'ni kapat: o zaman GitHub'a yalnızca giriş
 ekranındaki *Güncellemeleri denetle* düğmesine basınca gidilir. Uygulama yazma izni olmayan bir klasördeyse (ör. Program Files) bunu söyler.
 
 İmza anahtarı yalnızca geliştiricinin bilgisayarındadır, GitHub'da yoktur: GitHub hesabı ele geçirilse bile uygulama

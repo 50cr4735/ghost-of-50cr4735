@@ -160,10 +160,10 @@ function setPrivacy(g) {
   document.body.classList.toggle("tema-ghost", g);
   document.body.classList.toggle("tema-normal", !g);
   setHidden($("ghost-not"), !g);
+  setHidden($("normal-not"), g);
   const simge = $("mod-simge");
   simge.firstElementChild.src = g ? "img/ghost.png" : "img/logo.png";
-  simge.title = tx(g ? "Ghost modu açık" : "Normal mod açık");
-  simge.setAttribute("aria-label", simge.title);
+  simge.setAttribute("aria-label", tx(g ? "Ghost modu açık" : "Normal mod açık"));
   // Ghost'ta yalnızca oda (Tor); bağlantı kodu IP adresini açığa vurur
   setHidden(ui.tKod, g);
   setHidden(ui.kur, !g);
@@ -1442,6 +1442,27 @@ function closeIntro() {
   introTimer = setTimeout(() => setHidden(intro.el, true), 260);
   showSecim();
 }
+
+// Modun açıklaması simgeye tıklayınca açılır; yeniden tıklamak, dışına tıklamak ya da Esc kapatır.
+{
+  const simge = $("mod-simge"), kutu = simge.parentElement;
+  const ac = (v) => {
+    setHidden($("mod-not"), !v);
+    simge.setAttribute("aria-expanded", String(v));
+  };
+  simge.addEventListener("click", () => ac($("mod-not").hidden));
+  document.addEventListener("pointerdown", (e) => { if (!kutu.contains(e.target)) ac(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") ac(false); });
+}
+
+// Uygulama ayarları: giriş ekranının sol üstündeki düğme. Esc ya da dışına tıklamak kapatır.
+const uygAyar = $("uyg-ayar");
+$("g-ayar").addEventListener("click", () => uygAyar.showModal());
+$("ua-kapat").addEventListener("click", () => uygAyar.close());
+uygAyar.addEventListener("mousedown", (e) => {
+  const k = uygAyar.getBoundingClientRect();
+  if (e.target === uygAyar && (e.clientX < k.left || e.clientX > k.right || e.clientY < k.top || e.clientY > k.bottom)) uygAyar.close();
+});
 
 // ── Mod seçimi: ikiye bölünmüş ekran. Seçilen taraf bütün pencereyi kaplar ve uygulamanın teması olur. ──
 const secim = { el: $("secim"), normal: $("sc-normal"), ghost: $("sc-ghost"), z1: 0, z2: 0 };
