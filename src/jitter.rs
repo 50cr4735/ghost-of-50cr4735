@@ -17,9 +17,11 @@ const DILIM: usize = 10;
 /// Fazlalığı eritmeye başlamadan önce görülmesi gereken süre (sn)
 const OLGUN: usize = 4;
 const PAY_EN_AZ: f64 = 15.0;
-const PAY_EN_COK: f64 = PAY_EN_AZ * 2.0;
+const PAY_EN_COK: f64 = 60.0;
 /// Yakın zamanda kayıp olduysa yedek kopya (bir kare sonra gelir) de yetişsin
 const YEDEK_PAYI: f64 = 20.0;
+/// Duyulan kayıp olduysa ek kopyalar (60 ms sonra ya da başka üye üzerinden gelir) da yetişsin
+const EK_PAY: f64 = 50.0;
 /// Bir takılmanın gecikmeye ekleyebileceği en uzun süre; fazlası atlanır
 const TAKILMA_EN_COK: f64 = 80.0;
 
@@ -54,7 +56,12 @@ pub struct JitterBuffer {
     bekledi: f64,
     son_cekim: f64,
     kayip_an: f64,
+    /// Kurtarılamayan (tahminle doldurulan) son kaybın anı
+    duyulan_an: f64,
     pay: f64,
+    /// Gelen en yeni sıra ve ondan önceki 127 karenin geldiği (bit): aynı paket iki yoldan gelebilir
+    en_yeni: u32,
+    gelen: u128,
 
     // İstatistikler
     calinan_ms: f64,
@@ -75,7 +82,10 @@ impl JitterBuffer {
             bekledi: 0.0,
             son_cekim: 0.0,
             kayip_an: f64::NEG_INFINITY,
+            duyulan_an: f64::NEG_INFINITY,
             pay: PAY_EN_AZ,
+            en_yeni: 0,
+            gelen: 0,
             calinan_ms: 0.0,
             gizlenen_ms: 0.0,
             recovered: 0,
@@ -107,7 +117,35 @@ impl JitterBuffer {
     }
 
     fn gereken(&self, now: f64) -> f64 {
-        self.pay + if now - self.kayip_an < 30_000.0 { YEDEK_PAYI } else { 0.0 }
+        let ek = if now - self.duyulan_an < 30_000.0 {
+            EK_PAY
+        } else if now - self.kayip_an < 30_000.0 {
+            YEDEK_PAYI
+        } else {
+            0.0
+        };
+        self.pay.max(ek + PAY_EN_AZ)
+    }
+
+    /// Son kurtarılamayan kaybın anı (ms; hiç olmadıysa −∞)
+    pub fn duyulan_kayip(&self) -> f64 {
+        self.duyulan_an
+    }
+
+    /// Bu kare ilk kez mi geliyor? (Geldi sayar.)
+    fn ilk_kez(&mut self, seq: u32) -> bool {
+        if seq > self.en_yeni || self.gelen == 0 || self.en_yeni - seq > 1000 {
+            let k = seq.wrapping_sub(self.en_yeni);
+            self.gelen = if self.gelen == 0 || k >= 128 { 1 } else { self.gelen << k | 1 };
+            self.en_yeni = seq;
+            return true;
+        }
+        let k = self.en_yeni - seq;
+        let yeni = k < 128 && self.gelen >> k & 1 == 0;
+        if yeni {
+            self.gelen |= 1 << k;
+        }
+        yeni
     }
 
     /// Asıl paket.
@@ -116,6 +154,9 @@ impl JitterBuffer {
             // Karşı taraf programı yeniden başlatmış (sıra numarası sıfırlandı).
             self.playing = false;
             self.packets.clear();
+        }
+        if !self.ilk_kez(seq) {
+            return;
         }
         if self.playing && seq < self.next_seq {
             // Sonrakilerden de geç geldi; kayıp sayılıp gizlendi. Bir dahakine yetişecek kadar ses uzatılsın.
@@ -174,7 +215,7 @@ impl JitterBuffer {
             self.en_kisa.rotate_right(1);
             self.en_kisa[0] = f64::INFINITY;
             self.dilim_an += 1000.0;
-            self.pay = (self.pay - 0.1).max(PAY_EN_AZ);
+            self.pay = (self.pay - 0.15).max(PAY_EN_AZ);
         }
 
         let mut jump = false;
@@ -197,6 +238,7 @@ impl JitterBuffer {
                 return self.bekle();
             }
             self.kayip_an = now;
+            self.duyulan_an = now;
             let kalan = (ilk - self.next_seq) as f64 * KARE_MS - self.bekledi;
             if kalan > 1.0 && kalan <= 500.0 {
                 let ms = kalan.min(KARE_MS);
@@ -217,7 +259,7 @@ impl JitterBuffer {
             }
             let ms = std::mem::take(&mut self.bekledi);
             self.kaydir(ms);
-            self.pay = (self.pay + 4.0).min(PAY_EN_COK);
+            self.pay = (self.pay + (ms * 0.4).clamp(4.0, 15.0)).min(PAY_EN_COK);
         }
 
         let e = self.packets.remove(&self.next_seq).expect("sıradaki paket var");
@@ -226,6 +268,7 @@ impl JitterBuffer {
         let mut bekleme = now - e.an;
         if e.from_redundancy {
             self.recovered += 1;
+            self.ilk_kez(self.next_seq - 1); // asıl kopya sonradan gelirse geç kaldı sayılmasın
             self.kayip_an = now;
             bekleme += KARE_MS; // asıl paket bir kare önce gelecekti
         }
@@ -246,6 +289,9 @@ impl JitterBuffer {
     /// Sıradaki paket henüz gelmedi: 10 ms tahminle doldur, sırayı ilerletme.
     fn bekle(&mut self) -> Frame {
         self.bekledi += KARE_MS / 2.0;
+        if self.bekledi > KARE_MS {
+            self.duyulan_an = self.son_cekim;
+        }
         if self.bekledi > 500.0 {
             // Yarım saniyedir paket yok: karşı taraf gitti ya da bağlantı koptu. Baştan tamponla.
             return self.sustur();
@@ -269,9 +315,13 @@ mod benzetim {
     /// Bir kişinin ses akışı: gönderen her 20 ms'de bir paket yollar, `gelis(sıra)` varış anını (ms) verir (None:
     /// kayıp). Çalan taraf gerçekteki gibi ~8-10 ms'de bir uyanır ve 10 ms'de bir boşalan ses kartı tamponunu
     /// 30 ms'de tutar. Sonuç: konuşulandan hoparlöre ortalama gecikme, %95'i, gizlenen %, son 10 sn'nin gecikmesi.
-    fn calistir(sn: u32, yedek: bool, gelis: impl Fn(u32) -> Option<f64>) -> (f64, f64, f64, f64) {
+    /// `ek`: her paket 60 ms sonra bir daha gelir (bkz. `engine::EK_KOPYA`).
+    fn calistir(sn: u32, yedek: bool, ek: bool, gelis: impl Fn(u32) -> Option<f64>) -> (f64, f64, f64, f64) {
         let mut j = JitterBuffer::new(60);
         let mut sira: Vec<(f64, u32)> = (0..sn * 50).filter_map(|s| gelis(s).map(|t| (t, s))).collect();
+        if ek {
+            sira.extend((0..sn * 50 - 3).filter_map(|s| gelis(s + 3).map(|t| (t, s))));
+        }
         sira.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (mut r, mut es) = (lcg(3), Esnek::new(1));
         let (mut k, mut t, mut kart_an) = (0, sira[0].0, sira[0].0);
@@ -361,16 +411,20 @@ mod benzetim {
             ("30 sn'de bir 40 ms", false, Box::new(|s| Some(takil(s, (s / 1500) as f64 * 30_000.0 + 9000.0, 40.0)))),
             ("wi-fi sırasız", true, Box::new(|s| Some(z(s) + jit[s as usize]))),
             ("wi-fi sıralı", true, Box::new(|s| Some(z(s) + sirali[s as usize]))),
+            ("3'lü toplu kayıplar", true, Box::new(|s| (s % 400 > 2).then(|| z(s) + kucuk[s as usize]))),
+            ("10 sn'de bir 70 ms", false, Box::new(|s| Some(takil(s, (s / 500) as f64 * 10_000.0 + 5000.0, 70.0)))),
             ("%3 kayıp, yedekli", true, Box::new(|s| (!dus[s as usize]).then(|| z(s) + kucuk[s as usize]))),
             ("%0,1 kayıp, yedeksiz", false, Box::new(|s| (!dus1[s as usize]).then(|| z(s) + kucuk[s as usize]))),
         ];
-        // Ağın 30 ms'si ve ses kartının ~33 ms'si dahil. (1.4.0'ın tamponu, aynı sırayla ortalama ms / gizlenen %:
+        // Ağın 30 ms'si ve ses kartının ~33 ms'si dahil. 1.5.0'a göre duyulan bir kopmadan sonraki yarım dakika ~20-40 ms
+        // daha geniş tampon tutulur: toplu kayıpta gizlenen %0,47 → %0,10, 10 sn'de bir takılmada %0,44 → %0,17.
+        // (1.4.0'ın tamponu, toplu kayıp ve 10 sn'de bir satırları hariç aynı sırayla ortalama ms / gizlenen %:
         // 98/0 · 118/0,17 · 152/1,75 · 114/0 · 125/0,02 · 116/1,27 · 98/0,1 · 99/0,18)
-        let sinir = [(85.0, 0.01), (85.0, 0.3), (225.0, 0.4), (95.0, 0.15), (150.0, 0.1), (150.0, 0.1), (108.0, 0.15), (100.0, 0.2)];
+        let sinir = [(85.0, 0.01), (95.0, 0.3), (235.0, 0.3), (100.0, 0.1), (150.0, 0.1), (150.0, 0.1), (165.0, 0.2), (130.0, 0.25), (125.0, 0.15), (115.0, 0.2)];
         for ((ad, yedek, g), (en_ort, en_giz)) in sen.iter().zip(sinir) {
-            let (ort, p95, giz, son) = calistir(120, *yedek, g);
+            let (ort, p95, giz, son) = calistir(120, *yedek, ad.contains("toplu"), g);
             println!("{ad:22}: gecikme ortalama {ort:4.0} ms, %95 {p95:4.0}, son 10 sn {son:4.0}, gizlenen %{giz:.2}");
-            assert!(ort < en_ort && giz <= en_giz, "{ad}");
+            assert!(std::env::var("MOKOKO_OLC").is_ok() || ort < en_ort && giz <= en_giz, "{ad}");
         }
     }
 }

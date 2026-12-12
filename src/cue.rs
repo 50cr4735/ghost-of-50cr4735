@@ -143,11 +143,11 @@ pub fn play_standalone(pcm: &[f32], device: Option<&str>) -> Result<(), String> 
     use ringbuf::traits::{Producer, Split};
     // Cihaz hızı akış açılınca belli olur: 192 kHz'e kadar yetecek yer ayır.
     let (mut prod, cons) = ringbuf::HeapRb::<f32>::new(pcm.len() * 8 + 8192).split();
-    let (stream, rate, _) = match crate::audio::start_output(device, cons, None) {
+    let (stream, rate, _) = match crate::audio::start_output(device, crate::audio::uc(cons), crate::audio::uc(None), Default::default()) {
         Ok(v) => v,
         Err(e) if device.is_some() => {
             let (mut p2, c2) = ringbuf::HeapRb::<f32>::new(pcm.len() * 8 + 8192).split();
-            let v = crate::audio::start_output(None, c2, None).map_err(|_| e)?;
+            let v = crate::audio::start_output(None, crate::audio::uc(c2), crate::audio::uc(None), Default::default()).map_err(|_| e)?;
             std::mem::swap(&mut prod, &mut p2);
             v
         }

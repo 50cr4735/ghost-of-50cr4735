@@ -331,7 +331,9 @@ Raumschlüssels). Die Raummitglieder sehen ihn nie.
 - **Weiterleitung:** Können sich zwei Personen nicht direkt verbinden (z. B. beide hinter symmetrischem NAT), leitet
   ein anderes Mitglied, das mit beiden verbunden ist, ihre Pakete weiter. Die Liste zeigt *„über …“*. Weil die
   weiterleitende Person ein Raummitglied ist, kann sie das weitergeleitete Audio entschlüsseln (im Raum hört ohnehin
-  jeder jeden); Außenstehende (Server, Router) nicht.
+  jeder jeden); Außenstehende (Server, Router) nicht. Dasselbe geschieht, wenn der direkte Weg nur in eine Richtung
+  funktioniert. Kommt eine Stimme trotzdem gestört an, geht eine zweite Kopie über ein anderes Mitglied, bis es
+  wieder sauber ist (nicht in Ghost-Räumen).
 - **Verlassen:** *Beenden* teilt allen „Ich bin weg“ mit und entfernt die Ankündigung. Stürzt die App ab, entfernen
   die anderen diese Person nach ~20 s aus der Liste.
 

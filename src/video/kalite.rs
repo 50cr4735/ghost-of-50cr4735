@@ -361,7 +361,7 @@ fn hevc_gecikme_hiz() {
                 while !geldi && s.elapsed().as_millis() < 60 {
                     for f in e.poll().unwrap() {
                         geldi = true;
-                        if n == 0 && b == Bicim::Hevc {
+                        if n == 0 && f.key && b == Bicim::Hevc {
                             let x = hevc_sps(&f.data).unwrap();
                             assert_eq!(x.1, 0, "çözücüyü bekleten sıralama: {x:?}");
                         }

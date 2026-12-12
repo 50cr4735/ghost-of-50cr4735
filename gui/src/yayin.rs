@@ -540,14 +540,14 @@ pub async fn yayin_anahtar(app: AppHandle, window: tauri::WebviewWindow) -> Resu
     Ok(())
 }
 
-/// Bu bilgisayar HEVC'yi çözemedi (destekliyor göründüğü halde): yayıncıdan H.264'e dönmesini iste.
+/// Bu bilgisayar HEVC'yi çözemedi (`var` = false: yayıncı H.264'e dönsün) ya da yeniden deneyebilir (true).
 #[tauri::command]
-pub async fn yayin_hevc_yok(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+pub async fn yayin_hevc(app: AppHandle, window: tauri::WebviewWindow, var: bool) -> Result<(), String> {
     let from = from_label(&app, window.label())?;
     let st = app.state::<AppState>();
     let rx = st.yayin.lock().unwrap().izlemeler.get(&from).map(|i| i.rx.clone());
     if let Some(r) = rx {
-        r.hevc_yok();
+        r.set_hevc(var);
     }
     Ok(())
 }

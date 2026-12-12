@@ -26,7 +26,8 @@ use zeroize::Zeroize;
 /// Ping içindeki bir sarılmış anahtar: `[alıcı:8][anahtar no:4][şifreli anahtar 32 + etiket 16]`
 pub const WRAP_LEN: usize = 8 + 4 + 32 + 16;
 /// Yeni anahtar duyurulduktan bu kadar sonra kullanılmaya başlar (herkes almış olsun diye).
-const SWITCH_AFTER: Duration = Duration::from_secs(3);
+/// Uzun tutulur: kayıplı hatta üst üste birkaç ping düşse bile kimse sessiz kalmasın.
+const SWITCH_AFTER: Duration = Duration::from_secs(8);
 /// Kullanılmayan karşı taraf anahtarları bu süre sonra silinir.
 const FORGET_AFTER: Duration = Duration::from_secs(90);
 

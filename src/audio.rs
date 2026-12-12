@@ -4,7 +4,16 @@ use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
 use ringbuf::traits::{Consumer, Observer, Producer};
 use ringbuf::{HeapCons, HeapProd};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// Ses kartı geri çağırmasının kullandığı uç. Cihaz kopup yeniden açılınca yeni akış aynı uçla sürer; kilit yalnızca
+/// o an el değiştirir, çalışırken hep boştur.
+pub type Uc<T> = Arc<Mutex<T>>;
+
+pub fn uc<T>(x: T) -> Uc<T> {
+    Arc::new(Mutex::new(x))
+}
 
 /// Yankı engelleme için hoparlöre gerçekten verilen ses (sol, sağ…) ve geri çağırma zamanları.
 pub struct Dinleme {
@@ -110,18 +119,19 @@ fn choose_config(
 /// Mikrofonu açar; mono örnekleri `prod`'a yazar. (akış, örnekleme hızı, cihaz adı) döner.
 pub fn start_input(
     name: Option<&str>,
-    prod: HeapProd<f32>,
-    damga: Option<HeapProd<crate::yanki::Damga>>,
+    prod: Uc<HeapProd<f32>>,
+    damga: Uc<Option<HeapProd<crate::yanki::Damga>>>,
+    koptu: Arc<AtomicBool>,
 ) -> Result<(Stream, u32, String), String> {
     let dev = pick(true, name)?;
     let dname = dev.name().unwrap_or_default();
     let (cfg, fmt) = choose_config(&dev, true)?;
     let rate = cfg.sample_rate.0;
     let stream = match fmt {
-        SampleFormat::F32 => build_in::<f32>(&dev, &cfg, prod, damga),
-        SampleFormat::I16 => build_in::<i16>(&dev, &cfg, prod, damga),
-        SampleFormat::U16 => build_in::<u16>(&dev, &cfg, prod, damga),
-        SampleFormat::I32 => build_in::<i32>(&dev, &cfg, prod, damga),
+        SampleFormat::F32 => build_in::<f32>(&dev, &cfg, prod, damga, koptu),
+        SampleFormat::I16 => build_in::<i16>(&dev, &cfg, prod, damga, koptu),
+        SampleFormat::U16 => build_in::<u16>(&dev, &cfg, prod, damga, koptu),
+        SampleFormat::I32 => build_in::<i32>(&dev, &cfg, prod, damga, koptu),
         f => return Err(format!("Desteklenmeyen mikrofon örnek biçimi: {f:?}")),
     }?;
     Ok((stream, rate, dname))
@@ -130,8 +140,9 @@ pub fn start_input(
 fn build_in<T>(
     dev: &Device,
     cfg: &StreamConfig,
-    mut prod: HeapProd<f32>,
-    mut damga: Option<HeapProd<crate::yanki::Damga>>,
+    prod: Uc<HeapProd<f32>>,
+    damga: Uc<Option<HeapProd<crate::yanki::Damga>>>,
+    koptu: Arc<AtomicBool>,
 ) -> Result<Stream, String>
 where
     T: SizedSample,
@@ -142,6 +153,7 @@ where
         cfg,
         move |data: &[T], _| {
             let simdi = std::time::Instant::now();
+            let (Ok(mut prod), Ok(mut damga)) = (prod.lock(), damga.lock()) else { return };
             let mut n = 0;
             for frame in data.chunks(ch) {
                 // Kanalları tek kanala (mono) indir.
@@ -152,7 +164,10 @@ where
                 let _ = d.try_push((simdi, n));
             }
         },
-        |e| eprintln!("Mikrofon hatası: {e}"),
+        move |e| {
+            eprintln!("Mikrofon hatası: {e}");
+            koptu.store(true, Ordering::Relaxed);
+        },
         None,
     )
     .map_err(|e| e.to_string())
@@ -161,18 +176,19 @@ where
 /// Hoparlörü açar; stereo örnekleri (sol, sağ, sol, sağ…) `cons`'tan okur. (akış, örnekleme hızı, cihaz adı) döner.
 pub fn start_output(
     name: Option<&str>,
-    cons: HeapCons<f32>,
-    dinleme: Option<Dinleme>,
+    cons: Uc<HeapCons<f32>>,
+    dinleme: Uc<Option<Dinleme>>,
+    koptu: Arc<AtomicBool>,
 ) -> Result<(Stream, u32, String), String> {
     let dev = pick(false, name)?;
     let dname = dev.name().unwrap_or_default();
     let (cfg, fmt) = choose_config(&dev, false)?;
     let rate = cfg.sample_rate.0;
     let stream = match fmt {
-        SampleFormat::F32 => build_out::<f32>(&dev, &cfg, cons, dinleme),
-        SampleFormat::I16 => build_out::<i16>(&dev, &cfg, cons, dinleme),
-        SampleFormat::U16 => build_out::<u16>(&dev, &cfg, cons, dinleme),
-        SampleFormat::I32 => build_out::<i32>(&dev, &cfg, cons, dinleme),
+        SampleFormat::F32 => build_out::<f32>(&dev, &cfg, cons, dinleme, koptu),
+        SampleFormat::I16 => build_out::<i16>(&dev, &cfg, cons, dinleme, koptu),
+        SampleFormat::U16 => build_out::<u16>(&dev, &cfg, cons, dinleme, koptu),
+        SampleFormat::I32 => build_out::<i32>(&dev, &cfg, cons, dinleme, koptu),
         f => return Err(format!("Desteklenmeyen hoparlör örnek biçimi: {f:?}")),
     }?;
     Ok((stream, rate, dname))
@@ -181,8 +197,9 @@ pub fn start_output(
 fn build_out<T>(
     dev: &Device,
     cfg: &StreamConfig,
-    mut cons: HeapCons<f32>,
-    mut dinleme: Option<Dinleme>,
+    cons: Uc<HeapCons<f32>>,
+    dinleme: Uc<Option<Dinleme>>,
+    koptu: Arc<AtomicBool>,
 ) -> Result<Stream, String>
 where
     T: SizedSample + FromSample<f32>,
@@ -192,6 +209,7 @@ where
     dev.build_output_stream(
         cfg,
         move |data: &mut [T], _| {
+            let (Ok(mut cons), Ok(mut dinleme)) = (cons.lock(), dinleme.lock()) else { return };
             let mut short = false;
             calinan.clear();
             for frame in data.chunks_mut(ch) {
@@ -227,7 +245,10 @@ where
                 UNDERRUNS.fetch_add(1, Ordering::Relaxed);
             }
         },
-        |e| eprintln!("Hoparlör hatası: {e}"),
+        move |e| {
+            eprintln!("Hoparlör hatası: {e}");
+            koptu.store(true, Ordering::Relaxed);
+        },
         None,
     )
     .map_err(|e| e.to_string())

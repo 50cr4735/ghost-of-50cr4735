@@ -383,6 +383,103 @@ mod tests {
         assert_eq!(ca, cb);
     }
 
+    /// 2K 60 FPS yayın, gerçek hayattaki gibi aksayan hatlarda: görüntü donmamalı, hız dibe inip orada kalmamalı.
+    /// Her hat iki yönde 15 ms; `kural(sn, r, boy)` ek gecikme ya da kayıp verir.
+    #[test]
+    fn iki_k_yayin_donmaz() {
+        use crate::engine::SanalAg;
+        type Kural = fn(f64, &mut dyn FnMut() -> f64, &mut f64) -> Option<f64>;
+        // (ad, hat kbps, tampon ms, kural, en uzun donma ms, en az ortalama hedef kbps)
+        let sen: Vec<(&str, u32, u32, Kural, u64, u32)> = vec![
+            ("4 sn'de bir 300 ms takılma", 0, 0, |t, _, _| Some(if t > 3.0 && t % 4.0 < 0.3 { (0.3 - t % 4.0) * 1000.0 } else { 0.0 }), 600, 9_000),
+            ("%2 rastgele kayıp", 0, 0, |_, r, _| (r() > 0.02).then_some(0.0), 400, 9_000),
+            ("%7 rastgele kayıp", 0, 0, |_, r, _| (r() > 0.07).then_some(0.0), 600, 7_000),
+            // Kablosuz ağ: saniyede ~1 kez 30 ms süren toplu kayıp, 0-12 ms titreme
+            ("toplu kayıplar", 0, 0, |t, r, son| {
+                if r() < 0.0005 { *son = t + 0.03 }
+                (t >= *son).then(|| r() * 12.0)
+            }, 500, 9_000),
+            ("12 Mbps hat, 60 ms tampon", 12_000, 60, |_, _, _| Some(0.0), 700, 5_500),
+        ];
+        let sec = std::env::var("MOKOKO_SEN").ok();
+        for (ad, hat, tampon, kural, en_donma, en_az) in sen {
+            if sec.as_ref().is_some_and(|s| !ad.contains(s.as_str())) {
+                continue;
+            }
+            let mk = |targets: Vec<SocketAddr>, yayinci: bool| {
+                let sock = engine::bind_socket(Some(0), false).unwrap();
+                let port = sock.local_addr().unwrap().port();
+                let (t0, mut s, mut son) = (Instant::now(), 99u64, 0.0);
+                let ag = SanalAg(Arc::new(Mutex::new(move |_, _| {
+                    let mut r = || {
+                        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        (s >> 11) as f64 / (1u64 << 53) as f64
+                    };
+                    let ek = if yayinci { kural(t0.elapsed().as_secs_f64(), &mut r, &mut son)? } else { 0.0 };
+                    Some(Duration::from_secs_f64((15.0 + ek) / 1000.0))
+                })));
+                let cfg = Config {
+                    denoise: false,
+                    agc: false,
+                    shaper_kbps: if yayinci { hat } else { 0 },
+                    shaper_queue_ms: tampon,
+                    virtual_net: Some(ag),
+                    virtual_io: Some(VirtualIo { input: Arc::new(Mutex::new(|b: &mut [f32]| b.fill(0.0))), output: Arc::new(Mutex::new(Vec::new())) }),
+                    ..Config::default()
+                };
+                (Engine::start(sock, Session { name: "x".into(), security: Security::RoomKey([5; 32]), targets }, cfg, Arc::new(|_| {})).unwrap(), port)
+            };
+            let (a, pa) = mk(vec![], true);
+            let (b, _) = mk(vec![SocketAddr::from(([127, 0, 0, 1], pa))], false);
+            let (ha, hb) = (VideoHub::start(a.net()), VideoHub::start(b.net()));
+            let t = Instant::now();
+            while (a.net().peers().is_empty() || b.net().peers().is_empty()) && t.elapsed() < Duration::from_secs(5) {
+                thread::sleep(Duration::from_millis(20));
+            }
+            let out = Arc::new(StreamOut::start(a.net(), StreamInfo { id: 3, width: 2560, height: 1440, fps: 60, kbps: 16_000, audio: false, ended: false }));
+            ha.set_out(Some(out.clone()));
+            thread::sleep(Duration::from_millis(1200));
+            let gelen: Arc<Mutex<Vec<f64>>> = Arc::default();
+            let start = Instant::now();
+            let g = gelen.clone();
+            let _rx = hb.watch(a.my_id(), false, Box::new(move |_: EncodedFrame| g.lock().unwrap().push(start.elapsed().as_secs_f64())));
+            let (mut kodlanan, mut anahtar, mut hedefler, mut key) = (0, 0, vec![], false);
+            let ms: u64 = 24_000;
+            for k in 0..ms * 60 / 1000 {
+                key |= out.take_key_request();
+                // Gerçek hat gibi: kuyruk doluysa kare kodlanmaz
+                if out.queue_ms() < transport::ENCODE_HOLD_MS && out.watchers() > 0 {
+                    let len = out.target_kbps() as usize * 1000 / 8 / 60 * if key { 5 } else { 1 };
+                    out.push(sahte(k as u32, key, len));
+                    kodlanan += 1;
+                    anahtar += key as u32;
+                    key = false;
+                }
+                if k % 6 == 0 && k > 480 {
+                    hedefler.push(out.target_kbps());
+                }
+                if let Some(d) = (start + Duration::from_micros(16_667 * (k + 1))).checked_duration_since(Instant::now()) {
+                    thread::sleep(d);
+                }
+            }
+            thread::sleep(Duration::from_millis(400));
+            let v: Vec<f64> = gelen.lock().unwrap().iter().copied().filter(|t| *t > 4.0).collect();
+            let donma: Vec<u64> = v.windows(2).map(|w| ((w[1] - w[0]) * 1000.0) as u64).collect();
+            let en_uzun = donma.iter().copied().max().unwrap_or(99_999);
+            let uzunlar = donma.iter().filter(|d| **d > 200).count();
+            let ort = hedefler.iter().sum::<u32>() / hedefler.len() as u32;
+            println!(
+                "{ad:28}: en uzun donma {en_uzun} ms, 200 ms'yi geçen {uzunlar}, 4. sn'den sonra {} kare/sn, hedef ortalama {ort} en az {} kbps, kodlanan {kodlanan}, anahtar {anahtar}",
+                v.len() as u64 * 1000 / (ms - 4000), hedefler.iter().min().unwrap()
+            );
+            hb.stop();
+            ha.stop();
+            if std::env::var("MOKOKO_OLC").is_err() {
+                assert!(en_uzun < en_donma && ort > en_az, "{ad}");
+            }
+        }
+    }
+
     /// Arkadaşın durumu: yayıncının yükleme hattı 12 Mbps, modemi 1 saniyeye kadar biriktiriyor ("bufferbloat"),
     /// yayın 28 Mbps'ye (4K60) kadar çıkmak istiyor. Bit hızı hattı doldurmamalı: yayıncının sesi
     /// (aynı hattan gider) gecikmemeli. Kodlayıcı benzetimi her karede hedef bit hızı kadar veri üretir.

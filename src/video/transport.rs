@@ -3,7 +3,7 @@
 //!
 //! Paketler (şifreli kanalın içinde, `[tür][gönderen]` başlığından sonra):
 //! - 22 BİLGİ    `[yayın:4][en:2][boy:2][fps:1][kbps:4][bayrak:1]`        her saniye herkese (bayrak b7 = bitti)
-//! - 23 İZLE     `[yayın:4][açık:1][çözebildiği:1]`                        izleyiciden her saniye (b0 = HEVC; eski sürümler göndermez)
+//! - 23 İZLE     `[yayın:4][açık:1][çözebildiği:1]`                        izleyiciden her saniye (b0 = HEVC, b1 = 1280×720'den büyük HEVC; eski sürümler göndermez)
 //! - 24 GÖRÜNTÜ  `[yayın:4][kare:4][parça:2][adet:2][bayrak:1][zaman:4][gönderim:4][veri]` (bayrak b0 = anahtar kare)
 //! - 25 EKSİK    `[yayın:4][n:1]{[kare:4][k:1][parça:2 × k]}`             k = 0: karenin tamamı
 //! - 26 BİLDİRİM `[yayın:4][alınan:4][kayıp:4][bayt:4][anahtar iste:1][kuyruk gecikmesi ms:2][süre ms:2]`
@@ -35,11 +35,15 @@ const FEEDBACK_EVERY: Duration = Duration::from_millis(250);
 /// Yayın bu hızla başlar, ağ elverdikçe en yüksek hıza çıkar.
 const START_KBPS: u32 = 8_000;
 const WATCH_TIMEOUT: Duration = Duration::from_millis(3500);
-/// Yeniden gönderme için saklanan kare sayısı (~2 sn)
-const HISTORY: usize = 150;
+/// Yeniden gönderme için saklanan kare sayısı (120 FPS'de 2,5 sn)
+const HISTORY: usize = 300;
+/// 2K ve üstünde HEVC bu oranda daha az veriyle H.264 kadar iyi: dar hatlar ve aynı hattan giden ses rahatlasın.
+const HEVC_ORAN: f64 = 0.75;
 pub const MIN_KBPS: u32 = 400;
 /// İZLE paketindeki bayrak: bu izleyici HEVC çözebiliyor
 const COZER_HEVC: u8 = 1;
+/// Büyük HEVC görüntünün tamamını gösterebiliyor (1.5.0'ın izleme penceresi yalnızca 1280×720'lik köşesini gösterir)
+const COZER_HEVC_BUYUK: u8 = 2;
 const HEVC_BEKLE: Duration = Duration::from_secs(5);
 /// Gönderme kuyruğu bundan uzunsa (hedef hızla ms) yeni kare kodlanmaz, bekletilir. Kodlanmış veriyi
 /// atmak kare zincirini kırar (izleyici anahtar kare bekler, donar); kodlamadan önce bekletmek yalnızca
@@ -126,10 +130,11 @@ struct Watcher {
     last: Instant,
     loss: f64,
     fb_at: Instant,
-    /// HEVC çözebildiğini bildirdi
-    hevc: bool,
-    /// Yolda biriken kuyruk gecikmesi (ms)
+    /// Çözebildiğini bildirdiği biçimler (`COZER_…`)
+    cozer: u8,
+    /// Yolda biriken kuyruk gecikmesi (ms): son ve bir önceki bildirim
     qdelay: f64,
+    once: f64,
     /// İzleyiciye ulaşan veri hızı (kbps)
     recv_kbps: f64,
 }
@@ -147,6 +152,8 @@ pub(crate) struct OutState {
     urgent: VecDeque<Pkt>,
     queued_bytes: usize,
     history: VecDeque<(u32, Vec<Arc<Vec<u8>>>)>,
+    /// Yeniden gönderilen parçalar: (kime, kare, parça) → an. Aynı parça yoldayken bir daha gönderilmez.
+    yeniden: HashMap<(u64, u32, u16), Instant>,
     pub(crate) next_frame: u32,
     last_key_req: Instant,
     /// HEVC çözemeyen bir izleyicinin son görüldüğü an
@@ -155,8 +162,122 @@ pub(crate) struct OutState {
     last_rate_change: Instant,
     last_inc: Instant,
     max_kbps: u32,
+    hiz: Hiz,
+    bicim: Bicim,
+    /// Sesimiz birine bozuk ulaşırken yayına izin verilen hız (kbps) ve son kısılma anı
+    ses_tavan: f64,
+    ses_kisma: Instant,
     /// Kodlayıcının son denetim aralığında ürettiği bayt
     produced: usize,
+}
+
+/// Yolda bu kadar (ms) kuyruk sürüyorsa hat doluyor demektir
+const KUYRUK: f64 = 50.0;
+
+/// Bit hızı denetiminin belleği.
+#[derive(Default)]
+struct Hiz {
+    /// Son tıkanmadan önceki hız: tıkanıklık geçince buraya çabuk dönülür
+    iyi: f64,
+    /// Yalnızca kayıp yüzünden düşürmeye başlarkenki (hız, kayıp) ve düşürme sayısı
+    kayip_bas: Option<(f64, f64, u32)>,
+    /// Hız düşürmekle azalmayan kayıp (kablosuz ağın kendi kaybı) ve ölçüldüğü an: tıkanma sayılmaz
+    dogal: Option<(f64, Instant)>,
+    /// Tıkanıklık hemen geçti diye eski hıza dönüldüğü an
+    geri: Option<Instant>,
+    /// Hattın gerçekten dar olduğu (dönünce yeniden tıkandığı) son an
+    dar: Option<Instant>,
+    /// Sakinleşmeden art arda düşürme sayısı
+    dusus: u32,
+}
+
+/// Bir denetim adımının girdisi
+struct Olcum {
+    /// En kötü izleyicinin kuyruk gecikmesi (ms); bir önceki bildirime göre azalıyor mu
+    qd: f64,
+    azaliyor: bool,
+    /// İki bildirimdir üst üste yüksek
+    suregen: bool,
+    loss: f64,
+    /// Ulaşan ve üretilen hız (kbps)
+    ulasan: f64,
+    uretilen: f64,
+    /// Son düşürmeden ve artırmadan beri (ms)
+    dus_ms: u128,
+    art_ms: u128,
+}
+
+impl Hiz {
+    /// Hat yakın zamanda dolmuş muydu? (tek seferlik takılmalar sayılmaz)
+    fn dar_hat(&self, now: Instant) -> bool {
+        self.dar.is_some_and(|t| now - t < Duration::from_secs(120))
+    }
+
+    /// Yeni hedef hız. Bir adımda en fazla %40 düşer: tek bir takılma yayını dibe indirmesin (eskiden ulaşan hız
+    /// takılma anında sıfıra yakın ölçülünce hedef birkaç yüz kbps'ye iniyor, 2K yayın ~15 sn toparlanamıyordu).
+    fn yeni(&mut self, cur: f64, o: &Olcum, now: Instant) -> f64 {
+        let dogal = self.dogal.filter(|d| now - d.1 < Duration::from_secs(60)).map_or(0.0, |d| d.0);
+        let loss = if o.loss <= dogal * 1.6 { 0.0 } else { o.loss };
+        let agir = o.qd > 150.0 || loss > 0.15;
+        let orta = (o.qd > KUYRUK && o.suregen) || loss > 0.06;
+        if (agir && o.dus_ms > 400 || orta && o.dus_ms > 600) && !(o.qd > KUYRUK && o.azaliyor) {
+            if o.qd < 40.0 {
+                // Kuyruk yok, yalnızca kayıp: sığ tamponlu hat da olabilir, kablosuz ağın kendi kaybı da.
+                // Üç kez düşürmek kaybı azaltmadıysa neden hız değildir: eski hıza dön.
+                match &mut self.kayip_bas {
+                    None => self.kayip_bas = Some((cur, loss, 1)),
+                    Some((bas, l, n)) if *n >= 3 => {
+                        if loss > *l * 0.6 {
+                            let bas = *bas;
+                            self.dogal = Some((loss, now));
+                            self.kayip_bas = None;
+                            return bas;
+                        }
+                        self.kayip_bas = Some((cur, loss, 1));
+                    }
+                    Some((_, _, n)) => *n += 1,
+                }
+            } else {
+                self.kayip_bas = None;
+            }
+            self.dusus += 1;
+            if o.qd >= 40.0 && (self.dusus > 1 || self.geri.is_some_and(|t| now - t < Duration::from_secs(3))) {
+                self.dar = Some(now);
+            }
+            self.iyi = if o.dus_ms > 3000 { cur } else { self.iyi.max(cur) };
+            // Ulaşan hız ancak hattı doldururken hattın kapasitesini gösterir.
+            let dolu = o.ulasan.is_finite() && o.uretilen > cur * 0.6;
+            let k = if agir { 0.85 } else { 0.92 };
+            return if dolu && o.qd > KUYRUK { (o.ulasan * k).min(cur * k) } else { cur * k.min(0.88) }.max(cur * 0.6);
+        }
+        if dogal > 0.0 && o.loss > dogal * 0.5 && loss == 0.0 && o.qd < 40.0 {
+            self.dogal = Some((dogal, now)); // sürüyor
+        }
+        if o.qd < 40.0 && loss >= 0.03 && o.dus_ms > 3000 && o.art_ms > 3000 {
+            // Orta düzey kayıp, kuyruk yok, hız saniyelerdir sabit: hattın kendi kaybı; yoklayarak artır.
+            self.dogal = Some((loss, now));
+        }
+        if o.qd < 45.0 && loss < 0.03 && o.art_ms > 400 {
+            if self.kayip_bas.is_some() && o.dus_ms > 3000 {
+                self.kayip_bas = None;
+            }
+            if cur < self.iyi * 0.95 && o.qd < 30.0 && o.dus_ms < 3000 && !self.dar_hat(now) {
+                // Düşürür düşürmez geçti: tek bir takılmaydı. Hat gerçekten darsa hemen yeniden tıkanır ve öğrenilir.
+                self.geri = Some(now);
+                self.dusus = 0;
+                return self.iyi * 0.95;
+            }
+            if cur < self.iyi * 0.9 && o.dus_ms > 800 {
+                return (cur * 1.3).min(self.iyi * 0.9);
+            }
+            if o.dus_ms > 1500 && o.uretilen > cur * 0.5 {
+                self.dusus = 0;
+                let dolmak_uzere = self.dar_hat(now) && cur > self.iyi * 0.85;
+                return cur * if dolmak_uzere { if o.qd < 20.0 { 1.02 } else { 1.0 } } else if o.qd < 20.0 { 1.10 } else { 1.04 };
+            }
+        }
+        cur
+    }
 }
 
 pub(crate) struct OutInner {
@@ -196,6 +317,11 @@ impl StreamOut {
                 h264_gerek: None,
                 last_rate_change: now,
                 last_inc: now,
+                hiz: Hiz::default(),
+                ses_tavan: f64::INFINITY,
+                ses_kisma: now,
+                bicim: Bicim::H264,
+                yeniden: HashMap::new(),
                 produced: 0,
             }),
             key_wanted: AtomicBool::new(true),
@@ -244,14 +370,23 @@ impl StreamOut {
     /// H.264'e dönülür; o gidince biçim ileri geri oynamasın diye `HEVC_BEKLE` kadar beklenir.
     pub fn bicim(&self) -> Bicim {
         let mut st = self.inner.st.lock().unwrap();
-        if st.watchers.values().any(|w| !w.hevc) {
+        if st.watchers.is_empty() {
+            return st.bicim; // izleyici tam şu an gitti: boşuna geçiş yapma
+        }
+        let gerek = if st.info.width > 1280 || st.info.height > 720 { COZER_HEVC | COZER_HEVC_BUYUK } else { COZER_HEVC };
+        if st.watchers.values().any(|w| w.cozer & gerek != gerek) {
             st.h264_gerek = Some(Instant::now());
         }
-        if st.watchers.is_empty() || st.h264_gerek.is_some_and(|t| t.elapsed() < HEVC_BEKLE) {
+        if st.h264_gerek.is_some_and(|t| t.elapsed() < HEVC_BEKLE) {
             Bicim::H264
         } else {
             Bicim::Hevc
         }
+    }
+
+    /// Kodlayıcının şu an ürettiği biçim.
+    pub fn set_bicim(&self, b: Bicim) {
+        self.inner.st.lock().unwrap().bicim = b;
     }
 
     /// Şu an izleyenlerin kimlikleri.
@@ -323,6 +458,9 @@ impl StreamOut {
         while st.history.len() > HISTORY {
             st.history.pop_front();
         }
+        if st.yeniden.len() > 4000 {
+            st.yeniden.retain(|_, t| t.elapsed() < Duration::from_secs(3));
+        }
     }
 
     /// Yayını bitirir: herkese "bitti" duyurur.
@@ -374,14 +512,14 @@ impl OutInner {
             return;
         }
         let now = Instant::now();
-        let hevc = b.get(5).is_some_and(|x| x & COZER_HEVC != 0);
+        let cozer = b.get(5).copied().unwrap_or(0);
         if b[4] == 0 {
             st.watchers.remove(&from);
         } else if let Some(w) = st.watchers.get_mut(&from) {
             w.last = now;
-            w.hevc = hevc;
+            w.cozer = cozer;
         } else {
-            st.watchers.insert(from, Watcher { last: now, loss: 0.0, fb_at: now - Duration::from_secs(10), hevc, qdelay: 0.0, recv_kbps: 0.0 });
+            st.watchers.insert(from, Watcher { last: now, loss: 0.0, fb_at: now - Duration::from_secs(10), cozer, qdelay: 0.0, once: 0.0, recv_kbps: 0.0 });
             self.key_wanted.store(true, Ordering::Release); // yeni izleyici anahtar kareyle başlasın
         }
         self.watcher_count.store(st.watchers.len(), Ordering::Relaxed);
@@ -391,6 +529,9 @@ impl OutInner {
         if b.len() < 5 {
             return;
         }
+        // Aynı parça bu süre içinde yeniden istenirse (ör. iki istek üst üste geldi) ilki zaten yoldadır.
+        let yolda = Duration::from_millis(self.net.rtt_ms(from).unwrap_or(40) as u64 * 7 / 10 + 10);
+        let now = Instant::now();
         let mut st = self.st.lock().unwrap();
         if be32(b) != st.info.id || !st.watchers.contains_key(&from) {
             return;
@@ -413,18 +554,23 @@ impl OutInner {
                 continue;
             };
             if k == 0 {
-                out.extend(pkts.iter().cloned());
+                out.extend(pkts.iter().cloned().enumerate().map(|(i, x)| (frame, i as u16, x)));
             } else {
                 for j in 0..k {
                     let idx = u16::from_be_bytes([b[p + j * 2], b[p + j * 2 + 1]]) as usize;
                     if let Some(x) = pkts.get(idx) {
-                        out.push(x.clone());
+                        out.push((frame, idx as u16, x.clone()));
                     }
                 }
             }
             p += k * 2;
         }
-        for x in out {
+        for (kare, parca, x) in out {
+            let k = (from, kare, parca);
+            if st.yeniden.get(&k).is_some_and(|t| now - *t < yolda) {
+                continue;
+            }
+            st.yeniden.insert(k, now);
             st.queued_bytes += x.len();
             st.urgent.push_back(Pkt::To(from, x));
         }
@@ -447,6 +593,10 @@ impl OutInner {
                 w.loss = lost / (got + lost);
             }
             if b.len() >= 21 {
+                // Anahtar kare isteğiyle gelen ara bildirim aynı aralığı bir daha anlatır.
+                if b[16] == 0 {
+                    w.once = w.qdelay;
+                }
                 w.qdelay = u16::from_be_bytes([b[17], b[18]]) as f64;
                 let ms = u16::from_be_bytes([b[19], b[20]]).max(1) as f64;
                 w.recv_kbps = be32(&b[12..]) as f64 * 8.0 / ms;
@@ -502,31 +652,38 @@ impl OutInner {
                         let loss = fresh.iter().map(|w| w.loss).fold(0.0, f64::max);
                         let rr = fresh.iter().map(|w| w.recv_kbps).filter(|r| *r > 50.0).fold(f64::INFINITY, f64::min);
                         let cur = self.target_kbps.load(Ordering::Relaxed) as f64;
-                        let since_dec = now - st.last_rate_change;
-                        let since_inc = now - st.last_inc;
-                        let mut next = cur;
-                        if (qd > 120.0 || loss > 0.12) && since_dec > Duration::from_millis(300) {
-                            // Hat tıkandı: ulaşan hızın biraz altına in.
-                            next = if rr.is_finite() && qd > 60.0 { (rr * 0.85).min(cur * 0.85) } else { cur * 0.7 };
+                        let o = Olcum {
+                            qd,
+                            azaliyor: fresh.iter().filter(|w| w.qdelay > KUYRUK).all(|w| w.qdelay < w.once * 0.9),
+                            suregen: fresh.iter().any(|w| w.qdelay > KUYRUK && w.once > KUYRUK),
+                            loss,
+                            ulasan: rr,
+                            uretilen: produced_kbps,
+                            dus_ms: (now - st.last_rate_change).as_millis(),
+                            art_ms: (now - st.last_inc).as_millis(),
+                        };
+                        let next = st.hiz.yeni(cur, &o, now);
+                        if next < cur {
                             st.last_rate_change = now;
-                        } else if (qd > 60.0 || loss > 0.05) && since_dec > Duration::from_millis(500) {
-                            next = if rr.is_finite() && qd > 60.0 { (rr * 0.95).min(cur * 0.9) } else { cur * 0.9 };
-                            st.last_rate_change = now;
-                        } else if qd < 35.0
-                            && loss < 0.02
-                            && since_dec > Duration::from_millis(1500)
-                            && since_inc > Duration::from_millis(400)
-                            && produced_kbps > cur * 0.5
-                        {
-                            // Kuyruk yok ve kodlayıcı hızın tamamını kullanıyor: yavaşça yoklayarak artır.
-                            next = cur * if qd < 15.0 { 1.10 } else { 1.04 };
+                        } else if next > cur {
                             st.last_inc = now;
                         }
                         if std::env::var("MOKOKO_IZ").is_ok() {
                             let local_ms = self.queue_ms(st.queued_bytes);
                             eprintln!("[iz] qd {qd:.0} ms, kayıp {:.3}, ulaşan {rr:.0} kbps, üretilen {produced_kbps:.0} kbps, hedef {cur:.0} → {next:.0}, kuyruk {} B ({local_ms:.0} ms)", loss, st.queued_bytes);
                         }
-                        let next = (next as u32).clamp(MIN_KBPS, st.max_kbps.max(MIN_KBPS));
+                        let tavan = if st.bicim == Bicim::Hevc && st.info.height > 1080 { (st.max_kbps as f64 * HEVC_ORAN) as u32 } else { st.max_kbps };
+                        // Önce ses: hat darken sesimiz birine bozuk gidiyorsa yayın yarı hıza kadar yer açar.
+                        let t = tavan as f64;
+                        if st.hiz.dar_hat(now) && self.net.sesim_bozuk() {
+                            if now - st.ses_kisma > Duration::from_secs(2) {
+                                st.ses_kisma = now;
+                                st.ses_tavan = (st.ses_tavan.min(cur) * 0.85).max(t * 0.5);
+                            }
+                        } else if now - st.ses_kisma > Duration::from_secs(10) {
+                            st.ses_tavan = (st.ses_tavan * 1.02).min(t);
+                        }
+                        let next = (next.min(st.ses_tavan) as u32).clamp(MIN_KBPS, tavan.max(MIN_KBPS));
                         if next != cur as u32 {
                             self.target_kbps.store(next, Ordering::Relaxed);
                         }
@@ -699,9 +856,9 @@ impl StreamIn {
         self.inner.feedback(true);
     }
 
-    /// HEVC bu bilgisayarda çözülemedi: yayıncıdan H.264'e dönmesini iste.
-    pub fn hevc_yok(&self) {
-        self.inner.hevc.store(false, Ordering::Relaxed);
+    /// HEVC çözülebiliyor mu değişti (çözülemedi: yayıncı H.264'e dönsün; yeniden denenebilir: HEVC'ye geçsin).
+    pub fn set_hevc(&self, var: bool) {
+        self.inner.hevc.store(var, Ordering::Relaxed);
         self.inner.izle();
     }
 
@@ -816,7 +973,8 @@ impl InInner {
             let mut st = self.st.lock().unwrap();
             let rtt = self.net.rtt_ms(self.from).unwrap_or(100) as u64;
             // Uzun yollarda (Tor ~600 ms) eksik parçayı yeniden istemeye zaman kalsın
-            let budget = Duration::from_millis((rtt * 2 + 60).clamp(90, 2500));
+            // (Anahtar kare istemek bir gidiş-dönüş + büyük bir kare demek: biraz daha beklemek ondan kısa sürer.)
+            let budget = Duration::from_millis((rtt * 3 + 150).clamp(250, 2500));
             loop {
                 let Some(next) = st.next else {
                     // İlk anahtar kareyi bekle.
@@ -849,6 +1007,9 @@ impl InInner {
                 // Sıradaki kare eksik. Sonrasında bir kare var ve beklemek için süre doldu mu?
                 let later = st.frames.range(next.wrapping_add(1)..).next().map(|(_, a)| a.first);
                 let started = st.frames.get(&next).map(|a| a.first).or(later);
+                // Parçaları hâlâ geliyorsa (takılma sonrası birikenler boşalıyor) biraz daha bekle.
+                let akiyor = st.frames.get(&next).is_some_and(|a| a.last_rx.elapsed() < Duration::from_millis(40));
+                let budget = if akiyor { budget * 2 } else { budget };
                 let expired = give_up && started.is_some_and(|t| t.elapsed() > budget) && later.is_some();
                 // Anahtar kare beklerken daha yeni eksiksiz anahtar kare geldiyse oraya atla.
                 let newer_key = st
@@ -889,7 +1050,7 @@ impl InInner {
                 }
                 st.ghosts.retain(|f, _| f.wrapping_sub(n) < u32::MAX / 2);
             }
-            if want_key && st.last_key_req.elapsed() > Duration::from_millis(400) {
+            if want_key && st.last_key_req.elapsed() > Duration::from_millis((rtt * 2 + 150).clamp(250, 1500)) {
                 st.last_key_req = Instant::now();
             } else {
                 want_key = false;
@@ -937,7 +1098,7 @@ impl InInner {
         if let Some(s) = s {
             let mut b = s.to_be_bytes().to_vec();
             b.push(1);
-            b.push(if self.hevc.load(Ordering::Relaxed) { COZER_HEVC } else { 0 });
+            b.push(if self.hevc.load(Ordering::Relaxed) { COZER_HEVC | COZER_HEVC_BUYUK } else { 0 });
             self.net.send(self.from, KIND_WATCH, &b);
         }
     }
@@ -978,7 +1139,7 @@ impl InInner {
                                 // Yalnızca bu karenin son gelen parçasından önceki eksikler kesin kayıp;
                                 // gerisi yolda olabilir. Bir süredir parça gelmiyorsa hepsini iste.
                                 let last_got = a.parts.iter().rposition(|p| p.is_some()).unwrap_or(0);
-                                let old = now - a.last_rx > Duration::from_millis(rtt / 2 + 25);
+                                let old = now - a.last_rx > Duration::from_millis(rtt / 2 + 40);
                                 let miss: Vec<u16> = a
                                     .parts
                                     .iter()

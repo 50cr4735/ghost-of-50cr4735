@@ -294,6 +294,8 @@ biri **başka bir odaya** düşer (parola oda anahtarının parçasıdır). Odad
 - **Aktarma:** İki kişi arasında doğrudan yol kurulamazsa (ör. ikisi de simetrik NAT), ikisine de bağlı başka
   bir üye paketlerini aktarır. Listede *"… üzerinden"* yazar. Aktaran kişi odanın üyesi olduğu için aktardığı
   sesi çözebilir (zaten odadaki herkes herkesin sesini duyar); oda dışındakiler (sunucular, modemler) çözemez.
+  Doğrudan yol yalnızca tek yönde çalışıyorsa da aynısı yapılır. Birinin sesi yine de bozuk ulaşıyorsa düzelene kadar
+  ikinci bir kopya başka bir üye üzerinden de gider (Ghost odalarında değil).
 - **Ayrılma:** *Bitir* herkese "ayrıldım" der ve duyuruyu siler. Program çökerse odadakiler ~20 sn sonra
   o kişiyi listeden düşürür.
 

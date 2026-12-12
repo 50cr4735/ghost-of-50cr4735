@@ -121,6 +121,7 @@ pub struct Gpu {
     pub device: ID3D11Device,
     pub context: ID3D11DeviceContext,
     pub vendor: u32,
+    pub luid: (u32, i32),
     pub adapter_name: String,
 }
 
@@ -165,7 +166,7 @@ impl Gpu {
                 let _ = mt.SetMultithreadProtected(true);
             }
             crate::oncelik::ekran_karti(&device);
-            Ok(Gpu { device, context, vendor: desc.VendorId, adapter_name: wide(&desc.Description) })
+            Ok(Gpu { device, context, vendor: desc.VendorId, luid: (desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart), adapter_name: wide(&desc.Description) })
         }
     }
 }

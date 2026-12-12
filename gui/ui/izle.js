@@ -10,6 +10,7 @@ const g = canvas.getContext("2d", { alpha: false, desynchronized: true });
 
 let dec = null;
 let codec = "";
+let boyut = ""; // çözücünün ayarlandığı HEVC boyutu
 let waitKey = true;
 let pending = null;
 let drawing = false;
@@ -29,7 +30,7 @@ function status(text, done = false) {
 
 // HEVC SPS'i (NAL başlığından sonrası) → çözücü kimliği (hev1.<profil>.<uyumluluk>.<kademe+düzey>.<kısıtlar>) ve
 // görünen boyut (kodlanan görüntü 8'in katına tamamlanır; fazlalık yeşil görünür, çizerken kırpılır).
-let gorunen = null; // [en, boy]
+let gorunen = null; // [en, boy] (H.264'te null: çözücü kendisi doğru bildirir)
 function hevcKimlik(d) {
   const r = [];
   for (const b of d) {
@@ -73,6 +74,7 @@ function codecOf(d) {
         if (((d[i + 3] >> 1) & 63) === 33) return hevcKimlik(d.subarray(i + 5, i + 64));
       } else if ((d[i + 3] & 31) === 7) {
         const h = (b) => b.toString(16).padStart(2, "0");
+        gorunen = null;
         return "avc1." + h(d[i + 4]) + h(d[i + 5]) + h(d[i + 6]);
       }
       i += 2;
@@ -94,27 +96,48 @@ async function hevcVar() {
   }
 }
 
-// Destekleniyor göründüğü halde çözülemiyorsa (30 sn'de 3 hata ya da hiç görüntü çıkmaması) H.264 iste.
+// Destekleniyor göründüğü halde çözülemiyorsa (30 sn'de 4 hata ya da görüntü hiç çıkmaması) bir süre H.264 istenir,
+// sonra HEVC yeniden denenir: tek bir aksama yayının geri kalanını H.264'te bırakmasın. Her seferinde ara uzar.
 const hevcHata = [];
-let verilen = 0; // çözücü kurulduğundan beri verilen / çıkan kare
+let verilen = 0; // çözücü kurulduğundan beri verilen / çıkan kare, ilkinin verildiği an
 let cikan = 0;
+let ilkVerilen = 0;
+let hevc = false; // yayıncıya bildirilen
+let hevcAra = 30000;
+function hevcBildir(v) {
+  hevc = v;
+  invoke("yayin_hevc", { var: v }).catch(() => {});
+}
 function hevcYok() {
-  invoke("yayin_hevc_yok").catch(() => {});
+  hevcHata.length = 0;
+  hevcBildir(false);
+  setTimeout(() => hevcBildir(true), hevcAra);
+  hevcAra = Math.min(hevcAra * 3, 900000);
   resync();
+}
+// Pencere yeni açılırken ekran kartı süreci hazır değilse ilk soru yanlışlıkla "yok" dönebilir: birkaç kez daha sor.
+async function hevcYenidenSor() {
+  for (const s of [1000, 2000, 4000, 8000]) {
+    await sleep(s);
+    if (await hevcVar()) return hevcBildir(true);
+  }
 }
 function cozucuHata() {
   if (codec.startsWith("hev1")) {
     const now = performance.now();
     hevcHata.push(now);
     while (now - hevcHata[0] > 30000) hevcHata.shift();
-    if (hevcHata.length >= 3) return hevcYok();
+    if (hevcHata.length >= 4) return hevcYok();
   }
   resync();
 }
 
+// Chromium HEVC'nin boyutunu akıştan okumuyor: söylenmezse 1280×720 varsayıp büyük görüntünün yalnızca o köşesini
+// gösteriyor. Bu yüzden boyut ayarda verilir, değişince çözücü yeniden ayarlanır.
 async function configFor(c) {
   for (const hardwareAcceleration of ["prefer-hardware", "no-preference"]) {
     const cfg = { codec: c, optimizeForLatency: true, hardwareAcceleration };
+    if (gorunen) [cfg.codedWidth, cfg.codedHeight] = gorunen;
     try {
       if ((await VideoDecoder.isConfigSupported(cfg)).supported) return cfg;
     } catch {}
@@ -129,7 +152,7 @@ function newDecoder() {
   verilen = cikan = 0;
 }
 
-// Çözücü hata verdi ya da geride kaldı: baştan kur, yayıncıdan anahtar kare iste.
+// Çözücü hata verdi: baştan kur, yayıncıdan anahtar kare iste.
 function resync() {
   waitKey = true;
   newDecoder();
@@ -206,7 +229,7 @@ async function loop() {
       stat.bytes += len;
       if (key) {
         const c = codecOf(data);
-        if (c && (c !== codec || dec.state !== "configured")) {
+        if (c && (c !== codec || String(gorunen) !== boyut || dec.state !== "configured")) {
           const cfg = await configFor(c);
           if (!cfg) {
             if (c.startsWith("hev1")) { hevcYok(); continue; }
@@ -216,16 +239,23 @@ async function loop() {
           if (dec.state === "closed") newDecoder();
           dec.configure(cfg);
           codec = c;
+          boyut = String(gorunen);
           decodeOn = cfg.hardwareAcceleration === "prefer-hardware" ? "gpu" : "cpu";
         }
         if (codec) waitKey = false;
       }
       if (waitKey || !codec) continue;
-      // Çözücü yetişemiyor (~0,2 sn'lik birikme): baştan kur
-      if (dec.decodeQueueSize > Math.max(12, ((info && info.fps) || 60) / 5)) { resync(); continue; }
+      // Ağ takılması sonrası birikmiş kareler bir anda gelir; çözücü bunları gösterilenden hızlı çözüp yetişir (yalnızca
+      // en yenisi çizilir). Ancak ~1 sn birikirse yetişemiyor demektir: elindekileri göstermeyi sürdürürken yayıncıdan
+      // anahtar kare istenir ve ona atlanır (çözücüyü yeniden kurmak görüntüyü daha uzun keserdi).
+      if (!key && dec.decodeQueueSize > Math.max(30, (info && info.fps) || 60)) {
+        waitKey = true;
+        invoke("yayin_anahtar").catch(() => {});
+        continue;
+      }
       try {
         dec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: ts * 1000, data }));
-        verilen++;
+        if (!verilen++) ilkVerilen = performance.now();
       } catch {
         cozucuHata();
       }
@@ -235,7 +265,7 @@ async function loop() {
 
 // Ölçüm: gelen kare hızı ve veri hızı
 setInterval(() => {
-  if (codec.startsWith("hev1") && verilen > 20 && cikan === 0) hevcYok();
+  if (codec.startsWith("hev1") && verilen > 30 && cikan === 0 && performance.now() - ilkVerilen > 4000) hevcYok();
   const now = performance.now();
   const s = (now - stat.t) / 1000;
   const fps = Math.round(stat.frames / s);
@@ -300,7 +330,9 @@ document.addEventListener("keydown", async (e) => {
     return;
   }
   try {
-    info = await invoke("yayin_izle", { hevc: await hevcVar() });
+    hevc = await hevcVar();
+    info = await invoke("yayin_izle", { hevc });
+    if (!hevc) hevcYenidenSor();
   } catch (e) {
     status(String(e), true);
     return;

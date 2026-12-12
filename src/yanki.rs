@@ -669,6 +669,18 @@ impl Esitleyici {
         }
     }
 
+    /// Cihaz yeniden açıldı, örnekleme hızı değişmiş olabilir. (Yer kayması sonraki ölçümlerde kendiliğinden bulunur.)
+    pub fn hizlar(&mut self, hop_hiz: u32, mik_hiz: u32) {
+        if self.hop.hiz != hop_hiz as f64 {
+            self.rs = std::array::from_fn(|_| crate::resample::Resampler::new(hop_hiz, 48_000));
+        }
+        for (s, h) in [(&mut self.hop, hop_hiz), (&mut self.mik, mik_hiz)] {
+            // Saat, örnek sayısını hıza böler: geçmişi yeni hıza çevir.
+            s.say = (s.say as f64 * h as f64 / s.hiz) as u64;
+            s.hiz = h as f64;
+        }
+    }
+
     /// Sıradaki 10 ms'lik mikrofon bloğuyla aynı anda çalınan ses.
     pub fn al(&mut self, cikis: &mut [[f32; ADIM]; 2]) {
         use ringbuf::traits::Consumer;
@@ -839,8 +851,8 @@ mod tests {
         let (rp, rc) = ringbuf::HeapRb::<f32>::new(384_000).split();
         let (mp, mc) = ringbuf::HeapRb::<Damga>::new(1024).split();
         let (hp, hc) = ringbuf::HeapRb::<Damga>::new(1024).split();
-        let (is, ih, _) = crate::audio::start_input(None, ip, Some(mp)).unwrap();
-        let (os, oh, _) = crate::audio::start_output(None, oc, Some(crate::audio::Dinleme { ses: rp, damga: hp })).unwrap();
+        let (is, ih, _) = crate::audio::start_input(None, crate::audio::uc(ip), crate::audio::uc(Some(mp)), Default::default()).unwrap();
+        let (os, oh, _) = crate::audio::start_output(None, crate::audio::uc(oc), crate::audio::uc(Some(crate::audio::Dinleme { ses: rp, damga: hp })), Default::default()).unwrap();
         is.play().unwrap();
         os.play().unwrap();
         let mut es = Esitleyici::new(rc, hc, oh, mc, ih);

@@ -1170,7 +1170,7 @@ fn main() {
             yayin::yayin_izle,
             yayin::yayin_kare,
             yayin::yayin_anahtar,
-            yayin::yayin_hevc_yok,
+            yayin::yayin_hevc,
             yayin::yayin_ses
         ])
         .on_window_event(|w, e| {

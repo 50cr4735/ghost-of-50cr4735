@@ -311,6 +311,8 @@ Room members never see them.
 - **Relaying:** if two people can't connect directly (e.g. both behind symmetric NAT), another member connected to
   both relays their packets. The list shows *"via …"*. Because the relaying person is a room member, they can
   decrypt the audio they relay (everyone in the room hears everyone anyway); outsiders (servers, routers) can't.
+  The same happens when the direct path works in only one direction. And if someone's voice still arrives broken, a
+  second copy is sent through another member until it clears up (not in Ghost rooms).
 - **Leaving:** *End* tells everyone "I left" and removes the announcement. If the app crashes, the others drop that
   person from the list after ~20 s.
 

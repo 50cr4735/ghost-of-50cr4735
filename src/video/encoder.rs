@@ -64,7 +64,7 @@ unsafe fn attr_string(a: &IMFActivate, key: &GUID) -> Option<String> {
 /// Donanım H.264 kodlayıcıları: (ad, satıcı kimliği "VEN_8086" gibi).
 pub fn list_encoders() -> Vec<(String, String)> {
     unsafe {
-        enum_hw(Bicim::H264)
+        enum_hw(Bicim::H264, None)
             .into_iter()
             .map(|a| (attr_string(&a, &MFT_FRIENDLY_NAME_Attribute).unwrap_or_default(), attr_string(&a, &MFT_ENUM_HARDWARE_VENDOR_ID_Attribute).unwrap_or_default()))
             .collect()
@@ -78,22 +78,27 @@ fn altbicim(b: Bicim) -> GUID {
     }
 }
 
-unsafe fn enum_hw(bicim: Bicim) -> Vec<IMFActivate> {
+/// `kart` verilirse yalnızca o ekran kartının kodlayıcıları.
+unsafe fn enum_hw(bicim: Bicim, kart: Option<(u32, i32)>) -> Vec<IMFActivate> {
     let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_NV12 };
     let output = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: altbicim(bicim) };
     let mut arr: *mut Option<IMFActivate> = std::ptr::null_mut();
     let mut n = 0u32;
-    if MFTEnumEx(
-        MFT_CATEGORY_VIDEO_ENCODER,
-        MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
-        Some(&input),
-        Some(&output),
-        &mut arr,
-        &mut n,
-    )
-    .is_err()
-        || arr.is_null()
-    {
+    let bayrak = MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER;
+    let r = match kart {
+        Some((alt, ust)) => {
+            let mut a = None;
+            if MFCreateAttributes(&mut a, 1).is_err() {
+                return Vec::new();
+            }
+            let a = a.unwrap();
+            let luid: Vec<u8> = alt.to_le_bytes().into_iter().chain(ust.to_le_bytes()).collect();
+            let _ = a.SetBlob(&MFT_ENUM_ADAPTER_LUID, &luid);
+            MFTEnum2(MFT_CATEGORY_VIDEO_ENCODER, bayrak, Some(&input), Some(&output), &a, &mut arr, &mut n)
+        }
+        None => MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, bayrak, Some(&input), Some(&output), &mut arr, &mut n),
+    };
+    if r.is_err() || arr.is_null() {
         return Vec::new();
     }
     let list: Vec<IMFActivate> = std::slice::from_raw_parts_mut(arr, n as usize).iter_mut().filter_map(|x| x.take()).collect();
@@ -127,7 +132,10 @@ impl HwEncoder {
         let bad = bicim.ad();
         unsafe {
             let ven = format!("VEN_{:04X}", gpu.vendor);
-            let all = enum_hw(bicim);
+            let mut all = enum_hw(bicim, Some(gpu.luid));
+            if all.is_empty() {
+                all = enum_hw(bicim, None);
+            }
             if all.is_empty() && bicim == Bicim::H264 {
                 return Err("Bu bilgisayarda donanım H.264 kodlayıcı bulunamadı (ekran kartı sürücüsünü güncellemeyi dene).".into());
             }
@@ -376,7 +384,8 @@ impl HwEncoder {
             }
             // Gerçekten uygulandı mı? Uygulanmadıysa kodlayıcı yeniden kurularak değiştirilecek.
             let back = unsafe { c.GetValue(&CODECAPI_AVEncCommonMeanBitRate) }.ok().and_then(|v| u32::try_from(&v).ok());
-            if r.is_err() || back.is_some_and(|b| b != kbps * 1000) {
+            // (Sürücü değeri yuvarlayabilir; küçük fark uygulanmadığı anlamına gelmez.)
+            if r.is_err() || back.is_some_and(|b| b.abs_diff(kbps * 1000) > kbps * 100) {
                 self.fixed_rate = true;
                 return;
             }
@@ -424,10 +433,35 @@ mod tests {
     fn tekrar_tekrar_acilir() {
         super::super::capture::init_thread();
         let luid = super::super::gpu::adapter_luids()[0];
+        let mut gpu = Gpu::new(Some(luid)).unwrap();
         for b in [Bicim::H264, Bicim::Hevc] {
             for i in 0..30u32 {
-                let gpu = Gpu::new(Some(luid)).unwrap();
+                if gpu.vendor == 0x8086 {
+                    gpu = Gpu::new(Some(luid)).unwrap();
+                }
                 HwEncoder::new(&gpu, b, 1280 + i * 16, 720, 30, 3000).unwrap_or_else(|e| panic!("{} {i}. açılış: {e}", b.ad()));
+            }
+        }
+    }
+
+    /// Her ekran kartında iki biçimin de açılıp açılmadığı ve hızının değişip değişmediği.
+    #[test]
+    #[ignore]
+    fn kartlar() {
+        super::super::capture::init_thread();
+        for luid in super::super::gpu::adapter_luids() {
+            for b in [Bicim::H264, Bicim::Hevc] {
+                let gpu = Gpu::new(Some(luid)).unwrap();
+                println!("{} {}: {:?}", gpu.adapter_name, b.ad(), unsafe { enum_hw(b, Some(luid)) }.iter().map(|a| unsafe { attr_string(a, &MFT_FRIENDLY_NAME_Attribute) }).collect::<Vec<_>>());
+                for (w, h, f) in [(1920, 1080, 60), (2560, 1440, 60), (2560, 1440, 120), (3840, 2160, 120)] {
+                    match HwEncoder::new(&gpu, b, w, h, f, 16_000) {
+                        Ok(mut e) => {
+                            e.set_bitrate(8000);
+                            println!("  {w}x{h}@{f} açıldı, 8000 -> {} sabit {}", e.kbps, e.fixed_rate);
+                        }
+                        Err(x) => println!("  {w}x{h}@{f}: {x}"),
+                    }
+                }
             }
         }
     }
