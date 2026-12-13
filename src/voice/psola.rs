@@ -9,10 +9,10 @@
 //!    pencerelenip eklenir. Tane okunurken sıkıştırılıp/genişletilerek tını (formant) bağımsız
 //!    olarak kaydırılır.
 //!
-//! Hedef perde kipinde (anime, kadın, erkek...) sabit yarım ton yerine konuşanın ortalama
+//! Hedef perde kipinde (kadın, erkek, dev...) sabit yarım ton yerine konuşanın ortalama
 //! perdesi izlenir ve sesi hedef perdeye taşıyan oran her an hesaplanır; tını oranı da konuşanın
 //! ses yolu boyuna (perdesinden tahmin) göre ayarlanır. Böylece kalın erkek sesi de, ince kadın
-//! sesi de aynı "anime kızı" perdesine ve tınısına ulaşır, tonlama da korunur (istenirse abartılır).
+//! sesi de aynı hedef perdeye ve tınısına ulaşır, tonlama da korunur (istenirse abartılır).
 
 use std::collections::VecDeque;
 
@@ -72,9 +72,8 @@ pub(super) struct Psola {
     /// (hız Hz, derinlik yarım ton)
     pub(super) vibrato: Option<(f32, f32)>,
     vib_phase: f32,
-    /// Periyot oynaması (0.02 = ±%2) ve genlik oynaması: yaşlı/hırıltılı ses
+    /// Periyot oynaması (0.02 = ±%2): hırıltılı ses
     pub(super) jitter: f32,
-    pub(super) shimmer: f32,
     /// Her ikinci darbeyi kısar: alt oktav "hırlama" (iblis, dev)
     pub(super) sub: f32,
     grain_n: u32,
@@ -113,7 +112,6 @@ impl Psola {
             vibrato: None,
             vib_phase: 0.0,
             jitter: 0.0,
-            shimmer: 0.0,
             sub: 0.0,
             grain_n: 0,
             rng: Rng::new(0x9E37_79B9),
@@ -346,9 +344,6 @@ impl Psola {
             }
             let mut g = 1.0;
             if m.voiced {
-                if self.shimmer > 0.0 {
-                    g -= self.shimmer * (0.5 + 0.5 * self.rng.uni());
-                }
                 if self.sub > 0.0 && self.grain_n & 1 == 1 {
                     g *= 1.0 - self.sub;
                 }

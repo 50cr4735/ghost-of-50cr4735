@@ -9,7 +9,7 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 
 const SAYFA: &str = "https://github.com/50cr4735/ghost-of-50cr4735/releases";
@@ -19,7 +19,9 @@ const INDIRME_ONEK: &str = "https://github.com/50cr4735/ghost-of-50cr4735/releas
 /// Sürüm imzaları: `<önek>v<sürüm>.sig` (sürüm yayımlandıktan sonra depoya eklenir).
 const IMZA_ONEK: &str = "https://raw.githubusercontent.com/50cr4735/ghost-of-50cr4735/main/imzalar/";
 /// Sürüme eklenmiş olması gereken dosyanın adı.
-const VARLIK: &str = "Ghost50cr4735.exe";
+const VARLIK: &str = "GOS.exe";
+/// 1.5.1 ve öncesindeki ad. O sürümler güncellemeyi bu adla arar ve eski adla kurar; ilk açılışta düzeltilir.
+const ESKI_VARLIK: &str = "Ghost50cr4735.exe";
 pub const SURUM: &str = env!("CARGO_PKG_VERSION");
 
 /// Yalnızca yerel deneme için: `GHOST50_GUNCELLEME_TEST=http://127.0.0.1:PORT` verilirse
@@ -165,6 +167,28 @@ pub fn guncelleme_sayfasi() -> Result<(), String> {
     Command::new("explorer").arg(SAYFA).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Uygulamanın kendi dosyası. Windows, dosyanın adı çalışırken değişirse `current_exe`'de eski adı söylemeyi sürdürür.
+static KENDI: OnceLock<PathBuf> = OnceLock::new();
+
+fn kendi_yolum() -> std::io::Result<PathBuf> {
+    KENDI.get().cloned().map_or_else(std::env::current_exe, Ok)
+}
+
+/// Eski adla kurulmuş uygulamanın dosya adını `GOS.exe` yapar. Kullanıcı başka bir ad verdiyse ya da klasörde
+/// zaten `GOS.exe` varsa dokunmaz. Değiştiyse yeni yolu döner.
+fn adi_duzelt(exe: &Path) -> Option<PathBuf> {
+    let yeni = exe.with_file_name(VARLIK);
+    let eski_adli = exe.file_name()?.to_str()?.eq_ignore_ascii_case(ESKI_VARLIK);
+    (eski_adli && !yeni.exists() && std::fs::rename(exe, &yeni).is_ok()).then_some(yeni)
+}
+
+/// Açılışta, başka bir şeyden önce çağrılır.
+pub fn eski_adi_duzelt() {
+    if let Some(y) = std::env::current_exe().ok().and_then(|e| adi_duzelt(&e)) {
+        let _ = KENDI.set(y);
+    }
+}
+
 fn yeni_yol(exe: &Path) -> PathBuf {
     exe.with_extension("exe.yeni")
 }
@@ -176,7 +200,7 @@ fn eski_yol(exe: &Path) -> PathBuf {
 pub fn guncelleme_ilerleme() -> Ilerleme {
     let mut p = ILERLEME.lock().unwrap().clone();
     if p.durum == "iniyor" {
-        if let Ok(exe) = std::env::current_exe() {
+        if let Ok(exe) = kendi_yolum() {
             p.inen = std::fs::metadata(yeni_yol(&exe)).map(|m| m.len()).unwrap_or(0);
         }
     }
@@ -245,7 +269,7 @@ fn imza_al(surum: &str) -> Result<String, String> {
 }
 
 fn indir_ve_kur(b: &Bekleyen) -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = kendi_yolum().map_err(|e| e.to_string())?;
     let yeni = yeni_yol(&exe);
     let eski = eski_yol(&exe);
     let _ = std::fs::remove_file(&yeni);
@@ -292,15 +316,34 @@ fn indir_ve_kur(b: &Bekleyen) -> Result<PathBuf, String> {
 
 /// Açılışta: önceki güncellemeden kalan dosyaları siler.
 pub fn artiklari_sil() {
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::fs::remove_file(eski_yol(&exe));
-        let _ = std::fs::remove_file(yeni_yol(&exe));
+    if let Ok(exe) = kendi_yolum() {
+        // Güncelleme eski addan yapıldıysa kalanlar da o addadır.
+        for e in [exe.with_file_name(ESKI_VARLIK), exe] {
+            let _ = std::fs::remove_file(eski_yol(&e));
+            let _ = std::fs::remove_file(yeni_yol(&e));
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eski_ad_duzelir() {
+        let k = std::env::temp_dir().join(format!("gos-ad-{}", std::process::id()));
+        std::fs::create_dir_all(&k).unwrap();
+        let (eski, yeni, baska) = (k.join(ESKI_VARLIK), k.join(VARLIK), k.join("Oyun.exe"));
+        std::fs::write(&eski, "a").unwrap();
+        std::fs::write(&baska, "b").unwrap();
+        assert_eq!(adi_duzelt(&baska), None, "kullanıcının verdiği ad kalır");
+        assert_eq!(adi_duzelt(&eski), Some(yeni.clone()));
+        assert!(yeni.exists() && !eski.exists());
+        std::fs::write(&eski, "c").unwrap();
+        assert_eq!(adi_duzelt(&eski), None, "var olan GOS.exe ezilmez");
+        assert_eq!(std::fs::read(&yeni).unwrap(), b"a");
+        std::fs::remove_dir_all(&k).unwrap();
+    }
 
     #[test]
     fn surum_karsilastirma() {

@@ -4,12 +4,12 @@
 
 ## İndir
 
-**[⬇ Ghost50cr4735.exe'yi indir](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/Ghost50cr4735.exe)** (Windows 10/11, 64 bit) ·
+**[⬇ GOS.exe'yi indir](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)** (Windows 10/11, 64 bit) ·
 [tüm sürümler](https://github.com/50cr4735/ghost-of-50cr4735/releases)
 
 Kurulum ya da derleme gerekmez: exe'yi indir, çift tıkla, bu kadar. Tek bir dosyadır; gereken her şey içindedir,
 WebView2 de Windows 10/11 ile zaten gelir. Yerleşik güncellemenin dosyayı değiştirebilmesi için Program Files yerine
-kendi klasörlerinden birine koy (ör. `Belgeler\Ghost50cr4735`).
+kendi klasörlerinden birine koy (ör. `Belgeler\GOS`).
 
 - **"Windows bilgisayarınızı korudu" (SmartScreen):** exe ücretli bir sertifikayla imzalı olmadığı için Windows ilk
   açılışta uyarabilir. **Ek bilgi → Yine de çalıştır**'a tıkla.
@@ -39,7 +39,7 @@ Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
 | **Paket yedekleme** | Hatta kayıp varken her paket bir önceki karenin kopyasını da taşır: tek paket kayıpları **tam kaliteyle** kurtarılır. 30 sn kayıp olmazsa kopya gönderilmez, yükleme azalır. Ghost odalarında hep gönderilir, paket boyu bir şey ele vermez |
 | **Kendi PLC'miz** (perde tekrarı) | Ardışık kayıplarda son sesin perde periyodu tekrarlanıp yumuşakça kısılır, gerçek sese geçişte yumuşak geçiş (crossfade) yapılır. Tık/patlama olmaz |
 | **Saat kayması düzeltmesi** | İki ses kartının saatleri farklıysa gecikme zamanla birikmez |
-| **Ses değiştirici** (18 efekt) | Anime kızı, robot, cyborg, iblis, telsiz, mağara… Görüşme sırasında anında değiştirilebilir; değişmiş sesi karşı taraf duyar |
+| **Ses değiştirici** (14 efekt) | Kadın, robot, cyborg, iblis, telsiz, mağara… Görüşme sırasında anında değiştirilebilir; değişmiş sesi karşı taraf duyar |
 | **Odalar (8 kişiye kadar)** | Aynı oda adını ve parolayı yazan herkes aynı görüşmede. Herkes herkesi doğrudan duyar; doğrudan bağlanamayan iki kişinin sesi odadaki başka bir üye üzerinden otomatik aktarılır |
 | **Sohbet** | Yazılı mesajlar, görseller (sohbette önizlemeli) ve 8 GB'a kadar dosyalar; doğrudan kişiden kişiye, uçtan uca şifreli, SHA-256 ile doğrulanarak |
 | **Ekran paylaşımı** (720p30 – 4K60) | Ekran kartında yakalama + donanım HEVC ya da H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
@@ -65,7 +65,7 @@ gömülü olduğundan karşı tarafta Visual C++ vb. bir şey kurulu olması ger
 cargo build --release -p mokoko-gui
 ```
 
-Çıktı: `target\release\Ghost50cr4735.exe` (komut satırı sürümü `mokoko-cli.exe` ayrı kalır). Koyu temalı pencere uygulamasıdır; bağlantı kodunu gösterir, kopyalama
+Çıktı: `target\release\GOS.exe` (komut satırı sürümü `mokoko-cli.exe` ayrı kalır). Koyu temalı pencere uygulamasıdır; bağlantı kodunu gösterir, kopyalama
 düğmesi, ses seviyesi göstergeleri, susturma, ses düzeyi kaydırıcısı ve bağlantı istatistikleri vardır.
 Arayüz dosyaları exe'nin içine gömülüdür; tek dosya olarak gönderilebilir. Windows 10/11'de hazır bulunan
 WebView2'yi kullanır (Chromium'u paketlemez, bu yüzden küçük ve hafiftir). Node.js gerekmez.
@@ -99,10 +99,10 @@ imzasız bir exe'yi kurmaz. İmza sürüm numarasını da kapsar; eski bir exe y
 
 Yeni sürüm yayımlamak için: `gui/Cargo.toml` ve `gui/tauri.conf.json`'daki `version`'ı artır, kaydet (commit), sonra
 aynı sürümle bir etiket gönder (`git tag v0.2.0`, `git push origin v0.2.0`). GitHub Actions exe'yi Windows'ta derler
-ve `Ghost50cr4735.exe` ekli sürümü (Release) oluşturur (~20–30 dakika). Etiket `gui/Cargo.toml`'daki sürümle
+ve `GOS.exe` ekli sürümü (Release) oluşturur (~20–30 dakika). Etiket `gui/Cargo.toml`'daki sürümle
 uyuşmazsa iş akışı reddeder.
 
-Sürüm oluşunca exe'yi indirip imzala: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 Ghost50cr4735.exe`.
+Sürüm oluşunca exe'yi indirip imzala: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`.
 Oluşan `imzalar/v1.2.0.sig` dosyasını `main` dalına gönder; gönderilene kadar uygulama "henüz imzalanmadı" der.
 Anahtar `%USERPROFILE%\.ghost50-imza` klasöründedir: yedekle, depoya koyma. Çatallıyorsan (fork) `-- anahtar` ile kendininkini üret.
 
@@ -111,8 +111,8 @@ Anahtar `%USERPROFILE%\.ghost50-imza` klasöründedir: yedekle, depoya koyma. Ç
 pencere geri gelir; tamamen kapatmak için simgeye sağ tıklayıp **Çıkış**'ı seç. Aynı anda tek kopya çalışır:
 uygulamayı yeniden açınca mevcut pencere öne gelir (`--coklu` ile ikinci kopya açılabilir, ör. aynı bilgisayarda deneme için).
 
-`.\paketle.ps1` derleyip `dagitim\Ghost50cr4735\` klasörünü (exe'ler + `lisanslar\`) hazırlar; klasörü zip'leyip gönder.
-Yalnızca `Ghost50cr4735.exe` gönderilmesi de yeterlidir.
+`.\paketle.ps1` derleyip `dagitim\GOS\` klasörünü (exe'ler + `lisanslar\`) hazırlar; klasörü zip'leyip gönder.
+Yalnızca `GOS.exe` gönderilmesi de yeterlidir.
 
 Kaynak kullanımına dikkat edilen noktalar:
 - Arayüz framework'süz düz HTML/CSS/JS, sistem fontu, satır içi SVG simgeler: hiçbir şey indirilmez.
@@ -153,10 +153,8 @@ efektle birlikte geri dinleyebilirsin (kulaklık tak). Görüşmede kart kontrol
 | Efekt | Ne yapar |
 |---|---|
 | 🎙️ Orijinal | Hiçbir değişiklik yok, ek gecikme yok |
-| 🌸 Anime kızı | ~360 Hz genç kız perdesi, hareketli (abartılı) tonlama, kısa ses yolu, yumuşak parlak tını |
 | 👩 Kadın | ~205 Hz, kadın ses yolu tınısı |
 | 👨 Erkek | ~108 Hz, erkek ses yolu tınısı |
-| 🧒 Çocuk | ~285 Hz, küçük ağız/gırtlak |
 | 🐿️ Sincap | ~520 Hz, çizgi film sesi |
 | 🗿 Dev | ~66 Hz, büyük ses yolu, hafif hırıltı, geniş oda |
 | 😈 İblis | ~55 Hz alt oktav hırlaması + ikinci kalın katman, bozulma, karanlık yankı |
@@ -164,17 +162,14 @@ efektle birlikte geri dinleyebilirsin (kulaklık tak). Görüşmede kart kontrol
 | 🤖 Robot | Klasik konuşan robot: ağız şeklin korunur, ses kaynağı 105 Hz sabit sentez sesi |
 | 👽 Uzaylı | Titreşen ince perde, halka modülasyonu, koro |
 | 👻 Hayalet | Fısıltı (gerçek nefes sesi) + titreyen pes katman, soğuk uzun yankı |
-| 👴 Yaşlı | Titrek (5.5 Hz), düzensiz, nefesli ses |
 | 📻 Telsiz | Dar bant, bozulma, konuşurken parazit, bitince "kşşt" susturucu sesi |
 | 🏔️ Mağara | Kaya yansıması + uzun mağara yankısı |
-| 🎶 Koro | Kendi sesin + soprano, bas ve eşlikçi katmanlar, koro salonu yankısı |
 | 👾 8-bit | Perdeni notaya yuvarlayan kare dalga sentez, düşük çözünürlük |
 | 🎛️ Özel | Perde (−12..+12) ve tınıyı (−8..+8 yarım ton) kendin ayarla |
 
-- **İnsan sesleri** (anime, kadın, erkek, çocuk, sincap, dev, iblis) sabit yarım ton kaydırmaz: konuşanın
+- **İnsan sesleri** (kadın, erkek, sincap, dev, iblis) sabit yarım ton kaydırmaz: konuşanın
   kendi ortalama perdesini birkaç saniyede öğrenir ve sesi **hedef perdeye** taşır; tını da konuşanın ses yolu
-  boyuna göre ayarlanır. Böylece kalın bir erkek sesi de, ince bir kadın sesi de aynı anime kızı sesine ulaşır
-  (eskiden erkek sesi anime efektinde ~160 Hz'de kalıyordu, şimdi ~330–360 Hz).
+  boyuna göre ayarlanır. Böylece kalın bir erkek sesi de, ince bir kadın sesi de aynı hedefe ulaşır.
 - Perde kaydırma TD-PSOLA ile yapılır ve taneler **gırtlak darbelerine hizalanır** (eskiden rastgele konumdan
   kesiliyordu, bu da sesi pürüzlü/boğuk yapıyordu). Bu efektler sese **~43 ms** gecikme ekler.
 - Robot, 8-bit, cyborg ve fısıltı katmanları LPC ses kodlayıcıyla (vocoder) yapılır: ağız şekli her 10 ms'de
@@ -182,8 +177,20 @@ efektle birlikte geri dinleyebilirsin (kulaklık tak). Görüşmede kart kontrol
 - Yankılar 8 hatlı FDN yankısıdır (metalik çınlama yok). Tüm efektlerin ses yüksekliği orijinale eşitlenmiştir.
 - Her efekt bir çekirdeğin %0.1–0.8'ini kullanır.
 
-**Komut satırında:** `--efekt anime` (ya da `-e robot`), özel ayar için `--efekt ozel --perde 5 --tini 2`.
+**Komut satırında:** `--efekt kadin` (ya da `-e robot`), özel ayar için `--efekt ozel --perde 5 --tini 2`.
 Görüşme sırasında **e + Enter** sıradaki efekte geçer, efekt adını yazıp Enter'a basmak (ör. `iblis`) doğrudan seçer.
+
+### AI sesleri (Beatrice 2)
+
+*Ses efekti* kartında bir de **AI sesleri** bölümü vardır. [Beatrice 2](https://prj-beatrice.com/) ses modellerini çalıştırır:
+sözlerin ve tonlaman kalır, ses modelin sesi olur. **Uygulama hiçbir modelle gelmez ve kendiliğinden model indirmez.**
+
+- **Tsukuyomi-chan:** simgesine tıkla, [resmî sayfada](https://prj-beatrice.com/2.0.0-rc.0-official-model-1-terms.html) koşulları onaylayıp .zip dosyasını indir, sonra uygulamada
+  o dosyayı seç. Koşulları modelin dağıtılmasına izin vermediği için uygulamaya konamaz ve buradan indirtilemez.
+- **Kendi modellerin:** **+ Model ekle**, Beatrice 2 **2.0.0-rc** ile yapılmış bir `.zip` dosyasını ya da açılmış model klasöründeki
+  `.toml` dosyasını kabul eder (başka sürümler reddedilir). Her modelin kendi kullanım koşulları vardır; bunlara uymak sana aittir.
+- Yalnızca işlemcide çalışır, yaklaşık 30 ms gecikme ekler. Ses yüklenirken ya da açılamazsa **sessizlik** gönderilir; gerçek sesin gitmez.
+- Modeller uygulamanın veri klasöründe durur, aynı karttan silinebilir. Yalnızca veri olarak okunurlar; içlerinden kod çalıştırılmaz.
 
 ## Modlar: Normal ve Ghost
 
@@ -267,7 +274,7 @@ kalan geçici klasörler programın bir sonraki açılışında silinir.
 
 ## Odada görüşme (8 kişiye kadar)
 
-1. Herkes **kulaklık taksın** ve `Ghost50cr4735.exe`'yi açsın. Kullanıcı adını bir kez giriş ekranında yazarsın, sonra modu seçersin. **Oda** sekmesi açık gelir.
+1. Herkes **kulaklık taksın** ve `GOS.exe`'yi açsın. Kullanıcı adını bir kez giriş ekranında yazarsın, sonra modu seçersin. **Oda** sekmesi açık gelir.
 2. Biriniz **Oda adı** ve **Oda parolası** alanlarını doldursun. 🎲 düğmesi rastgele bir oda adı ve
    güçlü bir parola üretir. *Davet metnini kopyala* ile oda adını ve parolayı WhatsApp vb. ile gönderin.
 3. Herkes **aynı oda adını ve aynı parolayı** yazıp **Odaya katıl**'a bassın. Kod alışverişi yok.
@@ -399,7 +406,7 @@ kare iletildi), yayına başlama ~0,6 sn; Quick Sync 2560×1440 ve 3840×2160 12
 
 Arayüzde **Bağlantı kodu** sekmesi. Buluşma sunucusu kullanmaz, yalnızca STUN.
 
-1. İkiniz de **kulaklık takın** ve `Ghost50cr4735.exe`'ye **çift tıklayın**. (Aşağıdaki adımlar komut satırı sürümü
+1. İkiniz de **kulaklık takın** ve `GOS.exe`'ye **çift tıklayın**. (Aşağıdaki adımlar komut satırı sürümü
    `mokoko-cli.exe` için yazıldı; arayüzde aynısını düğmelerle yaparsınız: kodu kopyala, arkadaşının kodunu ve parolayı yaz, *Bağlan*.)
    (Windows "tanınmayan uygulama" derse: *Ek bilgi → Yine de çalıştır*.)
 2. Program internet adresinizi bulur ve size bir **bağlantı kodu** gösterir:
@@ -483,7 +490,7 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "ortak-parola"
 | `--ses` | 100 | Hoparlör ses düzeyi (%), 0–800 |
 | `--giris`, `--cikis` | varsayılan | Cihaz adının bir parçası, ör. `--giris "USB"` |
 | `--cihazlar` | — | Ses cihazlarını listeler |
-| `-e, --efekt` | orijinal | Ses efekti: `orijinal, anime, kadin, erkek, cocuk, sincap, dev, iblis, cyborg, robot, uzayli, hayalet, yasli, telsiz, magara, koro, retro, ozel` |
+| `-e, --efekt` | orijinal | Ses efekti: `orijinal, kadin, erkek, sincap, dev, iblis, cyborg, robot, uzayli, hayalet, telsiz, magara, retro, ozel` |
 | `--perde`, `--tini` | 0 | `ozel` efektinde perde (−12..12) ve tını (−8..8), yarım ton |
 | `--test` | — | Yankı testi (kendi kendine) |
 | `--kayip` | 0 | Test için yapay paket kaybı yüzdesi |
@@ -575,7 +582,7 @@ Ses geri çağırmaları kilitsiz halka tamponlarla çalışır. Bu sayede ağ v
 ### Ses az geliyorsa
 
 - **Karşı tarafın sesi kısıksa:** AGC karşı tarafın programında çalışır. Yani **arkadaşınızın da güncel
-  `mokoko-cli.exe` ya da `Ghost50cr4735.exe` kullanması gerekir**. Hemen ek ses için kendi tarafınızda `+` ve Enter'a basın.
+  `mokoko-cli.exe` ya da `GOS.exe` kullanması gerekir**. Hemen ek ses için kendi tarafınızda `+` ve Enter'a basın.
 - Arkadaşınızın durum satırında mikrofon seviyesi -45 dB'nin altındaysa Windows mikrofon seviyesini artırmalı.
 
 ## Lisans
@@ -585,4 +592,5 @@ dağıtabilir ve ticari işlerde kullanabilirsin; tek koşul telif ve lisans met
 verilir, hiçbir garanti yoktur.
 
 Kullanılan üçüncü taraf bileşenlerin kendi lisansları vardır; gürültü bastırma için gömülü DeepFilterNet3'ün
-lisansları `lisanslar/` klasöründedir.
+lisansları `lisanslar/` klasöründedir. AI ses motoru, Project Beatrice'in MIT lisanslı eğitim aracındaki ağların sıfırdan
+yazılmış hâlidir (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`).

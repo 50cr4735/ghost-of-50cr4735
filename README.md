@@ -4,12 +4,12 @@
 
 ## Download
 
-**[⬇ Download Ghost50cr4735.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/Ghost50cr4735.exe)** (Windows 10/11, 64-bit) ·
+**[⬇ Download GOS.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)** (Windows 10/11, 64-bit) ·
 [all versions](https://github.com/50cr4735/ghost-of-50cr4735/releases)
 
 No installation, no building: download the exe, double-click it, done. It's a single file; everything it needs is
 inside, and WebView2 already comes with Windows 10/11. Put it in a folder of your own (for example
-`Documents\Ghost50cr4735`) rather than Program Files, so the built-in updater can replace it.
+`Documents\GOS`) rather than Program Files, so the built-in updater can replace it.
 
 - **"Windows protected your PC" (SmartScreen):** the exe isn't signed with a paid certificate, so Windows may warn
   the first time. Click **More info → Run anyway**.
@@ -39,7 +39,7 @@ The app is kept simple, but the parts that decide call quality are all there:
 | **Packet redundancy** | While there is packet loss, each packet also carries a copy of the previous frame, so single losses are recovered at **full quality**. After 30 s without loss the copy is no longer sent, which saves upload. Ghost rooms always send it, so packet sizes reveal nothing |
 | **Custom PLC** (pitch repetition) | During consecutive losses, the last pitch period is repeated and gently faded out, then crossfaded back into real audio. No clicks or pops |
 | **Clock drift correction** | Latency doesn't build up over time when two sound cards run at slightly different clock rates |
-| **Voice changer** (18 effects) | Anime girl, robot, cyborg, demon, walkie-talkie, cave… Switch instantly during a call; the other side hears the changed voice |
+| **Voice changer** (14 effects) | Woman, robot, cyborg, demon, walkie-talkie, cave… Switch instantly during a call; the other side hears the changed voice |
 | **Rooms (up to 8 people)** | Everyone who enters the same room name and password ends up in the same call. Everyone hears everyone directly; if two people can't connect directly, their audio is relayed automatically through another member |
 | **Chat** | Text messages, images (previewed in the chat) and files up to 8 GB, sent person to person, end-to-end encrypted and verified with SHA-256 |
 | **Screen sharing** (720p30 to 4K60) | GPU capture + hardware HEVC or H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), hardware decoding for viewers. Can include computer audio |
@@ -66,7 +66,7 @@ Send this file to your friend.
 cargo build --release -p mokoko-gui
 ```
 
-Output: `target\release\Ghost50cr4735.exe` (the command-line `mokoko-cli.exe` stays separate). It's a dark-themed
+Output: `target\release\GOS.exe` (the command-line `mokoko-cli.exe` stays separate). It's a dark-themed
 window app with the connection code, a copy button, level meters, mute, a volume slider and connection statistics.
 The interface files are embedded in the exe, so it can be sent as a single file. It uses WebView2, which comes
 with Windows 10/11 (Chromium isn't bundled, which keeps it small and light). Node.js isn't needed.
@@ -103,10 +103,10 @@ new version. (This check doesn't cover the first download, or updates made by 1.
 
 To publish a new version: raise `version` in `gui/Cargo.toml` and `gui/tauri.conf.json`, commit, then push a tag
 with the same version (`git tag v0.2.0`, `git push origin v0.2.0`). GitHub Actions builds the exe on Windows and
-creates the release with `Ghost50cr4735.exe` attached (~20–30 minutes). The workflow refuses a tag that doesn't
+creates the release with `GOS.exe` attached (~20–30 minutes). The workflow refuses a tag that doesn't
 match the version in `gui/Cargo.toml`.
 
-Once the release exists, download the exe and sign it: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 Ghost50cr4735.exe`.
+Once the release exists, download the exe and sign it: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`.
 Push the resulting `imzalar/v1.2.0.sig` to `main`; until then the app says the version hasn't been signed yet. The key
 is in `%USERPROFILE%\.ghost50-imza`: back it up and keep it out of the repository. If you fork the project, create your
 own with `-- anahtar`.
@@ -116,8 +116,8 @@ area (bottom right, under the **^** arrow if Windows hides the icon), and a call
 icon to bring the window back; to quit, right-click it and choose **Quit**. Only one copy runs at a time: opening
 the app again brings back the existing window (`--coklu` allows a second copy, e.g. for testing on one computer).
 
-`.\paketle.ps1` builds everything and prepares the `dagitim\Ghost50cr4735\` folder (exes + `lisanslar\`); zip the
-folder and send it. Sending only `Ghost50cr4735.exe` is also enough.
+`.\paketle.ps1` builds everything and prepares the `dagitim\GOS\` folder (exes + `lisanslar\`); zip the
+folder and send it. Sending only `GOS.exe` is also enough.
 
 Resource usage was a design goal:
 - The interface is plain HTML/CSS/JS with no framework, the system font and inline SVG icons. Nothing is downloaded.
@@ -160,10 +160,8 @@ next effect.
 | Effect | What it does |
 |---|---|
 | 🎙️ Original | No change, no added latency |
-| 🌸 Anime girl | ~360 Hz young girl pitch, lively (exaggerated) intonation, short vocal tract, soft bright timbre |
 | 👩 Woman | ~205 Hz, female vocal tract timbre |
 | 👨 Man | ~108 Hz, male vocal tract timbre |
-| 🧒 Child | ~285 Hz, small mouth and throat |
 | 🐿️ Chipmunk | ~520 Hz, cartoon voice |
 | 🗿 Giant | ~66 Hz, large vocal tract, slight growl, wide room |
 | 😈 Demon | ~55 Hz sub-octave growl + a second deep layer, distortion, dark reverb |
@@ -171,18 +169,15 @@ next effect.
 | 🤖 Robot | Classic talking robot: your mouth shapes are kept, the source is a fixed 105 Hz synth tone |
 | 👽 Alien | Wobbling high pitch, ring modulation, chorus |
 | 👻 Phantom | Whisper (real breath noise) + a trembling low layer, cold long reverb |
-| 👴 Elder | Shaky (5.5 Hz), irregular, breathy voice |
 | 📻 Walkie-talkie | Narrow band, distortion, static while talking, a "kssht" squelch at the end |
 | 🏔️ Cave | Rock reflections + long cave reverb |
-| 🎶 Choir | Your own voice + soprano, bass and backing layers, choir hall reverb |
 | 👾 8-bit | Square-wave synth that snaps your pitch to notes, low resolution |
 | 🎛️ Custom | Set pitch (−12..+12) and timbre (−8..+8 semitones) yourself |
 
-- **Human voices** (anime girl, woman, man, child, chipmunk, giant, demon) don't shift by a fixed number of
+- **Human voices** (woman, man, chipmunk, giant, demon) don't shift by a fixed number of
   semitones. They learn the speaker's own average pitch within a few seconds and move the voice to a **target
   pitch**; timbre is adjusted to the speaker's vocal tract length too. So a deep male voice and a high female
-  voice both reach the same anime girl voice (a male voice used to stay at ~160 Hz with the anime effect, now it
-  reaches ~330–360 Hz).
+  voice both reach the same target.
 - Pitch shifting uses TD-PSOLA, with grains **aligned to glottal pulses** (they used to be cut at random
   positions, which made the voice rough and muffled). These effects add **~43 ms** of latency.
 - The robot, 8-bit, cyborg and whisper layers use an LPC vocoder: the mouth shape is extracted every 10 ms and the
@@ -190,9 +185,22 @@ next effect.
 - Reverbs are 8-line FDN reverbs (no metallic ringing). All effects are loudness-matched to the original.
 - Each effect uses 0.1–0.8% of one core.
 
-**On the command line:** `--efekt anime` (or `-e robot`); for custom settings `--efekt ozel --perde 5 --tini 2`.
+**On the command line:** `--efekt kadin` (or `-e robot`); for custom settings `--efekt ozel --perde 5 --tini 2`.
 During a call **e + Enter** switches to the next effect, and typing an effect name and pressing Enter
 (e.g. `iblis`) selects it directly.
+
+### AI voices (Beatrice 2)
+
+The *Voice effect* card also has an **AI voices** section. It runs [Beatrice 2](https://prj-beatrice.com/) voice models:
+your words and intonation stay, the voice becomes the model's. **The app ships without any model and downloads none on its own.**
+
+- **Tsukuyomi-chan:** click her tile, accept the terms on the [official page](https://prj-beatrice.com/2.0.0-rc.0-official-model-1-terms.html), download the .zip, then pick that
+  file in the app. The model's terms don't allow redistributing it, so it can't be bundled or hosted here.
+- **Your own models:** **+ Add model** accepts a `.zip`, or the `.toml` of an unpacked model folder, made with Beatrice 2
+  **2.0.0-rc** (other versions are refused). Each model has its own terms of use; following them is up to you.
+- Runs on the CPU only, with about 30 ms of extra latency. While a voice is loading, or if it can't be opened, **silence** is sent,
+  so your real voice doesn't slip out.
+- Models are stored in the app's data folder and can be deleted from the same card. They are treated purely as data; no code in them is run.
 
 ## Modes: Normal and Ghost
 
@@ -282,7 +290,7 @@ the next time the app starts.
 
 ## Room calls (up to 8 people)
 
-1. Everyone **puts on headphones** and opens `Ghost50cr4735.exe`. You enter your username once on the start screen, then choose the mode. The **Room** tab is open by default.
+1. Everyone **puts on headphones** and opens `GOS.exe`. You enter your username once on the start screen, then choose the mode. The **Room** tab is open by default.
 2. One of you fills in **Room name** and **Room password**. The 🎲 button generates a random room
    name and a strong password. Use *Copy invite text* to send the room name and password over WhatsApp or similar.
 3. Everyone enters **the same room name and the same password** and presses **Join room**. No codes to exchange.
@@ -422,7 +430,7 @@ delivered at 120 FPS), ~0.6 s to start a stream; Quick Sync also accepts 2560×1
 
 The **Connection code** tab in the app. It doesn't use a meeting server, only STUN.
 
-1. Both of you **put on headphones** and **double-click** `Ghost50cr4735.exe`. (The steps below are written for
+1. Both of you **put on headphones** and **double-click** `GOS.exe`. (The steps below are written for
    the command-line version `mokoko-cli.exe`; in the app you do the same with buttons: copy your code, enter your
    friend's code and the password, *Connect*.)
    (If Windows says "unrecognized app": *More info → Run anyway*.)
@@ -512,7 +520,7 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "shared-password"
 | `--ses` | 100 | Speaker volume (%), 0–800 |
 | `--giris`, `--cikis` | default | Part of the input/output device name, e.g. `--giris "USB"` |
 | `--cihazlar` | — | Lists audio devices |
-| `-e, --efekt` | orijinal | Voice effect: `orijinal, anime, kadin, erkek, cocuk, sincap, dev, iblis, cyborg, robot, uzayli, hayalet, yasli, telsiz, magara, koro, retro, ozel` |
+| `-e, --efekt` | orijinal | Voice effect: `orijinal, kadin, erkek, sincap, dev, iblis, cyborg, robot, uzayli, hayalet, telsiz, magara, retro, ozel` |
 | `--perde`, `--tini` | 0 | Pitch (−12..12) and timbre (−8..8) for the `ozel` (custom) effect, in semitones |
 | `--test` | — | Echo test (talk to yourself) |
 | `--kayip` | 0 | Artificial packet loss percentage, for testing |
@@ -607,7 +615,7 @@ The command-line version prints a status line every 5 seconds (in Turkish):
 ### If the volume is low
 
 - **If the other side sounds quiet:** AGC runs in the other person's app. So **your friend also needs an up-to-date
-  `mokoko-cli.exe` or `Ghost50cr4735.exe`**. For an immediate boost, press `+` and Enter on your side.
+  `mokoko-cli.exe` or `GOS.exe`**. For an immediate boost, press `+` and Enter on your side.
 - If the microphone level in your friend's status line is below -45 dB, they should raise their Windows
   microphone level.
 
@@ -618,4 +626,5 @@ code, including commercially, as long as the copyright notice and license text a
 "as is", without any warranty.
 
 Third-party components have their own licenses; the licenses of the embedded DeepFilterNet3 noise suppression are
-in the `lisanslar/` folder.
+in the `lisanslar/` folder. The AI voice engine is a from-scratch implementation of the networks in Project Beatrice's
+MIT-licensed trainer (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`).

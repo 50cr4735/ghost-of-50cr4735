@@ -67,30 +67,19 @@ impl Biquad {
         let g = 10f32.powf(db / 40.0);
         Self::coefs(1.0 + a * g, -2.0 * c, 1.0 - a * g, 1.0 + a / g, -2.0 * c, 1.0 - a / g)
     }
-    fn shelf(f: f32, db: f32, high: bool) -> Biquad {
+    fn low_shelf(f: f32, db: f32) -> Biquad {
         let (c, s) = Self::w(f);
         let g = 10f32.powf(db / 40.0);
         let a = s / 2.0 * 2f32.sqrt(); // eğim S = 1
         let k = 2.0 * g.sqrt() * a;
-        if high {
-            Self::coefs(
-                g * ((g + 1.0) + (g - 1.0) * c + k),
-                -2.0 * g * ((g - 1.0) + (g + 1.0) * c),
-                g * ((g + 1.0) + (g - 1.0) * c - k),
-                (g + 1.0) - (g - 1.0) * c + k,
-                2.0 * ((g - 1.0) - (g + 1.0) * c),
-                (g + 1.0) - (g - 1.0) * c - k,
-            )
-        } else {
-            Self::coefs(
-                g * ((g + 1.0) - (g - 1.0) * c + k),
-                2.0 * g * ((g - 1.0) - (g + 1.0) * c),
-                g * ((g + 1.0) - (g - 1.0) * c - k),
-                (g + 1.0) + (g - 1.0) * c + k,
-                -2.0 * ((g - 1.0) + (g + 1.0) * c),
-                (g + 1.0) + (g - 1.0) * c - k,
-            )
-        }
+        Self::coefs(
+            g * ((g + 1.0) - (g - 1.0) * c + k),
+            2.0 * g * ((g - 1.0) - (g + 1.0) * c),
+            g * ((g + 1.0) - (g - 1.0) * c - k),
+            (g + 1.0) + (g - 1.0) * c + k,
+            -2.0 * ((g - 1.0) + (g + 1.0) * c),
+            (g + 1.0) + (g - 1.0) * c - k,
+        )
     }
 
     // Zincir için kısayollar
@@ -104,10 +93,7 @@ impl Biquad {
         Stage::Biquad(Self::peak(f, q, db))
     }
     pub(super) fn lowshelf(f: f32, db: f32) -> Stage {
-        Stage::Biquad(Self::shelf(f, db, false))
-    }
-    pub(super) fn highshelf(f: f32, db: f32) -> Stage {
-        Stage::Biquad(Self::shelf(f, db, true))
+        Stage::Biquad(Self::low_shelf(f, db))
     }
 
     #[inline]

@@ -1,11 +1,11 @@
 //! Ses değiştirici.
 //!
-//! - **İnsan sesleri** (anime kızı, kadın, erkek, çocuk, dev...) perde eşzamanlı üst üste ekleme
+//! - **İnsan sesleri** (kadın, erkek, sincap, dev...) perde eşzamanlı üst üste ekleme
 //!   (TD-PSOLA, `psola.rs`) ile yapılır. Taneler gırtlak darbelerine hizalanır; perde sabit yarım
 //!   ton yerine konuşanın kendi ortalama perdesine göre **hedef sese** taşınır, tını (formant) da
 //!   konuşanın ses yolu boyuna göre ayarlanır. Kalın erkek sesi de ince kadın sesi de aynı hedefe
-//!   ulaşır, tonlama korunur (anime için abartılır).
-//! - **Makine sesleri** (robot, 8-bit) ve **fısıltı** (hayalet, yaşlı sesindeki nefes) LPC ses
+//!   ulaşır, tonlama korunur.
+//! - **Makine sesleri** (robot, 8-bit) ve **fısıltı** (hayalet) LPC ses
 //!   kodlayıcıyla (`vocoder.rs`) yapılır: ağız şekli korunur, ses kaynağı değiştirilir.
 //! - Üstüne gerçekçi bir efekt zinciri (`fx.rs`): FDN yankı, telsiz susturucusu, filtreler...
 //!
@@ -36,10 +36,8 @@ const SR: f32 = 48_000.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
     Orijinal,
-    Anime,
     Kadin,
     Erkek,
-    Cocuk,
     Sincap,
     Dev,
     Iblis,
@@ -47,21 +45,17 @@ pub enum Preset {
     Robot,
     Uzayli,
     Hayalet,
-    Yasli,
     Telsiz,
     Magara,
-    Koro,
     Retro,
     Ozel,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 18] = [
+    pub const ALL: [Preset; 14] = [
         Preset::Orijinal,
-        Preset::Anime,
         Preset::Kadin,
         Preset::Erkek,
-        Preset::Cocuk,
         Preset::Sincap,
         Preset::Dev,
         Preset::Iblis,
@@ -69,10 +63,8 @@ impl Preset {
         Preset::Robot,
         Preset::Uzayli,
         Preset::Hayalet,
-        Preset::Yasli,
         Preset::Telsiz,
         Preset::Magara,
-        Preset::Koro,
         Preset::Retro,
         Preset::Ozel,
     ];
@@ -81,10 +73,8 @@ impl Preset {
     pub fn id(self) -> &'static str {
         match self {
             Preset::Orijinal => "orijinal",
-            Preset::Anime => "anime",
             Preset::Kadin => "kadin",
             Preset::Erkek => "erkek",
-            Preset::Cocuk => "cocuk",
             Preset::Sincap => "sincap",
             Preset::Dev => "dev",
             Preset::Iblis => "iblis",
@@ -92,10 +82,8 @@ impl Preset {
             Preset::Robot => "robot",
             Preset::Uzayli => "uzayli",
             Preset::Hayalet => "hayalet",
-            Preset::Yasli => "yasli",
             Preset::Telsiz => "telsiz",
             Preset::Magara => "magara",
-            Preset::Koro => "koro",
             Preset::Retro => "retro",
             Preset::Ozel => "ozel",
         }
@@ -104,10 +92,8 @@ impl Preset {
     pub fn name(self) -> &'static str {
         match self {
             Preset::Orijinal => "Orijinal",
-            Preset::Anime => "Anime kızı",
             Preset::Kadin => "Kadın",
             Preset::Erkek => "Erkek",
-            Preset::Cocuk => "Çocuk",
             Preset::Sincap => "Sincap",
             Preset::Dev => "Dev",
             Preset::Iblis => "İblis",
@@ -115,10 +101,8 @@ impl Preset {
             Preset::Robot => "Robot",
             Preset::Uzayli => "Uzaylı",
             Preset::Hayalet => "Hayalet",
-            Preset::Yasli => "Yaşlı",
             Preset::Telsiz => "Telsiz",
             Preset::Magara => "Mağara",
-            Preset::Koro => "Koro",
             Preset::Retro => "8-bit",
             Preset::Ozel => "Özel",
         }
@@ -127,10 +111,8 @@ impl Preset {
     pub fn icon(self) -> &'static str {
         match self {
             Preset::Orijinal => "🎙️",
-            Preset::Anime => "🌸",
             Preset::Kadin => "👩",
             Preset::Erkek => "👨",
-            Preset::Cocuk => "🧒",
             Preset::Sincap => "🐿️",
             Preset::Dev => "🗿",
             Preset::Iblis => "😈",
@@ -138,10 +120,8 @@ impl Preset {
             Preset::Robot => "🤖",
             Preset::Uzayli => "👽",
             Preset::Hayalet => "👻",
-            Preset::Yasli => "👴",
             Preset::Telsiz => "📻",
             Preset::Magara => "🏔️",
-            Preset::Koro => "🎶",
             Preset::Retro => "👾",
             Preset::Ozel => "🎛️",
         }
@@ -244,8 +224,6 @@ enum Layer {
 struct Chain {
     /// (katman, karışım kazancı)
     layers: Vec<(Layer, f32)>,
-    /// Katmanlar varken kuru sesin karışım payı (0 = yalnızca işlenmiş ses)
-    dry: f32,
     stages: Vec<Stage>,
     gain: f32,
     /// Efektler arası ses yüksekliği eşitleme (dB), konuşma kayıtlarıyla ölçülmüş
@@ -255,7 +233,6 @@ struct Chain {
     hist: Option<Delay>,
     scratch: Vec<f32>,
     acc: Vec<f32>,
-    dly: Vec<f32>,
     vdl: Vec<f32>,
 }
 
@@ -263,7 +240,6 @@ impl Chain {
     fn empty() -> Self {
         Chain {
             layers: Vec::new(),
-            dry: 0.0,
             stages: Vec::new(),
             gain: 1.0,
             makeup_db: 0.0,
@@ -271,7 +247,6 @@ impl Chain {
             hist: None,
             scratch: Vec::new(),
             acc: Vec::new(),
-            dly: Vec::new(),
             vdl: Vec::new(),
         }
     }
@@ -294,10 +269,6 @@ impl Chain {
     }
     fn voc(mut self, e: Excite, mix: f32) -> Self {
         self.layers.push((Layer::Voc(Box::new(Vocoder::new(e))), mix));
-        self
-    }
-    fn dry(mut self, d: f32) -> Self {
-        self.dry = d;
         self
     }
     fn stage(mut self, s: Stage) -> Self {
@@ -324,20 +295,11 @@ impl Chain {
                     c.shift(s.pitch_st.clamp(-12.0, 12.0), s.formant_st.clamp(-8.0, 8.0), 1.0)
                 }
             }
-            // Sevimli, parlak genç kız sesi: ~330 Hz, hareketli tonlama, kısa ses yolu.
-            Preset::Anime => c
-                .target(360.0, 1.6, 1.24, 1.0)
-                .stage(Biquad::highpass(220.0, 0.7))
-                .stage(Biquad::lowshelf(450.0, -7.0))
-                .stage(Biquad::peaking(1300.0, 0.8, 4.5))
-                .stage(Biquad::peaking(3100.0, 1.2, -6.0))
-                .stage(Biquad::highshelf(6000.0, -4.0)),
             Preset::Kadin => c
                 .target(205.0, 1.15, 1.17, 1.0)
                 .stage(Biquad::highpass(130.0, 0.7))
                 .stage(Biquad::peaking(2600.0, 1.0, 1.5)),
             Preset::Erkek => c.target(108.0, 0.95, 0.97, 1.0).stage(Biquad::lowshelf(220.0, 1.5)),
-            Preset::Cocuk => c.target(285.0, 1.25, 1.38, 1.0).stage(Biquad::highpass(200.0, 0.7)),
             Preset::Sincap => c.target(520.0, 1.2, 1.75, 1.0).stage(Biquad::highpass(300.0, 0.7)),
             Preset::Dev => c
                 .psola(with(Psola::target(66.0, 0.85, 0.76), &|p| p.sub = 0.15), 1.0)
@@ -378,19 +340,6 @@ impl Chain {
                 .stage(Biquad::highpass(250.0, 0.7))
                 .stage(Tremolo::new(0.8, 0.3))
                 .stage(Reverb::new(2.8, 1.5, 0.3, 40.0, 0.42)),
-            // Titrek (5.5 Hz), düzensiz, nefesli ses.
-            Preset::Yasli => c
-                .psola(
-                    with(Psola::ratio(st(-1.0), st(-0.6)), &|p| {
-                        p.vibrato = Some((5.5, 0.45));
-                        p.jitter = 0.025;
-                        p.shimmer = 0.25;
-                    }),
-                    1.0,
-                )
-                .voc(Excite::Whisper, 0.28)
-                .stage(Biquad::lowpass(5500.0, 0.7))
-                .stage(Tremolo::new(5.5, 0.12)),
             Preset::Telsiz => c
                 .stage(Squelch::new())
                 .stage(Biquad::highpass(400.0, 0.8))
@@ -400,14 +349,6 @@ impl Chain {
                 .stage(Biquad::lowpass(3000.0, 0.8))
                 .stage(Biquad::lowpass(3000.0, 0.8)),
             Preset::Magara => c.stage(Echo::new(230.0, 0.3, 0.28)).stage(Reverb::new(3.5, 1.8, 0.45, 25.0, 0.5)),
-            // Kendi sesin + tiz (soprano) + pes (bas) + bir eşlikçi; koro salonu yankısı.
-            Preset::Koro => c
-                .dry(1.0)
-                .psola(with(Psola::ratio(st(12.0), st(2.5)), &|p| p.vibrato = Some((5.0, 0.15))), 0.3)
-                .psola(with(Psola::ratio(st(-12.0), st(-2.5)), &|p| p.vibrato = Some((4.6, 0.1))), 0.35)
-                .psola(with(Psola::ratio(st(0.15), st(1.0)), &|p| p.vibrato = Some((4.3, 0.2))), 0.4)
-                .stage(Chorus::new(0.5))
-                .stage(Reverb::new(2.8, 1.4, 0.35, 20.0, 0.35)),
             // Oyun konsolu: perdeni notaya yuvarlayan kare dalga + düşük çözünürlük.
             Preset::Retro => c
                 .voc(Excite::Follow { ratio: 1.0, quantize: true, square: true }, 1.0)
@@ -422,10 +363,8 @@ impl Chain {
     /// kayıtlarında gür bölümlerin ortalama düzeyi ölçülerek bulundu.
     fn loudness(p: Preset) -> f32 {
         match p {
-            Preset::Anime => 6.0,
             Preset::Kadin => 2.0,
             Preset::Erkek => 0.6,
-            Preset::Cocuk => 3.2,
             Preset::Sincap => 5.5,
             Preset::Dev => 1.6,
             Preset::Iblis => 1.5,
@@ -433,9 +372,7 @@ impl Chain {
             Preset::Robot => 3.0,
             Preset::Uzayli => 5.0,
             Preset::Hayalet => 5.0,
-            Preset::Yasli => 2.4,
             Preset::Telsiz => -2.3,
-            Preset::Koro => 2.9,
             Preset::Retro => 0.8,
             Preset::Orijinal | Preset::Ozel | Preset::Magara => 0.0,
         }
@@ -457,7 +394,7 @@ impl Chain {
             };
         }
         if !self.layers.is_empty() {
-            let wet: f32 = self.layers.iter().map(|l| l.1).sum::<f32>() + self.dry;
+            let wet: f32 = self.layers.iter().map(|l| l.1).sum();
             g /= wet.max(1.0).sqrt();
         }
         self.gain = g * 10f32.powf(self.makeup_db / 20.0);
@@ -470,13 +407,11 @@ impl Chain {
             self.acc.clear();
             self.acc.resize(n, 0.0);
             self.scratch.resize(n, 0.0);
-            // PSOLA katmanı varsa kuru ses ve ses kodlayıcı girişi onun gecikmesine hizalanır.
+            // PSOLA katmanı varsa ses kodlayıcı girişi onun gecikmesine hizalanır.
             if let Some(h) = self.hist.as_mut() {
-                self.dly.resize(n, 0.0);
                 self.vdl.resize(n, 0.0);
                 for i in 0..n {
                     h.write(x[i]);
-                    self.dly[i] = h.read_back(self.latency + 1);
                     self.vdl[i] = h.read_back(self.latency + 1 - VOC_LAT);
                 }
             }
@@ -504,12 +439,6 @@ impl Chain {
                 }
                 for (a, v) in self.acc.iter_mut().zip(&self.scratch) {
                     *a += *v * *mix;
-                }
-            }
-            if self.dry > 0.0 {
-                let d: &[f32] = if self.hist.is_some() { &self.dly } else { x };
-                for (a, v) in self.acc.iter_mut().zip(d) {
-                    *a += v * self.dry;
                 }
             }
             x.copy_from_slice(&self.acc);

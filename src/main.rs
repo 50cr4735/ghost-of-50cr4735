@@ -76,8 +76,8 @@ struct Args {
     #[arg(long)]
     test: bool,
 
-    /// Ses efekti: orijinal, anime, kadin, erkek, cocuk, sincap, dev, iblis, cyborg, robot,
-    /// uzayli, hayalet, yasli, telsiz, magara, koro, retro, ozel. Görüşmede "e" + Enter ile sıradakine geçilir.
+    /// Ses efekti: orijinal, kadin, erkek, sincap, dev, iblis, cyborg, robot,
+    /// uzayli, hayalet, telsiz, magara, retro, ozel. Görüşmede "e" + Enter ile sıradakine geçilir.
     #[arg(short = 'e', long, default_value = "orijinal", value_parser = parse_preset)]
     efekt: Preset,
 

@@ -6,8 +6,11 @@
 //!   Odada birbirini bulma: `room` + `signal` (MQTT üzerinden şifreli adres duyurusu)
 
 pub mod agc;
+pub mod ai;
+pub mod aimodel;
 pub mod chat;
 pub mod audio;
+pub mod beatrice;
 pub mod codec;
 pub mod crypto;
 pub mod cue;

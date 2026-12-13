@@ -99,7 +99,7 @@ fn perde_kaydirma_dogru() {
 #[test]
 fn hedef_perdeye_ulasir() {
     // Kalın erkek sesi de ince kadın sesi de hedef perdeye taşınmalı.
-    for (preset, want) in [(Preset::Anime, 360.0), (Preset::Kadin, 205.0), (Preset::Erkek, 108.0), (Preset::Dev, 66.0)] {
+    for (preset, want) in [(Preset::Kadin, 205.0), (Preset::Erkek, 108.0), (Preset::Dev, 66.0), (Preset::Sincap, 520.0)] {
         for f0 in [95.0, 190.0] {
             let out = run(VoiceSettings::preset(preset), &voice_like_vib(2.0, f0, 0.0));
             let f = measure_f0(&out[48000..]);
@@ -191,7 +191,7 @@ fn gecis_tiksiz() {
     let mut out = inp.clone();
     for (k, c) in out.chunks_mut(960).enumerate() {
         if k == 30 {
-            vc.set(VoiceSettings::preset(Preset::Anime));
+            vc.set(VoiceSettings::preset(Preset::Kadin));
         }
         if k == 60 {
             vc.set(VoiceSettings::preset(Preset::Robot));

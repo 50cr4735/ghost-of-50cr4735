@@ -6,7 +6,7 @@ description = "Ghost of 50cr4735 — P2P voice chat (graphical interface)"
 license = "MIT"
 
 [[bin]]
-name = "Ghost50cr4735"
+name = "GOS"
 path = "src/main.rs"
 
 [build-dependencies]

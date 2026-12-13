@@ -1,6 +1,7 @@
 # Publishing a release: when a tag like "v0.2.0" is pushed, the Windows exe is built on GitHub's own servers
 # from this repository's source code and attached to a GitHub release of the same name.
-# The in-app updater looks for a file named exactly "Ghost50cr4735.exe".
+# The in-app updater looks for a file named exactly "GOS.exe". Versions up to 1.5.1 look for "Ghost50cr4735.exe",
+# so the same file is attached under that name too (one signature covers both: it signs the contents, not the name).
 name: Release
 
 on:
@@ -48,16 +49,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          exe=target/release/Ghost50cr4735.exe
+          exe=target/release/GOS.exe
+          old=target/release/Ghost50cr4735.exe
+          cp "$exe" "$old"
           sha=$(sha256sum "$exe" | cut -d' ' -f1)
           size=$(( $(stat -c %s "$exe") / 1024 / 1024 ))
           cat > notes.md <<NOTES
-          **Windows 10/11 (64-bit):** download \`Ghost50cr4735.exe\` below and double-click it. No installation needed.
+          **Windows 10/11 (64-bit):** download \`GOS.exe\` below and double-click it. No installation needed.
 
           - If Windows SmartScreen warns: **More info → Run anyway** (the exe isn't signed with a paid certificate).
           - Already using an older version? Start screen → **Check for updates** → **Update**.
+          - \`Ghost50cr4735.exe\` is the same file under its old name, for the updater of versions up to 1.5.1.
 
           Built by GitHub Actions from commit ${GITHUB_SHA} (~${size} MB).
           SHA-256: \`${sha}\`
           NOTES
-          gh release create "${GITHUB_REF_NAME}" "$exe" --title "Ghost of 50cr4735 ${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag
+          gh release create "${GITHUB_REF_NAME}" "$exe" "$old" --title "Ghost of 50cr4735 ${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag

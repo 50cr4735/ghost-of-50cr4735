@@ -20,6 +20,7 @@ use crate::plc::Concealer;
 use crate::resample::Resampler;
 use crate::stun;
 use crate::yanki;
+use crate::ai::{AiDurum, AiGosterge, AiSes, AiStream};
 use crate::voice::{VoiceChanger, VoiceSettings};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::HeapRb;
@@ -98,6 +99,8 @@ pub struct Config {
     pub echo_test: bool,
     /// Ses değiştirici efekti (görüşme sırasında `Engine::set_voice` ile değiştirilebilir)
     pub voice: VoiceSettings,
+    /// Yapay zekâ sesi: seçiliyse `voice` yerine kullanılır (`Engine::set_ai`)
+    pub ai: Option<AiSes>,
     /// Testler için: ses kartı yerine sanal giriş/çıkış
     pub virtual_io: Option<VirtualIo>,
     /// Testler için: sanal hoparlöre giden stereo ses (sol, sağ…). `VirtualIo::output` bunun tek kanala inmişidir.
@@ -126,6 +129,7 @@ impl Default for Config {
             loss_pct: 0,
             echo_test: false,
             voice: VoiceSettings::default(),
+            ai: None,
             virtual_io: None,
             virtual_stereo: None,
             shaper_kbps: 0,
@@ -428,6 +432,9 @@ struct Shared {
     shaper: Option<Arc<Shaper>>,
     voice: Mutex<VoiceSettings>,
     voice_dirty: AtomicBool,
+    ai: Mutex<Option<AiSes>>,
+    ai_dirty: AtomicBool,
+    ai_gosterge: Arc<AiGosterge>,
 }
 
 fn header(kind: u8, id: u64) -> Vec<u8> {
@@ -1236,6 +1243,9 @@ impl Engine {
             events,
             voice: Mutex::new(cfg.voice),
             voice_dirty: AtomicBool::new(false),
+            ai: Mutex::new(cfg.ai.clone()),
+            ai_dirty: AtomicBool::new(false),
+            ai_gosterge: Default::default(),
             handlers: std::sync::RwLock::new(HashMap::new()),
             relay_budget: Mutex::new(HashMap::new()),
             hizlar: [AtomicU32::new(0), AtomicU32::new(0)],
@@ -1405,6 +1415,17 @@ impl Engine {
     pub fn set_voice(&self, v: VoiceSettings) {
         *self.shared.voice.lock().unwrap() = v;
         self.shared.voice_dirty.store(true, Ordering::Release);
+    }
+    /// Yapay zekâ sesini açar, değiştirir ya da kapatır.
+    pub fn set_ai(&self, v: Option<AiSes>) {
+        let mut a = self.shared.ai.lock().unwrap();
+        if *a != v {
+            *a = v;
+            self.shared.ai_dirty.store(true, Ordering::Release);
+        }
+    }
+    pub fn ai_durum(&self) -> AiDurum {
+        self.shared.ai_gosterge.durum()
     }
     pub fn voice(&self) -> VoiceSettings {
         *self.shared.voice.lock().unwrap()
@@ -1674,6 +1695,8 @@ fn capture_loop(
     let _oncelik = crate::oncelik::ses();
     let mut agc = use_agc.then(Agc::new);
     let mut voice = VoiceChanger::new(*s.voice.lock().unwrap());
+    let ai_ac = || s.ai.lock().unwrap().clone().map(|v| AiStream::start(v, s.ai_gosterge.clone()));
+    let mut ai = ai_ac();
     let mut rs = Resampler::new(in_rate, SAMPLE_RATE);
     let mut raw = vec![0f32; 4096];
     let mut pcm48: Vec<f32> = Vec::with_capacity(FRAME * 4);
@@ -1736,6 +1759,11 @@ fn capture_loop(
                 }
             }
 
+            // Önce AI: kapanırken ondan önce ayarlanmış efekt aynı karede devreye girer, gerçek ses sızmaz.
+            if s.ai_dirty.swap(false, Ordering::Acquire) {
+                drop(ai.take()); // göstergeyi yenisinden önce kapatsın
+                ai = ai_ac();
+            }
             if s.voice_dirty.swap(false, Ordering::Acquire) {
                 voice.set(*s.voice.lock().unwrap());
             }
@@ -1743,7 +1771,10 @@ fn capture_loop(
             if s.muted.load(Ordering::Relaxed) {
                 frame.fill(0.0);
                 // Efektin iç durumu (yankı kuyrukları vb.) sessizlikle ilerlesin ama hiçbir şey sızmasın.
-                if voice.is_active() {
+                if let Some(a) = ai.as_mut() {
+                    a.process(&mut frame);
+                    frame.fill(0.0);
+                } else if voice.is_active() {
                     voice.process(&mut frame);
                     frame.fill(0.0);
                 }
@@ -1785,7 +1816,10 @@ fn capture_loop(
                         store_f32(&s.mic_level_db, l);
                     }
                 }
-                if voice.is_active() {
+                if let Some(a) = ai.as_mut() {
+                    a.process(&mut frame);
+                    frame.iter_mut().for_each(|x| *x = agc::soft_limit(*x));
+                } else if voice.is_active() {
                     voice.process(&mut frame);
                     frame.iter_mut().for_each(|x| *x = agc::soft_limit(*x));
                 }

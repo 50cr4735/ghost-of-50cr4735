@@ -4,7 +4,7 @@
 //!
 //! - sabit perdeli darbe dizisi → klasik konuşan robot,
 //! - girişin perdesini izleyen (yarım tona yuvarlanmış, kare dalga) darbeler → 8-bit oyun sesi,
-//! - yalnızca gürültü → gerçek fısıltı (hayalet, yaşlı sesindeki nefes).
+//! - yalnızca gürültü → gerçek fısıltı (hayalet).
 //!
 //! Sürtünmeli sessizler ("s", "ş", "f") her zaman gürültüyle seslendirilir; anlaşılırlık korunur.
 

@@ -5,7 +5,7 @@ edition = "2021"
 description = "Ghost of 50cr4735 — simple, high-quality, end-to-end encrypted P2P voice chat"
 license = "MIT"
 
-# Komut satırı sürümü (mokoko-cli.exe). Grafik arayüz gui/ klasöründedir (Ghost50cr4735.exe).
+# Komut satırı sürümü (mokoko-cli.exe). Grafik arayüz gui/ klasöründedir (GOS.exe).
 [[bin]]
 name = "mokoko-cli"
 path = "src/main.rs"
@@ -49,6 +49,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync"
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Beatrice 2 ses modellerinin bilgi dosyası (zaten arti'nin bağımlılığı)
+toml = "0.8"
 # UDP soket tampon boyutları (görüntü/dosya aktarımı)
 socket2 = "0.6"
 

@@ -679,9 +679,120 @@ function fxButtons(list) {
 
 async function loadEffects() {
   try { fxList = await invoke("efektler"); } catch { fxList = []; }
-  if (!fxList.some((e) => e.id === fx.efekt)) fx.efekt = "orijinal";
   ui.efektler.replaceChildren(fxButtons(fxList));
+  await loadAi();
+  if (!fxList.some((e) => e.id === fx.efekt) && !ai.list.some((e) => e.id === fx.efekt)) {
+    toast("Seçili ses artık yok; kendi sesin kullanılacak.", "warn");
+    fx.efekt = "orijinal";
+  }
   renderFx();
+}
+
+// ── AI sesleri: kullanıcının eklediği Beatrice 2 modelleri ───
+const ai = { list: [], resim: new Map(), tanit: false, durum: "", mesgul: false, silOnay: 0 };
+const aiUi = { grid: $("ai-sesler"), ekle: $("ai-ekle"), tanit: $("ai-tanit"), sec: $("ai-sec"), bilgi: $("ai-bilgi"),
+  ad: $("ai-ad"), durum: $("ai-durum"), aciklama: $("ai-aciklama"), sil: $("ai-sil") };
+const TSUKUYOMI = /つくよみ|tsukuyomi/i;
+const AI_DURUM = {
+  yukleniyor: "Ses yükleniyor… Bu sırada karşı taraf seni duymaz.",
+  hata: "Bu ses açılamadı. Karşı taraf seni duymuyor; başka bir ses seç.",
+  yavas: "Bilgisayarın bu sese yetişemiyor; sesin kesilebilir.",
+};
+
+async function loadAi() {
+  let list = [];
+  try { list = await invoke("ai_sesler"); } catch (e) { toast(String(e), "warn"); }
+  ai.list = list.map((s) => (TSUKUYOMI.test(s.ad) ? { ...s, ad: "Tsukuyomi-chan", simge: "🌙" } : { ...s, simge: "🎙️" }));
+  for (const [id, url] of ai.resim) {
+    if (!ai.list.some((s) => s.id === id)) { URL.revokeObjectURL(url); ai.resim.delete(id); }
+  }
+  await Promise.all(ai.list.filter((s) => s.resim && !ai.resim.has(s.id)).map(async (s) => {
+    try { ai.resim.set(s.id, URL.createObjectURL(new Blob([await invoke("ai_resim", { id: s.id })]))); } catch {}
+  }));
+  const kurulu = ai.list.some((s) => s.ad === "Tsukuyomi-chan");
+  const frag = fxButtons(kurulu ? ai.list : [{ id: "tanit", ad: "Tsukuyomi-chan", simge: "🌙" }, ...ai.list]);
+  for (const b of frag.children) {
+    b.classList.add("ai");
+    b.lastElementChild.setAttribute("translate", "no");
+    b.title = b.lastElementChild.textContent;
+    const url = ai.resim.get(b.dataset.id);
+    if (url) {
+      const img = document.createElement("img");
+      img.src = url; img.alt = "";
+      b.firstElementChild.replaceWith(img);
+    }
+    if (b.dataset.id === "tanit") {
+      const i = document.createElement("i");
+      i.textContent = "↓"; i.title = "Kurulu değil";
+      b.append(i);
+    }
+  }
+  if (kurulu) ai.tanit = false;
+  aiUi.grid.replaceChildren(frag);
+}
+
+function renderAi() {
+  for (const b of aiUi.grid.children) b.setAttribute("aria-checked", String(b.dataset.id === fx.efekt));
+  const cur = ai.list.find((s) => s.id === fx.efekt);
+  aiUi.tanit.hidden = !ai.tanit;
+  aiUi.bilgi.hidden = !cur || ai.tanit;
+  if (!cur) return;
+  aiUi.ad.textContent = cur.ad;
+  aiUi.aciklama.textContent = cur.aciklama;
+  aiUi.aciklama.hidden = !cur.aciklama;
+  const d = AI_DURUM[ai.durum];
+  aiUi.durum.hidden = !d;
+  aiUi.durum.textContent = d || "";
+  aiUi.sil.textContent = ai.silOnay ? "Silmek için yeniden bas" : "Modeli sil";
+}
+
+// Arka uçtaki durum (yalnızca görüşmede ve denemede bilinir)
+function aiDurumu(d) {
+  d = d || "";
+  if (d === ai.durum) return;
+  ai.durum = d;
+  renderAi();
+  if (d === "hata" || d === "yavas") toast(AI_DURUM[d], "warn");
+}
+
+async function aiEkle() {
+  if (ai.mesgul) return;
+  ai.mesgul = aiUi.ekle.disabled = aiUi.sec.disabled = true;
+  try {
+    const yeni = await invoke("ai_ekle");
+    if (yeni.length) {
+      await loadAi();
+      fx.efekt = (yeni.find((s) => TSUKUYOMI.test(s.ad)) || yeni[0]).id;
+      ai.tanit = false;
+      applyFx();
+      toast("Model eklendi ve seçildi.");
+    }
+  } catch (e) {
+    toast(String(e), "warn");
+  }
+  ai.mesgul = aiUi.ekle.disabled = aiUi.sec.disabled = false;
+}
+
+async function aiSil() {
+  const cur = ai.list.find((s) => s.id === fx.efekt);
+  if (!cur) return;
+  // Konuşurken silinirse gerçek ses habersizce giderdi.
+  if (inCall || testing) return toast("Önce başka bir ses seç ya da görüşmeyi bitir.", "warn");
+  if (!ai.silOnay) {
+    ai.silOnay = setTimeout(() => { ai.silOnay = 0; renderAi(); }, 4000);
+    return renderAi();
+  }
+  clearTimeout(ai.silOnay);
+  ai.silOnay = 0;
+  try {
+    await invoke("ai_sil", { model: cur.model });
+    fx.efekt = "orijinal";
+    toast("Model silindi; kendi sesin seçildi.");
+  } catch (e) {
+    toast(String(e), "warn");
+  }
+  await loadAi();
+  applyFx();
 }
 
 function sliderFill(el) {
@@ -693,12 +804,19 @@ const signed = (v) => (v > 0 ? "+" : "") + v;
 
 function renderFx() {
   for (const b of ui.efektler.children) b.setAttribute("aria-checked", String(b.dataset.id === fx.efekt));
-  const cur = fxList.find((e) => e.id === fx.efekt);
-  ui.efektSecili.textContent = cur ? `${cur.simge} ${tx(cur.ad)}` : "";
+  ui.efektSecili.textContent = fxAdi();
   ui.ozel.hidden = fx.efekt !== "ozel";
   ui.perde.value = fx.perde; ui.tini.value = fx.tini;
   ui.perdeVal.textContent = signed(fx.perde); ui.tiniVal.textContent = signed(fx.tini);
   sliderFill(ui.perde); sliderFill(ui.tini);
+  renderAi();
+}
+
+/** Seçili efektin simgesi ve adı (model sesleri çevrilmez) */
+function fxAdi() {
+  const e = fxList.find((e) => e.id === fx.efekt);
+  const s = ai.list.find((s) => s.id === fx.efekt);
+  return e ? `${e.simge} ${tx(e.ad)}` : s ? `${s.simge} ${s.ad}` : "";
 }
 
 function applyFx() {
@@ -708,12 +826,12 @@ function applyFx() {
 }
 
 function nextFx(dir) {
-  const ids = fxList.map((e) => e.id).filter((id) => id !== "ozel");
+  const ids = [...fxList, ...ai.list].map((e) => e.id).filter((id) => id !== "ozel");
   const i = ids.indexOf(fx.efekt);
   fx.efekt = ids[(i + dir + ids.length) % ids.length];
+  ai.tanit = false;
   applyFx();
-  const cur = fxList.find((e) => e.id === fx.efekt);
-  if (cur) toast(t("Ses efekti: {0}", `${cur.simge} ${tx(cur.ad)}`));
+  toast(t("Ses efekti: {0}", fxAdi()));
 }
 
 // Efekt kartı tek bir öğedir: kurulumda formun altında, görüşmede kontrollerin altında durur.
@@ -735,7 +853,7 @@ async function setTesting(on) {
   ui.dene.setAttribute("aria-pressed", String(testing));
   ui.dene.lastElementChild.textContent = testing ? "Denemeyi bitir" : "Sesimi dene";
   if (testing) toast("Konuş: kendi sesini efektle birlikte duyacaksın (kulaklık tak).");
-  if (!testing) { meterDene = 0; meter(ui.mDene, 0); }
+  if (!testing) { meterDene = 0; meter(ui.mDene, 0); aiDurumu(""); }
   muzikGuncelle(); // kendi sesini denerken müzik susar
   schedule(0);
 }
@@ -880,6 +998,7 @@ async function poll() {
   if (!inCall) {
     if (!testing) return;
     if (!d.deneme) return setTesting(false);
+    aiDurumu(d.ai);
     meterDene = Math.max(level(d.mik_anlik), meterDene * 0.72);
     meter(ui.mDene, meterDene);
     return schedule(120);
@@ -894,6 +1013,7 @@ async function poll() {
   if (no !== pollNo) return; // bu arada yeni bir sorgu başladı (ör. pencere yeniden göründü)
   imza = d.imza;
   oynuyor = false;
+  aiDurumu(d.ai);
   renderShare(d);
 
   if (room) {
@@ -1308,11 +1428,22 @@ for (const el of [ui.hedef, ui.sifre]) {
 }
 function pickFx(e) {
   const b = e.target.closest(".fx");
-  if (!b || b.dataset.id === fx.efekt) return;
+  if (!b) return;
+  if (b.dataset.id === "tanit") {
+    ai.tanit = !ai.tanit;
+    return renderAi();
+  }
+  ai.tanit = false;
+  if (b.dataset.id === fx.efekt) return renderAi();
   fx.efekt = b.dataset.id;
   applyFx();
 }
 ui.efektler.addEventListener("click", pickFx);
+aiUi.grid.addEventListener("click", pickFx);
+aiUi.ekle.addEventListener("click", aiEkle);
+aiUi.sec.addEventListener("click", aiEkle);
+aiUi.sil.addEventListener("click", aiSil);
+$("ai-sayfa").addEventListener("click", () => invoke("ai_resmi_sayfa").catch(() => toast("Sayfa açılamadı", "warn")));
 let fxRaf = 0;
 for (const el of [ui.perde, ui.tini]) {
   el.addEventListener("input", () => {

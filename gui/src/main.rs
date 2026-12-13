@@ -16,6 +16,7 @@ use std::net::UdpSocket;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+mod aises;
 mod guncelle;
 mod imza;
 mod sesler;
@@ -196,6 +197,8 @@ struct Durum {
     bekleme_ms: u64,
     /// "Sesimi dene" açık mı
     deneme: bool,
+    /// AI sesi: "" (kapalı) | "yukleniyor" | "hazir" | "hata" | "yavas"
+    ai: &'static str,
     olaylar: Vec<Olay>,
     /// Odadaysak oda adı
     oda: Option<String>,
@@ -309,7 +312,7 @@ async fn baglan(app: AppHandle, hedef: String, sifre: String, ayarlar: Ayarlar) 
         };
 
         let sink = event_sink(&st.events, false);
-        let cfg = call_config(ayarlar);
+        let cfg = call_config(&app, ayarlar);
         let security = if sifre.is_empty() { Security::Plain } else { Security::Password(sifre) };
         let session = Session { name: String::new(), security, targets: peer.into_iter().collect() };
         let eng = Engine::start(socket, session, cfg, sink)?;
@@ -354,7 +357,7 @@ fn event_sink(events: &Arc<Mutex<Vec<Olay>>>, oda: bool) -> EventSink {
     })
 }
 
-fn call_config(a: Ayarlar) -> Config {
+fn call_config(app: &AppHandle, a: Ayarlar) -> Config {
     Config {
         bitrate_kbps: a.bitrate.clamp(6, 256),
         denoise: a.gurultu,
@@ -364,6 +367,7 @@ fn call_config(a: Ayarlar) -> Config {
         input_device: a.giris.filter(|s| !s.is_empty()),
         output_device: a.cikis.filter(|s| !s.is_empty()),
         voice: ses_ayari(a.efekt.as_deref(), a.perde, a.tini),
+        ai: aises::bul(app, a.efekt.as_deref()),
         ghost: a.ghost,
         ..Config::default()
     }
@@ -410,7 +414,7 @@ async fn odaya_katil(
         let room = Room::join(
             socket,
             JoinParams { room: &oda, password: &sifre, name: &ad, public, keepalive_server: ka },
-            call_config(ayarlar),
+            call_config(&app, ayarlar),
             sink,
         )?;
         let eng = room.engine().clone();
@@ -450,7 +454,7 @@ fn ghost_oda(app: &AppHandle, oda: &str, sifre: &str, ad: &str, ayarlar: Ayarlar
     // İnternete doğrudan tek paket bile gidemesin: yalnızca bilgisayarın içine bağlı soket.
     let socket = UdpSocket::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let local = socket.local_addr().map_err(|e| e.to_string())?;
-    let mut cfg = call_config(ayarlar);
+    let mut cfg = call_config(app, ayarlar);
     // Tor'da gecikme dalgalanır: ses tamponu daha uzun
     cfg.jitter_ms = cfg.jitter_ms.max(250);
     let ad = if ad.trim().is_empty() { "Misafir" } else { ad.trim() };
@@ -546,7 +550,7 @@ fn durum_imzasi(d: &Durum) -> u32 {
     use std::hash::Hash;
     let basamak = |rms: f32| ((20.0 * (rms + 1e-9).log10() + 60.0) / 5.0).clamp(0.0, 12.0) as u8;
     ozet(|h| {
-        (d.aktif, d.bagli, &d.hedef, d.sessiz, d.sunucu, &d.tor).hash(h);
+        (d.aktif, d.bagli, &d.hedef, d.sessiz, d.sunucu, &d.tor, d.ai).hash(h);
         (if d.sessiz { 0 } else { basamak(d.mik_anlik) }, basamak(d.hop_anlik)).hash(h);
         for k in &d.kisiler {
             (&k.id, &k.ad, k.durum, &k.uzerinden, &k.guvenlik, basamak(k.seviye)).hash(h);
@@ -579,6 +583,7 @@ fn durum_al(state: &AppState) -> Durum {
             d.mik_anlik = s.mic_now;
             d.hop_anlik = s.speaker_now;
             d.sessiz = s.muted;
+            d.ai = aises::durum(t.ai_durum());
         }
         return d;
     };
@@ -625,6 +630,7 @@ fn durum_al(state: &AppState) -> Durum {
         sure_ms: s.connected_ms,
         bekleme_ms: s.uptime_ms,
         deneme: false,
+        ai: aises::durum(eng.ai_durum()),
         olaylar: vec![],
         imza: (0, 0),
         sohbet: None,
@@ -888,13 +894,21 @@ fn efektler() -> Vec<Efekt> {
 
 /// Ses efektini değiştirir (görüşme ve deneme sırasında anında uygulanır).
 #[tauri::command]
-async fn ses_efekti(state: State<'_, AppState>, efekt: String, perde: f32, tini: f32) -> Result<(), String> {
-    let v = ses_ayari(Some(&efekt), perde, tini);
-    let g = state.inner.lock().unwrap();
-    for e in [&g.engine, &g.deneme].into_iter().flatten() {
-        e.set_voice(v);
-    }
-    Ok(())
+async fn ses_efekti(app: AppHandle, efekt: String, perde: f32, tini: f32) -> Result<(), String> {
+    blocking(move || {
+        let ai = aises::bul(&app, Some(&efekt));
+        let st = app.state::<AppState>();
+        let g = st.inner.lock().unwrap();
+        for e in [&g.engine, &g.deneme].into_iter().flatten() {
+            // AI sesi açıkken efekt ayarı kullanılmaz; kapanırken önce yeni efekt hazır olsun (arada gerçek ses sızmasın).
+            if ai.is_none() {
+                e.set_voice(ses_ayari(Some(&efekt), perde, tini));
+            }
+            e.set_ai(ai.clone());
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// "Sesimi dene": kendi sesini ağ yığınının tamamından (efektiyle birlikte) geçirip geri dinletir.
@@ -924,6 +938,7 @@ async fn dene(app: AppHandle, baslat: bool, ayarlar: Option<Ayarlar>) -> Result<
             output_device: a.cikis.clone().filter(|s| !s.is_empty()),
             echo_test: true,
             voice: ses_ayari(a.efekt.as_deref(), a.perde, a.tini),
+            ai: aises::bul(&app, a.efekt.as_deref()),
             ..Config::default()
         };
         let peer = std::net::SocketAddr::from(([127, 0, 0, 1], port));
@@ -1112,6 +1127,7 @@ fn main() {
         Some(tek::Durum::Ilk(o)) => Some(o),
         None => None,
     };
+    guncelle::eski_adi_duzelt();
     std::thread::spawn(eski_izleri_sil);
     tauri::Builder::default()
         .manage(AppState::default())
@@ -1152,6 +1168,11 @@ fn main() {
             bitir,
             efektler,
             ses_efekti,
+            aises::ai_sesler,
+            aises::ai_ekle,
+            aises::ai_sil,
+            aises::ai_resim,
+            aises::ai_resmi_sayfa,
             dene,
             panoya_kopyala,
             github_ac,

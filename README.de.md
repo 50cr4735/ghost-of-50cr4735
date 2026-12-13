@@ -4,12 +4,12 @@
 
 ## Download
 
-**[⬇ Ghost50cr4735.exe herunterladen](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/Ghost50cr4735.exe)**
+**[⬇ GOS.exe herunterladen](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)**
 (Windows 10/11, 64 Bit) · [alle Versionen](https://github.com/50cr4735/ghost-of-50cr4735/releases)
 
 Keine Installation, kein Kompilieren: exe herunterladen, doppelklicken, fertig. Es ist eine einzige Datei; alles
 Nötige steckt darin, und WebView2 ist in Windows 10/11 bereits enthalten. Lege sie in einen eigenen Ordner (z. B.
-`Dokumente\Ghost50cr4735`) statt nach „Programme“, damit die eingebaute Aktualisierung sie ersetzen kann.
+`Dokumente\GOS`) statt nach „Programme“, damit die eingebaute Aktualisierung sie ersetzen kann.
 
 - **„Der Computer wurde durch Windows geschützt“ (SmartScreen):** Die exe ist nicht mit einem kostenpflichtigen
   Zertifikat signiert, daher warnt Windows beim ersten Start eventuell. Klicke auf **Weitere Informationen →
@@ -40,7 +40,7 @@ Die App ist bewusst einfach gehalten, aber alles, was über die Gesprächsqualit
 | **Paketredundanz** | Solange Pakete verloren gehen, trägt jedes Paket zusätzlich eine Kopie des vorherigen Frames, so werden einzelne Verluste in **voller Qualität** wiederhergestellt. Nach 30 s ohne Verlust entfällt die Kopie, das spart Upload. Ghost-Räume senden sie immer, damit die Paketgröße nichts verrät |
 | **Eigene PLC** (Tonhöhenwiederholung) | Bei aufeinanderfolgenden Verlusten wird die letzte Grundperiode wiederholt und sanft ausgeblendet, danach weich in echtes Audio übergeblendet. Kein Klicken oder Knacken |
 | **Taktdrift-Korrektur** | Die Latenz wächst nicht mit der Zeit, wenn zwei Soundkarten mit leicht unterschiedlichem Takt laufen |
-| **Stimmverzerrer** (18 Effekte) | Anime-Mädchen, Roboter, Cyborg, Dämon, Walkie-Talkie, Höhle… Sofort umschaltbar während des Anrufs; die Gegenseite hört die veränderte Stimme |
+| **Stimmverzerrer** (14 Effekte) | Frau, Roboter, Cyborg, Dämon, Walkie-Talkie, Höhle… Sofort umschaltbar während des Anrufs; die Gegenseite hört die veränderte Stimme |
 | **Räume (bis zu 8 Personen)** | Alle, die denselben Raumnamen und dasselbe Passwort eingeben, landen im selben Anruf. Jeder hört jeden direkt; können sich zwei nicht direkt verbinden, wird ihr Audio automatisch über ein anderes Mitglied weitergeleitet |
 | **Chat** | Textnachrichten, Bilder (mit Vorschau im Chat) und Dateien bis 8 GB, von Person zu Person, Ende-zu-Ende-verschlüsselt und mit SHA-256 geprüft |
 | **Bildschirmfreigabe** (720p30 bis 4K60) | GPU-Aufnahme + Hardware-HEVC oder -H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), Hardware-Dekodierung bei den Zuschauern. Kann Computer-Audio einschließen |
@@ -67,7 +67,7 @@ installieren. Schick diese Datei deinem Freund.
 cargo build --release -p mokoko-gui
 ```
 
-Ergebnis: `target\release\Ghost50cr4735.exe` (die Kommandozeilenversion `mokoko-cli.exe` bleibt getrennt). Eine
+Ergebnis: `target\release\GOS.exe` (die Kommandozeilenversion `mokoko-cli.exe` bleibt getrennt). Eine
 Fenster-App im dunklen Design mit Verbindungscode, Kopierknopf, Pegelanzeigen, Stummschaltung, Lautstärkeregler
 und Verbindungsstatistik. Die Oberflächendateien sind in die exe eingebettet, sie kann also als einzelne Datei
 verschickt werden. Sie nutzt WebView2, das mit Windows 10/11 kommt (Chromium wird nicht mitgeliefert, das hält sie
@@ -109,10 +109,10 @@ abgedeckt.)
 
 Eine neue Version veröffentlichen: `version` in `gui/Cargo.toml` und `gui/tauri.conf.json` erhöhen, committen, dann
 ein Tag mit derselben Version pushen (`git tag v0.2.0`, `git push origin v0.2.0`). GitHub Actions baut die exe unter
-Windows und erstellt das Release mit angehängter `Ghost50cr4735.exe` (~20–30 Minuten). Der Workflow lehnt ein Tag
+Windows und erstellt das Release mit angehängter `GOS.exe` (~20–30 Minuten). Der Workflow lehnt ein Tag
 ab, das nicht zur Version in `gui/Cargo.toml` passt.
 
-Sobald das Release existiert, die exe herunterladen und signieren: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 Ghost50cr4735.exe`.
+Sobald das Release existiert, die exe herunterladen und signieren: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`.
 Die erzeugte `imzalar/v1.2.0.sig` nach `main` pushen; bis dahin meldet die App, dass die Version noch nicht signiert ist.
 Der Schlüssel liegt in `%USERPROFILE%\.ghost50-imza`: sichern und nicht ins Repository legen. Für einen Fork mit
 `-- anahtar` einen eigenen erzeugen.
@@ -123,8 +123,8 @@ Klick auf das Symbol holt das Fenster zurück; zum Beenden Rechtsklick und **Bee
 eine Kopie: Ein erneutes Öffnen holt das vorhandene Fenster zurück (`--coklu` erlaubt eine zweite Kopie, z. B. zum
 Testen auf einem Computer).
 
-`.\paketle.ps1` baut alles und bereitet den Ordner `dagitim\Ghost50cr4735\` vor (exes + `lisanslar\`); den Ordner
-zippen und verschicken. Nur `Ghost50cr4735.exe` zu schicken reicht ebenfalls.
+`.\paketle.ps1` baut alles und bereitet den Ordner `dagitim\GOS\` vor (exes + `lisanslar\`); den Ordner
+zippen und verschicken. Nur `GOS.exe` zu schicken reicht ebenfalls.
 
 Ressourcenverbrauch war ein Designziel:
 - Die Oberfläche ist schlichtes HTML/CSS/JS ohne Framework, mit der Systemschrift und eingebetteten SVG-Symbolen.
@@ -170,10 +170,8 @@ Bedienelementen, und **E** schaltet zum nächsten Effekt.
 | Effekt | Was er tut |
 |---|---|
 | 🎙️ Original | Keine Änderung, keine zusätzliche Latenz |
-| 🌸 Anime-Mädchen | ~360 Hz, Tonhöhe eines jungen Mädchens, lebhafte (übertriebene) Intonation, kurzer Vokaltrakt, weiche helle Klangfarbe |
 | 👩 Frau | ~205 Hz, Klangfarbe eines weiblichen Vokaltrakts |
 | 👨 Mann | ~108 Hz, Klangfarbe eines männlichen Vokaltrakts |
-| 🧒 Kind | ~285 Hz, kleiner Mund und Rachen |
 | 🐿️ Streifenhörnchen | ~520 Hz, Zeichentrickstimme |
 | 🗿 Riese | ~66 Hz, großer Vokaltrakt, leichtes Knurren, weiter Raum |
 | 😈 Dämon | ~55 Hz Unteroktav-Knurren + eine zweite tiefe Schicht, Verzerrung, dunkler Hall |
@@ -181,18 +179,15 @@ Bedienelementen, und **E** schaltet zum nächsten Effekt.
 | 🤖 Roboter | Klassischer sprechender Roboter: deine Mundformen bleiben, die Quelle ist ein fester 105-Hz-Synthesizerton |
 | 👽 Außerirdischer | Schwankende hohe Tonhöhe, Ringmodulation, Chorus |
 | 👻 Phantom | Flüstern (echtes Atemrauschen) + eine zitternde tiefe Schicht, kalter langer Hall |
-| 👴 Greis | Zittrige (5,5 Hz), unregelmäßige, hauchige Stimme |
 | 📻 Walkie-Talkie | Schmalband, Verzerrung, Rauschen beim Sprechen, ein „kssht“-Squelch am Ende |
 | 🏔️ Höhle | Felsreflexionen + langer Höhlenhall |
-| 🎶 Chor | Deine eigene Stimme + Sopran-, Bass- und Begleitschichten, Chorsaal-Hall |
 | 👾 8-Bit | Rechteck-Synthesizer, der deine Tonhöhe auf Noten rastet, niedrige Auflösung |
 | 🎛️ Eigene | Tonhöhe (−12..+12) und Klangfarbe (−8..+8 Halbtöne) selbst einstellen |
 
-- **Menschliche Stimmen** (Anime-Mädchen, Frau, Mann, Kind, Streifenhörnchen, Riese, Dämon) verschieben nicht um eine
+- **Menschliche Stimmen** (Frau, Mann, Streifenhörnchen, Riese, Dämon) verschieben nicht um eine
   feste Anzahl Halbtöne. Sie lernen in wenigen Sekunden die durchschnittliche Tonhöhe des Sprechers und bewegen die
   Stimme zu einer **Zieltonhöhe**; auch die Klangfarbe wird an die Vokaltraktlänge des Sprechers angepasst. So
-  erreichen eine tiefe Männerstimme und eine hohe Frauenstimme dieselbe Anime-Mädchen-Stimme (eine Männerstimme blieb
-  mit dem Anime-Effekt früher bei ~160 Hz, jetzt erreicht sie ~330–360 Hz).
+  erreichen eine tiefe Männerstimme und eine hohe Frauenstimme dasselbe Ziel.
 - Die Tonhöhenverschiebung nutzt TD-PSOLA, wobei die Grains **an den Stimmlippenimpulsen ausgerichtet** sind (früher
   wurden sie an zufälligen Stellen geschnitten, was die Stimme rau und dumpf machte). Diese Effekte fügen **~43 ms**
   Latenz hinzu.
@@ -202,9 +197,22 @@ Bedienelementen, und **E** schaltet zum nächsten Effekt.
   das Original angeglichen.
 - Jeder Effekt braucht 0,1–0,8 % eines Kerns.
 
-**Auf der Kommandozeile:** `--efekt anime` (oder `-e robot`); für eigene Einstellungen `--efekt ozel --perde 5 --tini 2`.
+**Auf der Kommandozeile:** `--efekt kadin` (oder `-e robot`); für eigene Einstellungen `--efekt ozel --perde 5 --tini 2`.
 Während eines Anrufs schaltet **e + Enter** zum nächsten Effekt, und ein Effektname + Enter (z. B. `iblis`) wählt
 ihn direkt.
+
+### KI-Stimmen (Beatrice 2)
+
+Die Karte *Stimmeffekt* hat auch den Bereich **KI-Stimmen**. Er nutzt Stimmmodelle für [Beatrice 2](https://prj-beatrice.com/):
+Deine Worte und Betonung bleiben, die Stimme wird die des Modells. **Die App enthält kein Modell und lädt von sich aus keines herunter.**
+
+- **Tsukuyomi-chan:** Klicke auf ihre Kachel, stimme auf der [offiziellen Seite](https://prj-beatrice.com/2.0.0-rc.0-official-model-1-terms.html) den Bedingungen zu, lade die .zip
+  herunter und wähle sie in der App aus. Die Bedingungen erlauben keine Weitergabe des Modells, deshalb liegt es hier nicht bei.
+- **Eigene Modelle:** **+ Modell hinzufügen** nimmt eine `.zip` oder die `.toml` eines entpackten Modellordners an, erstellt mit
+  Beatrice 2 **2.0.0-rc** (andere Versionen werden abgelehnt). Jedes Modell hat eigene Nutzungsbedingungen; du bist dafür verantwortlich, sie einzuhalten.
+- Läuft nur auf der CPU, mit etwa 30 ms zusätzlicher Verzögerung. Während eine Stimme lädt oder falls sie sich nicht öffnen lässt, wird
+  **Stille** gesendet, damit deine echte Stimme nicht durchrutscht.
+- Modelle liegen im Datenordner der App und lassen sich in derselben Karte löschen. Sie werden nur als Daten gelesen; Code daraus wird nicht ausgeführt.
 
 ## Modi: Normal und Ghost
 
@@ -300,7 +308,7 @@ Schlüssel werden nur im Arbeitsspeicher gehalten. Stürzt die App ab oder schal
 
 ## Raumanrufe (bis zu 8 Personen)
 
-1. Alle **setzen Kopfhörer auf** und öffnen `Ghost50cr4735.exe`. Auf dem Startbildschirm gibst du einmal deinen Benutzernamen ein, dann wählst du den Modus. Der Reiter **Raum** ist standardmäßig offen.
+1. Alle **setzen Kopfhörer auf** und öffnen `GOS.exe`. Auf dem Startbildschirm gibst du einmal deinen Benutzernamen ein, dann wählst du den Modus. Der Reiter **Raum** ist standardmäßig offen.
 2. Einer von euch füllt **Raumname** und **Raumpasswort** aus. Der 🎲-Knopf erzeugt einen zufälligen Raumnamen und
    ein starkes Passwort. Mit *Einladungstext kopieren* schickst du Raumnamen und Passwort über WhatsApp o. Ä.
 3. Alle geben **denselben Raumnamen und dasselbe Passwort** ein und drücken **Raum beitreten**. Kein Austausch von
@@ -450,7 +458,7 @@ Auf diesem Computer gemessen: Intel Iris Xe (Quick Sync) kodiert 1920×1080 mit 
 
 Der Reiter **Verbindungscode** in der App. Er nutzt keinen Treffpunkt-Server, nur STUN.
 
-1. Ihr beide **setzt Kopfhörer auf** und **doppelklickt** `Ghost50cr4735.exe`. (Die folgenden Schritte sind für die
+1. Ihr beide **setzt Kopfhörer auf** und **doppelklickt** `GOS.exe`. (Die folgenden Schritte sind für die
    Kommandozeilenversion `mokoko-cli.exe` geschrieben; in der App machst du dasselbe mit Knöpfen: deinen Code
    kopieren, den Code deines Freundes und das Passwort eingeben, *Verbinden*.)
    (Sagt Windows „Unbekannte App“: *Weitere Informationen → Trotzdem ausführen*.)
@@ -542,7 +550,7 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "gemeinsames-passwort"
 | `--ses` | 100 | Lautsprecherlautstärke (%), 0–800 |
 | `--giris`, `--cikis` | Standard | Teil des Ein-/Ausgabegerätenamens, z. B. `--giris "USB"` |
 | `--cihazlar` | — | Listet die Audiogeräte auf |
-| `-e, --efekt` | orijinal | Stimmeffekt: `orijinal, anime, kadin, erkek, cocuk, sincap, dev, iblis, cyborg, robot, uzayli, hayalet, yasli, telsiz, magara, koro, retro, ozel` |
+| `-e, --efekt` | orijinal | Stimmeffekt: `orijinal, kadin, erkek, sincap, dev, iblis, cyborg, robot, uzayli, hayalet, telsiz, magara, retro, ozel` |
 | `--perde`, `--tini` | 0 | Tonhöhe (−12..12) und Klangfarbe (−8..8) für den Effekt `ozel` (eigene), in Halbtönen |
 | `--test` | — | Echotest (mit dir selbst sprechen) |
 | `--kayip` | 0 | Künstlicher Paketverlust in Prozent, zum Testen |
@@ -642,7 +650,7 @@ Die Kommandozeilenversion gibt alle 5 Sekunden eine Statuszeile aus (auf Türkis
 ### Wenn die Lautstärke zu gering ist
 
 - **Klingt die Gegenseite leise:** AGC läuft in der App der anderen Person. Dein Freund braucht also **ebenfalls eine
-  aktuelle `mokoko-cli.exe` oder `Ghost50cr4735.exe`**. Für eine sofortige Anhebung drücke auf deiner Seite `+` und
+  aktuelle `mokoko-cli.exe` oder `GOS.exe`**. Für eine sofortige Anhebung drücke auf deiner Seite `+` und
   Enter.
 - Liegt der Mikrofonpegel in der Statuszeile deines Freundes unter -45 dB, sollte er seinen Mikrofonpegel in Windows
   erhöhen.
@@ -654,4 +662,5 @@ weitergeben, auch kommerziell, solange der Urheberrechtshinweis und der Lizenzte
 „wie besehen“ ohne jede Gewährleistung bereitgestellt.
 
 Komponenten Dritter haben ihre eigenen Lizenzen; die Lizenzen der eingebetteten DeepFilterNet3-Rauschunterdrückung
-liegen im Ordner `lisanslar/`.
+liegen im Ordner `lisanslar/`. Die KI-Stimmen-Engine ist eine eigene Umsetzung der Netze aus dem MIT-lizenzierten
+Trainer von Project Beatrice (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`).
