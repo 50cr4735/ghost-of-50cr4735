@@ -3797,7 +3797,7 @@ dependencies = [
 
 [[package]]
 name = "mokoko"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "argon2",
  "arti-client",
@@ -3838,7 +3838,7 @@ dependencies = [
 
 [[package]]
 name = "mokoko-gui"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ed25519-dalek",
  "mokoko",
