@@ -340,10 +340,15 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px 
 }
 .fx-bas { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; font-size: 13px; font-weight: 600; color: var(--text); }
 .fx-bas .btn { width: auto; height: 28px; padding: 0 4px; font-size: 12.5px; }
-#ai-sesler { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+/* AI sesleri: yan yana iki sütun, Beatrice 2 ve RVC */
+.ai-sutunlar { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+.ai-sutunlar > div { display: grid; gap: 8px; min-width: 0; }
+.ai-baslik { text-align: center; font-size: 13px; font-weight: 600; color: var(--text); }
+.ai-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
 .fx.ai { position: relative; }
 .fx.ai > span:last-of-type { max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
-.fx.ai img { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; margin: -2px 0; }
+.fx.ai img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
+.fx.ai.acik { color: var(--text); border-color: var(--border-strong); }
 .fx.ai i { position: absolute; top: 4px; right: 6px; font-style: normal; font-size: 11px; color: var(--accent); }
 .ai-kutu { display: grid; gap: 8px; padding: 12px; border-radius: var(--radius-sm); background: var(--field); border: 1px solid var(--border); font-size: 12.5px; color: var(--muted); }
 .ai-kutu[hidden] { display: none; }
@@ -351,6 +356,10 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px 
 .ai-kutu p { margin: 0; line-height: 1.45; }
 #ai-durum { color: var(--text); }
 .ai-aciklama { max-height: 96px; overflow-y: auto; white-space: pre-line; overflow-wrap: anywhere; user-select: text; }
+/* RVC sesinin perdesi */
+.ai-rvc { display: grid; gap: 8px; }
+.ai-rvc[hidden], #rvc-cubuk[hidden], .ai-dugmeler:not(:has(> :not([hidden]))) { display: none; }
+#rvc-yazi { color: var(--text); }
 .ai-dugmeler { display: flex; flex-wrap: wrap; gap: 8px; }
 .ai-dugmeler .btn { width: auto; }
 .ai-dugmeler .btn.link { height: 28px; padding: 0; font-size: 12.5px; }

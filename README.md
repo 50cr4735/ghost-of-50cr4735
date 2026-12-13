@@ -189,16 +189,21 @@ next effect.
 During a call **e + Enter** switches to the next effect, and typing an effect name and pressing Enter
 (e.g. `iblis`) selects it directly.
 
-### AI voices (Beatrice 2)
+### AI voices (Beatrice 2 and RVC)
 
-The *Voice effect* card also has an **AI voices** section. It runs [Beatrice 2](https://prj-beatrice.com/) voice models:
+The *Voice effect* card also has an **AI voices** section with two headings, **Beatrice 2** and **RVC** (optional, installed from there). It runs [Beatrice 2](https://prj-beatrice.com/) voice models:
 your words and intonation stay, the voice becomes the model's. **The app ships without any model and downloads none on its own.**
 
-- **Tsukuyomi-chan:** click her tile, accept the terms on the [official page](https://prj-beatrice.com/2.0.0-rc.0-official-model-1-terms.html), download the .zip, then pick that
+- **Tsukuyomi-chan:** click **Project Beatrice**, accept the terms on the [official page](https://prj-beatrice.com/2.0.0-rc.0-official-model-1-terms.html), download the .zip, then pick that
   file in the app. The model's terms don't allow redistributing it, so it can't be bundled or hosted here.
 - **Your own models:** **+ Add model** accepts a `.zip`, or the `.toml` of an unpacked model folder, made with Beatrice 2
   **2.0.0-rc** (other versions are refused). Each model has its own terms of use; following them is up to you.
-- Runs on the CPU only, with about 30 ms of extra latency. While a voice is loading, or if it can't be opened, **silence** is sent,
+- **RVC voices:** **AI LAB Türkiye** under the RVC heading links to that community's [model page](https://huggingface.co/ailabturkiye/models). **+ Add model** also accepts RVC **v2** models with pitch (`.pth`, or a `.zip` containing one). They run on the graphics card
+  (DirectML) and add about 150 ms of latency, so prefer Beatrice 2 where you can. Measured on an RTX 3050 Ti laptop: 25–50% GPU load while
+  talking, almost none in silence; weaker cards may not keep up. RVC needs extra files that don't ship with the app: **Install RVC support**
+  downloads them once (281 MB) from this repository's releases and checks them against a built-in SHA-256. The app reads from the
+  file which pitches the model has learned and limits the pitch slider to them; for models not based on RVC's official 40k/48k base this isn't possible, so set it by ear.
+- Beatrice 2 runs on the CPU only, with about 30 ms of extra latency. While a voice is loading, or if it can't be opened, **silence** is sent,
   so your real voice doesn't slip out.
 - Models are stored in the app's data folder and can be deleted from the same card. They are treated purely as data; no code in them is run.
 
@@ -627,4 +632,5 @@ code, including commercially, as long as the copyright notice and license text a
 
 Third-party components have their own licenses; the licenses of the embedded DeepFilterNet3 noise suppression are
 in the `lisanslar/` folder. The AI voice engine is a from-scratch implementation of the networks in Project Beatrice's
-MIT-licensed trainer (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`).
+MIT-licensed trainer (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`). The RVC network is a rewrite of the one in the MIT-licensed RVC project; the
+optional RVC support contains ONNX Runtime and ContentVec (MIT), RMVPE (Apache-2.0) and Microsoft DirectML (licenses in `lisanslar/` and in the download).

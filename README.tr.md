@@ -180,16 +180,21 @@ efektle birlikte geri dinleyebilirsin (kulaklık tak). Görüşmede kart kontrol
 **Komut satırında:** `--efekt kadin` (ya da `-e robot`), özel ayar için `--efekt ozel --perde 5 --tini 2`.
 Görüşme sırasında **e + Enter** sıradaki efekte geçer, efekt adını yazıp Enter'a basmak (ör. `iblis`) doğrudan seçer.
 
-### AI sesleri (Beatrice 2)
+### AI sesleri (Beatrice 2 ve RVC)
 
-*Ses efekti* kartında bir de **AI sesleri** bölümü vardır. [Beatrice 2](https://prj-beatrice.com/) ses modellerini çalıştırır:
+*Ses efekti* kartında bir de **AI sesleri** bölümü vardır; iki başlığı var: **Beatrice 2** ve **RVC** (isteğe bağlı, oradan kurulur). [Beatrice 2](https://prj-beatrice.com/) ses modellerini çalıştırır:
 sözlerin ve tonlaman kalır, ses modelin sesi olur. **Uygulama hiçbir modelle gelmez ve kendiliğinden model indirmez.**
 
-- **Tsukuyomi-chan:** simgesine tıkla, [resmî sayfada](https://prj-beatrice.com/2.0.0-rc.0-official-model-1-terms.html) koşulları onaylayıp .zip dosyasını indir, sonra uygulamada
+- **Tsukuyomi-chan:** **Project Beatrice** düğmesine tıkla, [resmî sayfada](https://prj-beatrice.com/2.0.0-rc.0-official-model-1-terms.html) koşulları onaylayıp .zip dosyasını indir, sonra uygulamada
   o dosyayı seç. Koşulları modelin dağıtılmasına izin vermediği için uygulamaya konamaz ve buradan indirtilemez.
 - **Kendi modellerin:** **+ Model ekle**, Beatrice 2 **2.0.0-rc** ile yapılmış bir `.zip` dosyasını ya da açılmış model klasöründeki
   `.toml` dosyasını kabul eder (başka sürümler reddedilir). Her modelin kendi kullanım koşulları vardır; bunlara uymak sana aittir.
-- Yalnızca işlemcide çalışır, yaklaşık 30 ms gecikme ekler. Ses yüklenirken ya da açılamazsa **sessizlik** gönderilir; gerçek sesin gitmez.
+- **RVC sesleri:** RVC başlığındaki **AI LAB Türkiye**, bu topluluğun [model sayfasına](https://huggingface.co/ailabturkiye/models) götürür. **+ Model ekle**, perdeli RVC **v2** modellerini de kabul eder (`.pth` ya da içinde `.pth` olan `.zip`). Ekran kartında (DirectML) çalışır ve
+  yaklaşık 150 ms gecikme ekler; bu yüzden mümkünse Beatrice 2'yi seç. RTX 3050 Ti'li bir dizüstünde ölçülen yük: konuşurken %25–50, sessizlikte
+  neredeyse sıfır; daha zayıf kartlar yetişemeyebilir. RVC'nin ek dosyaları uygulamayla gelmez: **RVC desteğini kur** bunları bu deponun sürümlerinden bir kez
+  indirir (281 MB) ve uygulamaya gömülü SHA-256 özetiyle doğrular. Uygulama modelin hangi perdeleri
+  öğrendiğini dosyasından okur ve perde sürgüsünü bununla sınırlar; RVC'nin resmî 40k/48k tabanından eğitilmemiş modellerde bu olmaz, perdeyi kulağınla ayarla.
+- Beatrice 2 yalnızca işlemcide çalışır, yaklaşık 30 ms gecikme ekler. Ses yüklenirken ya da açılamazsa **sessizlik** gönderilir; gerçek sesin gitmez.
 - Modeller uygulamanın veri klasöründe durur, aynı karttan silinebilir. Yalnızca veri olarak okunurlar; içlerinden kod çalıştırılmaz.
 
 ## Modlar: Normal ve Ghost
@@ -593,4 +598,5 @@ verilir, hiçbir garanti yoktur.
 
 Kullanılan üçüncü taraf bileşenlerin kendi lisansları vardır; gürültü bastırma için gömülü DeepFilterNet3'ün
 lisansları `lisanslar/` klasöründedir. AI ses motoru, Project Beatrice'in MIT lisanslı eğitim aracındaki ağların sıfırdan
-yazılmış hâlidir (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`).
+yazılmış hâlidir (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`). RVC ağı, MIT lisanslı RVC projesindekinin yeniden yazımıdır; isteğe bağlı RVC desteğinde
+ONNX Runtime ve ContentVec (MIT), RMVPE (Apache-2.0) ile Microsoft DirectML bulunur (lisansları `lisanslar/` klasöründe ve indirilen pakettedir).

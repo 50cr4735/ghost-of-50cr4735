@@ -51,6 +51,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Beatrice 2 ses modellerinin bilgi dosyası (zaten arti'nin bağımlılığı)
 toml = "0.8"
+# RVC sesleri: ONNX Runtime çalışma anında yüklenir (DLL yoksa yalnızca RVC kapalıdır)
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-24"] }
 # UDP soket tampon boyutları (görüntü/dosya aktarımı)
 socket2 = "0.6"
 

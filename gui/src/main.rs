@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 mod aises;
+mod destek;
 mod guncelle;
 mod imza;
 mod sesler;
@@ -1132,6 +1133,7 @@ fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
         .setup(move |app| {
+            destek::temizle(app.handle());
             if let Err(e) = tepsi_kur(app.handle()) {
                 eprintln!("Tepsi simgesi kurulamadı: {e}");
             }
@@ -1172,7 +1174,11 @@ fn main() {
             aises::ai_ekle,
             aises::ai_sil,
             aises::ai_resim,
-            aises::ai_resmi_sayfa,
+            aises::ai_perde,
+            destek::rvc_durum,
+            destek::rvc_kur,
+            destek::rvc_kaldir,
+            aises::ai_sayfa,
             dene,
             panoya_kopyala,
             github_ac,

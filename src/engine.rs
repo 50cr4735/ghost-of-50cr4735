@@ -1419,7 +1419,8 @@ impl Engine {
     /// Yapay zekâ sesini açar, değiştirir ya da kapatır.
     pub fn set_ai(&self, v: Option<AiSes>) {
         let mut a = self.shared.ai.lock().unwrap();
-        if *a != v {
+        // Açılamamış ses yeniden seçilirse bir daha denenir.
+        if *a != v || self.ai_durum() == AiDurum::Hata {
             *a = v;
             self.shared.ai_dirty.store(true, Ordering::Release);
         }
@@ -1761,8 +1762,11 @@ fn capture_loop(
 
             // Önce AI: kapanırken ondan önce ayarlanmış efekt aynı karede devreye girer, gerçek ses sızmaz.
             if s.ai_dirty.swap(false, Ordering::Acquire) {
-                drop(ai.take()); // göstergeyi yenisinden önce kapatsın
-                ai = ai_ac();
+                let yeni = s.ai.lock().unwrap().clone();
+                if !ai.as_mut().zip(yeni.as_ref()).is_some_and(|(a, v)| a.ayarla(v)) {
+                    drop(ai.take()); // göstergeyi yenisinden önce kapatsın
+                    ai = ai_ac();
+                }
             }
             if s.voice_dirty.swap(false, Ordering::Acquire) {
                 voice.set(*s.voice.lock().unwrap());

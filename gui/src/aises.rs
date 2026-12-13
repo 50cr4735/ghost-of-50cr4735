@@ -1,4 +1,4 @@
-//! AI sesleri: kullanıcının eklediği Beatrice 2 modelleri (`mokoko::aimodel`).
+//! AI sesleri: kullanıcının eklediği Beatrice 2 ve RVC modelleri (`mokoko::aimodel`).
 //!
 //! Uygulama hiçbir modelle gelmez ve kendiliğinden model indirmez. Tsukuyomi-chan'ın resmî modelinin koşulları
 //! dosyanın başkalarınca dağıtılmasına izin vermez; bu yüzden yalnızca resmî sayfası açılır, kullanıcı koşulları
@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 const RESMI_SAYFA: &str = "https://prj-beatrice.com/2.0.0-rc.0-official-model-1-terms.html";
+/// Topluluğun RVC modelleri
+const RVC_SAYFASI: &str = "https://huggingface.co/ailabturkiye/models";
 
 #[derive(Serialize)]
 pub struct Ses {
@@ -21,6 +23,12 @@ pub struct Ses {
     ad: String,
     aciklama: String,
     resim: bool,
+    rvc: bool,
+    /// RVC sesinin hedef perdesi (Hz)
+    perde: f32,
+    /// Perdenin sınırları (Hz) ve bunların modelden mi okunduğu
+    aralik: [f32; 2],
+    bilinen: bool,
 }
 
 fn kok(app: &AppHandle) -> Result<PathBuf, String> {
@@ -31,7 +39,7 @@ fn sesler(m: aimodel::Model) -> Vec<Ses> {
     m.sesler
         .into_iter()
         .enumerate()
-        .map(|(i, s)| Ses { id: format!("ai:{}:{i}", m.id), model: m.id.clone(), ad: s.ad, aciklama: s.aciklama, resim: s.resim.is_some() })
+        .map(|(i, s)| Ses { id: format!("ai:{}:{i}", m.id), model: m.id.clone(), ad: s.ad, aciklama: s.aciklama, resim: s.resim.is_some(), rvc: m.rvc, perde: s.perde, aralik: m.aralik, bilinen: m.aralik_bilinen })
         .collect()
 }
 
@@ -48,9 +56,9 @@ pub fn bul(app: &AppHandle, efekt: Option<&str>) -> Option<AiSes> {
     let ses = coz(id).and_then(|(m, i)| {
         let model = aimodel::listele(&kok(app).ok()?).into_iter().find(|x| x.id == m)?;
         let s = model.sesler.get(i)?;
-        Some(AiSes { ad: s.ad.clone(), klasor: model.klasor.clone(), konusmaci: i, perde: s.perde, ifade: 1.0 })
+        Some(AiSes { ad: s.ad.clone(), klasor: model.klasor.clone(), konusmaci: i, perde: s.perde, ifade: 1.0, rvc: model.rvc.then(|| crate::destek::klasor(app)).transpose().ok()? })
     });
-    Some(ses.unwrap_or_else(|| AiSes { ad: id.into(), klasor: Path::new("").into(), konusmaci: 0, perde: 0.0, ifade: 1.0 }))
+    Some(ses.unwrap_or_else(|| AiSes { ad: id.into(), klasor: Path::new("").into(), konusmaci: 0, perde: 0.0, ifade: 1.0, rvc: None }))
 }
 
 pub fn durum(d: AiDurum) -> &'static str {
@@ -73,8 +81,8 @@ pub async fn ai_sesler(app: AppHandle) -> Result<Vec<Ses>, String> {
 pub async fn ai_ekle(app: AppHandle) -> Result<Vec<Ses>, String> {
     crate::blocking(move || {
         let mut d = rfd::FileDialog::new()
-            .set_title(crate::metin(["Beatrice 2 modelini seç (.zip ya da .toml)", "Choose a Beatrice 2 model (.zip or .toml)", "Beatrice-2-Modell auswählen (.zip oder .toml)", "Выберите модель Beatrice 2 (.zip или .toml)"]))
-            .add_filter("Beatrice 2", &["zip", "toml"]);
+            .set_title(crate::metin(["Ses modelini seç (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Choose a voice model (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Stimmmodell auswählen (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Выберите модель голоса (Beatrice 2: .zip, .toml · RVC: .pth, .zip)"]))
+            .add_filter("Beatrice 2 / RVC", &["zip", "toml", "pth"]);
         if let Ok(i) = app.path().download_dir() {
             d = d.set_directory(i);
         }
@@ -89,6 +97,12 @@ pub async fn ai_ekle(app: AppHandle) -> Result<Vec<Ses>, String> {
 #[tauri::command]
 pub async fn ai_sil(app: AppHandle, model: String) -> Result<(), String> {
     crate::blocking(move || aimodel::sil(&kok(&app)?, &model)).await
+}
+
+/// RVC sesinin perdesini saklar (konuşurken `ses_efekti` ile uygulanır).
+#[tauri::command]
+pub async fn ai_perde(app: AppHandle, model: String, perde: f32) -> Result<(), String> {
+    crate::blocking(move || aimodel::perde_yaz(&kok(&app)?, &model, perde)).await
 }
 
 /// Sesin modelle gelen resmi
@@ -106,8 +120,8 @@ pub async fn ai_resim(app: AppHandle, id: String) -> Result<tauri::ipc::Response
 
 /// Tsukuyomi-chan'ın resmî modelinin koşullar ve indirme sayfası (adres sabittir)
 #[tauri::command]
-pub fn ai_resmi_sayfa() -> Result<(), String> {
-    std::process::Command::new("explorer").arg(RESMI_SAYFA).spawn().map(|_| ()).map_err(|e| e.to_string())
+pub fn ai_sayfa(rvc: bool) -> Result<(), String> {
+    std::process::Command::new("explorer").arg(if rvc { RVC_SAYFASI } else { RESMI_SAYFA }).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

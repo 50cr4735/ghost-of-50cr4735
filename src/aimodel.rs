@@ -1,6 +1,6 @@
-//! Beatrice 2 ses modeli paketleri: açma, denetleme, kurma ve listeleme.
+//! Ses modelleri: açma, denetleme, kurma ve listeleme.
 //!
-//! Desteklenen biçim, Beatrice 2'nin eğitim aracının ve resmî modellerin ürettiği **2.0.0-rc** paketidir: bir
+//! **RVC v2:** tek bir `.pth` (ya da onu içeren `.zip`). **Beatrice 2:** desteklenen biçim, Beatrice 2'nin eğitim aracının ve resmî modellerin ürettiği **2.0.0-rc** paketidir: bir
 //! `beatrice_paraphernalia_*.toml` ve yanında beş ağırlık dosyası (`PARCALAR`). Paket `.zip` olarak ya da
 //! klasöre açılmış hâliyle (`.toml` seçilerek) eklenebilir. Dosyalar yalnızca veridir; içlerinden kod çalıştırılmaz.
 
@@ -13,6 +13,13 @@ use std::path::{Path, PathBuf};
 pub const PARCALAR: [&str; 5] =
     ["phone_extractor.bin", "pitch_estimator.bin", "waveform_generator.bin", "speaker_embeddings.bin", "embedding_setter.bin"];
 const BILGI: &str = "model.toml";
+/// RVC modelinin kurulu klasördeki adı ve bilgisi
+pub const RVC_MODEL: &str = "model.pth";
+const RVC_BILGI: &str = "rvc.json";
+const EN_BUYUK_PTH: u64 = 700 << 20;
+/// Öğrendiği perdeler dosyasından anlaşılamayan modelde hedef perdenin sınırları ve başlangıcı (Hz)
+const PERDE: [f32; 2] = [90.0, 400.0];
+const PERDE_BAS: f32 = 220.0;
 const EN_BUYUK_ZIP: u64 = 400 << 20;
 /// Tek ağırlık dosyası için üst sınır (gerçekte en büyüğü ~8 MB; çok sesli modellerde ses başına +230 KB)
 const EN_BUYUK_PARCA: usize = 128 << 20;
@@ -35,6 +42,10 @@ pub struct Model {
     pub klasor: PathBuf,
     pub ad: String,
     pub sesler: Vec<Ses>,
+    pub rvc: bool,
+    /// RVC: hedef perdenin sınırları (Hz) ve bunların modelden mi okunduğu
+    pub aralik: [f32; 2],
+    pub aralik_bilinen: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -65,7 +76,7 @@ struct Resim {
     path: String,
 }
 
-const DEGIL: &str = "Bu dosya bir Beatrice 2 modeli değil";
+const DEGIL: &str = "Bu dosya bir Beatrice 2 ya da RVC modeli değil";
 const ESKI: &str = "Bu model Beatrice 2'nin desteklenmeyen bir sürümüyle yapılmış (2.0.0-rc modelleri kullanılabilir)";
 
 /// Model bilgisini okur; sesler numara sırasıyladır (eksik numara varsa model geçersizdir).
@@ -167,10 +178,9 @@ impl Paket {
     }
 
     fn id(&self) -> String {
-        let mut h = Sha256::new();
-        h.update(self.toml.as_bytes());
-        self.parcalar.iter().for_each(|p| h.update(p));
-        h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
+        let mut p = vec![self.toml.as_bytes()];
+        p.extend(self.parcalar.iter().map(|p| p.as_slice()));
+        ozet(&p)
     }
 }
 
@@ -184,28 +194,67 @@ pub fn resim_turu(b: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Paketi denetleyip `kok` içine kurar.
-pub fn kur(yol: &Path, kok: &Path) -> Result<Model, String> {
-    let p = Paket::ac(yol)?;
-    let id = p.id();
-    let k = kok.join(&id);
-    if let Some(m) = oku(&k) {
-        return Ok(m);
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RvcBilgi {
+    ad: String,
+    /// Hedef ortalama perde (Hz)
+    perde: f32,
+    /// Hedefin sınırları; yoksa model henüz incelenmemiş
+    #[serde(default)]
+    aralik: Option<[f32; 2]>,
+    #[serde(default)]
+    bilinen: bool,
+}
+
+impl RvcBilgi {
+    /// Modelin öğrendiği perdelere göre sınırları koyar; sınır dışında kalmış ayarı uygun başlangıca çeker.
+    fn incele(mut self, p: &crate::rvc::pth::Pth) -> RvcBilgi {
+        let (mut sinir, mut bas) = (PERDE, PERDE_BAS);
+        if let Some(a) = crate::rvc::perde::aralik(p) {
+            // Konuşurken perde ortalamanın ~%30 altına ve üstüne iner çıkar: uçlar öğrenilmiş aralıkta kalsın.
+            let (alt, ust) = (a.alt * 1.3, a.ust / 1.3);
+            sinir = if alt < ust { [alt, ust] } else { [a.orta / 1.05, a.orta * 1.05] };
+            bas = a.orta;
+            self.bilinen = true;
+        }
+        let sinir = [sinir[0].round(), sinir[1].round()];
+        if !(sinir[0]..=sinir[1]).contains(&self.perde) {
+            self.perde = bas.clamp(sinir[0], sinir[1]).round();
+        }
+        self.aralik = Some(sinir);
+        self
     }
-    // Yarım kalan kurulum model sanılmasın: önce geçici klasöre yazılır, sonra adı değiştirilir.
-    let g = kok.join(format!("{id}.yarim"));
+}
+
+/// Dosya bir RVC modeliyse (ad, `.pth` içeriği)
+fn rvc_ac(yol: &Path) -> Result<Option<(String, Vec<u8>)>, String> {
+    let acilamadi = |_| "Dosya açılamadı".to_string();
+    let uzanti = yol.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !["pth", "zip"].contains(&uzanti.as_str()) || std::fs::metadata(yol).map_err(acilamadi)?.len() > EN_BUYUK_PTH {
+        return Ok(None);
+    }
+    let b = std::fs::read(yol).map_err(acilamadi)?;
+    let govde = |a: &str| a.rsplit_once('.').map_or(a, |x| x.0).to_string();
+    if uzanti == "pth" {
+        return Ok(Some((govde(&yol.file_name().unwrap_or_default().to_string_lossy()), b)));
+    }
+    let Some(z) = zip::icindekiler(&b) else { return Ok(None) };
+    // "D_*.pth" yalnızca eğitimde kullanılır; birden çok model varsa adı en büyük olan (son adım) alınır.
+    let Some(g) = z.iter().filter(|g| g.ad.to_ascii_lowercase().ends_with(".pth") && !son_ad(&g.ad).starts_with("D_")).max_by(|a, b| a.ad.cmp(&b.ad)) else {
+        return Ok(None);
+    };
+    Ok(Some((govde(son_ad(&g.ad)), zip::coz(&b, g, EN_BUYUK_PTH as usize).ok_or("Dosya açılamadı")?)))
+}
+
+/// Klasörü önce geçici adla yazar: yarım kalan kurulum model sanılmasın.
+fn klasor_yaz(kok: &Path, id: &str, dosyalar: &[(String, &[u8])]) -> Result<Model, String> {
+    let (k, g) = (kok.join(id), kok.join(format!("{id}.yarim")));
     let _ = std::fs::remove_dir_all(&g);
     let yaz = || -> std::io::Result<()> {
         std::fs::create_dir_all(&g)?;
-        for (ad, b) in PARCALAR.iter().zip(&p.parcalar) {
+        for (ad, b) in dosyalar {
             std::fs::write(g.join(ad), b)?;
         }
-        for (i, r) in p.resimler.iter().enumerate() {
-            if let Some(r) = r {
-                std::fs::write(g.join(format!("resim-{i}")), r)?;
-            }
-        }
-        std::fs::write(g.join(BILGI), &p.toml)?;
         let _ = std::fs::remove_dir_all(&k);
         std::fs::rename(&g, &k)
     };
@@ -216,8 +265,93 @@ pub fn kur(yol: &Path, kok: &Path) -> Result<Model, String> {
     oku(&k).ok_or_else(|| "Model kaydedilemedi".into())
 }
 
+pub fn sha256(b: &[u8]) -> String {
+    Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// RVC desteği paketini açar. Aynı olan dosyaya dokunulmaz (kullanımdaki kitaplık değiştirilemez).
+pub fn destek_ac(b: &[u8], k: &Path) -> Result<(), String> {
+    let z = zip::icindekiler(b).ok_or("İndirilen dosya bozuk")?;
+    let yazilamadi = |e: std::io::Error| format!("Dosya kaydedilemedi: {e}");
+    std::fs::create_dir_all(k).map_err(yazilamadi)?;
+    for g in &z {
+        let ad = son_ad(&g.ad);
+        let dosya = crate::rvc::DESTEK.iter().find(|(d, _)| *d == g.ad).map(|(d, _)| d.to_string());
+        let lisans = (g.ad.starts_with("lisanslar/") && ad.ends_with(".txt") && ad.bytes().all(|c| c.is_ascii_alphanumeric() || b"-.".contains(&c))).then(|| ad.to_string());
+        let Some(ad) = dosya.or(lisans) else { continue };
+        let v = zip::coz(b, g, 256 << 20).ok_or("İndirilen dosya bozuk")?;
+        let (p, y) = (k.join(&ad), k.join(format!("{ad}.yarim")));
+        if std::fs::read(&p).is_ok_and(|e| e == v) {
+            continue;
+        }
+        std::fs::write(&y, &v).and_then(|_| std::fs::rename(&y, &p)).map_err(yazilamadi)?;
+    }
+    crate::rvc::kurulu(k).then_some(()).ok_or_else(|| "İndirilen dosya bozuk".into())
+}
+
+fn ozet(parcalar: &[&[u8]]) -> String {
+    let mut h = Sha256::new();
+    parcalar.iter().for_each(|p| h.update(p));
+    h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Modeli denetleyip `kok` içine kurar.
+pub fn kur(yol: &Path, kok: &Path) -> Result<Model, String> {
+    if let Some((ad, b)) = rvc_ac(yol)? {
+        let id = ozet(&[&b]);
+        if let Some(m) = oku(&kok.join(&id)) {
+            return Ok(m);
+        }
+        let p = crate::rvc::pth::oku(&b)?;
+        let ad: String = ad.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+        let bilgi = RvcBilgi { ad: if ad.is_empty() { "RVC".into() } else { ad }, perde: 0.0, ..varsayilan() }.incele(&p);
+        let bilgi = serde_json::to_vec(&bilgi).map_err(|e| e.to_string())?;
+        return klasor_yaz(kok, &id, &[(RVC_MODEL.into(), &b), (RVC_BILGI.into(), &bilgi)]);
+    }
+    let p = Paket::ac(yol)?;
+    let id = p.id();
+    if let Some(m) = oku(&kok.join(&id)) {
+        return Ok(m);
+    }
+    let mut d: Vec<(String, &[u8])> = PARCALAR.iter().zip(&p.parcalar).map(|(a, b)| (a.to_string(), b.as_slice())).collect();
+    d.extend(p.resimler.iter().enumerate().filter_map(|(i, r)| Some((format!("resim-{i}"), r.as_deref()?))));
+    d.push((BILGI.into(), p.toml.as_bytes()));
+    klasor_yaz(kok, &id, &d)
+}
+
+fn varsayilan() -> RvcBilgi {
+    RvcBilgi { ad: "RVC".into(), perde: PERDE_BAS, aralik: None, bilinen: false }
+}
+
+fn rvc_bilgi(k: &Path) -> Option<RvcBilgi> {
+    serde_json::from_slice(&std::fs::read(k.join(RVC_BILGI)).ok()?).ok()
+}
+
+fn rvc_bilgi_yaz(k: &Path, b: &RvcBilgi) -> Result<(), String> {
+    let y = serde_json::to_vec(b).map_err(|e| e.to_string())?;
+    std::fs::write(k.join(RVC_BILGI), y).map_err(|e| format!("Model kaydedilemedi: {e}"))
+}
+
+/// RVC sesinin hedef perdesini saklar.
+pub fn perde_yaz(kok: &Path, id: &str, hz: f32) -> Result<(), String> {
+    let k = kok.join(id);
+    let b = Some(id).filter(|i| gecerli_id(i)).filter(|_| k.join(RVC_MODEL).is_file()).map(|_| rvc_bilgi(&k).unwrap_or_else(varsayilan)).ok_or("Model bulunamadı")?;
+    let [alt, ust] = b.aralik.unwrap_or(PERDE);
+    rvc_bilgi_yaz(&k, &RvcBilgi { perde: if hz.is_finite() { hz.clamp(alt, ust) } else { b.perde }, ..b })
+}
+
 fn oku(k: &Path) -> Option<Model> {
     let id = k.file_name()?.to_str()?.to_string();
+    if gecerli_id(&id) && k.join(RVC_MODEL).is_file() {
+        let mut b = rvc_bilgi(k).unwrap_or_else(varsayilan);
+        if b.aralik.is_none() {
+            // Önceki sürümle eklenmiş model: bir kez incelenir.
+            b = b.incele(&crate::rvc::pth::oku(&std::fs::read(k.join(RVC_MODEL)).ok()?).ok()?);
+            let _ = rvc_bilgi_yaz(k, &b);
+        }
+        let ses = Ses { ad: b.ad.clone(), aciklama: String::new(), perde: b.perde, resim: None };
+        return Some(Model { id, klasor: k.to_path_buf(), ad: b.ad, sesler: vec![ses], rvc: true, aralik: b.aralik.unwrap_or(PERDE), aralik_bilinen: b.bilinen });
+    }
     if !gecerli_id(&id) || !PARCALAR.iter().all(|p| k.join(p).is_file()) {
         return None;
     }
@@ -227,7 +361,7 @@ fn oku(k: &Path) -> Option<Model> {
         .enumerate()
         .map(|(i, (s, _))| Ses { resim: Some(k.join(format!("resim-{i}"))).filter(|r| r.is_file()), ..s })
         .collect();
-    Some(Model { id, klasor: k.to_path_buf(), ad, sesler })
+    Some(Model { id, klasor: k.to_path_buf(), ad, sesler, rvc: false, aralik: PERDE, aralik_bilinen: false })
 }
 
 fn gecerli_id(id: &str) -> bool {
@@ -242,7 +376,7 @@ pub fn listele(kok: &Path) -> Vec<Model> {
         .flatten()
         .filter_map(|e| {
             let m = oku(&e.path())?;
-            let t = std::fs::metadata(e.path().join(BILGI)).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            let t = std::fs::metadata(e.path().join(if m.rvc { RVC_MODEL } else { BILGI })).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
             Some((t, m))
         })
         .collect();
@@ -260,7 +394,7 @@ pub fn sil(kok: &Path, id: &str) -> Result<(), String> {
 
 /// Küçük zip okuyucu (sıkıştırmasız ve deflate; zip64 ve parola yok). Adlar yalnızca karşılaştırılır,
 /// hiçbir zaman diske yazılacak yol olarak kullanılmaz.
-mod zip {
+pub(crate) mod zip {
     use std::io::Read;
 
     pub struct Girdi {
@@ -381,6 +515,19 @@ mod tests {
     }
 
     const TOML: &str = "[model]\nversion = \"2.0.0-rc.0\"\nname = \"M\"\n[voice.0]\nname = \"つくよみちゃん\"\ndescription = \"\"\"\nx\n\"\"\"\naverage_pitch = 69.0\n[voice.0.portrait]\npath = \"a.png\"\n[voice.1]\nname = \"\"\n";
+
+    /// RVC desteği: yalnızca beklenen adlar yazılır, eksik paket kurulu sayılmaz.
+    #[test]
+    fn destek_paketi_disari_yazmaz() {
+        let k = klasor("destek");
+        let b = zip_yap(&[("../kotu.txt", b"x"), ("lisanslar/../kotu.txt", b"x"), ("lisanslar/A.txt", b"a"), ("kotu.dll", b"x"), ("DirectML.dll", b"x")]);
+        assert!(destek_ac(&b, &k).is_err());
+        let mut v: Vec<_> = std::fs::read_dir(&k).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        v.sort();
+        assert_eq!(v, ["A.txt", "DirectML.dll", "kotu.txt"]);
+        assert!(!k.parent().unwrap().join("kotu.txt").exists());
+        std::fs::remove_dir_all(&k).unwrap();
+    }
 
     #[test]
     fn zip_acilir_bozuk_reddedilir() {

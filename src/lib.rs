@@ -23,6 +23,7 @@ pub mod oncelik;
 pub mod plc;
 pub mod resample;
 pub mod room;
+pub mod rvc;
 pub mod signal;
 pub mod stun;
 pub mod tor;

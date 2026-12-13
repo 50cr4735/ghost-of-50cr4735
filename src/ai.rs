@@ -1,7 +1,8 @@
-//! Yapay zekâ sesi: konuşmayı (tonlaması korunarak) başka bir sesle yeniden üretir (`crate::beatrice`).
+//! Yapay zekâ sesi: konuşmayı (tonlaması korunarak) başka bir sesle yeniden üretir.
 //!
-//! Model dosyaları uygulamayla gelmez; kullanıcı kendi Beatrice 2 modelini ekler (`crate::aimodel`).
-//! İşlemcide, 10 ms'lik adımlarla çalışır; ekran kartı kullanmaz.
+//! Model dosyaları uygulamayla gelmez; kullanıcı kendi modelini ekler (`crate::aimodel`). İki tür vardır:
+//! - **Beatrice 2** (`crate::beatrice`): işlemcide, 10 ms'lik adımlarla; ~30 ms gecikme.
+//! - **RVC v2** (`crate::rvc`): ekran kartında; ~150 ms gecikme, ayrıca kurulan destek dosyaları ister.
 
 use crate::beatrice::{Converter, Stream48, Voice, Weights};
 use std::path::PathBuf;
@@ -21,6 +22,8 @@ pub struct AiSes {
     pub perde: f32,
     /// Tonlama ölçeği (1 = aynı)
     pub ifade: f32,
+    /// RVC sesiyse destek dosyalarının klasörü
+    pub rvc: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +82,73 @@ const SESSIZ: f32 = 1e-4;
 
 /// Mikrofon iş parçacığındaki uç
 pub struct AiStream {
+    v: AiSes,
+    g: Arc<AiGosterge>,
+    motor: Motor,
+}
+
+enum Motor {
+    Beatrice(BtStream),
+    Rvc { a: crate::rvc::Akis, kesinti: u32, sayac: usize },
+}
+
+impl AiStream {
+    /// Modeli arka planda yükler; bu çağrı beklemez.
+    pub fn start(v: AiSes, g: Arc<AiGosterge>) -> Self {
+        g.yaz(AiDurum::Yukleniyor);
+        let motor = match &v.rvc {
+            Some(d) => {
+                let ses = crate::rvc::Ses { destek: d.clone(), model: v.klasor.join(crate::aimodel::RVC_MODEL), perde: v.perde };
+                Motor::Rvc { a: crate::rvc::Akis::start(ses), kesinti: 0, sayac: 0 }
+            }
+            None => Motor::Beatrice(BtStream::start(v.clone(), g.clone())),
+        };
+        AiStream { v, g, motor }
+    }
+
+    /// Yalnızca RVC sesinin perdesi değiştiyse modeli yeniden yüklemeden uygular.
+    pub fn ayarla(&mut self, yeni: &AiSes) -> bool {
+        let Motor::Rvc { a, .. } = &self.motor else { return false };
+        let ayni = a.durum() != crate::rvc::Durum::Hata && AiSes { perde: self.v.perde, ..yeni.clone() } == self.v;
+        if ayni {
+            a.set_perde(yeni.perde);
+            self.v.perde = yeni.perde;
+        }
+        ayni
+    }
+
+    /// Yerinde işler (48 kHz). Model hazır değilse ya da açılamadıysa sessizlik yazar: gerçek ses sızmaz.
+    pub fn process(&mut self, x: &mut [f32]) {
+        let (a, kesinti, sayac) = match &mut self.motor {
+            Motor::Beatrice(b) => return b.process(x),
+            Motor::Rvc { a, kesinti, sayac } => (a, kesinti, sayac),
+        };
+        a.process(x);
+        let d = self.g.durum();
+        match (a.durum(), d) {
+            (crate::rvc::Durum::Hata, _) => self.g.yaz(AiDurum::Hata),
+            (crate::rvc::Durum::Hazir, AiDurum::Yukleniyor) => self.g.yaz(AiDurum::Hazir),
+            (crate::rvc::Durum::Hazir, _) => {
+                // 10 sn'de birkaç kesinti: ekran kartı yetişemiyor
+                *sayac += x.len();
+                if *sayac >= 480_000 {
+                    let yavas = a.kesinti - *kesinti >= 3;
+                    (*sayac, *kesinti) = (0, a.kesinti);
+                    self.g.yaz(if yavas { AiDurum::Yavas } else { AiDurum::Hazir });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Drop for AiStream {
+    fn drop(&mut self) {
+        self.g.yaz(AiDurum::Kapali);
+    }
+}
+
+struct BtStream {
     rx: mpsc::Receiver<Result<Stream48, String>>,
     st: Option<Stream48>,
     g: Arc<AiGosterge>,
@@ -89,10 +159,8 @@ pub struct AiStream {
     sessiz: u32,
 }
 
-impl AiStream {
-    /// Modeli arka planda yükler; bu çağrı beklemez.
-    pub fn start(v: AiSes, g: Arc<AiGosterge>) -> Self {
-        g.yaz(AiDurum::Yukleniyor);
+impl BtStream {
+    fn start(v: AiSes, g: Arc<AiGosterge>) -> Self {
         let (tx, rx) = mpsc::channel();
         let _ = std::thread::Builder::new().name("ai-ses-yukle".into()).spawn(move || {
             let r = agirliklar(&v.klasor).and_then(|w| {
@@ -101,11 +169,10 @@ impl AiStream {
             });
             let _ = tx.send(r);
         });
-        AiStream { rx, st: None, g, acilis: 0.0, hp: [0.0; 4], sure: 0.0, sessiz: 0 }
+        BtStream { rx, st: None, g, acilis: 0.0, hp: [0.0; 4], sure: 0.0, sessiz: 0 }
     }
 
-    /// Yerinde işler (48 kHz). Model hazır değilse ya da açılamadıysa sessizlik yazar: gerçek ses sızmaz.
-    pub fn process(&mut self, x: &mut [f32]) {
+    fn process(&mut self, x: &mut [f32]) {
         if self.st.is_none() {
             match self.rx.try_recv() {
                 Ok(Ok(s)) => {
@@ -156,12 +223,6 @@ impl AiStream {
     }
 }
 
-impl Drop for AiStream {
-    fn drop(&mut self) {
-        self.g.yaz(AiDurum::Kapali);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,8 +230,13 @@ mod tests {
     /// Model açılamazsa konuşanın gerçek sesi asla gönderilmez.
     #[test]
     fn model_yoksa_gercek_ses_sizmaz() {
+        sizmaz(None);
+        sizmaz(Some("yok/destek".into()));
+    }
+
+    fn sizmaz(rvc: Option<PathBuf>) {
         let g = Arc::new(AiGosterge::default());
-        let v = AiSes { ad: "x".into(), klasor: "yok/boyle".into(), konusmaci: 0, perde: 300.0, ifade: 1.0 };
+        let v = AiSes { ad: "x".into(), klasor: "yok/boyle".into(), konusmaci: 0, perde: 300.0, ifade: 1.0, rvc };
         let mut s = AiStream::start(v, g.clone());
         for _ in 0..100 {
             let mut x = [0.5f32; 960];
@@ -202,6 +268,7 @@ mod tests {
             konusmaci: e("MOKOKO_AI_SES").and_then(|s| s.parse().ok()).unwrap_or(0),
             perde: e("MOKOKO_AI_PERDE").and_then(|s| s.parse().ok()).unwrap_or(330.0),
             ifade: e("MOKOKO_AI_IFADE").and_then(|s| s.parse().ok()).unwrap_or(1.2),
+            rvc: None,
         };
         let mut s = AiStream::start(v, g.clone());
         while g.durum() == AiDurum::Yukleniyor {

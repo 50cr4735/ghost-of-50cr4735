@@ -232,7 +232,16 @@
             <label class="fx-slider"><span>Tını <b id="tini-val" class="mono">0</b></span><input type="range" id="tini" min="-8" max="8" step="0.5" value="0" aria-label="Tını"></label>
           </div>
           <div class="fx-bas"><span>AI sesleri</span><button id="ai-ekle" class="btn link" type="button">+ Model ekle</button></div>
-          <div id="ai-sesler" class="fx-grid" role="radiogroup" aria-label="AI sesleri"></div>
+          <div class="ai-sutunlar">
+            <div>
+              <div class="ai-baslik" translate="no">Beatrice 2</div>
+              <div id="ai-sesler" class="fx-grid ai-grid" role="radiogroup" aria-label="Beatrice 2"></div>
+            </div>
+            <div>
+              <div class="ai-baslik" translate="no">RVC</div>
+              <div id="rvc-sesler" class="fx-grid ai-grid" role="radiogroup" aria-label="RVC"></div>
+            </div>
+          </div>
           <div id="ai-tanit" class="ai-kutu" hidden>
             <b translate="no">Tsukuyomi-chan</b>
             <p>Resmî ve ücretsiz Beatrice 2 modeli. Koşulları gereği uygulamayla gelmez: resmî sayfada koşulları onaylayıp indir, sonra inen .zip dosyasını seç.</p>
@@ -241,9 +250,28 @@
               <button id="ai-sec" class="btn soft" type="button">2. İndirdiğim dosyayı seç</button>
             </div>
           </div>
+          <div id="rvc-kutu" class="ai-kutu" hidden>
+            <b translate="no">RVC</b>
+            <p>RVC sesleri ekran kartında çalışır ve sesine ~150 ms gecikme ekler. Güçlü bir ekran kartı ister.</p>
+            <p id="rvc-yazi"></p>
+            <div id="rvc-cubuk" class="bar" hidden><i></i></div>
+            <div class="ai-dugmeler"><button id="rvc-kur" class="btn soft" type="button">RVC desteğini kur (281 MB)</button></div>
+            <div id="rvc-adim" class="ai-rvc" hidden>
+              <p>Hazır modeller AI LAB Türkiye'nin Hugging Face sayfasında: bir RVC v2 modelinin .zip dosyasını indir, sonra burada seç. Modelleri topluluk hazırlar; gerçek birinin sesini izinsiz kullanma.</p>
+              <div class="ai-dugmeler">
+                <button id="rvc-sayfa" class="btn soft" type="button">1. Model sayfasını aç</button>
+                <button id="rvc-sec" class="btn soft" type="button">2. İndirdiğim dosyayı seç</button>
+              </div>
+            </div>
+            <div class="ai-dugmeler"><button id="rvc-kaldir" class="btn link" type="button" hidden>RVC desteğini kaldır</button></div>
+          </div>
           <div id="ai-bilgi" class="ai-kutu" hidden>
             <b id="ai-ad" translate="no"></b>
             <p id="ai-durum" hidden></p>
+            <div id="rvc" class="ai-rvc" hidden>
+              <label class="fx-slider"><span>Sesin inceliği <b id="rvc-hz" class="mono"></b></span><input type="range" id="rvc-perde" min="0" max="100" step="1" aria-label="Sesin inceliği"></label>
+              <p id="rvc-ipucu"></p>
+            </div>
             <p id="ai-aciklama" class="ai-aciklama" translate="no"></p>
             <div class="ai-dugmeler"><button id="ai-sil" class="btn link" type="button">Modeli sil</button></div>
           </div>

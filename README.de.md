@@ -201,16 +201,21 @@ Bedienelementen, und **E** schaltet zum nächsten Effekt.
 Während eines Anrufs schaltet **e + Enter** zum nächsten Effekt, und ein Effektname + Enter (z. B. `iblis`) wählt
 ihn direkt.
 
-### KI-Stimmen (Beatrice 2)
+### KI-Stimmen (Beatrice 2 und RVC)
 
-Die Karte *Stimmeffekt* hat auch den Bereich **KI-Stimmen**. Er nutzt Stimmmodelle für [Beatrice 2](https://prj-beatrice.com/):
+Die Karte *Stimmeffekt* hat auch den Bereich **KI-Stimmen** mit zwei Überschriften: **Beatrice 2** und **RVC** (optional, wird dort installiert). Er nutzt Stimmmodelle für [Beatrice 2](https://prj-beatrice.com/):
 Deine Worte und Betonung bleiben, die Stimme wird die des Modells. **Die App enthält kein Modell und lädt von sich aus keines herunter.**
 
-- **Tsukuyomi-chan:** Klicke auf ihre Kachel, stimme auf der [offiziellen Seite](https://prj-beatrice.com/2.0.0-rc.0-official-model-1-terms.html) den Bedingungen zu, lade die .zip
+- **Tsukuyomi-chan:** Klicke auf **Project Beatrice**, stimme auf der [offiziellen Seite](https://prj-beatrice.com/2.0.0-rc.0-official-model-1-terms.html) den Bedingungen zu, lade die .zip
   herunter und wähle sie in der App aus. Die Bedingungen erlauben keine Weitergabe des Modells, deshalb liegt es hier nicht bei.
 - **Eigene Modelle:** **+ Modell hinzufügen** nimmt eine `.zip` oder die `.toml` eines entpackten Modellordners an, erstellt mit
   Beatrice 2 **2.0.0-rc** (andere Versionen werden abgelehnt). Jedes Modell hat eigene Nutzungsbedingungen; du bist dafür verantwortlich, sie einzuhalten.
-- Läuft nur auf der CPU, mit etwa 30 ms zusätzlicher Verzögerung. Während eine Stimme lädt oder falls sie sich nicht öffnen lässt, wird
+- **RVC-Stimmen:** **AI LAB Türkiye** unter der Überschrift RVC führt zur [Modellseite](https://huggingface.co/ailabturkiye/models) dieser Community. **+ Modell hinzufügen** nimmt auch RVC-**v2**-Modelle mit Tonhöhe an (`.pth` oder eine `.zip` mit einer solchen Datei). Sie laufen auf der
+  Grafikkarte (DirectML) und fügen etwa 150 ms Verzögerung hinzu; nimm daher möglichst Beatrice 2. Gemessen auf einem Laptop mit RTX 3050 Ti: 25–50 %
+  GPU-Last beim Sprechen, fast keine bei Stille; schwächere Karten kommen eventuell nicht mit. Die nötigen Zusatzdateien liegen der App nicht bei:
+  **RVC-Unterstützung installieren** lädt sie einmalig (281 MB) aus den Releases dieses Repositorys und prüft sie mit einer eingebauten SHA-256-Summe. Die App liest aus der
+  Datei, welche Tonhöhen das Modell gelernt hat, und begrenzt den Regler darauf; bei Modellen, die nicht auf der offiziellen 40k-/48k-Basis von RVC beruhen, geht das nicht, stelle ihn dort nach Gehör ein.
+- Beatrice 2 läuft nur auf der CPU, mit etwa 30 ms zusätzlicher Verzögerung. Während eine Stimme lädt oder falls sie sich nicht öffnen lässt, wird
   **Stille** gesendet, damit deine echte Stimme nicht durchrutscht.
 - Modelle liegen im Datenordner der App und lassen sich in derselben Karte löschen. Sie werden nur als Daten gelesen; Code daraus wird nicht ausgeführt.
 
@@ -663,4 +668,5 @@ weitergeben, auch kommerziell, solange der Urheberrechtshinweis und der Lizenzte
 
 Komponenten Dritter haben ihre eigenen Lizenzen; die Lizenzen der eingebetteten DeepFilterNet3-Rauschunterdrückung
 liegen im Ordner `lisanslar/`. Die KI-Stimmen-Engine ist eine eigene Umsetzung der Netze aus dem MIT-lizenzierten
-Trainer von Project Beatrice (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`).
+Trainer von Project Beatrice (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`). Das RVC-Netz ist eine Neufassung des Netzes aus dem MIT-lizenzierten RVC-Projekt; die
+optionale RVC-Unterstützung enthält ONNX Runtime und ContentVec (MIT), RMVPE (Apache-2.0) sowie Microsoft DirectML (Lizenzen in `lisanslar/` und im Download).

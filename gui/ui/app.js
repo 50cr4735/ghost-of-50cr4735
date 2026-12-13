@@ -688,9 +688,10 @@ async function loadEffects() {
   renderFx();
 }
 
-// ── AI sesleri: kullanıcının eklediği Beatrice 2 modelleri ───
+// ── AI sesleri: kullanıcının eklediği Beatrice 2 ve RVC modelleri ───
+// tanit: modelin nereden indirileceğini anlatan açık kutu (false | "tanit" | "tanit-rvc")
 const ai = { list: [], resim: new Map(), tanit: false, durum: "", mesgul: false, silOnay: 0 };
-const aiUi = { grid: $("ai-sesler"), ekle: $("ai-ekle"), tanit: $("ai-tanit"), sec: $("ai-sec"), bilgi: $("ai-bilgi"),
+const aiUi = { grid: $("ai-sesler"), rvcGrid: $("rvc-sesler"), ekle: $("ai-ekle"), tanit: $("ai-tanit"), sec: $("ai-sec"), bilgi: $("ai-bilgi"),
   ad: $("ai-ad"), durum: $("ai-durum"), aciklama: $("ai-aciklama"), sil: $("ai-sil") };
 const TSUKUYOMI = /つくよみ|tsukuyomi/i;
 const AI_DURUM = {
@@ -698,11 +699,17 @@ const AI_DURUM = {
   hata: "Bu ses açılamadı. Karşı taraf seni duymuyor; başka bir ses seç.",
   yavas: "Bilgisayarın bu sese yetişemiyor; sesin kesilebilir.",
 };
+const RVC_DURUM = {
+  hata: "Bu ses açılamadı ve karşı taraf seni duymuyor. Ekran kartın desteklenmiyor olabilir; başka bir ses seç.",
+  yavas: "Ekran kartın bu sese yetişemiyor; sesin kesilebilir.",
+};
+const aiDurumYazi = (d, s) => (s?.rvc && RVC_DURUM[d]) || AI_DURUM[d];
 
 async function loadAi() {
   let list = [];
   try { list = await invoke("ai_sesler"); } catch (e) { toast(String(e), "warn"); }
-  ai.list = list.map((s) => (TSUKUYOMI.test(s.ad) ? { ...s, ad: "Tsukuyomi-chan", simge: "🌙" } : { ...s, simge: "🎙️" }));
+  ai.list = list.map((s) => (TSUKUYOMI.test(s.ad) ? { ...s, ad: "Tsukuyomi-chan" } : s))
+    .sort((a, b) => a.rvc - b.rvc); // ekrandaki sıra
   for (const [id, url] of ai.resim) {
     if (!ai.list.some((s) => s.id === id)) { URL.revokeObjectURL(url); ai.resim.delete(id); }
   }
@@ -710,37 +717,43 @@ async function loadAi() {
     try { ai.resim.set(s.id, URL.createObjectURL(new Blob([await invoke("ai_resim", { id: s.id })]))); } catch {}
   }));
   const kurulu = ai.list.some((s) => s.ad === "Tsukuyomi-chan");
-  const frag = fxButtons(kurulu ? ai.list : [{ id: "tanit", ad: "Tsukuyomi-chan", simge: "🌙" }, ...ai.list]);
+  const rvcSesi = new Set(["tanit-rvc", ...ai.list.filter((s) => s.rvc).map((s) => s.id)]);
+  const frag = fxButtons([...(kurulu ? [] : [{ id: "tanit", ad: "Project Beatrice" }]), { id: "tanit-rvc", ad: "AI LAB Türkiye" }, ...ai.list]);
   for (const b of frag.children) {
     b.classList.add("ai");
     b.lastElementChild.setAttribute("translate", "no");
     b.title = b.lastElementChild.textContent;
-    const url = ai.resim.get(b.dataset.id);
-    if (url) {
-      const img = document.createElement("img");
-      img.src = url; img.alt = "";
-      b.firstElementChild.replaceWith(img);
-    }
-    if (b.dataset.id === "tanit") {
+    const img = document.createElement("img");
+    img.src = ai.resim.get(b.dataset.id) || (rvcSesi.has(b.dataset.id) ? "img/rvc.svg" : "img/beatrice.svg");
+    img.alt = "";
+    b.firstElementChild.replaceWith(img);
+    if (b.dataset.id.startsWith("tanit")) {
       const i = document.createElement("i");
-      i.textContent = "↓"; i.title = "Kurulu değil";
+      i.textContent = "↓"; i.title = "Model indir";
       b.append(i);
     }
   }
-  if (kurulu) ai.tanit = false;
+  if (kurulu && ai.tanit === "tanit") ai.tanit = false;
+  aiUi.rvcGrid.replaceChildren(...[...frag.children].filter((b) => rvcSesi.has(b.dataset.id)));
   aiUi.grid.replaceChildren(frag);
+  await rvcDurum();
 }
 
 function renderAi() {
-  for (const b of aiUi.grid.children) b.setAttribute("aria-checked", String(b.dataset.id === fx.efekt));
+  for (const b of [...aiUi.grid.children, ...aiUi.rvcGrid.children]) {
+    b.setAttribute("aria-checked", String(b.dataset.id === fx.efekt));
+    b.classList.toggle("acik", b.dataset.id === ai.tanit);
+  }
   const cur = ai.list.find((s) => s.id === fx.efekt);
-  aiUi.tanit.hidden = !ai.tanit;
+  aiUi.tanit.hidden = ai.tanit !== "tanit";
   aiUi.bilgi.hidden = !cur || ai.tanit;
+  renderRvcKutu(cur);
   if (!cur) return;
   aiUi.ad.textContent = cur.ad;
   aiUi.aciklama.textContent = cur.aciklama;
   aiUi.aciklama.hidden = !cur.aciklama;
-  const d = AI_DURUM[ai.durum];
+  renderRvc(cur);
+  const d = cur.rvc && !rvc.kurulu ? "" : aiDurumYazi(ai.durum, cur);
   aiUi.durum.hidden = !d;
   aiUi.durum.textContent = d || "";
   aiUi.sil.textContent = ai.silOnay ? "Silmek için yeniden bas" : "Modeli sil";
@@ -752,12 +765,94 @@ function aiDurumu(d) {
   if (d === ai.durum) return;
   ai.durum = d;
   renderAi();
-  if (d === "hata" || d === "yavas") toast(AI_DURUM[d], "warn");
+  const s = ai.list.find((s) => s.id === fx.efekt);
+  if (s?.rvc && !rvc.kurulu) { if (d === "hata") toast("Bu ses için önce RVC desteğini kur. Karşı taraf seni duymuyor.", "warn"); }
+  else if (d === "hata" || d === "yavas") toast(aiDurumYazi(d, s), "warn");
+}
+
+// ── RVC: isteğe bağlı destek paketi ve sesin perdesi ───
+const rvc = { kurulu: true, durum: "", inen: 0, toplam: 0, hata: null, sayac: 0, bekliyor: false, yazSayac: 0 };
+const rvcUi = { ses: $("rvc"), kutu: $("rvc-kutu"), adim: $("rvc-adim"), sec: $("rvc-sec"), yazi: $("rvc-yazi"), cubuk: $("rvc-cubuk"), kur: $("rvc-kur"),
+  perde: $("rvc-perde"), hz: $("rvc-hz"), ipucu: $("rvc-ipucu"), kaldir: $("rvc-kaldir") };
+// Kulak perdeyi oransal duyar: sürgü, modelin sınırları arasında logaritmiktir.
+const rvcHz = ([a, b], v) => Math.round(a * (b / a) ** (v / 100));
+const rvcSurgu = ([a, b], hz) => Math.round((100 * Math.log(hz / a)) / Math.log(b / a));
+
+// RVC kutusu: "AI LAB Türkiye"ye basınca ya da seçili ses RVC desteği beklerken açılır; kurulu değilse indirmeyi önerir.
+function renderRvcKutu(cur) {
+  const suruyor = rvc.durum === "iniyor" || rvc.durum === "kuruluyor";
+  const acik = ai.tanit === "tanit-rvc";
+  rvcUi.kutu.hidden = !acik && !suruyor && !(cur?.rvc && !rvc.kurulu && !ai.tanit);
+  rvcUi.adim.hidden = !acik;
+  rvcUi.kaldir.hidden = !rvc.kurulu;
+  const oran = rvc.toplam ? Math.min(1, rvc.inen / rvc.toplam) : 0;
+  rvcUi.yazi.textContent = rvc.durum === "iniyor" ? `İndiriliyor… ${i18n.pct(Math.floor(oran * 100))}`
+    : rvc.durum === "kuruluyor" ? "Kuruluyor…"
+    : rvc.durum === "hata" ? rvc.hata
+    : "İsteğe bağlıdır ve uygulamayla gelmez: ek dosyalar bir kez indirilir, bütün RVC sesleri bunları kullanır.";
+  rvcUi.yazi.hidden = rvc.kurulu;
+  rvcUi.cubuk.hidden = !suruyor;
+  meter(rvcUi.cubuk.firstElementChild, rvc.durum === "kuruluyor" ? 1 : oran);
+  rvcUi.kur.hidden = rvc.kurulu || suruyor;
+}
+
+function renderRvc(cur) {
+  rvcUi.ses.hidden = !cur.rvc;
+  if (!cur.rvc) return;
+  if (document.activeElement !== rvcUi.perde) rvcUi.perde.value = rvcSurgu(cur.aralik, cur.perde);
+  rvcUi.hz.textContent = `${Math.round(cur.perde)} Hz`;
+  rvcUi.ipucu.textContent = cur.bilinen
+    ? `Bu modelin iyi çalıştığı aralık: ${cur.aralik[0]}–${cur.aralik[1]} Hz. Ses doğal gelmiyorsa sürgüyü biraz oynat.`
+    : "Bu modelin hangi perdeleri öğrendiği dosyasından anlaşılamadı. Ses boğuk ya da pürüzlü çıkıyorsa sürgüyü oynat.";
+  sliderFill(rvcUi.perde);
+}
+
+async function rvcDurum() {
+  clearTimeout(rvc.sayac);
+  try { Object.assign(rvc, await invoke("rvc_durum")); } catch { return; }
+  renderAi();
+  if (rvc.durum === "iniyor" || rvc.durum === "kuruluyor") {
+    rvc.bekliyor = true;
+    rvc.sayac = setTimeout(rvcDurum, 400);
+  } else if (rvc.bekliyor) {
+    rvc.bekliyor = false;
+    if (!rvc.kurulu) return;
+    toast("RVC desteği kuruldu.");
+    // Görüşme sürüyorsa açılamamış ses şimdi açılsın.
+    if (inCall || testing) invoke("ses_efekti", fx).catch(() => {});
+  }
+}
+
+async function rvcKur() {
+  try { await invoke("rvc_kur"); } catch (e) { return toast(String(e), "warn"); }
+  rvc.bekliyor = true;
+  rvcDurum();
+}
+
+async function rvcKaldir() {
+  if (inCall || testing) return toast("Önce başka bir ses seç ya da görüşmeyi bitir.", "warn");
+  try {
+    await invoke("rvc_kaldir");
+    toast("RVC desteği kaldırıldı.");
+  } catch (e) { toast(String(e), "warn"); }
+  rvcDurum();
+}
+
+function rvcPerde() {
+  const cur = ai.list.find((s) => s.id === fx.efekt);
+  if (!cur?.rvc) return;
+  cur.perde = rvcHz(cur.aralik, Number(rvcUi.perde.value));
+  renderRvc(cur);
+  clearTimeout(rvc.yazSayac);
+  rvc.yazSayac = setTimeout(async () => {
+    try { await invoke("ai_perde", { model: cur.model, perde: cur.perde }); } catch (e) { return toast(String(e), "warn"); }
+    if ((inCall || testing) && fx.efekt === cur.id) invoke("ses_efekti", fx).catch(() => {});
+  }, 200);
 }
 
 async function aiEkle() {
   if (ai.mesgul) return;
-  ai.mesgul = aiUi.ekle.disabled = aiUi.sec.disabled = true;
+  ai.mesgul = aiUi.ekle.disabled = aiUi.sec.disabled = rvcUi.sec.disabled = true;
   try {
     const yeni = await invoke("ai_ekle");
     if (yeni.length) {
@@ -770,7 +865,7 @@ async function aiEkle() {
   } catch (e) {
     toast(String(e), "warn");
   }
-  ai.mesgul = aiUi.ekle.disabled = aiUi.sec.disabled = false;
+  ai.mesgul = aiUi.ekle.disabled = aiUi.sec.disabled = rvcUi.sec.disabled = false;
 }
 
 async function aiSil() {
@@ -816,7 +911,7 @@ function renderFx() {
 function fxAdi() {
   const e = fxList.find((e) => e.id === fx.efekt);
   const s = ai.list.find((s) => s.id === fx.efekt);
-  return e ? `${e.simge} ${tx(e.ad)}` : s ? `${s.simge} ${s.ad}` : "";
+  return e ? `${e.simge} ${tx(e.ad)}` : s ? s.ad : "";
 }
 
 function applyFx() {
@@ -1429,8 +1524,8 @@ for (const el of [ui.hedef, ui.sifre]) {
 function pickFx(e) {
   const b = e.target.closest(".fx");
   if (!b) return;
-  if (b.dataset.id === "tanit") {
-    ai.tanit = !ai.tanit;
+  if (b.dataset.id.startsWith("tanit")) {
+    ai.tanit = ai.tanit !== b.dataset.id && b.dataset.id;
     return renderAi();
   }
   ai.tanit = false;
@@ -1440,10 +1535,17 @@ function pickFx(e) {
 }
 ui.efektler.addEventListener("click", pickFx);
 aiUi.grid.addEventListener("click", pickFx);
+aiUi.rvcGrid.addEventListener("click", pickFx);
+rvcUi.sec.addEventListener("click", aiEkle);
 aiUi.ekle.addEventListener("click", aiEkle);
 aiUi.sec.addEventListener("click", aiEkle);
 aiUi.sil.addEventListener("click", aiSil);
-$("ai-sayfa").addEventListener("click", () => invoke("ai_resmi_sayfa").catch(() => toast("Sayfa açılamadı", "warn")));
+rvcUi.kur.addEventListener("click", rvcKur);
+rvcUi.kaldir.addEventListener("click", rvcKaldir);
+rvcUi.perde.addEventListener("input", rvcPerde);
+for (const [id, rvc] of [["ai-sayfa", false], ["rvc-sayfa", true]]) {
+  $(id).addEventListener("click", () => invoke("ai_sayfa", { rvc }).catch(() => toast("Sayfa açılamadı", "warn")));
+}
 let fxRaf = 0;
 for (const el of [ui.perde, ui.tini]) {
   el.addEventListener("input", () => {

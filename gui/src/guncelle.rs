@@ -76,7 +76,13 @@ struct Bekleyen {
 static BEKLEYEN: Mutex<Option<Bekleyen>> = Mutex::new(None);
 static ILERLEME: Mutex<Ilerleme> = Mutex::new(Ilerleme { durum: "yok", inen: 0, toplam: 0, hata: None });
 
-fn curl() -> Command {
+/// Yerel denemede (`GHOST50_GUNCELLEME_TEST`) dosyanın adresi
+pub fn yerel_deneme(dosya: &str) -> Option<String> {
+    let k = kaynak();
+    (k.protokol == "=http").then(|| format!("{}{dosya}", k.indirme))
+}
+
+pub fn curl() -> Command {
     let kok = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     let mut c = Command::new(kok.join("System32").join("curl.exe"));
     #[cfg(windows)]
