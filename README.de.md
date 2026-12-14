@@ -42,6 +42,7 @@ Die App ist bewusst einfach gehalten, aber alles, was über die Gesprächsqualit
 | **Taktdrift-Korrektur** | Die Latenz wächst nicht mit der Zeit, wenn zwei Soundkarten mit leicht unterschiedlichem Takt laufen |
 | **Stimmverzerrer** (14 Effekte) | Frau, Roboter, Cyborg, Dämon, Walkie-Talkie, Höhle… Sofort umschaltbar während des Anrufs; die Gegenseite hört die veränderte Stimme |
 | **Räume (bis zu 8 Personen)** | Alle, die denselben Raumnamen und dasselbe Passwort eingeben, landen im selben Anruf. Jeder hört jeden direkt; können sich zwei nicht direkt verbinden, wird ihr Audio automatisch über ein anderes Mitglied weitergeleitet |
+| **Teams** | Einmal mit einem Einladungscode beitreten, dann sehen, wer online ist, und **einander anrufen** wie bei Discord. Es klingelt auch, wenn die App nur als Symbol im Infobereich läuft |
 | **Chat** | Textnachrichten, Bilder (mit Vorschau im Chat) und Dateien bis 8 GB, von Person zu Person, Ende-zu-Ende-verschlüsselt und mit SHA-256 geprüft |
 | **Bildschirmfreigabe** (720p30 bis 4K60) | GPU-Aufnahme + Hardware-H.264 (bis 1080p) oder -HEVC (2K und 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), Hardware-Dekodierung bei den Zuschauern. Kann Computer-Audio einschließen |
 | **ChaCha20-Poly1305 + Forward Secrecy** | Das Passwort wird mit Argon2id zu einem Schlüssel. Sprache, Chat, Dateien und Video werden mit anrufbezogenen Schlüsseln verschlüsselt, die regelmäßig erneuert werden. Ein Sicherheitscode zeigt, ob jemand dazwischensitzt |
@@ -127,6 +128,12 @@ Der Schlüssel liegt in `%USERPROFILE%\.ghost50-imza`: sichern und nicht ins Rep
 Klick auf das Symbol holt das Fenster zurück; zum Beenden Rechtsklick und **Beenden** wählen. Es läuft immer nur
 eine Kopie: Ein erneutes Öffnen holt das vorhandene Fenster zurück (`--coklu` erlaubt eine zweite Kopie, z. B. zum
 Testen auf einem Computer).
+
+**Startet mit Windows:** GOS startet bei der Windows-Anmeldung ohne Fenster als Symbol im Infobereich, damit dein Team dich
+anrufen kann. Das ist standardmäßig an; ausschalten kannst du es auf dem Startbildschirm unter *⚙ Einstellungen* → *Mit Windows
+starten*. Es ist ein gewöhnlicher Eintrag in der Autostart-Liste deines Kontos (`HKCU\…\CurrentVersion\Run`) und braucht
+keine Administratorrechte. Deaktivierst du GOS im Autostart des Task-Managers, hält sich die App daran. Schalte die
+Einstellung aus, bevor du die exe löschst.
 
 `.\paketle.ps1` baut alles und bereitet den Ordner `dagitim\GOS\` vor (exes + `lisanslar\`); den Ordner
 zippen und verschicken. Nur `GOS.exe` zu schicken reicht ebenfalls.
@@ -354,6 +361,34 @@ Raumschlüssels). Die Raummitglieder sehen ihn nie.
   wieder sauber ist (nicht in Ghost-Räumen).
 - **Verlassen:** *Beenden* teilt allen „Ich bin weg“ mit und entfernt die Ankündigung. Stürzt die App ab, entfernen
   die anderen diese Person nach ~20 s aus der Liste.
+
+## Teams (einander anrufen)
+
+Ein Team ist eine feste Gruppe von bis zu 8 Personen, die einander ohne Austausch von Raumnamen und Passwörtern anrufen.
+
+1. Öffne im Normal-Modus den Tab **Team**, gib unter *Team gründen oder beitreten* einen Namen ein und drücke **Gründen**.
+2. Drücke **Einladungscode kopieren** und schicke den Code deinen Freunden. Sie fügen ihn einmal bei *Einladungscode* ein und
+   drücken **Beitreten**; danach sind sie Mitglied. Du kannst in bis zu 5 Teams sein.
+3. Die Liste zeigt den Status aller: online, in einem anderen Gespräch, nicht stören, offline. Drücke **Anrufen** neben einer
+   Person oder **Alle anrufen**. Du betrittst sofort das Teamgespräch und wartest dort.
+4. Auf der anderen Seite erscheint unten rechts ein kleines Fenster und es klingelt, auch wenn GOS nur als Symbol im
+   Infobereich läuft. Das Fenster nimmt einem Spiel nicht den Tastaturfokus. **Annehmen** führt ins Gespräch; nach
+   **Ablehnen** siehst du *Beschäftigt*. Nach 30 Sekunden ohne Antwort hört es auf und die Person sieht einen verpassten Anruf.
+
+Bei **Nicht stören** klingelt nichts; Anrufe erscheinen als verpasst. Der Klingelton richtet sich nach *Benachrichtigungstöne*.
+
+**So funktioniert es:** Teamnachrichten laufen über dieselben öffentlichen MQTT-Server wie Räume. Der Einladungscode enthält
+einen zufälligen 256-Bit-Schlüssel; daraus werden Topic-Name, Nachrichtenschlüssel und die Schlüssel des Teamgesprächs
+abgeleitet. Jede Nachricht ist verschlüsselt und zusätzlich mit dem eigenen Ed25519-Schlüssel des Absenders signiert; auch ein
+Mitglied kann also nicht im Namen eines anderen anrufen. Die Server können weder Teamname noch Mitglieder lesen noch wer wen
+anruft, sehen aber deine IP-Adresse und wann du verbunden bist. Die Schlüssel liegen nur auf deinem Computer, mit deinem
+Windows-Konto verschlüsselt (DPAPI), in `%LOCALAPPDATA%\com.mokoko.app\ekipler.bin`. Ohne Team verbindet sich GOS außerhalb
+von Raumanrufen nicht mit diesen Servern.
+
+**Ghost:** Im Ghost-Modus gibt es keine Teams. Mit der Wahl von Ghost wird die Verbindung zu den Teamservern getrennt; bis du zu
+Normal zurückkehrst, erscheinst du offline und kannst nicht angerufen werden. Bist du in einem Team, verbindet sich GOS
+allerdings sofort beim Start, **bevor** du einen Modus wählst. Wenn niemand sehen soll, dass du online bist, tritt auf diesem
+Computer keinem Team bei.
 
 ## Chat (Text, Bilder und Dateien)
 
@@ -590,6 +625,7 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/portre.rs`: Bilder der Personen im Anruf (Ankündigung, Anforderung der Teile, Prüfung)
 - `src/room.rs`: Räume: Schlüsselableitung, Treffen, Prüfung „Raum voll“, Adressankündigungen
 - `src/signal.rs`: ein kleiner, selbst geschriebener MQTT-3.1.1-Client (Treffen; verbindet sich gleichzeitig mit drei Servern)
+- `src/ekip.rs`: Teams: Einladungscodes, signierte Mitgliederliste und Online-Status, Anrufen
 - `src/chat.rs`: Chat: zuverlässige Nachrichten (Bestätigungen/Wiederholungen), empfängergesteuerte Dateiübertragung, SHA-256-Prüfung
 - `src/tor.rs`: Ghost-Modus: Tor-(Arti-)Onion-Dienst und -Client, lokale UDP-Brücke, Auffüllen mit konstanter Rate
 - `src/video/`: Bildschirmfreigabe: `transport.rs` (Zerlegen, gleichmäßiges Senden, NACK, Bitratensteuerung, Zustellung in
@@ -597,7 +633,7 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
   `encoder.rs` (Media-Foundation-Hardware-H.264/HEVC), `pipeline.rs` (Aufnahme → Umwandlung → Kodierung → Senden),
   `loopback.rs` (Computer-Audio), `pencere.rs` (teilbare Fenster), `mod.rs` (`VideoHub`: wer streamt, wer schaut zu)
 - `src/main.rs`: die Kommandozeilenversion
-- `gui/`: die Tauri-App (`src/main.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/yayin.rs` Befehle der
+- `gui/`: die Tauri-App (`src/main.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/ekip.rs` Speicherung der Teams und Anruffenster, `src/otobaslat.rs` Start mit Windows, `src/yayin.rs` Befehle der
   Bildschirmfreigabe, `ui/` HTML/CSS/JS; `ui/izle.*` das Zuschauerfenster, `ui/i18n.js` Übersetzungen)
 - `src/audio.rs`: Mikrofon/Lautsprecher (cpal, WASAPI), Mono-Mikrofon, Stereo-Ausgabe
 - `src/codec.rs`: Einstellungen des Opus-Encoders/-Decoders
@@ -638,6 +674,10 @@ langsamer werden.
 - Das Treffen in einem Raum braucht ausgehendes TCP 1883 (MQTT). Manche Firmen-/Schulnetze sperren es; dann
   funktioniert der Reiter *Verbindungscode*. Die Treffpunkt-Server sind kostenlose öffentliche Dienste; werden sie
   abgeschaltet, ist nur der Raummodus betroffen.
+- Auch Teams brauchen TCP 1883. Du kannst nur angerufen werden, solange GOS läuft (das Symbol im Infobereich genügt). Jeder
+  mit dem Einladungscode kann dem Team beitreten, und Mitglieder lassen sich noch nicht entfernen: Gerät ein Code in falsche
+  Hände, gründe ein neues Team. Verliert ein Computer Strom oder Verbindung, erscheint er noch bis zu 2,5 Minuten online.
+  Spiele im exklusiven Vollbild können das Anruffenster verdecken; den Klingelton hörst du trotzdem.
 - **Die eingebaute PLC und FEC von `unsafe-libopus`** (eine automatische C-nach-Rust-Übersetzung von libopus) **sind
   fehlerhaft**: Bei einem verlorenen Frame trieben sie das Signal auf Vollaussteuerung und verursachten Knacken im
   Lautsprecher (gemessen). Daher sind beide abgeschaltet; stattdessen werden Paketredundanz auf Anwendungsebene und

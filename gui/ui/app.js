@@ -37,7 +37,7 @@ let kullaniciAdi = ""; // giriş ekranında yazılan ad (her yerde bu kullanıl�
 let pollTimer = 0;
 let minimized = false;
 // Pencere tepsiye gizlendi mi (WebView2 bunu sayfaya bildirmez; Rust "pencere-gorunur" olayıyla söyler)
-let pencereGizli = false;
+let pencereGizli = !!window.GOS_ARKA; // Windows ile birlikte, pencere açılmadan başladık
 const gorunmuyor = () => minimized || pencereGizli || document.hidden;
 let meterMik = 0, meterHop = 0;
 let wasConnected = false;
@@ -46,13 +46,13 @@ let testing = false;
 let meterDene = 0;
 let fxList = [];
 let mode = store_get_mode();
-let room = null; // { ad, sifre, en_fazla } — odadaysak
+let room = null; // { ad, sifre, en_fazla, ekip? } — odadaysak
 const rows = new Map(); // kimlik → { li, av, name, state, vol, meter }
 const beklemeVarsayilan = ui.beklemeMetin.innerHTML;
 
 // ── Yardımcılar ──────────────────────────────────────────────
 function store_get_mode() {
-  try { return JSON.parse(localStorage.getItem("mokoko.mod")) === "kod" ? "kod" : "oda"; } catch { return "oda"; }
+  try { const m = JSON.parse(localStorage.getItem("mokoko.mod")); return ["kod", "ekip"].includes(m) ? m : "oda"; } catch { return "oda"; }
 }
 const store = {
   get: (k, d) => { try { const v = localStorage.getItem("mokoko." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -127,6 +127,7 @@ async function prepare() {
     ui.nat.lastElementChild.textContent = nat[1];
     setChip(h.kod ? "ok" : "warn", h.kod ? "Hazır" : "Sınırlı");
   } catch (e) {
+    if (inCall) return; // bu arada bir görüşme başladı (ör. ekipten çağrı)
     ui.kod.classList.remove("skeleton");
     ui.kod.textContent = "—";
     ui.nat.dataset.kind = "err";
@@ -166,8 +167,10 @@ function setPrivacy(g) {
   simge.setAttribute("aria-label", tx(g ? "Ghost modu açık" : "Normal mod açık"));
   // Ghost'ta yalnızca oda (Tor); bağlantı kodu IP adresini açığa vurur
   setHidden(ui.tKod, g);
+  setHidden($("t-ekip"), g);
+  invoke("ekip_ghost", { acik: g }).then(ekipYenile).catch(() => {});
   setHidden(ui.kur, !g);
-  if (g && mode === "kod") setMode("oda");
+  if (g && mode !== "oda") setMode("oda");
   // Ghost'ta önceki normal oturumdan kalan oda adı alana gelmesin
   ui.oda.value = g ? "" : store.get("oda", "");
 }
@@ -228,13 +231,15 @@ async function connect(waitOnly) {
 
 // ── Oda ──────────────────────────────────────────────────────
 function setMode(m) {
-  if (ghost && m === "kod") m = "oda";
+  if (ghost) m = "oda";
   mode = m;
   store.set("mod", m);
   ui.tOda.setAttribute("aria-selected", String(m === "oda"));
   ui.tKod.setAttribute("aria-selected", String(m === "kod"));
   ui.odaBolum.hidden = m !== "oda";
   ui.kodBolum.hidden = m !== "kod";
+  $("t-ekip").setAttribute("aria-selected", String(m === "ekip"));
+  $("ekip-bolum").hidden = m !== "ekip";
 }
 
 function showRoomError(msg, el) {
@@ -453,7 +458,7 @@ function renderPeople(d) {
     if (!seen.has(id)) { r.li.remove(); rows.delete(id); if (id !== "ben") kisiGorseli({ id }); }
   }
   put(ui.odaSayi, `${d.kisiler.length + 1}/${d.en_fazla}`);
-  setHidden(ui.yalniz, d.kisiler.length > 0);
+  setHidden(ui.yalniz, d.kisiler.length > 0 || !!room.ekip);
   setHidden(ui.odaUyari, d.sunucu > 0);
   put(ui.torDurum, d.tor || "");
   setHidden(ui.torDurum, !d.tor);
@@ -1021,7 +1026,7 @@ function enterCall(b) {
   const inRoom = !!b.oda;
   resetChat();
   resetShare();
-  ui.tGorusmeAd.textContent = inRoom ? "Oda" : "Görüşme";
+  ui.tGorusmeAd.textContent = $("oda-tur").textContent = inRoom ? (room.ekip ? "Ekip" : "Oda") : "Görüşme";
   if (!inRoom) room = null;
   ui.odaKart.hidden = !inRoom;
   ui.kisiKart.hidden = inRoom;
@@ -1031,7 +1036,7 @@ function enterCall(b) {
     ui.odaAd.textContent = b.oda;
     ui.odaSayi.textContent = `1/${b.en_fazla}`;
     ui.sure2.textContent = "00:00";
-    ui.yalniz.hidden = false;
+    ui.yalniz.hidden = !!room.ekip;
     ui.odaUyari.hidden = true;
   }
   ui.pDurum.textContent = b.hedef ? "Bağlanıyor…" : "Gelen bağlantı bekleniyor…";
@@ -1052,19 +1057,21 @@ function enterCall(b) {
   ui.mikUyari.hidden = true;
   setChip("busy", inRoom ? "Odada" : "Bağlanıyor");
   if (!b.sifreli) toast("Parola girmediğin için görüşme şifresiz.", "warn");
-  else if (inRoom) toast(t("“{0}” odasına katıldın.", b.oda));
+  else if (inRoom) toast(t(room.ekip ? "“{0}” ekibinin görüşmesindesin." : "“{0}” odasına katıldın.", b.oda));
   if (inRoom) sfx("baglandi");
+  ekipCiz();
   chatGorunur();
   schedule(0);
 }
 
-async function leaveCall() {
+/** `gecis` === true: hemen ardından başka bir görüşmeye giriliyor. */
+async function leaveCall(gecis) {
   inCall = false;
   $("profil").disabled = false;
   clearTimeout(pollTimer);
   ui.bitir.disabled = true;
   try { await invoke("bitir"); } catch {}
-  sfx("bitti");
+  if (gecis !== true) sfx("bitti");
   chatGorunur();
   ui.bitir.disabled = false;
   room = null;
@@ -1076,10 +1083,12 @@ async function leaveCall() {
   placeFx(false);
   meter(ui.mMik, 0);
   meter(ui.mHop, 0);
+  if (gecis === true) return;
   prepare(); // yeni soket → kod değişebilir
   muzikGuncelle();
   setHidden($("ust-muzik"), false);
   gunKartGoster();
+  ekipYenile();
 }
 
 function schedule(ms) {
@@ -1546,6 +1555,7 @@ try {
 } catch {}
 ui.tOda.addEventListener("click", () => setMode("oda"));
 ui.tKod.addEventListener("click", () => setMode("kod"));
+$("t-ekip").addEventListener("click", () => setMode("ekip"));
 ui.katil.addEventListener("click", () => joinRoom(false));
 ui.kur.addEventListener("click", () => joinRoom(true));
 ui.zar.addEventListener("click", randomRoom);
@@ -1648,6 +1658,7 @@ try {
     schedule(0);
     chatGorunur();
     muzikGorunurluk();
+    if (!pencereGizli) gosterildi();
   });
 } catch {}
 window.addEventListener("blur", chatGorunur);
@@ -1686,7 +1697,19 @@ intro.video.addEventListener("timeupdate", () => { if (intro.video.currentTime >
 intro.video.addEventListener("ended", introTitle);
 intro.video.addEventListener("error", introTitle);
 
+/** Pencere tepsiden açıldı: ekip durumu yenilenir (kabul edilen çağrıya girilir); gizli başladıysak giriş şimdi oynar. */
+let gizliBasladi = pencereGizli;
+async function gosterildi() {
+  const ilk = gizliBasladi;
+  gizliBasladi = false;
+  await ekipYenile();
+  if (!ilk || inCall || baglaniyor) return;
+  playIntro();
+  prepare();
+}
+
 function focusSetup() {
+  if (mode === "ekip") return;
   (mode === "oda" ? (ui.oda.value ? ui.odaSifre : ui.oda) : ui.hedef).focus({ preventScroll: true });
 }
 function syncProfil() {
@@ -1707,6 +1730,7 @@ function syncGorsel() {
   setHidden($("g-gorsel-sil"), !var_);
   $("marka-gorsel").src = gorselim.url || "img/marka.png";
   const ham = var_ ? Uint8Array.from(atob(gorselim.url.split(",")[1] || ""), (c) => c.charCodeAt(0)) : new Uint8Array(0);
+  ekipGorselim();
   return invoke("gorselim", ham);
 }
 function gorselYaz(url) {
@@ -1763,12 +1787,24 @@ function showIntro() {
   intro.ad.focus();
 }
 let introTimer = 0;
+/** Giriş ve mod seçimi ekranlarını hemen kapatır (ekipten gelen çağrı açılınca). */
+function ekranlariKapat() {
+  clearTimeout(introTimer);
+  secimKapat();
+  intro.video.pause();
+  setHidden(intro.el, true);
+  if (uygAyar.open) uygAyar.close();
+  document.body.classList.remove("intro-acik");
+  window.scrollTo(0, 0);
+  muzikGuncelle();
+}
 function closeIntro() {
   const ad = intro.ad.value.trim();
   if (!ad) return introErr("Önce bir kullanıcı adı yaz — odadakiler seni bu adla görür.");
   introErr("");
   kullaniciAdi = ad;
   store.set("ad", ad);
+  invoke("ekip_ben", { ad, rahatsiz: null }).catch(() => {});
   syncProfil();
   intro.el.classList.add("leaving");
   intro.video.pause();
@@ -2113,6 +2149,25 @@ $("ys-sonra").addEventListener("click", () => { ys.bekliyor = false; gunKartGizl
 $("ys-neler").addEventListener("click", () => invoke("guncelleme_sayfasi").catch(() => toast("GitHub açılamadı", "warn")));
 $("oto-guncel").checked = store.get("otoGuncelleme", true);
 $("oto-guncel").addEventListener("change", (e) => store.set("otoGuncelleme", e.target.checked));
+// Windows ile başlama: varsayılan açık. Her açılışta yeniden yazılır (uygulama taşınmış olabilir).
+const otoBaslat = $("oto-baslat");
+const otoBaslatNot = $("oto-baslat-not").textContent;
+async function otoBaslatUygula(acik, kullanici) {
+  let hal;
+  try { hal = await invoke("otomatik_baslat", { acik, kullanici }); } catch (e) { otoBaslat.checked = false; return toast(String(e), "warn"); }
+  otoBaslat.checked = hal === "acik";
+  otoBaslat.disabled = hal === "yok";
+  put($("oto-baslat-not"), hal === "windows" ? "Windows'un başlangıç uygulamaları ayarından kapatılmış; buradan yeniden açabilirsin" : otoBaslatNot);
+  if (hal === "acik" && !kullanici && store.get("otoBaslat", null) === null) {
+    store.set("otoBaslat", true);
+    toast("GOS artık bilgisayar açılınca başlar. Giriş ekranındaki ayarlardan kapatabilirsin.");
+  }
+}
+otoBaslat.addEventListener("change", (e) => {
+  store.set("otoBaslat", e.target.checked);
+  otoBaslatUygula(e.target.checked, true);
+});
+
 invoke("surum").then((s) => gunYaz(`Sürüm ${s}`)).catch(() => gunYaz("")).then(() => {
   if (store.get("otoGuncelleme", true)) gunDenetle(true);
 });
@@ -2133,7 +2188,11 @@ intro.ad.value = kullaniciAdi;
 document.body.classList.add("intro-acik");
 intro.ad.focus();
 muzikDugme();
-playIntro();
-prepare();
+if (!pencereGizli) {
+  playIntro();
+  prepare();
+}
+otoBaslatUygula(store.get("otoBaslat", true), false);
+ekipBasla();
 loadDevices().then(sesAyar);
 loadEffects();

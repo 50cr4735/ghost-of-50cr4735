@@ -41,6 +41,7 @@ The app is kept simple, but the parts that decide call quality are all there:
 | **Clock drift correction** | Latency doesn't build up over time when two sound cards run at slightly different clock rates |
 | **Voice changer** (14 effects) | Woman, robot, cyborg, demon, walkie-talkie, cave… Switch instantly during a call; the other side hears the changed voice |
 | **Rooms (up to 8 people)** | Everyone who enters the same room name and password ends up in the same call. Everyone hears everyone directly; if two people can't connect directly, their audio is relayed automatically through another member |
+| **Teams** | Join once with an invite code, then see who is online and **ring each other** like on Discord. It rings even while the app is just an icon in the notification area |
 | **Chat** | Text messages, images (previewed in the chat) and files up to 8 GB, sent person to person, end-to-end encrypted and verified with SHA-256 |
 | **Screen sharing** (720p30 to 4K60) | GPU capture + hardware H.264 (up to 1080p) or HEVC (2K and 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), hardware decoding for viewers. Can include computer audio |
 | **ChaCha20-Poly1305 + forward secrecy** | The password is turned into a key with Argon2id. Voice, chat, files and video are encrypted with per-call keys that are renewed regularly. A safety code shows whether anyone is in the middle |
@@ -120,6 +121,12 @@ own with `-- anahtar`.
 area (bottom right, under the **^** arrow if Windows hides the icon), and a call in progress continues. Click the
 icon to bring the window back; to quit, right-click it and choose **Quit**. Only one copy runs at a time: opening
 the app again brings back the existing window (`--coklu` allows a second copy, e.g. for testing on one computer).
+
+**Starts with Windows:** GOS starts when you sign in to Windows, without opening a window, as an icon in the notification
+area, so your team can ring you. This is on by default; turn it off with *⚙ Settings* → *Start with Windows* on the start
+screen. It's an ordinary entry in your account's startup list (`HKCU\…\CurrentVersion\Run`), needs no administrator
+rights, and if you turn GOS off in Task Manager's startup list, the app respects that. Before deleting the exe, turn the
+switch off.
 
 `.\paketle.ps1` builds everything and prepares the `dagitim\GOS\` folder (exes + `lisanslar\`); zip the
 folder and send it. Sending only `GOS.exe` is also enough.
@@ -333,6 +340,32 @@ Room members never see them.
   second copy is sent through another member until it clears up (not in Ghost rooms).
 - **Leaving:** *End* tells everyone "I left" and removes the announcement. If the app crashes, the others drop that
   person from the list after ~20 s.
+
+## Teams (ringing each other)
+
+A team is a fixed group of up to 8 people who can call each other without exchanging room names and passwords.
+
+1. In Normal mode open the **Team** tab, type a name under *Create or join a team* and press **Create**.
+2. Press **Copy invite code** and send it to your friends. They paste it into *Invite code* once and press **Join**; from
+   then on they're members. You can be in up to 5 teams.
+3. The list shows everyone's status: online, in another call, do not disturb, offline. Press **Ring** next to a person, or
+   **Ring everyone**. You enter the team's call right away and wait there.
+4. On the other side a small window appears at the bottom right and the ringtone plays, even when GOS is only an icon in the
+   notification area. It doesn't take the keyboard focus away from a game. **Answer** joins the call; after **Decline** you
+   see *Busy*. After 30 seconds without an answer the ringing stops and the other person sees a missed call.
+
+With **Do not disturb** nothing rings; calls are listed as missed. The ringtone follows the *Notification sounds* switch.
+
+**How it works:** team messages use the same public MQTT servers as rooms. The invite code contains a random 256-bit key;
+the topic name, the message key and the keys of the team's call are derived from it. Every message is encrypted and
+additionally signed with the sender's own Ed25519 key, so even a member can't ring in someone else's name. The servers
+can't read the team's name, its members or who rings whom, but they do see your IP address and when you're connected. The
+keys are stored only on your computer, encrypted with your Windows account (DPAPI), in
+`%LOCALAPPDATA%\com.mokoko.app\ekipler.bin`. Without a team, GOS doesn't connect to these servers outside room calls.
+
+**Ghost:** teams don't exist in Ghost mode. Choosing Ghost cuts the connection to the team servers; you appear offline and
+can't be rung until you return to Normal. If you're in a team, though, GOS connects as soon as it starts, **before** you
+choose a mode. If nobody should see that you're online, don't join a team on that computer.
 
 ## Chat (text, images and files)
 
@@ -558,6 +591,7 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/portre.rs`: pictures of the people in the call (announcing, requesting chunks, checking)
 - `src/room.rs`: rooms: key derivation, meeting, "room full" check, address announcements
 - `src/signal.rs`: a small hand-written MQTT 3.1.1 client (meeting; connects to three servers at once)
+- `src/ekip.rs`: teams: invite codes, signed member list and online status, ringing
 - `src/chat.rs`: chat: reliable messages (acknowledgements/resends), receiver-driven file transfer, SHA-256 verification
 - `src/tor.rs`: Ghost mode: Tor (Arti) onion service and client, local UDP bridge, constant-rate padding
 - `src/video/`: screen sharing: `transport.rs` (chunking, paced sending, NACK, bit rate control, in-order delivery),
@@ -566,7 +600,7 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
   `pencere.rs` (windows that can be shared),
   `mod.rs` (`VideoHub`: who is streaming, who is watching)
 - `src/main.rs`: the command-line version
-- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/yayin.rs` screen sharing commands, `ui/` HTML/CSS/JS;
+- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` team storage and ringing window, `src/otobaslat.rs` starting with Windows, `src/yayin.rs` screen sharing commands, `ui/` HTML/CSS/JS;
   `ui/izle.*` the stream viewer window, `ui/i18n.js` translations)
 - `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono microphone, stereo output
 - `src/codec.rs`: Opus encoder/decoder settings
@@ -604,6 +638,10 @@ Audio callbacks use lock-free ring buffers, so the audio doesn't stutter even if
   encoder (Intel/NVIDIA/AMD cards from roughly the last 10 years). The whole screen is shared, not a single window.
 - Meeting in a room needs outgoing TCP 1883 (MQTT). Some corporate/school networks block it; the *Connection code*
   tab works then. The meeting servers are free public services; if they shut down, only room mode is affected.
+- Teams also need TCP 1883. You can only be rung while GOS is running (the notification area icon is enough). Anyone who has
+  the invite code can join the team, and members can't be removed yet: if a code leaks, create a new team. If a computer
+  loses power or its connection, it still appears online for up to 2.5 minutes. Games in exclusive fullscreen may cover the
+  ringing window; you still hear the ringtone.
 - The **built-in PLC and FEC of `unsafe-libopus`** (an automatic C-to-Rust translation of libopus) **are buggy**:
   on a lost frame they threw the signal to full scale and caused pops in the speaker (measured). So both are
   turned off; packet redundancy at the application level and our own concealer in `src/plc.rs` are used instead.

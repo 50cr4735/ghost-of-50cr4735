@@ -15,6 +15,7 @@ pub mod codec;
 pub mod crypto;
 pub mod cue;
 pub mod denoise;
+pub mod ekip;
 pub mod engine;
 pub mod esnek;
 pub mod jitter;

@@ -17,6 +17,7 @@
         "minWidth": 380,
         "minHeight": 620,
         "center": true,
+        "visible": false,
         "theme": "Dark",
         "backgroundColor": "#0c121e",
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,StorageServiceOutOfProcess --enable-features=NetworkServiceInProcess2 --in-process-gpu --disable-background-networking --disable-component-update --disable-sync --disable-extensions --no-pings --js-flags=--lite-mode --disable-gpu --autoplay-policy=no-user-gesture-required"

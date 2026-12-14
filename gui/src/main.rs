@@ -19,8 +19,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 mod aises;
 mod destek;
+mod ekip;
 mod guncelle;
 mod imza;
+mod otobaslat;
 mod sesler;
 #[cfg(windows)]
 mod uyku;
@@ -338,6 +340,8 @@ async fn baglan(app: AppHandle, hedef: String, sifre: String, ayarlar: Ayarlar) 
         g.portre = Some(Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone())));
         st.yayin.lock().unwrap().baslat(&eng);
         g.engine = Some(Arc::new(eng));
+        drop(g);
+        ekip::gorusme(&app, true, None);
         Ok(bilgi)
     })
     .await
@@ -393,58 +397,91 @@ async fn odaya_katil(
     kur: Option<bool>,
 ) -> Result<BaglantiBilgi, String> {
     blocking(move || {
-        let st = app.state::<AppState>();
-        let deneme = st.inner.lock().unwrap().deneme.take();
-        if let Some(d) = deneme {
-            d.stop();
-        }
         if ayarlar.ghost {
+            ekip::ghost(&app, true); // arayüz zaten kapattı; Tor dışında hiçbir bağlantı kalmasın
+            deneme_bitir(&app);
             return ghost_oda(&app, &oda, &sifre, &ad, ayarlar, kur.unwrap_or(false));
         }
-        let (socket, public, ka) = {
-            let g = st.inner.lock().unwrap();
-            if g.engine.is_some() {
-                return Err("Görüşme zaten sürüyor".into());
-            }
-            match &g.prepared {
-                Some(p) => (p.socket.try_clone().map_err(|e| e.to_string())?, p.public, p.keepalive_server),
-                None => (engine::bind_socket(None, false)?, None, None),
-            }
-        };
-        let (public, ka) = if public.is_none() {
-            match stun::discover(&socket) {
-                Some(d) => (Some(d.public), Some(d.keepalive_server)),
-                None => (None, None),
-            }
-        } else {
-            (public, ka)
-        };
-        let sink = event_sink(&st.events, true);
-        let room = Room::join(
-            socket,
-            JoinParams { room: &oda, password: &sifre, name: &ad, public, keepalive_server: ka },
-            call_config(&app, ayarlar),
-            sink,
-        )?;
-        let eng = room.engine().clone();
-        let bilgi = BaglantiBilgi {
-            mikrofon: eng.devices.input_name.clone(),
-            hoparlor: eng.devices.output_name.clone(),
-            sifreli: eng.encrypted(),
-            hedef: None,
-            oda: Some(room.name.clone()),
-            en_fazla: MAX_PEOPLE,
-        };
-        let mut g = st.inner.lock().unwrap();
-        g.prepared = None;
-        g.chat = Some(Arc::new(sesler::sohbet(Chat::start(eng.net(), chat::default_dir()))));
-        g.portre = Some(Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone())));
-        st.yayin.lock().unwrap().baslat(&eng);
-        g.engine = Some(eng);
-        g.room = Some(Arc::new(room));
-        Ok(bilgi)
+        odaya_gir(&app, &oda, &sifre, &ad, ayarlar, None)
     })
     .await
+}
+
+/// Ekibin görüşmesine girer (oda adı ve parola gerekmez; anahtarlar ekipten gelir).
+#[tauri::command]
+async fn ekip_gir(app: AppHandle, id: String, ad: String, ayarlar: Ayarlar) -> Result<BaglantiBilgi, String> {
+    blocking(move || {
+        let (oda, anahtarlar) = ekip::oda(&app, &id)?;
+        odaya_gir(&app, &oda, "", &ad, ayarlar, Some((id, anahtarlar)))
+    })
+    .await
+}
+
+fn deneme_bitir(app: &AppHandle) {
+    let deneme = app.state::<AppState>().inner.lock().unwrap().deneme.take();
+    if let Some(d) = deneme {
+        d.stop();
+    }
+}
+
+/// `ekip`: ekibin görüşmesiyse kimliği ve odanın anahtarları
+fn odaya_gir(
+    app: &AppHandle,
+    oda: &str,
+    sifre: &str,
+    ad: &str,
+    ayarlar: Ayarlar,
+    ekip: Option<(String, mokoko::crypto::RoomKeys)>,
+) -> Result<BaglantiBilgi, String> {
+    let st = app.state::<AppState>();
+    deneme_bitir(app);
+    // Süren bir hazırlık varsa bitsin: soketi ve dış adresi kullanılır.
+    let _hazirlik = st.prep_lock.lock().unwrap();
+    let (socket, public, ka) = {
+        let g = st.inner.lock().unwrap();
+        if g.engine.is_some() {
+            return Err("Görüşme zaten sürüyor".into());
+        }
+        match &g.prepared {
+            Some(p) => (p.socket.try_clone().map_err(|e| e.to_string())?, p.public, p.keepalive_server),
+            None => (engine::bind_socket(None, false)?, None, None),
+        }
+    };
+    let (public, ka) = if public.is_none() {
+        match stun::discover(&socket) {
+            Some(d) => (Some(d.public), Some(d.keepalive_server)),
+            None => (None, None),
+        }
+    } else {
+        (public, ka)
+    };
+    let sink = event_sink(&st.events, true);
+    let (ekip, keys) = ekip.unzip();
+    let room = Room::join(
+        socket,
+        JoinParams { room: oda, password: sifre, name: ad, public, keepalive_server: ka, keys },
+        call_config(app, ayarlar),
+        sink,
+    )?;
+    let eng = room.engine().clone();
+    let bilgi = BaglantiBilgi {
+        mikrofon: eng.devices.input_name.clone(),
+        hoparlor: eng.devices.output_name.clone(),
+        sifreli: eng.encrypted(),
+        hedef: None,
+        oda: Some(room.name.clone()),
+        en_fazla: MAX_PEOPLE,
+    };
+    let mut g = st.inner.lock().unwrap();
+    g.prepared = None;
+    g.chat = Some(Arc::new(sesler::sohbet(Chat::start(eng.net(), chat::default_dir()))));
+    g.portre = Some(Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone())));
+    st.yayin.lock().unwrap().baslat(&eng);
+    g.engine = Some(eng);
+    g.room = Some(Arc::new(room));
+    drop(g);
+    ekip::gorusme(app, true, ekip.as_deref());
+    Ok(bilgi)
 }
 
 /// Ghost odası: buluşma sunucusu ve STUN yok; motor yalnızca 127.0.0.1'e bağlı, her şey Tor üzerinden.
@@ -686,6 +723,7 @@ async fn bitir(app: AppHandle) -> Result<(), String> {
 /// Görüşmeyi, sohbeti, yayınları ve izleme pencerelerini kapatır.
 fn gorusmeyi_bitir(app: &AppHandle) {
     let st = app.state::<AppState>();
+    ekip::gorusme(app, false, None);
     yayin::yayin_pencereleri_kapat(app);
     st.yayin.lock().unwrap().bitir();
     let (eng, deneme, room, sohbet, tor, ghost_dir, portre) = {
@@ -731,6 +769,7 @@ fn programi_kapat(app: &AppHandle) {
         let a = app.clone();
         std::thread::spawn(move || {
             gorusmeyi_bitir(&a); // herkese "ayrıldım" der
+            ekip::kapat(&a);
             let _ = tx.send(());
         });
         // Ağ yavaşsa bile en fazla 3 sn bekle.
@@ -1059,6 +1098,7 @@ fn pencereyi_goster(app: &AppHandle) {
         let _ = w.set_focus();
         // WebView2 gizlenip gösterilince sayfaya haber vermez: giriş müziği ve yoklama bunu bilsin.
         let _ = w.emit("pencere-gorunur", true);
+        ekip::tepsi_yazisi(app, false);
     }
 }
 
@@ -1133,11 +1173,14 @@ mod tek {
         }
     }
 
-    pub fn baslat() -> Option<Durum> {
+    /// `goster`: açık olan kopya penceresini göstersin (Windows ile başlarken gerekmez).
+    pub fn baslat(goster: bool) -> Option<Durum> {
         // Oturuma özel (Local\) adlı olay: aynı kullanıcının ikinci kopyası bunu açar ve tetikler.
         let h = unsafe { CreateEventW(None, false, false, w!("Local\\Ghost50cr4735-goster")) }.ok()?;
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-            let _ = unsafe { SetEvent(h) };
+            if goster {
+                let _ = unsafe { SetEvent(h) };
+            }
             return Some(Durum::Ikinci);
         }
         Some(Durum::Ilk(Olay(h)))
@@ -1161,8 +1204,10 @@ fn main() {
             tek::surec_bitsin(pid);
         }
     }
+    // Windows ile birlikte başladı: pencere açılmaz, uygulama tepside bekler.
+    let arka = std::env::args().any(|a| a == "--arka");
     #[cfg(windows)]
-    let tek = if std::env::args().any(|a| a == "--coklu") { None } else { tek::baslat() };
+    let tek = if std::env::args().any(|a| a == "--coklu") { None } else { tek::baslat(!arka) };
     #[cfg(windows)]
     let tek = match tek {
         Some(tek::Durum::Ikinci) => return, // zaten açık: o pencere öne geldi
@@ -1171,12 +1216,23 @@ fn main() {
     };
     guncelle::eski_adi_duzelt();
     std::thread::spawn(eski_izleri_sil);
-    tauri::Builder::default()
-        .manage(AppState::default())
+    let mut b = tauri::Builder::default();
+    if arka {
+        b = b.append_invoke_initialization_script("window.GOS_ARKA=true;");
+    }
+    b.manage(AppState::default())
         .setup(move |app| {
             destek::temizle(app.handle());
             if let Err(e) = tepsi_kur(app.handle()) {
                 eprintln!("Tepsi simgesi kurulamadı: {e}");
+            }
+            ekip::baslat(app.handle());
+            // Tepsi simgesi yoksa gizli pencereye dönülemezdi: o zaman yine gösterilir.
+            if arka && TEPSI_VAR.load(std::sync::atomic::Ordering::SeqCst) {
+                #[cfg(windows)]
+                uyku::arkada_basladi(app.handle());
+            } else {
+                pencereyi_goster(app.handle());
             }
             #[cfg(windows)]
             if let Some(o) = tek {
@@ -1241,7 +1297,23 @@ fn main() {
             yayin::yayin_kare,
             yayin::yayin_anahtar,
             yayin::yayin_hevc,
-            yayin::yayin_ses
+            yayin::yayin_ses,
+            ekip_gir,
+            ekip::ekip_durum,
+            ekip::ekip_kur,
+            ekip::ekip_katil,
+            ekip::ekip_ayril,
+            ekip::ekip_kod,
+            ekip::ekip_ben,
+            ekip::ekip_gorselim,
+            ekip::ekip_gorsel,
+            ekip::ekip_cal,
+            ekip::ekip_iptal,
+            ekip::ekip_cevapsiz_sil,
+            ekip::ekip_ghost,
+            ekip::cagri_yanit,
+            ekip::cagri_kapat,
+            otobaslat::otomatik_baslat
         ])
         .on_window_event(|w, e| {
             // Ana pencere kapatılınca gizlenir; görüşme ve uygulama tepside sürer ("Çıkış" ile kapanır).

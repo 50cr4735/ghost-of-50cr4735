@@ -41,6 +41,7 @@ Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
 | **Saat kayması düzeltmesi** | İki ses kartının saatleri farklıysa gecikme zamanla birikmez |
 | **Ses değiştirici** (14 efekt) | Kadın, robot, cyborg, iblis, telsiz, mağara… Görüşme sırasında anında değiştirilebilir; değişmiş sesi karşı taraf duyar |
 | **Odalar (8 kişiye kadar)** | Aynı oda adını ve parolayı yazan herkes aynı görüşmede. Herkes herkesi doğrudan duyar; doğrudan bağlanamayan iki kişinin sesi odadaki başka bir üye üzerinden otomatik aktarılır |
+| **Ekipler** | Davet koduyla bir kez katıl; sonra kimin çevrimiçi olduğunu gör ve Discord'daki gibi **birbirinizi çaldırın**. Uygulama yalnızca simge alanında dururken de çalar |
 | **Sohbet** | Yazılı mesajlar, görseller (sohbette önizlemeli) ve 8 GB'a kadar dosyalar; doğrudan kişiden kişiye, uçtan uca şifreli, SHA-256 ile doğrulanarak |
 | **Ekran paylaşımı** (720p30 – 4K60) | Ekran kartında yakalama + donanım H.264 (1080p'ye kadar) ya da HEVC (2K ve 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
 | **ChaCha20-Poly1305 + ileri gizlilik** | Parola Argon2id ile anahtara çevrilir; ses, sohbet, dosya ve görüntü her görüşmeye özel, düzenli yenilenen anahtarlarla şifrelenir; güvenlik koduyla araya giren olup olmadığı görülür |
@@ -115,6 +116,11 @@ Anahtar `%USERPROFILE%\.ghost50-imza` klasöründedir: yedekle, depoya koyma. Ç
 (Windows simgeyi gizlerse **^** okunun altında) çalışmaya devam eder, süren görüşme kesilmez. Simgeye tıklayınca
 pencere geri gelir; tamamen kapatmak için simgeye sağ tıklayıp **Çıkış**'ı seç. Aynı anda tek kopya çalışır:
 uygulamayı yeniden açınca mevcut pencere öne gelir (`--coklu` ile ikinci kopya açılabilir, ör. aynı bilgisayarda deneme için).
+
+**Windows ile başlar:** GOS, Windows oturumunu açınca pencere göstermeden simge alanında başlar; böylece ekibin seni
+çaldırabilir. Varsayılan olarak açıktır; giriş ekranındaki *⚙ Ayarlar* → *Windows ile başla*'dan kapatılır. Hesabının başlangıç
+listesine yazılan sıradan bir kayıttır (`HKCU\…\CurrentVersion\Run`), yönetici izni istemez. GOS'u Görev Yöneticisi'nin
+başlangıç listesinden kapatırsan uygulama buna uyar. Exe'yi silmeden önce bu ayarı kapat.
 
 `.\paketle.ps1` derleyip `dagitim\GOS\` klasörünü (exe'ler + `lisanslar\`) hazırlar; klasörü zip'leyip gönder.
 Yalnızca `GOS.exe` gönderilmesi de yeterlidir.
@@ -315,6 +321,32 @@ biri **başka bir odaya** düşer (parola oda anahtarının parçasıdır). Odad
   ikinci bir kopya başka bir üye üzerinden de gider (Ghost odalarında değil).
 - **Ayrılma:** *Bitir* herkese "ayrıldım" der ve duyuruyu siler. Program çökerse odadakiler ~20 sn sonra
   o kişiyi listeden düşürür.
+
+## Ekipler (birbirini çaldırma)
+
+Ekip, oda adı ve parola alışverişi olmadan birbirini arayabilen en fazla 8 kişilik sabit bir gruptur.
+
+1. Normal modda **Ekip** sekmesini aç, *Ekip kur ya da katıl* altında bir ad yazıp **Kur**'a bas.
+2. **Davet kodunu kopyala**'ya basıp arkadaşlarına gönder. Onlar kodu *Davet kodu* kutusuna bir kez yapıştırıp **Katıl**'a
+   basar; artık üyedirler. En fazla 5 ekipte olabilirsin.
+3. Listede herkesin durumu görünür: çevrimiçi, başka bir görüşmede, rahatsız etme açık, çevrimdışı. Kişinin yanındaki
+   **Çaldır**'a ya da **Herkesi çaldır**'a bas. Hemen ekibin görüşmesine girer ve orada beklersin.
+4. Karşı tarafta sağ altta küçük bir pencere açılır ve zil çalar; GOS yalnızca simge alanında dursa bile. Pencere oyunun
+   klavye odağını almaz. **Cevapla** görüşmeye sokar; **Reddet**'e basılırsa sen *Meşgul* görürsün. 30 saniye cevap
+   verilmezse çalma durur ve karşı taraf cevapsız çağrı görür.
+
+**Rahatsız etme** açıkken hiçbir şey çalmaz, çağrılar cevapsız olarak listelenir. Zil, *Bildirim sesleri* ayarına uyar.
+
+**Nasıl çalışır:** ekip mesajları odalarla aynı herkese açık MQTT sunucularını kullanır. Davet kodunda rastgele 256 bitlik bir
+anahtar vardır; konu adı, mesaj anahtarı ve ekip görüşmesinin anahtarları ondan türetilir. Her mesaj şifrelenir ve gönderenin
+kendi Ed25519 anahtarıyla imzalanır; bir üye bile başkasının adına çaldıramaz. Sunucular ekip adını, üyeleri ve kimin kimi
+çaldırdığını okuyamaz; ama IP adresini ve bağlı olduğun zamanları görür. Anahtarlar yalnızca bilgisayarında, Windows hesabınla
+şifreli (DPAPI) olarak `%LOCALAPPDATA%\com.mokoko.app\ekipler.bin` dosyasında durur. Ekibin yoksa GOS oda görüşmeleri
+dışında bu sunuculara bağlanmaz.
+
+**Ghost:** Ghost modunda ekip yoktur. Ghost'u seçince ekip sunucularıyla bağlantı kesilir; Normal'e dönene kadar çevrimdışı
+görünürsün ve çaldırılamazsın. Ancak bir ekipteysen GOS açılır açılmaz, **mod seçilmeden önce** bağlanır. Çevrimiçi olduğunu
+kimsenin görmemesi gerekiyorsa o bilgisayarda ekibe katılma.
 
 ## Sohbet (yazışma, görsel ve dosya)
 
@@ -528,6 +560,7 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/portre.rs`: görüşmedekilerin kullanıcı görselleri (duyuru, parçaların istenmesi, denetim)
 - `src/room.rs`: oda — anahtar türetme, buluşma, "oda dolu" denetimi, adres duyurusu
 - `src/signal.rs`: elle yazılmış küçük MQTT 3.1.1 istemcisi (buluşma; üç sunucuya birden bağlanır)
+- `src/ekip.rs`: ekipler — davet kodu, imzalı üye listesi ve çevrimiçi durumu, çaldırma
 - `src/chat.rs`: sohbet — güvenilir mesajlar (onay/yeniden gönderme), alıcı güdümlü dosya aktarımı, SHA-256 doğrulama
 - `src/tor.rs`: Ghost modu — Tor (Arti) gizli hizmeti ve istemcisi, yerel UDP köprüsü, sabit hızlı dolgu
 - `src/video/`: ekran paylaşımı — `transport.rs` (parçalama, hızlı gönderim, NACK, bit hızı denetimi, sıralı teslim),
@@ -536,7 +569,7 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
   `pencere.rs` (paylaşılabilecek pencereler),
   `mod.rs` (`VideoHub`: kim yayında, kim izliyor)
 - `src/main.rs`: komut satırı sürümü
-- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/guncelle.rs` güncelleme, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/yayin.rs` ekran paylaşımı komutları, `ui/` HTML/CSS/JS;
+- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/guncelle.rs` güncelleme, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/ekip.rs` ekiplerin saklanması ve çalma penceresi, `src/otobaslat.rs` Windows ile başlama, `src/yayin.rs` ekran paylaşımı komutları, `ui/` HTML/CSS/JS;
   `ui/izle.*` yayın izleme penceresi, `ui/i18n.js` çeviriler)
 - `src/audio.rs`: mikrofon/hoparlör (cpal, WASAPI), mono mikrofon, stereo çıkış
 - `src/codec.rs`: Opus kodlayıcı/çözücü ayarları
@@ -575,6 +608,10 @@ Ses geri çağırmaları kilitsiz halka tamponlarla çalışır. Bu sayede ağ v
 - Odada buluşma için TCP 1883 (MQTT) dışarı açık olmalı. Bazı kurum/okul ağları bunu engeller; o zaman
   *Bağlantı kodu* sekmesi çalışır. Buluşma sunucuları ücretsiz, herkese açık hizmetlerdir; kapanırlarsa
   yalnızca oda modu etkilenir.
+- Ekipler için de TCP 1883 gerekir. Çaldırılabilmen için GOS çalışıyor olmalı (simge alanında durması yeter). Davet kodunu bilen
+  herkes ekibe girebilir ve üye çıkarma henüz yok: kod sızarsa yeni ekip kur. Bilgisayarın elektriği ya da bağlantısı
+  kesilirse 2,5 dakikaya kadar çevrimiçi görünmeye devam eder. Özel (exclusive) tam ekran oyunlar çalma penceresini
+  örtebilir; zil yine duyulur.
 - `unsafe-libopus`'un (libopus'un C'den Rust'a otomatik çevirisi) **yerleşik PLC ve FEC'i hatalıdır**:
   kayıp karede sinyali tam ölçeğe fırlatıp hoparlörde patlamaya yol açıyordu (ölçüldü). Bu yüzden bu iki
   özellik kapalı. Yerine uygulama düzeyinde yedekleme ve `src/plc.rs`'deki kendi gizleyicimiz kullanılıyor.

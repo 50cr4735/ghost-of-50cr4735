@@ -176,7 +176,7 @@ pub fn guncelleme_sayfasi() -> Result<(), String> {
 /// Uygulamanın kendi dosyası. Windows, dosyanın adı çalışırken değişirse `current_exe`'de eski adı söylemeyi sürdürür.
 static KENDI: OnceLock<PathBuf> = OnceLock::new();
 
-fn kendi_yolum() -> std::io::Result<PathBuf> {
+pub(crate) fn kendi_yolum() -> std::io::Result<PathBuf> {
     KENDI.get().cloned().map_or_else(std::env::current_exe, Ok)
 }
 

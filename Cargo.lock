@@ -3805,6 +3805,7 @@ dependencies = [
  "clap",
  "cpal",
  "deep_filter",
+ "ed25519-dalek",
  "flate2",
  "futures",
  "getrandom 0.2.17",

@@ -32,9 +32,13 @@ pub enum Cue {
     Normal,
     /// Ghost moduna geçildi
     Ghost,
+    /// Ekipten biri çaldırıyor (bir tur; çaldıkça yinelenir)
+    Zil,
+    /// Birini çaldırıyorsun: karşı tarafta çalıyor sesi
+    Arama,
 }
 
-const HEPSI: [Cue; 10] = [
+const HEPSI: [Cue; 12] = [
     Cue::Katildi,
     Cue::Ayrildi,
     Cue::Baglandi,
@@ -45,6 +49,8 @@ const HEPSI: [Cue; 10] = [
     Cue::Ac,
     Cue::Normal,
     Cue::Ghost,
+    Cue::Zil,
+    Cue::Arama,
 ];
 
 impl Cue {
@@ -70,7 +76,7 @@ impl Cue {
 
 /// Sesin örnekleri (ilk istendiğinde bir kez üretilir).
 pub fn samples(c: Cue) -> Arc<[f32]> {
-    static CACHE: [OnceLock<Arc<[f32]>>; 10] = [const { OnceLock::new() }; 10];
+    static CACHE: [OnceLock<Arc<[f32]>>; 12] = [const { OnceLock::new() }; 12];
     CACHE[c.index()].get_or_init(|| render(c).into()).clone()
 }
 
@@ -309,9 +315,27 @@ fn render(c: Cue) -> Vec<f32> {
             x
         }
         Cue::Ghost => ghost(),
+        // İki kez yükselen dört nota
+        Cue::Zil => {
+            let mut x = buf(1.5);
+            for at in [0.0, 0.62] {
+                for (i, f) in [659.25, 880.0, 1108.73, 880.0].iter().enumerate() {
+                    let t = at + i as f32 * 0.11;
+                    note(&mut x, t, *f, 0.16, 0.16, 0.5);
+                    bell(&mut x, t, *f * 2.0, 0.4, 0.05);
+                }
+            }
+            x
+        }
+        Cue::Arama => {
+            let mut x = buf(1.0);
+            note(&mut x, 0.0, 440.0, 0.9, 0.12, 0.2);
+            note(&mut x, 0.0, 554.37, 0.9, 0.08, 0.2);
+            x
+        }
     };
     // Tepe ~-9 dBFS: görüşmedeki seslerin (≈-18 dBFS) biraz üstünde ama rahatsız etmeyecek kadar
-    let target = 0.35;
+    let target = if c == Cue::Arama { 0.12 } else { 0.35 };
     let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
     if peak > 0.0 {
         let g = target / peak;
@@ -336,7 +360,9 @@ mod tests {
             let x = samples(c);
             assert!(x.len() > 4000, "{c:?}");
             let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
-            assert!(peak > 0.3 && peak <= 0.43, "{c:?} {peak}");
+            // "Çalıyor" sesi bilerek kısıktır: beklerken dinlenir
+            let (az, cok) = if c == Cue::Arama { (0.1, 0.15) } else { (0.3, 0.43) };
+            assert!(peak > az && peak <= cok, "{c:?} {peak}");
             assert!(x.iter().all(|v| v.is_finite()));
             // Sonu sessiz bitsin (tık yok)
             assert!(x[x.len() - 1].abs() < 0.01, "{c:?} {}", x[x.len() - 1]);

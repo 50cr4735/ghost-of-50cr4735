@@ -66,6 +66,31 @@ pub fn room_keys(room: &str, password: &str, ghost: bool) -> RoomKeys {
     }
 }
 
+/// Ekibin anahtarları. Ekip anahtarı zaten 256 bit rastgeledir, Argon2 gerekmez.
+pub struct EkipKeys {
+    pub id: [u8; 8],
+    /// MQTT konusu
+    pub konu: String,
+    pub mesaj: [u8; 32],
+    /// Ekibin görüşme odası
+    pub oda: RoomKeys,
+}
+
+pub fn ekip_keys(k: &[u8; 32]) -> EkipKeys {
+    let konu = |ad: &str| sub_key(k, ad)[..16].iter().map(|b| format!("{b:02x}")).collect::<String>();
+    EkipKeys {
+        id: sub_key(k, "ekip-kimlik")[..8].try_into().unwrap(),
+        konu: format!("g50/e1/{}", konu("ekip-konu")),
+        mesaj: sub_key(k, "ekip-mesaj"),
+        oda: RoomKeys {
+            audio: sub_key(k, "ekip-oda-ses"),
+            signal: sub_key(k, "ekip-oda-sinyal"),
+            topic: format!("g50/v2/{}", konu("ekip-oda-konu")),
+            onion: sub_key(k, "ekip-oda-onion"),
+        },
+    }
+}
+
 impl Crypto {
     /// Bire bir (kodla) görüşme parolası.
     pub fn new(password: &str, ghost: bool) -> Self {

@@ -68,6 +68,38 @@ pub fn sohbet(c: Chat) -> Chat {
     c
 }
 
+/// Süren zil: (çalınacak ses, iş parçacığı çalışıyor mu)
+static ZIL: Mutex<(Option<Cue>, bool)> = Mutex::new((None, false));
+/// Zilin bir turu bu kadar sürer (ses + sessizlik).
+const ZIL_TUR: Duration = Duration::from_millis(2600);
+
+/// Zili başlatır, değiştirir ya da (None) susturur. Bildirim sesleri kapalıysa çalmaz.
+pub fn zil(c: Option<Cue>) {
+    let mut z = ZIL.lock().unwrap();
+    z.0 = c;
+    if c.is_none() || z.1 {
+        return;
+    }
+    z.1 = true;
+    std::thread::spawn(|| loop {
+        let c = {
+            let mut z = ZIL.lock().unwrap();
+            match z.0 {
+                Some(c) => c,
+                None => {
+                    z.1 = false;
+                    return;
+                }
+            }
+        };
+        let bas = Instant::now();
+        cal(c);
+        while bas.elapsed() < ZIL_TUR && ZIL.lock().unwrap().0 == Some(c) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+}
+
 #[tauri::command]
 pub fn ses_cal(ad: String) -> Result<(), String> {
     let c = Cue::from_name(&ad).ok_or_else(|| format!("Bilinmeyen ses: {ad}"))?;

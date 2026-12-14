@@ -5,7 +5,7 @@
 //! adreslerimizi (internet, yerel ağ) şifreli olarak duyururuz. Motor bu adreslere aynı anda delme
 //! paketleri gönderir; bağlantılar kendiliğinden kurulur.
 
-use crate::crypto::{room_keys, Crypto};
+use crate::crypto::{room_keys, Crypto, RoomKeys};
 use crate::engine::{self, clip_name, Config, Engine, EventSink, Keepalive, Security, Session, MAX_PEOPLE};
 use crate::signal::Signal;
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,8 @@ pub struct JoinParams<'a> {
     pub public: Option<SocketAddr>,
     /// Modem eşlemesini canlı tutmak için STUN sunucusu
     pub keepalive_server: Option<SocketAddr>,
+    /// Ekip odası: anahtarlar ekipten gelir, parola kullanılmaz
+    pub keys: Option<RoomKeys>,
 }
 
 pub struct Room {
@@ -77,7 +79,7 @@ impl Room {
             n if n.is_empty() => "Misafir".to_string(),
             n => n,
         };
-        let keys = room_keys(room, p.password, cfg.ghost);
+        let keys = p.keys.unwrap_or_else(|| room_keys(room, p.password, cfg.ghost));
         let sig_crypto = Arc::new(Mutex::new(Crypto::from_key(&keys.signal)));
         let state = Arc::new(Mutex::new(HintState::default()));
 
@@ -246,7 +248,7 @@ mod tests {
             let sock = engine::bind_socket(Some(0), false).unwrap();
             Room::join(
                 sock,
-                JoinParams { room: &oda, password: "p", name: &ad, public: None, keepalive_server: None },
+                JoinParams { room: &oda, password: "p", name: &ad, public: None, keepalive_server: None, keys: None },
                 sanal(),
                 Arc::new(|_| {}),
             )
@@ -284,7 +286,7 @@ mod tests {
             let t = Instant::now();
             let r = Room::join(
                 sock,
-                JoinParams { room: &oda, password: "parola", name: ad, public: None, keepalive_server: None },
+                JoinParams { room: &oda, password: "parola", name: ad, public: None, keepalive_server: None, keys: None },
                 cfg,
                 Arc::new(|_| {}),
             )

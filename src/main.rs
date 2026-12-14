@@ -319,6 +319,7 @@ fn run(mut args: Args) -> Result<(), String> {
                     name: &name,
                     public: disc.as_ref().map(|d| d.public),
                     keepalive_server: disc.as_ref().map(|d| d.keepalive_server),
+                    keys: None,
                 },
                 cfg,
                 events,

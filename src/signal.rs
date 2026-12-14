@@ -21,6 +21,8 @@ pub const BROKERS: &[&str] = &["broker.emqx.io:1883", "broker.hivemq.com:1883", 
 
 /// Gelen mesaj: (alt konu = gönderenin kimliği, içerik). İçerik boşsa duyuru silinmiştir.
 pub type OnMessage = Arc<dyn Fn(&str, &[u8]) + Send + Sync>;
+/// Birden çok konuda: (konunun sırası, alt konu, içerik)
+pub type OnMessageCoklu = Arc<dyn Fn(usize, &str, &[u8]) + Send + Sync>;
 
 struct Conn {
     name: String,
@@ -28,11 +30,13 @@ struct Conn {
 }
 
 struct Shared {
-    base: String,
+    bases: Vec<String>,
+    /// Okuma bu sürede bir uyanır. Uzun süre açık kalan ekip bağlantısı işlemciyi az uyandırsın.
+    uyanma: Duration,
     running: AtomicBool,
     conns: Vec<Arc<Conn>>,
     connected: AtomicUsize,
-    on_msg: OnMessage,
+    on_msg: OnMessageCoklu,
 }
 
 pub struct Signal {
@@ -81,8 +85,8 @@ fn connect_packet(client_id: &str) -> Vec<u8> {
     packet(0x10, &b)
 }
 
-fn subscribe_packet(filter: &str) -> Vec<u8> {
-    let mut b = 1u16.to_be_bytes().to_vec();
+fn subscribe_packet(no: u16, filter: &str) -> Vec<u8> {
+    let mut b = no.to_be_bytes().to_vec();
     put_str(&mut b, filter.as_bytes());
     b.push(0); // QoS 0
     packet(0x82, &b)
@@ -126,9 +130,18 @@ fn take_packet(buf: &mut Vec<u8>) -> Option<(u8, Vec<u8>)> {
 impl Signal {
     /// `base`: oda konusu (ör. "mokoko/v1/ab12…"). Abonelik `base/+`.
     pub fn start(base: String, on_msg: OnMessage) -> Signal {
+        Self::ac(vec![base], Duration::from_millis(500), Arc::new(move |_, sub, p| on_msg(sub, p)))
+    }
+
+    /// Tek bağlantıdan birden çok konu (ekipler). Yayın `yayinla` ile.
+    pub fn coklu(bases: Vec<String>, on_msg: OnMessageCoklu) -> Signal {
+        Self::ac(bases, Duration::from_secs(5), on_msg)
+    }
+
+    fn ac(bases: Vec<String>, uyanma: Duration, on_msg: OnMessageCoklu) -> Signal {
         let conns: Vec<Arc<Conn>> =
             BROKERS.iter().map(|b| Arc::new(Conn { name: b.to_string(), stream: Mutex::new(None) })).collect();
-        let s = Arc::new(Shared { base, running: AtomicBool::new(true), conns, connected: AtomicUsize::new(0), on_msg });
+        let s = Arc::new(Shared { bases, uyanma, running: AtomicBool::new(true), conns, connected: AtomicUsize::new(0), on_msg });
         let mut handles = Vec::new();
         for c in &s.conns {
             let (s2, c2) = (s.clone(), c.clone());
@@ -149,7 +162,12 @@ impl Signal {
 
     /// `base/<sub>` konusuna yayınlar (bağlı tüm sunuculara).
     pub fn publish(&self, sub: &str, payload: &[u8], retain: bool) {
-        let pkt = publish_packet(&format!("{}/{sub}", self.s.base), payload, retain);
+        self.yayinla(&format!("{}/{sub}", self.s.bases[0]), payload, retain);
+    }
+
+    /// Tam konuya yayınlar (bağlı tüm sunuculara).
+    pub fn yayinla(&self, konu: &str, payload: &[u8], retain: bool) {
+        let pkt = publish_packet(konu, payload, retain);
         for c in &self.s.conns {
             if let Some(st) = c.stream.lock().unwrap().as_mut() {
                 let _ = st.write_all(&pkt);
@@ -230,15 +248,17 @@ fn session(s: &Shared, c: &Conn) -> bool {
             break k == 0x20 && body.len() >= 2 && body[1] == 0;
         }
     };
-    if !accepted || st.write_all(&subscribe_packet(&format!("{}/+", s.base))).is_err() {
+    let abone: Vec<u8> = s.bases.iter().enumerate().flat_map(|(i, b)| subscribe_packet(i as u16 + 1, &format!("{b}/+"))).collect();
+    if !accepted || st.write_all(&abone).is_err() {
         return false;
     }
+    let _ = st.set_write_timeout(Some(Duration::from_secs(5)));
     let Ok(w) = st.try_clone() else { return false };
     *c.stream.lock().unwrap() = Some(w);
     s.connected.fetch_add(1, Ordering::Relaxed);
+    let _ = st.set_read_timeout(Some(s.uyanma));
     let mut last_ping = Instant::now();
     let mut last_rx = Instant::now();
-    let prefix = format!("{}/", s.base);
     while s.running.load(Ordering::Relaxed) {
         match st.read(&mut tmp) {
             Ok(0) => break,
@@ -259,8 +279,9 @@ fn session(s: &Shared, c: &Conn) -> bool {
             if (k >> 1) & 3 > 0 {
                 p += 2; // QoS > 0: paket kimliği
             }
-            if let (Some(sub), Some(payload)) = (topic.strip_prefix(&prefix), body.get(p..)) {
-                (s.on_msg)(sub, payload);
+            let sub = s.bases.iter().enumerate().find_map(|(i, b)| Some((i, topic.strip_prefix(b.as_str())?.strip_prefix('/')?)));
+            if let (Some((i, sub)), Some(payload)) = (sub, body.get(p..)) {
+                (s.on_msg)(i, sub, payload);
             }
         }
         if last_ping.elapsed() > Duration::from_secs(25) {

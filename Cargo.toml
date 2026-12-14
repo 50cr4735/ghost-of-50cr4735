@@ -32,6 +32,8 @@ argon2 = "0.5"
 # Görüşmeye özel geçici anahtarlar (ileri gizlilik): X25519 + HKDF
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 hkdf = "0.12"
+# Ekip üyelerinin imzaları
+ed25519-dalek = "3"
 getrandom = "0.2"
 zeroize = "1"
 # Ghost modu: Tor ağı (Tor Projesi'nin resmi Rust uygulaması Arti). Gizli (.onion) oda adresi barındırma ve
