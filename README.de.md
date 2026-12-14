@@ -43,7 +43,7 @@ Die App ist bewusst einfach gehalten, aber alles, was über die Gesprächsqualit
 | **Stimmverzerrer** (14 Effekte) | Frau, Roboter, Cyborg, Dämon, Walkie-Talkie, Höhle… Sofort umschaltbar während des Anrufs; die Gegenseite hört die veränderte Stimme |
 | **Räume (bis zu 8 Personen)** | Alle, die denselben Raumnamen und dasselbe Passwort eingeben, landen im selben Anruf. Jeder hört jeden direkt; können sich zwei nicht direkt verbinden, wird ihr Audio automatisch über ein anderes Mitglied weitergeleitet |
 | **Chat** | Textnachrichten, Bilder (mit Vorschau im Chat) und Dateien bis 8 GB, von Person zu Person, Ende-zu-Ende-verschlüsselt und mit SHA-256 geprüft |
-| **Bildschirmfreigabe** (720p30 bis 4K60) | GPU-Aufnahme + Hardware-HEVC oder -H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), Hardware-Dekodierung bei den Zuschauern. Kann Computer-Audio einschließen |
+| **Bildschirmfreigabe** (720p30 bis 4K60) | GPU-Aufnahme + Hardware-H.264 (bis 1080p) oder -HEVC (2K und 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), Hardware-Dekodierung bei den Zuschauern. Kann Computer-Audio einschließen |
 | **ChaCha20-Poly1305 + Forward Secrecy** | Das Passwort wird mit Argon2id zu einem Schlüssel. Sprache, Chat, Dateien und Video werden mit anrufbezogenen Schlüsseln verschlüsselt, die regelmäßig erneuert werden. Ein Sicherheitscode zeigt, ob jemand dazwischensitzt |
 | **4 Sprachen** | Die Oberfläche gibt es auf Türkisch, Englisch, Deutsch und Russisch (Auswahl auf dem Startbildschirm). Standard ist die Windows-Sprache |
 | **Ping/RTT- und Verluststatistik** | Verbindungsstatus alle 5 Sekunden |
@@ -76,6 +76,11 @@ klein und leicht). Node.js wird nicht gebraucht.
 **Startbildschirm:** Jeder Start beginnt mit einer kurzen Intro-Animation (die Steinbüste verwandelt sich in den
 Geist und endet auf dem Titel „GHOST OF 50cr4735“), deinem Benutzernamen, der Sprachauswahl mit Flaggen, einer
 Update-Prüfung und einem Link zu dieser GitHub-Seite. Name und Sprache werden nur hier abgefragt.
+
+**Dein Bild:** Klicke auf den Kreis neben deinem Namen und wähle ein Bild. Es ersetzt oben links neben *GHOST OF …* das
+Logo der App, und die Personen im Anruf sehen dich damit. Das Bild wird auf deinem Computer quadratisch zugeschnitten,
+auf 256×256 verkleinert und neu kodiert (versteckte Angaben wie der Aufnahmeort werden nicht mitgeschickt) und
+verschlüsselt nur an die Personen im Anruf gesendet. Wer eine ältere Version nutzt, sieht stattdessen deine Initialen.
 
 **Moduswahl:** Nach *Weiter* teilt sich der Bildschirm: links das dunkelgrüne **Normal**, rechts das dunkelrote
 **Ghost**. Farben und Landschaft der gewählten Seite werden zum Design der App. Außerhalb eines Anrufs führt **← Zurück**
@@ -383,6 +388,10 @@ wählen, optional **Computerton mitteilen** einschalten und **Freigabe starten**
 Doppelklick oder **F** für Vollbild, **M** schaltet den Stream-Ton stumm, und mit dem Regler stellst du seine
 Lautstärke ein.
 
+**Deine eigene Übertragung:** Während der Freigabe zeigt **Deine Übertragung ansehen** den kodierten Stream in einem
+eigenen Fenster (ohne Netzwerk, zählt nicht als Zuschauer). Teilst du den ganzen Bildschirm, fehlt dieses Fenster im
+Stream und in Bildschirmfotos; sonst entstünde ein endloses Bild im Bild.
+
 Maximum pro Zuschauer:
 
 | Auflösung | 30 FPS | 60 FPS | 120 FPS |
@@ -442,9 +451,9 @@ Maximum pro Zuschauer:
   einer kurzen Pause (beschädigte oder grüne Bilder werden nie gezeigt).
 
 **Wie funktioniert das?** Windows Graphics Capture nimmt den Bildschirm (mit Mauszeiger) in den Grafikspeicher auf →
-der Direct3D-11-Videoprozessor wandelt ihn in NV12 um und skaliert ihn → ein **Hardware-HEVC- oder -H.264**-Encoder über
-Media Foundation (HEVC, wenn die Computer aller Zuschauer es dekodieren können, weil es bei gleicher Bitrate deutlich
-besser aussieht; sonst H.264, der Wechsel geschieht im laufenden Stream; geringe Latenz, keine B-Frames; spitzenbegrenztes VBR auf Intel, weil Quick Sync Bitratenänderungen im
+der Direct3D-11-Videoprozessor wandelt ihn in NV12 um und skaliert ihn → ein **Hardware-H.264- oder -HEVC**-Encoder über
+Media Foundation (H.264 bis 1080p, HEVC ab 2K; kann jemand HEVC nicht dekodieren oder die Grafikkarte es nicht
+kodieren, wird auch ab 2K H.264 verwendet, der Wechsel geschieht im laufenden Stream; geringe Latenz, keine B-Frames; spitzenbegrenztes VBR auf Intel, weil Quick Sync Bitratenänderungen im
 CBR-Modus ignoriert) → jeder Frame wird in 1120-Byte-Teile zerlegt und in gleichmäßigen Abständen mit der 1,25-fachen
 Bitrate gesendet (Pacing, Bursts von höchstens ~5 ms). Das Bild geht nie durch die CPU. Jeder Teil trägt seine
 Sendezeit; alle 250 ms meldet der Zuschauer Verluste und wie viel zusätzliche Verzögerung er gegenüber dem Minimum
@@ -573,11 +582,12 @@ Namen und die Personen, die direkt erreichbar sind), 3 Pong, 4 Weiterleitung, 5 
 7 Nachricht, 8 Nachrichtenbestätigung, 9 Dateiteil-Anforderung, 10 Dateiteil, 11 Datei nicht mehr verfügbar;
 Bildschirmfreigabe: 21 Stream-Computer-Audio, 22 Stream-Info, 23 schaut zu/schaut nicht mehr zu, 24 Videoteil (mit
 Sendezeit), 25 Anforderung fehlender Teile (NACK), 26 Verlust- und Warteschlangenbericht / Schlüsselbild-Anforderung,
-27 „schick mir die redundante Audiokopie“ ja/nein.
+27 „schick mir die redundante Audiokopie“ ja/nein; 28 Benutzerbilder.
 (16–20 waren das frühere Stream-Format; sie werden nicht mehr genutzt, und Streams können nicht mit alten Versionen
 geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 
 - `src/engine.rs`: Audio-Engine (Teilnehmertabelle, Mesh-Senden, Weiterleitung, Jitter-Puffer und Decoder pro Person, Mischen, Statistik). Wird von CLI und App genutzt
+- `src/portre.rs`: Bilder der Personen im Anruf (Ankündigung, Anforderung der Teile, Prüfung)
 - `src/room.rs`: Räume: Schlüsselableitung, Treffen, Prüfung „Raum voll“, Adressankündigungen
 - `src/signal.rs`: ein kleiner, selbst geschriebener MQTT-3.1.1-Client (Treffen; verbindet sich gleichzeitig mit drei Servern)
 - `src/chat.rs`: Chat: zuverlässige Nachrichten (Bestätigungen/Wiederholungen), empfängergesteuerte Dateiübertragung, SHA-256-Prüfung

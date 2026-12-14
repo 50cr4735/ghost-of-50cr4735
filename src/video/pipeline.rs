@@ -265,7 +265,7 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
         }
         let want = out.target_kbps();
 
-        // Biçim: bütün izleyiciler çözebiliyorsa HEVC. HEVC kodlayıcı hata verir ya da kare çıkarmazsa H.264'e dön.
+        // Biçim: 1080p ve altı H.264, üstü HEVC (izleyenlerin hepsi çözebiliyorsa). HEVC kodlayıcı hata verir ya da kare çıkarmazsa H.264'e dön.
         let takildi = cikmayan.takildi(p.enc.wants_input());
         let hevc_hata = p.enc.bicim == Bicim::Hevc && (hata.is_some() || takildi);
         if hevc_hata {
@@ -279,7 +279,7 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
             have_frame &= p.cap.is_some();
             pending_key = true;
         }
-        if out.watchers() > 0 || hevc_hata {
+        if out.izleniyor() || hevc_hata {
             let istenen = if hevc.olur() { out.bicim() } else { Bicim::H264 };
             if istenen != p.enc.bicim {
                 let (w, h) = (p.enc.width, p.enc.height);
@@ -338,7 +338,7 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
         }
 
         // İzleyici yoksa ekranı boşuna yakalama.
-        if out.watchers() > 0 || force {
+        if out.izleniyor() || force {
             son_izleyici = Instant::now();
             if p.cap.is_none() {
                 match yeniden_yakala(p) {
@@ -415,7 +415,7 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
 
         let now = Instant::now();
         if now >= next_due {
-            let watchers = out.watchers() > 0;
+            let watchers = out.izleniyor();
             // Ekran durağansa saniyede bir tazele (yeni izleyici, kayıp kurtarma için anahtar kare de olabilir).
             let refresh = now - last_encode > Duration::from_secs(1);
             // Gönderme kuyruğu doluysa bu kareyi atla (kodlanmış veriyi atmaktan iyidir: zincir kırılmaz).
@@ -519,7 +519,8 @@ mod tests {
         }
         let _ = c.wait();
         println!("{:?}", pipe.kodlayici.lock().unwrap());
-        assert_eq!(pipe.kodlayici.lock().unwrap().1 == Bicim::Hevc, hevc);
+        // 1080p altı: izleyici HEVC çözse de H.264
+        assert_eq!(pipe.kodlayici.lock().unwrap().1, Bicim::H264);
         println!("bitti {:?}: {:?}, {} kare", t.elapsed(), pipe.error.lock().unwrap(), n.load(Ordering::Relaxed));
         assert_eq!(boyutlar, [(640, 360), (1000, 700), (400, 300)]);
         assert_eq!(pipe.error.lock().unwrap().as_deref(), Some("Paylaşılan pencere kapandı"));
@@ -530,7 +531,7 @@ mod tests {
         ha.stop();
     }
 
-    /// Biçim izleyicilere göre: HEVC çözen tek izleyiciye HEVC; çözemeyen biri (ör. eski sürüm) gelince herkese
+    /// 1080p'den büyük yayında biçim izleyicilere göre: HEVC çözen tek izleyiciye HEVC; çözemeyen biri (ör. eski sürüm) gelince herkese
     /// H.264; o gidince yeniden HEVC; izleyici "çözemedim" derse H.264, "yine denerim" derse HEVC. Her geçiş anahtar kareyle başlamalı.
     #[test]
     #[ignore]
@@ -550,11 +551,20 @@ mod tests {
         let (b, _) = mk(vec![SocketAddr::from(([127, 0, 0, 1], pa))]);
         let (c, _) = mk(vec![SocketAddr::from(([127, 0, 0, 1], pa))]);
         let (ha, hb, hc) = (VideoHub::start(a.net()), VideoHub::start(b.net()), VideoHub::start(c.net()));
-        let kod = r"Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = 'mokoko-hevc-testi'; $f.TopMost = $true;
-            $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.Location = '40,40'; $f.Size = '800,600'; $script:n = 0;
+        // Windows pencereyi ekran boyutuyla sınırlar; test 1080p ekranda da 2K pencere açabilsin diye sınır kaldırılır.
+        let kod = r#"Add-Type -AssemblyName System.Windows.Forms; Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Windows.Forms;
+public class Buyuk : Form { [DllImport("user32")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+  protected override void WndProc(ref Message m) { base.WndProc(ref m); if (m.Msg == 0x24) { Marshal.WriteInt32(m.LParam, 32, 4000); Marshal.WriteInt32(m.LParam, 36, 3000); } } }
+'@
+            $f = New-Object Buyuk; $f.Text = 'mokoko-hevc-testi'; $script:n = 0;
+            $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.Location = '40,40'; $f.Size = '800,600';
+            $f.Add_Shown({ [void][Buyuk]::SetWindowPos($f.Handle, [IntPtr]::Zero, 0, 0, 2560, 1440, 0x14) });
             $t = New-Object Windows.Forms.Timer; $t.Interval = 50; $t.Add_Tick({ $script:n++; $f.BackColor = [Drawing.Color]::FromArgb($script:n * 5 % 255, 90, 60); if ($script:n -gt 600) { $f.Close() } });
-            $f.Add_Shown({ $t.Start() }); [Windows.Forms.Application]::Run($f)";
-        let mut ps = std::process::Command::new("powershell").args(["-NoProfile", "-Command", kod]).spawn().unwrap();
+            $f.Add_Shown({ $t.Start() }); [Windows.Forms.Application]::Run($f)"#;
+        let betik = std::env::temp_dir().join("mokoko-hevc-testi.ps1"); // satırlı C# -Command ile bozulur
+        std::fs::write(&betik, kod).unwrap();
+        let mut ps = std::process::Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(&betik).spawn().unwrap();
         let t = Instant::now();
         let p = loop {
             assert!(t.elapsed() < Duration::from_secs(15), "pencere açılmadı");
@@ -563,9 +573,9 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(50));
         };
-        let out = Arc::new(StreamOut::start(a.net(), StreamInfo { id: 7, width: 0, height: 0, fps: 30, kbps: 5000, audio: false, ended: false }));
+        let out = Arc::new(StreamOut::start(a.net(), StreamInfo { id: 7, width: 0, height: 0, fps: 30, kbps: 10000, audio: false, ended: false }));
         ha.set_out(Some(out.clone()));
-        let pipe = Pipeline::start(out.clone(), Kaynak::Pencere { hwnd: p.hwnd, pid: p.pid }, 1080, 30, 5000).unwrap();
+        let pipe = Pipeline::start(out.clone(), Kaynak::Pencere { hwnd: p.hwnd, pid: p.pid }, 1440, 30, 10000).unwrap();
         // Gelen kareler: (an, HEVC mi, anahtar mı). HEVC karesi VPS (0x40) ile, H.264 karesi SPS (0x67/0x27) ile başlar.
         let izle = |h: &Arc<VideoHub>, hevc: bool| {
             let v = Arc::new(Mutex::new(Vec::<(Instant, bool, bool)>::new()));
@@ -590,6 +600,7 @@ mod tests {
         };
         let (rb, vb) = izle(&hb, true);
         bekle("HEVC izleyici", true, 3.0);
+        println!("boyut {}x{}", out.info().width, out.info().height);
         thread::sleep(Duration::from_secs(3));
         let (rc, vc) = izle(&hc, false);
         bekle("eski izleyici geldi", false, 2.0);
@@ -611,6 +622,7 @@ mod tests {
         assert!(vc.lock().unwrap().iter().all(|x| !x.1), "eski izleyiciye HEVC gitti");
         pipe.stop();
         let _ = ps.kill();
+        let _ = std::fs::remove_file(&betik);
         for h in [hc, hb, ha] {
             h.stop();
         }

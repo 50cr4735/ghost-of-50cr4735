@@ -21,6 +21,7 @@ pub mod jitter;
 pub mod keyring;
 pub mod oncelik;
 pub mod plc;
+pub mod portre;
 pub mod resample;
 pub mod room;
 pub mod rvc;

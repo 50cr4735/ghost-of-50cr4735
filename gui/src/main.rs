@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use mokoko::engine::{self, Config, Engine, Event, EventSink, Keepalive, PeerState, Security, Session, MAX_PEOPLE};
 use mokoko::room::{JoinParams, Room};
 use mokoko::chat::{self, Aktarim, Chat, Mesaj};
+use mokoko::portre::{self, Portre};
 use mokoko::voice::{Preset, VoiceSettings};
 use mokoko::{audio, stun};
 use std::net::UdpSocket;
@@ -65,6 +66,8 @@ struct Inner {
     room: Option<Arc<Room>>,
     /// Görüşmenin yazışması
     chat: Option<Arc<Chat>>,
+    /// Görüşmedekilerin görselleri (kendi görselimizi de bu gönderir)
+    portre: Option<Arc<Portre>>,
     /// "Sesimi dene": kendi sesini (efektiyle) geri dinleme motoru
     deneme: Option<Arc<Engine>>,
     /// Ghost odası (Tor): oda adı ve Tor köprüsü
@@ -81,6 +84,8 @@ struct AppState {
     events: Arc<Mutex<Vec<Olay>>>,
     /// Ekran paylaşımı (kilit sırası: önce `inner`, sonra bu)
     yayin: Mutex<yayin::YayinDurumu>,
+    /// Giriş ekranında seçilen kullanıcı görseli (küçültülmüş WebP)
+    gorselim: Mutex<Option<Arc<Vec<u8>>>>,
 }
 
 #[derive(Serialize, Clone)]
@@ -165,6 +170,8 @@ struct Kisi {
     ses: f32,
     /// Bu kişiyle aramızdaki güvenlik kodu (iki tarafta aynı olmalı)
     guvenlik: Option<String>,
+    /// Görselinin özeti (değişince arayüz `kisi_gorsel` ile yeniden alır)
+    gorsel: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -328,6 +335,7 @@ async fn baglan(app: AppHandle, hedef: String, sifre: String, ayarlar: Ayarlar) 
         let mut g = st.inner.lock().unwrap();
         g.prepared = None; // STUN canlı tutma durur; soket motorda yaşamaya devam eder.
         g.chat = Some(Arc::new(sesler::sohbet(Chat::start(eng.net(), chat::default_dir()))));
+        g.portre = Some(Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone())));
         st.yayin.lock().unwrap().baslat(&eng);
         g.engine = Some(Arc::new(eng));
         Ok(bilgi)
@@ -430,6 +438,7 @@ async fn odaya_katil(
         let mut g = st.inner.lock().unwrap();
         g.prepared = None;
         g.chat = Some(Arc::new(sesler::sohbet(Chat::start(eng.net(), chat::default_dir()))));
+        g.portre = Some(Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone())));
         st.yayin.lock().unwrap().baslat(&eng);
         g.engine = Some(eng);
         g.room = Some(Arc::new(room));
@@ -496,6 +505,7 @@ fn ghost_oda(app: &AppHandle, oda: &str, sifre: &str, ad: &str, ayarlar: Ayarlar
     let mut g = st.inner.lock().unwrap();
     g.chat = Some(Arc::new(sesler::sohbet(Chat::start(eng.net(), gd.join("inen")))));
     g.ghost_dir = Some(gd);
+    g.portre = Some(Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone())));
     st.yayin.lock().unwrap().baslat(&eng);
     g.engine = Some(eng);
     g.tor = Some((oda.to_string(), tor));
@@ -554,7 +564,7 @@ fn durum_imzasi(d: &Durum) -> u32 {
         (d.aktif, d.bagli, &d.hedef, d.sessiz, d.sunucu, &d.tor, d.ai).hash(h);
         (if d.sessiz { 0 } else { basamak(d.mik_anlik) }, basamak(d.hop_anlik)).hash(h);
         for k in &d.kisiler {
-            (&k.id, &k.ad, k.durum, &k.uzerinden, &k.guvenlik, basamak(k.seviye)).hash(h);
+            (&k.id, &k.ad, k.durum, &k.uzerinden, &k.guvenlik, &k.gorsel, basamak(k.seviye)).hash(h);
         }
         yayin::imza(&d.yayinim, &d.yayinlar, h);
     })
@@ -590,6 +600,7 @@ fn durum_al(state: &AppState) -> Durum {
     };
     let s = eng.stats();
     let (yayinim, yayinlar) = yayin::durum(state);
+    let mut gorseller = state.inner.lock().unwrap().portre.as_ref().map(|p| p.hazir()).unwrap_or_default();
     let kisiler = s
         .peers
         .iter()
@@ -608,6 +619,7 @@ fn durum_al(state: &AppState) -> Durum {
             seviye: p.level,
             ses: p.volume,
             guvenlik: p.safety.clone(),
+            gorsel: gorseller.remove(&p.id),
         })
         .collect();
     Durum {
@@ -676,10 +688,13 @@ fn gorusmeyi_bitir(app: &AppHandle) {
     let st = app.state::<AppState>();
     yayin::yayin_pencereleri_kapat(app);
     st.yayin.lock().unwrap().bitir();
-    let (eng, deneme, room, sohbet, tor, ghost_dir) = {
+    let (eng, deneme, room, sohbet, tor, ghost_dir, portre) = {
         let mut g = st.inner.lock().unwrap();
-        (g.engine.take(), g.deneme.take(), g.room.take(), g.chat.take(), g.tor.take(), g.ghost_dir.take())
+        (g.engine.take(), g.deneme.take(), g.room.take(), g.chat.take(), g.tor.take(), g.ghost_dir.take(), g.portre.take())
     };
+    if let Some(p) = portre {
+        p.stop();
+    }
     if let Some(c) = sohbet {
         c.stop();
     }
@@ -786,6 +801,32 @@ async fn dosya_gonder(state: State<'_, AppState>, yollar: Vec<String>) -> Result
         c.send_file(std::path::Path::new(&y))?;
     }
     Ok(())
+}
+
+/// Kullanıcının kendi görseli (ham WebP; boş: kaldır). Görüşme sürüyorsa odadakilere hemen duyurulur.
+#[tauri::command]
+async fn gorselim(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(b) = request.body() else {
+        return Err("Görsel verisi gelmedi".into());
+    };
+    if !b.is_empty() && portre::webp_boyut(b).is_none() {
+        return Err("Bu görsel kullanılamadı".into());
+    }
+    let g = (!b.is_empty()).then(|| Arc::new(b.clone()));
+    *state.gorselim.lock().unwrap() = g.clone();
+    let p = state.inner.lock().unwrap().portre.clone();
+    if let Some(p) = p {
+        p.ayarla(g);
+    }
+    Ok(())
+}
+
+/// Görüşmedeki bir kişinin görseli (WebP)
+#[tauri::command]
+async fn kisi_gorsel(state: State<'_, AppState>, id: String) -> Result<tauri::ipc::Response, String> {
+    let p = state.inner.lock().unwrap().portre.clone().ok_or("Görüşme yok")?;
+    let g = p.gorsel(parse_id(&id)?).ok_or("Görsel yok")?;
+    Ok(tauri::ipc::Response::new(g.to_vec()))
 }
 
 /// Panodan yapıştırılan görsel (ham bayt; "ad" başlığında dosya adı).
@@ -1155,6 +1196,8 @@ fn main() {
             baglan,
             odaya_katil,
             kisi_ses,
+            gorselim,
+            kisi_gorsel,
             sohbet,
             mesaj_gonder,
             dosya_sec_gonder,

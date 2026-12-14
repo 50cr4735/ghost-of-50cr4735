@@ -42,7 +42,7 @@ Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
 | **Ses değiştirici** (14 efekt) | Kadın, robot, cyborg, iblis, telsiz, mağara… Görüşme sırasında anında değiştirilebilir; değişmiş sesi karşı taraf duyar |
 | **Odalar (8 kişiye kadar)** | Aynı oda adını ve parolayı yazan herkes aynı görüşmede. Herkes herkesi doğrudan duyar; doğrudan bağlanamayan iki kişinin sesi odadaki başka bir üye üzerinden otomatik aktarılır |
 | **Sohbet** | Yazılı mesajlar, görseller (sohbette önizlemeli) ve 8 GB'a kadar dosyalar; doğrudan kişiden kişiye, uçtan uca şifreli, SHA-256 ile doğrulanarak |
-| **Ekran paylaşımı** (720p30 – 4K60) | Ekran kartında yakalama + donanım HEVC ya da H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
+| **Ekran paylaşımı** (720p30 – 4K60) | Ekran kartında yakalama + donanım H.264 (1080p'ye kadar) ya da HEVC (2K ve 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
 | **ChaCha20-Poly1305 + ileri gizlilik** | Parola Argon2id ile anahtara çevrilir; ses, sohbet, dosya ve görüntü her görüşmeye özel, düzenli yenilenen anahtarlarla şifrelenir; güvenlik koduyla araya giren olup olmadığı görülür |
 | **4 dil** | Arayüz Türkçe, İngilizce, Almanca ve Rusça kullanılabilir (giriş ekranında seçilir). İlk açılışta Windows'un dilini seçer |
 | **Ping/RTT, kayıp istatistiği** | 5 saniyede bir bağlantı durumu |
@@ -73,6 +73,11 @@ WebView2'yi kullanır (Chromium'u paketlemez, bu yüzden küçük ve hafiftir). 
 **Giriş ekranı:** her açılışta kısa bir açılış animasyonu (taş büstün hayalete dönüşmesi, sonunda
 "GHOST OF 50cr4735" yazısı), kullanıcı adın, bayraklı dil seçimi, güncelleme denetimi ve bu GitHub sayfasının
 bağlantısı gelir. Ad ve dil yalnızca burada sorulur.
+
+**Görselin:** adının yanındaki yuvarlağa basıp bir görsel seç. Üstteki *GHOST OF …* yazısının solunda uygulama simgesinin
+yerini alır ve görüşmedekiler seni bu görselle görür. Görsel bilgisayarında ortasından kare kesilip 256×256'ya
+küçültülür ve yeniden kodlanır (fotoğraftaki konum gibi gizli bilgiler gitmez), yalnızca görüşmedekilere şifreli olarak
+doğrudan gönderilir. Eski sürüm kullananlar yerine adının baş harflerini görür.
 
 **Mod seçimi:** *Devam et*'ten sonra ekran ikiye bölünür: solda koyu yeşil **Normal**, sağda koyu kırmızı **Ghost**.
 Seçtiğin tarafın renkleri ve manzarası uygulamanın teması olur. Görüşme dışında üstteki **← Geri** bu ekrana,
@@ -337,6 +342,10 @@ paylaş**'ı aç ve **Paylaşmaya başla**'ya bas. Diğerlerinin listesinde *“
 çıkar. İzle'ye basan kişide yayın **ayrı bir pencerede** açılır: çift tıkla ya da **F** ile tam ekran, **M** ile yayın
 sesini kapat, kaydırıcıyla yayın sesini ayarla.
 
+**Kendi yayının:** paylaşırken **Yayınını gör** düğmesi, kodlanmış yayınını ayrı bir pencerede gösterir (ağ kullanmaz ve
+izleyici sayılmaz). Tüm ekranı paylaşıyorsan bu pencere yayında ve ekran görüntülerinde görünmez; yoksa iç içe sonsuz
+görüntü oluşurdu.
+
 **Tek pencere:** *Ne paylaşılsın* listesinde ekranların altında açık pencereler de vardır. Pencere seçersen masaüstün,
 bildirimlerin ve diğer pencerelerin görünmez; ses de yalnızca o programdan gelir. Pencere boyutunu değiştirebilirsin,
 pencere kapanınca paylaşım da biter. Simge durumuna küçültülen pencerenin görüntüsü donar. Tarayıcıda ses bütün
@@ -390,9 +399,9 @@ sekmelerden gelir. Dosya Gezgini gibi başka programları başlatan programları
   bir anahtar kare ister ve görüntü kısa bir duraklamayla toparlanır (bozuk/yeşil görüntü gösterilmez).
 
 **Nasıl çalışıyor?** Windows Graphics Capture ekranı (fare imleci dahil) ekran kartı belleğine yakalar →
-Direct3D 11 video işlemcisi görüntüyü NV12'ye çevirip ölçekler → Media Foundation üzerinden **donanım HEVC ya da
-H.264** kodlayıcı (izleyenlerin hepsinin bilgisayarı çözebiliyorsa HEVC, çünkü aynı bit hızında belirgin daha iyi
-görünür; yoksa H.264, geçiş yayın sürerken olur; düşük gecikme, B karesiz; Intel'de tepe sınırlı değişken bit hızı, çünkü Quick Sync sabit bit hızı
+Direct3D 11 video işlemcisi görüntüyü NV12'ye çevirip ölçekler → Media Foundation üzerinden **donanım H.264 ya da
+HEVC** kodlayıcı (1080p ve altı H.264, 2K ve üstü HEVC; izleyenlerden biri HEVC çözemiyorsa ya da ekran kartı
+kodlayamıyorsa 2K ve üstü de H.264 gider, geçiş yayın sürerken olur; düşük gecikme, B karesiz; Intel'de tepe sınırlı değişken bit hızı, çünkü Quick Sync sabit bit hızı
 kipinde hız değişikliğini uygulamıyor) → kare 1120 baytlık parçalara bölünür ve bit hızının 1,25 katıyla
 düzgün aralıklarla (pacing, en fazla ~5 ms'lik yığın) gönderilir. Görüntü hiç işlemciye inmez. Her parçada
 gönderim anı vardır; izleyici yolun en kısa gecikmesine göre ne kadar fazladan beklendiğini (kuyruk gecikmesi)
@@ -512,10 +521,11 @@ Paketler (şifrelemenin içinde) `[tür:1][gönderen kimliği:8][…]` biçimind
 (adı ve doğrudan ulaşabildiği kişileri taşır), 3 pong, 4 aktar, 5 aktarıldı, 6 ayrıldım; sohbet: 7 mesaj,
 8 mesaj onayı, 9 dosya parçası isteği, 10 dosya parçası, 11 dosya artık yok; ekran paylaşımı: 21 yayının bilgisayar
 sesi, 22 yayın bilgisi, 23 izliyorum/bıraktım, 24 görüntü parçası (gönderim anıyla), 25 eksik parça isteği
-(NACK), 26 kayıp + kuyruk gecikmesi bildirimi / anahtar kare isteği; 27 "sesin yedek kopyasını da yolla" evet/hayır. (16–20 önceki yayın biçimiydi; artık
+(NACK), 26 kayıp + kuyruk gecikmesi bildirimi / anahtar kare isteği; 27 "sesin yedek kopyasını da yolla" evet/hayır; 28 kullanıcı görselleri. (16–20 önceki yayın biçimiydi; artık
 kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilmedikleri türleri yok sayar.
 
 - `src/engine.rs`: ses motoru (kişi tablosu, mesh gönderim, aktarma, kişi başı jitter/çözücü, karıştırma, istatistikler). CLI ve arayüz bunu kullanır
+- `src/portre.rs`: görüşmedekilerin kullanıcı görselleri (duyuru, parçaların istenmesi, denetim)
 - `src/room.rs`: oda — anahtar türetme, buluşma, "oda dolu" denetimi, adres duyurusu
 - `src/signal.rs`: elle yazılmış küçük MQTT 3.1.1 istemcisi (buluşma; üç sunucuya birden bağlanır)
 - `src/chat.rs`: sohbet — güvenilir mesajlar (onay/yeniden gönderme), alıcı güdümlü dosya aktarımı, SHA-256 doğrulama

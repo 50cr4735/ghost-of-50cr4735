@@ -42,7 +42,7 @@ The app is kept simple, but the parts that decide call quality are all there:
 | **Voice changer** (14 effects) | Woman, robot, cyborg, demon, walkie-talkie, cave… Switch instantly during a call; the other side hears the changed voice |
 | **Rooms (up to 8 people)** | Everyone who enters the same room name and password ends up in the same call. Everyone hears everyone directly; if two people can't connect directly, their audio is relayed automatically through another member |
 | **Chat** | Text messages, images (previewed in the chat) and files up to 8 GB, sent person to person, end-to-end encrypted and verified with SHA-256 |
-| **Screen sharing** (720p30 to 4K60) | GPU capture + hardware HEVC or H.264 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), hardware decoding for viewers. Can include computer audio |
+| **Screen sharing** (720p30 to 4K60) | GPU capture + hardware H.264 (up to 1080p) or HEVC (2K and 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), hardware decoding for viewers. Can include computer audio |
 | **ChaCha20-Poly1305 + forward secrecy** | The password is turned into a key with Argon2id. Voice, chat, files and video are encrypted with per-call keys that are renewed regularly. A safety code shows whether anyone is in the middle |
 | **4 languages** | The interface is available in Turkish, English, German and Russian (chosen on the start screen). Defaults to the Windows language |
 | **Ping/RTT and loss statistics** | Connection status every 5 seconds |
@@ -74,6 +74,11 @@ with Windows 10/11 (Chromium isn't bundled, which keeps it small and light). Nod
 **Start screen:** every launch opens with a short intro animation (the stone bust turning into the ghost,
 ending on the "GHOST OF 50cr4735" title), your username, language selection with flags, an update check and a link
 to this GitHub page. The name and language are asked only here.
+
+**Your picture:** click the circle next to your name and choose a picture. It replaces the app's logo to the left of
+*GHOST OF …* at the top, and the people in your call see you with it. On your computer the picture is cropped to a
+square, scaled down to 256×256 and re-encoded (so hidden details such as a photo's location aren't sent), then sent
+encrypted only to the people in the call. People on older versions see your initials instead.
 
 **Mode selection:** after *Continue* the screen splits in two: dark green **Normal** on the left, dark red **Ghost**
 on the right. The colors and scenery of the side you choose become the app's theme. Outside a call, **← Back** at the
@@ -358,6 +363,10 @@ On the call screen, **Screen sharing → Share your screen**: pick the screen, r
 *"… is sharing their screen"* with a **Watch** button. Pressing Watch opens the stream **in a separate window**:
 double-click or press **F** for full screen, **M** to mute the stream audio, and use the slider to set its volume.
 
+**Your own stream:** while sharing, **View your stream** shows your encoded stream in a separate window (it uses no
+network and doesn't count as a viewer). If you share the whole screen, this window is left out of the stream and of
+screenshots; otherwise you'd get an endless picture-in-picture.
+
 Maximum per viewer:
 
 | Resolution | 30 FPS | 60 FPS | 120 FPS |
@@ -414,9 +423,9 @@ Maximum per viewer:
   green frames are never shown).
 
 **How does it work?** Windows Graphics Capture grabs the screen (mouse cursor included) into graphics memory →
-the Direct3D 11 video processor converts it to NV12 and scales it → a **hardware HEVC or H.264** encoder via Media
-Foundation (HEVC when every viewer's computer can decode it, because it looks clearly better at the same bit rate;
-otherwise H.264, switching on the fly; low latency, no B-frames; peak-constrained VBR on Intel, because Quick Sync ignores bit rate changes
+the Direct3D 11 video processor converts it to NV12 and scales it → a **hardware H.264 or HEVC** encoder via Media
+Foundation (H.264 up to 1080p, HEVC for 2K and above; if a viewer can't decode HEVC or the graphics card can't encode
+it, 2K and above use H.264 too, switching on the fly; low latency, no B-frames; peak-constrained VBR on Intel, because Quick Sync ignores bit rate changes
 in CBR mode) → each frame is split into 1120-byte chunks and sent at evenly spaced intervals at 1.25× the bit rate
 (pacing, bursts of at most ~5 ms). The image never goes through the CPU. Each chunk carries its send time; every
 250 ms the viewer reports loss and how much extra delay it sees compared to the path's minimum (queuing delay).
@@ -542,10 +551,11 @@ Packets (inside the encryption) look like `[type:1][sender id:8][…]`. Types: 1
 and the people it can reach directly), 3 pong, 4 relay, 5 relayed, 6 left; chat: 7 message, 8 message
 acknowledgement, 9 file chunk request, 10 file chunk, 11 file no longer available; screen sharing: 21 stream
 computer audio, 22 stream info, 23 watching/stopped watching, 24 video chunk (with send time), 25 missing chunk
-request (NACK), 26 loss + queuing delay report / keyframe request; 27 "send me the redundant audio copy" yes/no. (16–20 were the previous streaming format;
+request (NACK), 26 loss + queuing delay report / keyframe request; 27 "send me the redundant audio copy" yes/no; 28 user pictures. (16–20 were the previous streaming format;
 they're no longer used, and streams can't be shared with old versions.) Old versions ignore types they don't know.
 
 - `src/engine.rs`: audio engine (peer table, mesh sending, relaying, per-person jitter buffer and decoder, mixing, statistics). Used by both the CLI and the app
+- `src/portre.rs`: pictures of the people in the call (announcing, requesting chunks, checking)
 - `src/room.rs`: rooms: key derivation, meeting, "room full" check, address announcements
 - `src/signal.rs`: a small hand-written MQTT 3.1.1 client (meeting; connects to three servers at once)
 - `src/chat.rs`: chat: reliable messages (acknowledgements/resends), receiver-driven file transfer, SHA-256 verification

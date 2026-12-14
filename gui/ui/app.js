@@ -354,11 +354,55 @@ function setRowName(row, ad, etiket = ad) {
   if (row.ad === ad && row.name.textContent === etiket) return;
   row.ad = ad;
   putRaw(row.name, etiket);
-  putRaw(row.av, initials(ad));
+  if (!row.av.querySelector("img")) putRaw(row.av, initials(ad));
   row.av.style.setProperty("--h", hue(ad));
+}
+/** Yuvarlağa kişinin görselini koyar; görsel yoksa (ya da açılamazsa) `bos()` eski içeriği geri koyar. */
+function setAvatar(av, url, bos) {
+  const img = av.querySelector("img");
+  if (!url) { if (img) bos(); return; }
+  if (img) { if (img.src !== url) img.src = url; return; }
+  const yeni = document.createElement("img");
+  yeni.alt = "";
+  yeni.onerror = () => { bos(); kotuGorsel.add(yeni.src); };
+  yeni.src = url;
+  av.replaceChildren(yeni);
+}
+const kotuGorsel = new Set();
+
+// Görüşmedekilerin görselleri: kimlik → { ozet, url }. Özet değişince arka uçtan yeniden alınır.
+const gorseller = new Map();
+function kisiGorseli(k) {
+  let g = gorseller.get(k.id);
+  if (!k.gorsel) {
+    if (g) { if (g.url) URL.revokeObjectURL(g.url); gorseller.delete(k.id); }
+    return null;
+  }
+  if (!g) gorseller.set(k.id, (g = { ozet: "", url: null }));
+  if (g.ozet !== k.gorsel) {
+    g.ozet = k.gorsel;
+    const bu = k.gorsel;
+    invoke("kisi_gorsel", { id: k.id }).then((b) => {
+      if (gorseller.get(k.id) !== g || g.ozet !== bu) return;
+      const eski = g.url;
+      g.url = URL.createObjectURL(new Blob([b], { type: "image/webp" }));
+      imza = null; // hemen yeniden çizilsin
+      schedule(0);
+      if (eski) setTimeout(() => URL.revokeObjectURL(eski), 3000);
+    }).catch(() => { if (g.ozet === bu) g.ozet = ""; });
+  }
+  return g.url && !kotuGorsel.has(g.url) ? g.url : null;
+}
+function gorselleriBirak() {
+  for (const g of gorseller.values()) if (g.url) URL.revokeObjectURL(g.url);
+  gorseller.clear();
+  kotuGorsel.clear();
 }
 
 const DURUM_METNI = { baglaniyor: "Bağlanıyor…", bagli: "Bağlı", aktarmali: "Bağlı", koptu: "Bağlantı koptu" };
+
+const avatarSimge = ui.avatar.innerHTML;
+const avatarBos = () => { ui.avatar.innerHTML = avatarSimge; };
 
 function renderPeople(d) {
   // Önce ben, sonra diğerleri (geliş sırasıyla).
@@ -366,6 +410,7 @@ function renderPeople(d) {
   if (!me) { me = makeRow("ben", true); rows.set("ben", me); ui.kisiler.append(me.li); }
   const benim = (room && room.benim) || t("Sen");
   setRowName(me, benim, t("{0} (sen)", benim));
+  setAvatar(me.av, gorselim.url, () => putRaw(me.av, initials(me.ad)));
   put(me.state, d.sessiz ? "Mikrofonun kapalı" : "Sen");
   me.li.dataset.durum = "bagli";
   me.meter = d.sessiz ? 0 : iner(level(d.mik_anlik), me.meter);
@@ -377,6 +422,7 @@ function renderPeople(d) {
     let r = rows.get(k.id);
     if (!r) { r = makeRow(k.id, false); rows.set(k.id, r); ui.kisiler.append(r.li); }
     setRowName(r, k.ad);
+    setAvatar(r.av, kisiGorseli(k), () => putRaw(r.av, initials(r.ad)));
     if (!r.sent) {
       // Bu kişi için daha önce ayarlanmış ses düzeyi
       r.sent = true;
@@ -404,7 +450,7 @@ function renderPeople(d) {
     r.av.classList.toggle("talking", (k.durum === "bagli" || k.durum === "aktarmali") && r.meter > 0.45);
   }
   for (const [id, r] of rows) {
-    if (!seen.has(id)) { r.li.remove(); rows.delete(id); }
+    if (!seen.has(id)) { r.li.remove(); rows.delete(id); if (id !== "ben") kisiGorseli({ id }); }
   }
   put(ui.odaSayi, `${d.kisiler.length + 1}/${d.en_fazla}`);
   setHidden(ui.yalniz, d.kisiler.length > 0);
@@ -417,6 +463,8 @@ function renderPeople(d) {
 function clearPeople() {
   for (const r of rows.values()) r.li.remove();
   rows.clear();
+  gorselleriBirak();
+  setAvatar(ui.avatar, null, avatarBos);
 }
 
 // ── Sohbet ───────────────────────────────────────────────────
@@ -1160,6 +1208,7 @@ async function poll() {
     }
   }
   if (d.hedef) put(ui.pAdres, d.hedef);
+  setAvatar(ui.avatar, d.kisiler.length ? kisiGorseli(d.kisiler[0]) : null, avatarBos);
 
   // Seviye göstergeleri (hızlı yükselir, yavaş düşer)
   meterMik = d.sessiz ? 0 : iner(level(d.mik_anlik), meterMik);
@@ -1189,7 +1238,7 @@ const yui = {
   liste: $("yayinlar"), paylas: $("paylas"), form: $("paylas-form"), ekran: $("y-ekran"), kalite: $("y-kalite"), fps: $("y-fps"),
   ses: $("y-ses"), not: $("y-not"), baslat: $("y-baslat"), vazgec: $("y-vazgec"), acik: $("yayin-acik"),
   izleyici: $("y-izleyici"), bilgi: $("y-bilgi"), mSes: $("m-yayin-ses"), durdur: $("y-durdur"),
-  yenile: $("y-yenile"), sesAd: $("y-ses-ad"), sesNot: $("y-ses-not"), ne: $("y-ne"),
+  yenile: $("y-yenile"), gor: $("y-gor"), sesAd: $("y-ses-ad"), sesNot: $("y-ses-not"), ne: $("y-ne"),
 };
 const share = { list: null, rows: new Map(), known: new Set(), err: null, meter: 0, busy: false };
 
@@ -1270,7 +1319,8 @@ function screenOf() {
   return list.find((e) => String(e.no) === no) || share.list.ekranlar[0] || share.list.pencereler[0];
 }
 
-const RES_NAME = { 720: "720p (HD)", 1080: "1080p (Full HD)", 1440: "2K (1440p)", 2160: "4K (2160p)" };
+// Biçimi arka uç seçer (bkz. video/transport.rs `bicim`): 1080p ve altı H.264, üstü HEVC.
+const RES_NAME = { 720: "720p (HD) · H.264", 1080: "1080p (Full HD) · H.264", 1440: "2K (1440p) · HEVC", 2160: "4K (2160p) · HEVC" };
 
 /** Seçili çözünürlük + kare hızı → kalite kaydı */
 function chosenQuality() {
@@ -1384,11 +1434,15 @@ function renderShare(d) {
     setHidden(yui.paylas, true);
     setHidden(yui.form, true);
     put(yui.ne, y.pencere ? "Bir pencereni paylaşıyorsun" : "Ekranını paylaşıyorsun");
+    put(yui.gor.lastElementChild, y.izliyorum ? "Yayın pencereni öne getir" : "Yayınını gör");
     put(yui.izleyici, y.izleyici ? t("{0} kişi izliyor", y.izleyici) : "Henüz izleyen yok");
     const enc = shortEnc(y.kodlayici);
-    put(yui.bilgi, y.izleyici
+    put(yui.bilgi, y.izleyici || y.izliyorum
       ? `${y.genislik}×${y.yukseklik} · ${y.fps_anlik}/${y.fps} FPS · ${mbps(y.kbps)} Mbps · ${y.bicim} · ${enc}`
       : `${y.genislik}×${y.yukseklik} · ${y.fps} FPS · ${enc} · izleyen olunca gönderilir`);
+    // Seçilen kural uygulanamadıysa nedenini söyle
+    const tip = y.yukseklik > 1080 && y.bicim === "H.264" && y.izleyici ? t("HEVC kullanılamadı: izleyenlerden biri çözemiyor ya da ekran kartın bu biçimde kodlayamıyor.") : "";
+    if (yui.bilgi.title !== tip) yui.bilgi.title = tip;
     setHidden(yui.mSes.parentElement, !y.ses);
     share.meter = iner(Math.min(1, y.ses_duzey * 1.6), share.meter);
     meter(yui.mSes, share.meter);
@@ -1435,6 +1489,7 @@ yui.kalite.addEventListener("change", () => fillFps());
 yui.fps.addEventListener("change", qualityNote);
 yui.baslat.addEventListener("click", startShare);
 yui.durdur.addEventListener("click", stopShare);
+yui.gor.addEventListener("click", () => invoke("yayin_ac", { id: null }).catch((e) => toast(String(e), "warn")));
 
 function setVolume(v, send = true) {
   ui.vol.value = v;
@@ -1639,6 +1694,52 @@ function syncProfil() {
   putRaw(b, kullaniciAdi || "50cr4735");
   b.title = b.textContent;
 }
+// Kullanıcı görseli: kare kesilip küçültülür ve yeniden kodlanır (fotoğraftaki konum gibi gizli bilgiler de böylece
+// silinir). Üstteki uygulama simgesinin yerinde ve görüşmede herkesin listesinde görünür.
+const gorselim = { url: String(store.get("gorsel", "") || "") };
+const GORSEL_BOY = 256, GORSEL_EN_COK = 38000; // src/portre.rs en çok 38.400 bayt kabul eder
+function syncGorsel() {
+  const var_ = !!gorselim.url, b = $("g-gorsel"), img = b.querySelector("img");
+  b.classList.toggle("dolu", var_);
+  b.title = var_ ? "Görseli değiştir" : "Görsel ekle (görüşmedekiler seni bununla görür)";
+  if (var_) img.src = gorselim.url; else img.removeAttribute("src");
+  setHidden(img, !var_);
+  setHidden($("g-gorsel-sil"), !var_);
+  $("marka-gorsel").src = gorselim.url || "img/marka.png";
+  const ham = var_ ? Uint8Array.from(atob(gorselim.url.split(",")[1] || ""), (c) => c.charCodeAt(0)) : new Uint8Array(0);
+  return invoke("gorselim", ham);
+}
+function gorselYaz(url) {
+  gorselim.url = url;
+  store.set("gorsel", url);
+  return syncGorsel();
+}
+async function gorselSec(dosya) {
+  try {
+    const r = await createImageBitmap(dosya);
+    const kenar = Math.min(r.width, r.height);
+    const c = document.createElement("canvas");
+    c.width = c.height = GORSEL_BOY;
+    const x = c.getContext("2d");
+    x.imageSmoothingQuality = "high";
+    x.drawImage(r, (r.width - kenar) / 2, (r.height - kenar) / 2, kenar, kenar, 0, 0, GORSEL_BOY, GORSEL_BOY);
+    r.close();
+    for (const k of [0.9, 0.8, 0.65, 0.5, 0.3]) {
+      const url = c.toDataURL("image/webp", k);
+      if (!url.startsWith("data:image/webp")) break;
+      if ((url.length - 23) * 0.75 <= GORSEL_EN_COK) return await gorselYaz(url);
+    }
+  } catch {}
+  toast("Bu görsel açılamadı. PNG, JPG ya da WebP dene.", "warn");
+}
+$("g-gorsel").addEventListener("click", () => $("g-gorsel-dosya").click());
+$("g-gorsel-dosya").addEventListener("change", (e) => {
+  const d = e.target.files[0];
+  e.target.value = ""; // aynı dosya yeniden seçilebilsin
+  if (d) gorselSec(d);
+});
+$("g-gorsel-sil").addEventListener("click", () => gorselYaz("").catch(() => {}));
+
 function introErr(msg) {
   const el = $("g-hata");
   put(el, msg);
@@ -2024,6 +2125,7 @@ ui.yanki.checked = store.get("yanki", true);
 setVolume(store.get("ses", 100), false);
 kullaniciAdi = String(store.get("ad", "") || "").trim();
 syncProfil();
+syncGorsel().catch(() => gorselYaz("").catch(() => {}));
 ui.oda.value = store.get("oda", "");
 setPrivacy(false);
 setMode(mode);

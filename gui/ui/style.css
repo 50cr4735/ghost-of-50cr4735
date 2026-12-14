@@ -223,6 +223,7 @@ button:focus-visible, summary:focus-visible, .toggle input:focus-visible + .sw {
   transition: border-color .3s, color .3s;
 }
 .avatar svg { width: 22px; height: 22px; }
+.avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; background: var(--field); }
 .avatar.live { border-color: var(--accent); color: var(--accent); }
 .avatar.talking { box-shadow: 0 0 0 3px rgb(var(--a1) / .22); }
 .peer-info { flex: 1; min-width: 0; }
@@ -582,8 +583,21 @@ button.mod-simge { padding: 0; border: 0; cursor: pointer; transition: box-shado
 .lang-grid button[aria-checked="true"] { border-color: rgb(var(--a1) / .55); color: var(--text);
   background: linear-gradient(180deg, rgb(var(--a1) / .09), rgb(var(--a2) / .04)); }
 .lang-grid .flag { width: 30px; height: 20px; }
-.intro-note { margin: -2px 0 0; font-size: 11.5px; line-height: 1.4; color: var(--faint); text-align: center; }
-.intro-note b { color: var(--muted); font-weight: 600; }
+/* Kullanıcı görseli + adı */
+.kimlik { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; gap: 14px; }
+.gorsel-kutu { position: relative; width: 64px; height: 64px; }
+.gorsel-sec { width: 64px; height: 64px; padding: 0; display: grid; place-items: center; border-radius: 50%; overflow: hidden;
+  border: 1.5px dashed var(--border-strong); background: var(--field); color: var(--muted); transition: border-color .15s, color .15s; }
+.gorsel-sec:hover, .gorsel-sec:focus-visible { border-color: var(--accent); color: var(--accent); }
+.gorsel-sec svg { width: 24px; height: 24px; }
+.gorsel-sec img { width: 100%; height: 100%; object-fit: cover; }
+.gorsel-sec.dolu { border: 2px solid rgb(var(--a1) / .55); }
+.gorsel-sec.dolu svg { display: none; }
+.gorsel-sil { position: absolute; top: -3px; right: -5px; width: 22px; height: 22px; padding: 0; display: grid; place-items: center;
+  border-radius: 50%; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--muted); }
+.gorsel-sil[hidden] { display: none; }
+.gorsel-sil:hover { color: var(--text); }
+.gorsel-sil svg { width: 12px; height: 12px; }
 .intro-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .gh-link { display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 5px 11px 5px 8px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 12px; }

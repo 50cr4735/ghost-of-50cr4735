@@ -107,6 +107,7 @@ let hevcAra = 30000;
 function hevcBildir(v) {
   hevc = v;
   invoke("yayin_hevc", { var: v }).catch(() => {});
+  if (v && info && info.ben) invoke("yayin_anahtar").catch(() => {});
 }
 function hevcYok() {
   hevcHata.length = 0;
@@ -229,6 +230,13 @@ async function loop() {
       stat.bytes += len;
       if (key) {
         const c = codecOf(data);
+        if (info.ben && !hevc && c && c.startsWith("hev1")) {
+          // Kendi yayınımız başkalarının biçimini değiştirmez: onlar HEVC izlemeyi sürdürür.
+          waitKey = true;
+          codec = "";
+          status("Yayının HEVC ile gidiyor ama bu bilgisayar HEVC'yi çözemiyor. İzleyenler yayını görüyor.", true);
+          continue;
+        }
         if (c && (c !== codec || String(gorunen) !== boyut || dec.state !== "configured")) {
           const cfg = await configFor(c);
           if (!cfg) {

@@ -48,7 +48,7 @@ const KIND_RELAYED: u8 = 5;
 const KIND_BYE: u8 = 6;
 /// Yayın sesi (bilgisayar sesi): `[21][kimlik][sıra:4][uzunluk:2][kare][önceki kare]` — yalnızca izleyicilere
 pub const KIND_STREAM_AUDIO: u8 = 21;
-/// Bu ve sonraki türler modüllere aittir (`Net::set_handler`): 7–12 sohbet/dosya, 16–20 görüntü.
+/// Bu ve sonraki türler modüllere aittir (`Net::set_handler`): 7–12 sohbet/dosya, 16–20 görüntü, 28 kullanıcı görselleri.
 pub const KIND_EXT_MIN: u8 = 7;
 /// Ekran görüntüsü parçaları (video::transport): başkası üzerinden aktarılmaz.
 pub const KIND_VIDEO_DATA: u8 = 24;
@@ -1115,6 +1115,10 @@ impl Net {
     }
     pub fn is_running(&self) -> bool {
         self.0.running.load(Ordering::Relaxed)
+    }
+    /// Ghost görüşmesi mi (Tor)?
+    pub fn ghost(&self) -> bool {
+        self.0.ghost
     }
     /// `kind` (≥ `KIND_EXT_MIN`) türündeki paketler bu fonksiyona gelir.
     /// Bu kişiye sesin yedek kopyası da gitmeli mi? (ses kaybı bildirdiyse ya da durumunu bilmiyorsak)

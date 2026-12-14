@@ -49,6 +49,7 @@
     <symbol id="i-github" viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4.5 7.5h3L9 5h6l1.5 2.5h3A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18V9a1.5 1.5 0 0 1 1.5-1.5z"/><circle cx="12" cy="13" r="3.6"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></symbol>
   </svg>
 
@@ -61,10 +62,17 @@
       <button id="g-muzik" class="intro-sound muzik-dugme" type="button" aria-pressed="true"><svg><use href="#i-volume"/></svg></button>
     </div>
     <div class="intro-body">
-      <label class="field">
-        <span>Kullanıcı adın</span>
-        <input id="g-ad" maxlength="40" placeholder="Odadakiler seni bu adla görür" autocomplete="off" spellcheck="false">
-      </label>
+      <div class="kimlik">
+        <div class="gorsel-kutu">
+          <button id="g-gorsel" class="gorsel-sec" type="button" title="Görsel ekle (görüşmedekiler seni bununla görür)"><svg><use href="#i-camera"/></svg><img alt="" hidden></button>
+          <button id="g-gorsel-sil" class="gorsel-sil" type="button" title="Görseli kaldır" aria-label="Görseli kaldır" hidden><svg><use href="#i-x"/></svg></button>
+          <input id="g-gorsel-dosya" type="file" accept="image/*" hidden>
+        </div>
+        <label class="field">
+          <span>Kullanıcı adın</span>
+          <input id="g-ad" maxlength="40" placeholder="Odadakiler seni bu adla görür" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
       <p id="g-hata" class="err" hidden></p>
       <div class="field">
         <span>Dil</span>
@@ -76,7 +84,6 @@
         </div>
       </div>
       <button id="g-devam" class="btn primary" type="button"><span>Devam et</span><svg><use href="#i-arrow"/></svg></button>
-      <p class="intro-note" data-i18n>Pencereyi kapatsan da uygulama sağ alttaki simge alanında çalışmaya devam eder (simge görünmüyorsa <b>^</b> okuna tıkla). Tamamen kapatmak için simgeye sağ tıklayıp <b>Çıkış</b>'ı seç.</p>
       <div class="update-row">
         <span id="g-guncel-yazi" class="update-text">Sürüm denetleniyor…</span>
         <button id="g-guncel-btn" class="mini-btn" type="button">Güncellemeleri denetle</button>
@@ -120,7 +127,7 @@
   </section>
 
   <header class="top">
-    <div id="marka" class="brand" role="button" tabindex="0" title="Giriş ekranına dön"><img class="logo" src="img/marka.png" alt=""><span class="ad" translate="no"><small>Ghost of</small><b id="marka-ad">50cr4735</b></span></div>
+    <div id="marka" class="brand" role="button" tabindex="0" title="Giriş ekranına dön"><img id="marka-gorsel" class="logo" src="img/marka.png" alt=""><span class="ad" translate="no"><small>Ghost of</small><b id="marka-ad">50cr4735</b></span></div>
     <div class="top-bar">
       <button id="profil" class="profile-btn" type="button" title="Mod seçimine dön"><svg><use href="#i-back"/></svg><span>Geri</span></button>
       <div class="mod-kutu">
@@ -392,6 +399,7 @@
           <div class="live-row"><span class="rec"></span><b id="y-ne">Ekranını paylaşıyorsun</b><span id="y-izleyici" class="muted"></span></div>
           <div id="y-bilgi" class="muted mono">—</div>
           <div class="bar slim"><i id="m-yayin-ses"></i></div>
+          <button id="y-gor" class="btn soft" type="button"><svg><use href="#i-eye"/></svg><span>Yayınını gör</span></button>
           <button id="y-durdur" class="btn danger stop" type="button"><span>Paylaşımı durdur</span></button>
         </div>
       </div>

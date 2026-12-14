@@ -3,7 +3,7 @@
 //!
 //! Paketler (şifreli kanalın içinde, `[tür][gönderen]` başlığından sonra):
 //! - 22 BİLGİ    `[yayın:4][en:2][boy:2][fps:1][kbps:4][bayrak:1]`        her saniye herkese (bayrak b7 = bitti)
-//! - 23 İZLE     `[yayın:4][açık:1][çözebildiği:1]`                        izleyiciden her saniye (b0 = HEVC, b1 = 1280×720'den büyük HEVC; eski sürümler göndermez)
+//! - 23 İZLE     `[yayın:4][açık:1][çözebildiği:1]`                        izleyiciden her saniye (b0 = HEVC, b1 = 1280×720'den büyük HEVC; HEVC yalnızca 1080p'nin üstünde kullanılır; eski sürümler göndermez)
 //! - 24 GÖRÜNTÜ  `[yayın:4][kare:4][parça:2][adet:2][bayrak:1][zaman:4][gönderim:4][veri]` (bayrak b0 = anahtar kare)
 //! - 25 EKSİK    `[yayın:4][n:1]{[kare:4][k:1][parça:2 × k]}`             k = 0: karenin tamamı
 //! - 26 BİLDİRİM `[yayın:4][alınan:4][kayıp:4][bayt:4][anahtar iste:1][kuyruk gecikmesi ms:2][süre ms:2]`
@@ -52,8 +52,11 @@ pub const ENCODE_HOLD_MS: f64 = 100.0;
 /// Kuyrukta (yeni kare gelmeden önce) bu kadar birikme varsa artık gecikme demek: kuyruk boşaltılır.
 const FLUSH_MS: f64 = 3000.0;
 
-/// Görüntünün sıkıştırma biçimi. Herkes H.264 çözebilir; HEVC aynı bit hızında daha iyi görüntü verir ama
-/// yalnızca bütün izleyiciler çözebildiğini bildirirse kullanılır.
+/// Bu yüksekliğe kadar (1080p ve altı) hep H.264, üstünde (2K, 4K) HEVC.
+const H264_BOY: u16 = 1080;
+
+/// Görüntünün sıkıştırma biçimi: 1080p ve altı H.264, 2K ve üstü HEVC. HEVC'yi çözemeyen bir izleyici varsa o
+/// yayında da H.264 kullanılır (herkes çözebilir); yoksa o kişi hiç görüntü alamazdı.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Bicim {
     #[default]
@@ -169,6 +172,8 @@ pub(crate) struct OutState {
     ses_kisma: Instant,
     /// Kodlayıcının son denetim aralığında ürettiği bayt
     produced: usize,
+    /// Yalnızca kendi önizlememiz varken en yüksek hızla kodlanır; ağ için ayarlanmış hız burada bekler.
+    ag_hizi: Option<u32>,
 }
 
 /// Yolda bu kadar (ms) kuyruk sürüyorsa hat doluyor demektir
@@ -280,9 +285,18 @@ impl Hiz {
     }
 }
 
+/// Yayıncının kendi yayınını izlemesi: kodlanan kareler ağa uğramadan buraya gelir.
+struct Onizleme {
+    sink: FrameSink,
+    hevc: bool,
+}
+
 pub(crate) struct OutInner {
     net: Net,
     pub(crate) st: Mutex<OutState>,
+    /// (kilit sırası: önce `st`, sonra bu)
+    onizleme: Mutex<Option<Onizleme>>,
+    onizleniyor: AtomicBool,
     key_wanted: AtomicBool,
     target_kbps: AtomicU32,
     watcher_count: AtomicUsize,
@@ -323,7 +337,10 @@ impl StreamOut {
                 bicim: Bicim::H264,
                 yeniden: HashMap::new(),
                 produced: 0,
+                ag_hizi: None,
             }),
+            onizleme: Mutex::new(None),
+            onizleniyor: AtomicBool::new(false),
             key_wanted: AtomicBool::new(true),
             watcher_count: AtomicUsize::new(0),
             running: AtomicBool::new(true),
@@ -366,14 +383,49 @@ impl StreamOut {
         self.inner.watcher_count.load(Ordering::Relaxed)
     }
 
-    /// Kodlanacak biçim: HEVC yalnızca şu anki izleyicilerin hepsi çözebiliyorsa. Çözemeyen biri gelince hemen
-    /// H.264'e dönülür; o gidince biçim ileri geri oynamasın diye `HEVC_BEKLE` kadar beklenir.
+    /// Kareler birine (izleyici ya da kendi önizlememiz) gidiyor mu? Gitmiyorsa ekran yakalanmaz.
+    pub fn izleniyor(&self) -> bool {
+        self.watchers() > 0 || self.inner.onizleniyor.load(Ordering::Relaxed)
+    }
+
+    /// Yayıncının kendi yayınını görmesi: kodlanan her kare `sink`'e de verilir (None: kapat).
+    /// `hevc`: bu bilgisayar HEVC çözebiliyor.
+    pub fn onizle(&self, sink: Option<(FrameSink, bool)>) {
+        let i = &self.inner;
+        let var = sink.is_some();
+        *i.onizleme.lock().unwrap() = sink.map(|(sink, hevc)| Onizleme { sink, hevc });
+        i.onizleniyor.store(var, Ordering::Relaxed);
+        if var {
+            i.key_wanted.store(true, Ordering::Release);
+        }
+    }
+
+    pub fn onizleme_hevc(&self, var: bool) {
+        if let Some(o) = self.inner.onizleme.lock().unwrap().as_mut() {
+            o.hevc = var;
+        }
+    }
+
+    /// Önizleme takıldı: anahtar kare üret (izleyicilerin isteğiyle aynı sınırla).
+    pub fn anahtar_iste(&self) {
+        self.inner.anahtar_iste(&mut self.inner.st.lock().unwrap(), Instant::now());
+    }
+
+    /// Kodlanacak biçim: 1080p ve altı H.264, üstü HEVC. HEVC çözemeyen bir izleyici gelince H.264'e dönülür; o gidince
+    /// biçim ileri geri oynamasın diye `HEVC_BEKLE` kadar beklenir. Kendi önizlememiz başkalarının biçimini değiştirmez.
     pub fn bicim(&self) -> Bicim {
         let mut st = self.inner.st.lock().unwrap();
-        if st.watchers.is_empty() {
-            return st.bicim; // izleyici tam şu an gitti: boşuna geçiş yapma
+        if st.info.height <= H264_BOY {
+            return Bicim::H264;
         }
-        let gerek = if st.info.width > 1280 || st.info.height > 720 { COZER_HEVC | COZER_HEVC_BUYUK } else { COZER_HEVC };
+        if st.watchers.is_empty() {
+            return match &*self.inner.onizleme.lock().unwrap() {
+                Some(o) if o.hevc => Bicim::Hevc,
+                Some(_) => Bicim::H264,
+                None => st.bicim, // izleyici tam şu an gitti: boşuna geçiş yapma
+            };
+        }
+        let gerek = COZER_HEVC | COZER_HEVC_BUYUK;
         if st.watchers.values().any(|w| w.cozer & gerek != gerek) {
             st.h264_gerek = Some(Instant::now());
         }
@@ -410,6 +462,9 @@ impl StreamOut {
     /// Kodlanmış kareyi gönderir (izleyici yoksa atar).
     pub fn push(&self, f: EncodedFrame) {
         let i = &self.inner;
+        if let Some(o) = i.onizleme.lock().unwrap().as_mut() {
+            (o.sink)(f.clone());
+        }
         let mut st = i.st.lock().unwrap();
         let frame = st.next_frame;
         st.next_frame = st.next_frame.wrapping_add(1);
@@ -503,6 +558,13 @@ impl OutInner {
         bytes as f64 * 8.0 / (self.target_kbps.load(Ordering::Relaxed) as f64 * 1.25).max(1.0)
     }
 
+    fn anahtar_iste(&self, st: &mut OutState, now: Instant) {
+        if now - st.last_key_req > Duration::from_millis(300) {
+            st.last_key_req = now;
+            self.key_wanted.store(true, Ordering::Release);
+        }
+    }
+
     fn on_watch(&self, from: u64, b: &[u8]) {
         if b.len() < 5 {
             return;
@@ -521,6 +583,9 @@ impl OutInner {
         } else {
             st.watchers.insert(from, Watcher { last: now, loss: 0.0, fb_at: now - Duration::from_secs(10), cozer, qdelay: 0.0, once: 0.0, recv_kbps: 0.0 });
             self.key_wanted.store(true, Ordering::Release); // yeni izleyici anahtar kareyle başlasın
+            if let Some(k) = st.ag_hizi.take() {
+                self.target_kbps.store(k, Ordering::Relaxed);
+            }
         }
         self.watcher_count.store(st.watchers.len(), Ordering::Relaxed);
     }
@@ -602,9 +667,8 @@ impl OutInner {
                 w.recv_kbps = be32(&b[12..]) as f64 * 8.0 / ms;
             }
         }
-        if b[16] != 0 && now - st.last_key_req > Duration::from_millis(300) {
-            st.last_key_req = now;
-            self.key_wanted.store(true, Ordering::Release);
+        if b[16] != 0 {
+            self.anahtar_iste(&mut st, now);
         }
     }
 
@@ -644,6 +708,15 @@ impl OutInner {
                     last_ctl = now;
                     let produced_kbps = st.produced as f64 * 8.0 / span / 1000.0;
                     st.produced = 0;
+                    let tavan = if st.bicim == Bicim::Hevc { (st.max_kbps as f64 * HEVC_ORAN) as u32 } else { st.max_kbps };
+                    if !st.watchers.is_empty() || !self.onizleniyor.load(Ordering::Relaxed) {
+                        if let Some(k) = st.ag_hizi.take() {
+                            self.target_kbps.store(k, Ordering::Relaxed);
+                        }
+                    } else {
+                        let k = self.target_kbps.swap(tavan.max(MIN_KBPS), Ordering::Relaxed);
+                        st.ag_hizi.get_or_insert(k);
+                    }
                     let fresh: Vec<&Watcher> = st.watchers.values().filter(|w| now - w.fb_at < Duration::from_millis(1500)).collect();
                     if !fresh.is_empty() {
                         // Yalnızca yoldaki kuyruk: kodlayıcının hedeften fazla üretmesi ağ tıkanması değildir
@@ -672,7 +745,6 @@ impl OutInner {
                             let local_ms = self.queue_ms(st.queued_bytes);
                             eprintln!("[iz] qd {qd:.0} ms, kayıp {:.3}, ulaşan {rr:.0} kbps, üretilen {produced_kbps:.0} kbps, hedef {cur:.0} → {next:.0}, kuyruk {} B ({local_ms:.0} ms)", loss, st.queued_bytes);
                         }
-                        let tavan = if st.bicim == Bicim::Hevc && st.info.height > 1080 { (st.max_kbps as f64 * HEVC_ORAN) as u32 } else { st.max_kbps };
                         // Önce ses: hat darken sesimiz birine bozuk gidiyorsa yayın yarı hıza kadar yer açar.
                         let t = tavan as f64;
                         if st.hiz.dar_hat(now) && self.net.sesim_bozuk() {

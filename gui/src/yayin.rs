@@ -1,8 +1,9 @@
 //! Ekran paylaşımı (yayın) komutları.
 //!
-//! Yayıncı: ekran → donanım H.264 ya da (izleyenlerin hepsi çözebiliyorsa) HEVC → yalnızca izleyenlere. İzleyici: her yayın ayrı bir pencerede
+//! Yayıncı: ekran → donanım H.264 (1080p ve altı) ya da HEVC (2K ve üstü) → yalnızca izleyenlere. İzleyici: her yayın ayrı bir pencerede
 //! (`yayin-<kimlik>`) açılır; o pencere ekran kartı açık ayrı bir WebView2 ortamında çalışır ve
-//! kareleri WebCodecs ile donanımda çözer. Kareler `yayin_kare` ile toplu çekilir.
+//! kareleri WebCodecs ile donanımda çözer. Kareler `yayin_kare` ile toplu çekilir. Kendi yayınımız da aynı pencerede
+//! açılır (kimlik bizimki): kareler kodlayıcıdan doğrudan gelir, ağa uğramaz.
 
 use crate::{blocking, AppState};
 use mokoko::engine::Engine;
@@ -56,8 +57,31 @@ struct KuyrukIc {
 
 const KUYRUK_EN_FAZLA: usize = 24 << 20;
 
+/// İzlenen yayının kaynağı
+#[derive(Clone)]
+enum Alici {
+    Ag(Arc<StreamIn>),
+    /// Kendi yayınımız
+    Ben(Arc<StreamOut>),
+}
+
+impl Alici {
+    fn birak(&self) {
+        match self {
+            Alici::Ag(r) => r.stop(),
+            Alici::Ben(o) => o.onizle(None),
+        }
+    }
+    fn anahtar(&self) {
+        match self {
+            Alici::Ag(r) => r.request_key(),
+            Alici::Ben(o) => o.anahtar_iste(),
+        }
+    }
+}
+
 pub struct Izleme {
-    rx: Arc<StreamIn>,
+    rx: Alici,
     kuyruk: Arc<Kuyruk>,
 }
 
@@ -82,7 +106,7 @@ impl YayinDurumu {
             y.stop(hub.as_deref());
         }
         for (_, i) in self.izlemeler.drain() {
-            i.rx.stop();
+            i.rx.birak();
         }
         if let Some(h) = hub {
             h.stop();
@@ -268,6 +292,10 @@ pub async fn yayin_durdur(app: AppHandle) -> Result<(), String> {
             let mut g = st.yayin.lock().unwrap();
             (g.benim.take(), g.hub.clone())
         };
+        // Kendi yayınımızı izlediğimiz pencere de kapanır.
+        if let Some(w) = hub.as_ref().and_then(|h| app.get_webview_window(&etiket(h.net().my_id()))) {
+            let _ = w.destroy();
+        }
         if let Some(y) = y {
             y.stop(hub.as_deref());
         }
@@ -292,6 +320,8 @@ pub struct Yayinim {
     ses_duzey: f32,
     /// Tüm ekran değil, tek pencere paylaşılıyor
     pencere: bool,
+    /// Kendi yayınımızı izliyoruz
+    izliyorum: bool,
     hata: Option<String>,
 }
 
@@ -326,6 +356,7 @@ pub fn durum(st: &AppState) -> (Option<Yayinim>, Vec<BaskaYayin>) {
             ses: b.ses.is_some(),
             ses_duzey: b.ses.as_ref().map_or(0.0, |s| f32::from_bits(s.level.load(Ordering::Relaxed))),
             pencere: b.pencere,
+            izliyorum: y.hub.as_ref().is_some_and(|h| y.izlemeler.contains_key(&h.net().my_id())),
             hata: b.pipe.error.lock().unwrap().clone(),
         }
     });
@@ -360,24 +391,44 @@ pub fn durum(st: &AppState) -> (Option<Yayinim>, Vec<BaskaYayin>) {
 pub fn imza(benim: &Option<Yayinim>, digerleri: &[BaskaYayin], h: &mut impl std::hash::Hasher) {
     use std::hash::Hash;
     if let Some(b) = benim {
-        (b.genislik, b.yukseklik, b.izleyici, b.bicim, &b.hata, (b.ses_duzey * 12.0) as u8).hash(h);
+        (b.genislik, b.yukseklik, b.izleyici, b.bicim, b.izliyorum, &b.hata, (b.ses_duzey * 12.0) as u8).hash(h);
     }
     for y in digerleri {
         (&y.id, &y.ad, y.genislik, y.yukseklik, y.fps, y.ses, y.izliyorum, y.dogrudan).hash(h);
     }
 }
 
-/// İzleme penceresini açar (açıksa öne getirir).
+fn etiket(kimlik: u64) -> String {
+    format!("yayin-{kimlik:016x}")
+}
+
+fn kendi_ad() -> String {
+    crate::metin(["Senin yayının", "Your stream", "Deine Übertragung", "Твоя трансляция"]).into()
+}
+
+/// İzleme penceresini açar (açıksa öne getirir). `id` yoksa kendi yayınımız.
 #[tauri::command]
-pub async fn yayin_ac(app: AppHandle, id: String) -> Result<(), String> {
-    let from = crate::parse_id(&id)?;
-    let label = format!("yayin-{from:016x}");
+pub async fn yayin_ac(app: AppHandle, id: Option<String>) -> Result<(), String> {
+    // Kendi yayınımızsa: paylaşılan bir pencere mi, tüm ekran mı?
+    let mut kendi = None;
+    let from = match &id {
+        Some(i) => crate::parse_id(i)?,
+        None => {
+            let st = app.state::<AppState>();
+            let y = st.yayin.lock().unwrap();
+            kendi = Some(y.benim.as_ref().ok_or("Şu an ekranını paylaşmıyorsun")?.pencere);
+            y.hub.as_ref().ok_or("Görüşme yok")?.net().my_id()
+        }
+    };
+    let label = etiket(from);
     if let Some(w) = app.get_webview_window(&label) {
         let _ = w.unminimize();
         let _ = w.set_focus();
         return Ok(());
     }
-    let ad = {
+    let ad = if kendi.is_some() {
+        kendi_ad()
+    } else {
         let st = app.state::<AppState>();
         let y = st.yayin.lock().unwrap();
         y.hub.as_ref().and_then(|h| h.net().peer_name(from)).unwrap_or_else(|| crate::metin(["Yayın", "Stream", "Übertragung", "Трансляция"]).into())
@@ -395,6 +446,10 @@ pub async fn yayin_ac(app: AppHandle, id: String) -> Result<(), String> {
         .background_color(tauri::window::Color(0, 0, 0, 255))
         .theme(Some(tauri::Theme::Dark))
         .data_directory(dir)
+        // Veri klasörü ayrı olduğundan seçili dili bilmez: söylenmezse Windows'un dilini alır, uygulamanınkini de değiştirirdi.
+        .initialization_script(format!("localStorage.setItem('mokoko.dil', '\"{}\"')", crate::metin(["tr", "en", "de", "ru"])))
+        // Tüm ekran paylaşılırken kendi yayınını gösteren pencere yayına girmez: yoksa iç içe sonsuz görüntü oluşurdu.
+        .content_protected(kendi == Some(false))
         .additional_browser_args(
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication \
              --disable-background-networking --disable-component-update --disable-sync --disable-extensions --no-pings \
@@ -412,6 +467,8 @@ pub struct IzlemeBilgi {
     yukseklik: u16,
     fps: u8,
     ses: bool,
+    /// Kendi yayınımız
+    ben: bool,
 }
 
 fn from_label(app: &AppHandle, label: &str) -> Result<u64, String> {
@@ -429,43 +486,49 @@ pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow, hevc: bool
         let mut y = st.yayin.lock().unwrap();
         let hub = y.hub.clone().ok_or("Görüşme yok")?;
         if let Some(old) = y.izlemeler.remove(&from) {
-            old.rx.stop();
+            old.rx.birak();
         }
         let kuyruk = Arc::new(Kuyruk { q: Mutex::new(KuyrukIc { need_key: true, ..Default::default() }), cv: Condvar::new() });
         let k = kuyruk.clone();
-        let rx = hub.watch(
-            from,
-            hevc,
-            Box::new(move |f: EncodedFrame| {
-                let mut q = k.q.lock().unwrap();
-                if q.need_key {
-                    if !f.key {
-                        return;
-                    }
-                    q.need_key = false;
-                }
-                if q.bytes + f.data.len() > KUYRUK_EN_FAZLA {
-                    // Pencere kareleri almıyor (donmuş/gizli): biriktirme, sonra anahtar kareden devam.
-                    q.frames.clear();
-                    q.bytes = 0;
-                    q.need_key = true;
-                    q.key_req = true;
+        let sink = Box::new(move |f: EncodedFrame| {
+            let mut q = k.q.lock().unwrap();
+            if q.need_key {
+                if !f.key {
                     return;
                 }
-                q.bytes += f.data.len();
-                q.frames.push_back(f);
-                drop(q);
-                k.cv.notify_all();
-            }),
-        );
+                q.need_key = false;
+            }
+            if q.bytes + f.data.len() > KUYRUK_EN_FAZLA {
+                // Pencere kareleri almıyor (donmuş/gizli): biriktirme, sonra anahtar kareden devam.
+                q.frames.clear();
+                q.bytes = 0;
+                q.need_key = true;
+                q.key_req = true;
+                return;
+            }
+            q.bytes += f.data.len();
+            q.frames.push_back(f);
+            drop(q);
+            k.cv.notify_all();
+        });
+        let ben = from == hub.net().my_id();
+        let (rx, info) = if ben {
+            let out = y.benim.as_ref().ok_or("Şu an ekranını paylaşmıyorsun")?.out.clone();
+            out.onizle(Some((sink, hevc)));
+            let info = out.info();
+            (Alici::Ben(out), Some(info))
+        } else {
+            (Alici::Ag(hub.watch(from, hevc, sink)), hub.stream_of(from))
+        };
         y.izlemeler.insert(from, Izleme { rx, kuyruk });
-        let info = hub.stream_of(from);
         Ok(IzlemeBilgi {
-            ad: hub.net().peer_name(from).unwrap_or_else(|| crate::metin(["Yayın", "Stream", "Übertragung", "Трансляция"]).into()),
+            ad: if ben { Some(kendi_ad()) } else { hub.net().peer_name(from) }.unwrap_or_else(|| crate::metin(["Yayın", "Stream", "Übertragung", "Трансляция"]).into()),
             genislik: info.as_ref().map_or(0, |i| i.width),
             yukseklik: info.as_ref().map_or(0, |i| i.height),
             fps: info.as_ref().map_or(0, |i| i.fps),
-            ses: info.as_ref().is_some_and(|i| i.audio),
+            // Kendi bilgisayarımızın sesini zaten duyuyoruz
+            ses: !ben && info.as_ref().is_some_and(|i| i.audio),
+            ben,
         })
     })
     .await
@@ -496,16 +559,17 @@ pub async fn yayin_kare(app: AppHandle, window: tauri::WebviewWindow) -> Result<
             (std::mem::take(&mut q.frames), kr)
         };
         if key_req {
-            rx.request_key();
+            rx.anahtar();
         }
-        let live = hub.stream_of(from).is_some();
+        let ben = matches!(rx, Alici::Ben(_));
+        let live = ben || hub.stream_of(from).is_some();
         let mut out = Vec::with_capacity(1 + frames.iter().map(|f| 9 + f.data.len()).sum::<usize>());
         // 3: yayın var ama yayıncıyla doğrudan bağlantı yok (görüntü başka üye üzerinden aktarılmaz)
         let durum = if !frames.is_empty() {
             0
         } else if !live {
             1
-        } else if !hub.net().is_direct(from) {
+        } else if !ben && !hub.net().is_direct(from) {
             3
         } else {
             0
@@ -535,7 +599,7 @@ pub async fn yayin_anahtar(app: AppHandle, window: tauri::WebviewWindow) -> Resu
             q.bytes = 0;
             q.need_key = true;
         }
-        i.rx.request_key();
+        i.rx.anahtar();
     }
     Ok(())
 }
@@ -546,8 +610,10 @@ pub async fn yayin_hevc(app: AppHandle, window: tauri::WebviewWindow, var: bool)
     let from = from_label(&app, window.label())?;
     let st = app.state::<AppState>();
     let rx = st.yayin.lock().unwrap().izlemeler.get(&from).map(|i| i.rx.clone());
-    if let Some(r) = rx {
-        r.set_hevc(var);
+    match rx {
+        Some(Alici::Ag(r)) => r.set_hevc(var),
+        Some(Alici::Ben(o)) => o.onizleme_hevc(var),
+        None => {}
     }
     Ok(())
 }
@@ -569,8 +635,13 @@ pub fn birak(app: &AppHandle, label: &str) {
     let Ok(from) = from_label(app, label) else { return };
     let st = app.state::<AppState>();
     let i = st.yayin.lock().unwrap().izlemeler.remove(&from);
-    if let Some(i) = i {
+    match i.map(|i| i.rx) {
+        // Beklemez. Sonraya kalsaydı hemen yeniden açılan pencerenin önizlemesini kapatabilirdi.
+        Some(a @ Alici::Ben(_)) => a.birak(),
         // Durdurma ağ iş parçacığını bekler; arayüz iş parçacığını bekletme.
-        std::thread::spawn(move || i.rx.stop());
+        Some(a) => {
+            std::thread::spawn(move || a.birak());
+        }
+        None => {}
     }
 }

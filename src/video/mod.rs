@@ -196,6 +196,57 @@ mod tests {
         EncodedFrame { data: d, key, ts_ms: n * 16 }
     }
 
+    /// 1080p ve altı H.264, üstü HEVC; kendi önizlememiz izleyici sayılmaz, kareyi ağa uğramadan alır ve yalnızken
+    /// en yüksek hızla kodlanır. Önizleme başkalarının biçimini değiştirmez.
+    #[test]
+    fn bicim_kurali_ve_onizleme() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let bekle = |f: &dyn Fn() -> bool, ad: &str| {
+            let t = Instant::now();
+            while !f() {
+                assert!(t.elapsed() < Duration::from_secs(10), "{ad}");
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let (a, pa) = kisi("a", vec![], 0);
+        let (b, _) = kisi("b", vec![SocketAddr::from(([127, 0, 0, 1], pa))], 0);
+        let (ha, hb) = (VideoHub::start(a.net()), VideoHub::start(b.net()));
+        let out = Arc::new(StreamOut::start(a.net(), StreamInfo { id: 3, width: 2560, height: 1440, fps: 60, kbps: 16000, audio: false, ended: false }));
+        ha.set_out(Some(out.clone()));
+        let ag = out.target_kbps();
+        assert!(!out.izleniyor());
+
+        // Yalnızca önizleme
+        let n = Arc::new(AtomicU32::new(0));
+        let k = n.clone();
+        out.onizle(Some((Box::new(move |_| { k.fetch_add(1, Ordering::Relaxed); }), true)));
+        assert!(out.izleniyor() && out.watchers() == 0 && out.take_key_request());
+        assert_eq!(out.bicim(), Bicim::Hevc);
+        out.onizleme_hevc(false);
+        assert_eq!(out.bicim(), Bicim::H264);
+        for i in 0..5 {
+            out.push(sahte(i, i == 0, 2000));
+        }
+        assert_eq!(n.load(Ordering::Relaxed), 5);
+        bekle(&|| out.target_kbps() == 16000, "önizleme en yüksek hızda değil");
+
+        // Gerçek izleyici: hız ağa göre, biçim onun çözebildiğine göre (önizlememiz HEVC çözemese de)
+        let rx = hb.watch(a.my_id(), true, Box::new(|_| {}));
+        bekle(&|| out.watchers() == 1, "izleyici gelmedi");
+        assert_eq!(out.target_kbps(), ag);
+        assert_eq!(out.bicim(), Bicim::Hevc);
+        for (w, h, b) in [(1920, 1080, Bicim::H264), (1280, 720, Bicim::H264), (2560, 1080, Bicim::H264), (3840, 2160, Bicim::Hevc)] {
+            out.set_format(w, h, 60);
+            assert_eq!(out.bicim(), b, "{w}x{h}");
+        }
+        rx.set_hevc(false);
+        bekle(&|| out.bicim() == Bicim::H264, "HEVC çözemeyen izleyiciye HEVC gidiyor");
+        out.onizle(None);
+        assert!(out.izleniyor());
+        hb.stop();
+        ha.stop();
+    }
+
     /// %3 kayıplı ağda 60 FPS, ~15 Mbps yayın: kareler sırayla, bozulmadan ve neredeyse eksiksiz gelir.
         /// Gerçek Tor ağı: üç kişi (kuran + iki katılan). Katılanlar birbirini kuran üzerinden bulmalı; kuran ekran
     /// paylaşırken izleyenin duyduğu ses kesilmemeli ve gecikmesi patlamamalı. İnternet ister.

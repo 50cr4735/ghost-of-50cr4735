@@ -52,6 +52,10 @@
     "Geri": ["Back", "Zurück", "Назад"],
     "Giriş ekranı": ["Start screen", "Startbildschirm", "Начальный экран"],
     "Giriş ekranına dön": ["Back to the start screen", "Zurück zum Startbildschirm", "Вернуться на начальный экран"],
+    "Görsel ekle (görüşmedekiler seni bununla görür)": ["Add a picture (people in the call see you with it)", "Bild hinzufügen (die Personen im Anruf sehen dich damit)", "Добавить картинку (участники звонка увидят тебя с ней)"],
+    "Görseli değiştir": ["Change the picture", "Bild ändern", "Сменить картинку"],
+    "Görseli kaldır": ["Remove the picture", "Bild entfernen", "Убрать картинку"],
+    "Bu görsel açılamadı. PNG, JPG ya da WebP dene.": ["Couldn't open this picture. Try PNG, JPG or WebP.", "Dieses Bild konnte nicht geöffnet werden. Versuche PNG, JPG oder WebP.", "Не удалось открыть картинку. Попробуй PNG, JPG или WebP."],
     "Kullanıcı adın": ["Your username", "Dein Benutzername", "Твоё имя пользователя"],
     "Devam et": ["Continue", "Weiter", "Продолжить"],
     "Kaynak kodunu GitHub'da aç": ["Open the source code on GitHub", "Quellcode auf GitHub öffnen", "Открыть исходный код на GitHub"],
@@ -390,6 +394,11 @@
     "Oyun, video, müzik… Görüşmedeki konuşmalar yayına girmez.": ["Games, videos, music… Voices from the call aren't included.", "Spiele, Videos, Musik… Gespräche aus dem Anruf kommen nicht in die Übertragung.", "Игры, видео, музыка… Голоса из звонка в трансляцию не попадают."],
     "Paylaşmaya başla": ["Start sharing", "Freigabe starten", "Начать показ"],
     "Ekranını paylaşıyorsun": ["You're sharing your screen", "Du teilst deinen Bildschirm", "Ты показываешь экран"],
+    "Yayınını gör": ["View your stream", "Deine Übertragung ansehen", "Посмотреть свою трансляцию"],
+    "Yayın pencereni öne getir": ["Bring your stream window to the front", "Übertragungsfenster nach vorn holen", "Показать окно своей трансляции"],
+    "Şu an ekranını paylaşmıyorsun": ["You aren't sharing your screen right now", "Du teilst deinen Bildschirm gerade nicht", "Ты сейчас не показываешь экран"],
+    "HEVC kullanılamadı: izleyenlerden biri çözemiyor ya da ekran kartın bu biçimde kodlayamıyor.": ["HEVC couldn't be used: one of the viewers can't decode it, or your graphics card can't encode it.", "HEVC konnte nicht verwendet werden: Jemand, der zuschaut, kann es nicht dekodieren, oder deine Grafikkarte kann es nicht kodieren.", "HEVC использовать не удалось: кто-то из зрителей не может его декодировать или твоя видеокарта не умеет его кодировать."],
+    "Yayının HEVC ile gidiyor ama bu bilgisayar HEVC'yi çözemiyor. İzleyenler yayını görüyor.": ["Your stream is being sent in HEVC, but this computer can't decode HEVC. Viewers can see it.", "Deine Übertragung wird in HEVC gesendet, aber dieser Computer kann HEVC nicht dekodieren. Die anderen sehen sie.", "Трансляция идёт в HEVC, но этот компьютер не может его декодировать. Зрители её видят."],
     "Paylaşımı durdur": ["Stop sharing", "Freigabe beenden", "Остановить показ"],
     "Paylaşılacak ekran bulunamadı.": ["No screen found to share.", "Kein Bildschirm zum Teilen gefunden.", "Не найден экран для показа."],
     "Donanım H.264 kodlayıcı bulunamadı; ekran kartı sürücünü güncellemeyi dene.": ["No hardware H.264 encoder found; try updating your graphics driver.", "Kein Hardware-H.264-Encoder gefunden; aktualisiere deinen Grafiktreiber.", "Аппаратный кодировщик H.264 не найден; попробуй обновить драйвер видеокарты."],
@@ -541,10 +550,6 @@
 
   // İçinde biçim (<b> vb.) olan cümleler: bütün olarak çevrilir (data-i18n).
   const H = {
-    "Pencereyi kapatsan da uygulama sağ alttaki simge alanında çalışmaya devam eder (simge görünmüyorsa <b>^</b> okuna tıkla). Tamamen kapatmak için simgeye sağ tıklayıp <b>Çıkış</b>'ı seç.": [
-      "Closing the window keeps the app running in the notification area at the bottom right (if you don't see the icon, click the <b>^</b> arrow). To quit completely, right-click the icon and choose <b>Quit</b>.",
-      "Wenn du das Fenster schließt, läuft die App im Infobereich unten rechts weiter (siehst du das Symbol nicht, klicke auf den Pfeil <b>^</b>). Zum vollständigen Beenden klicke mit der rechten Maustaste auf das Symbol und wähle <b>Beenden</b>.",
-      "Если закрыть окно, приложение продолжит работать в области уведомлений справа внизу (если значка не видно, нажми на стрелку <b>^</b>). Чтобы закрыть его полностью, нажми на значок правой кнопкой и выбери <b>Выход</b>."],
     "IP adresini gizlemek istiyorsan <b>Ghost</b>'u seç. Normal odalar Ghost odalarından ayrıdır: buluşmak için herkes aynı modu seçmeli.": ["To hide your IP address, choose <b>Ghost</b>. Normal rooms are separate from Ghost rooms: everyone must choose the same mode to meet.", "Willst du deine IP-Adresse verbergen, wähle <b>Ghost</b>. Normale Räume sind von Ghost-Räumen getrennt: Um sich zu treffen, müssen alle denselben Modus wählen.", "Чтобы скрыть IP-адрес, выбери <b>Ghost</b>. Обычные комнаты отделены от Ghost-комнат: чтобы встретиться, все должны выбрать один режим."],
     "Bir kişi <b>Odayı kur</b>'a basar, diğerleri aynı ad ve parolayla <b>Odaya katıl</b>'a. Oda, kuran kişi açık kaldıkça vardır. Tor yüzünden ses biraz gecikir (yaklaşık yarım saniye) ve ekran paylaşımı yavaştır. Ghost odaları normal odalardan ayrıdır.": [
       "One person presses <b>Create room</b>, the others press <b>Join room</b> with the same name and password. The room exists as long as its creator stays online. Because of Tor, audio is slightly delayed (about half a second) and screen sharing is slow. Ghost rooms are separate from normal rooms.",
