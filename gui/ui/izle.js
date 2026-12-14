@@ -308,7 +308,7 @@ $("tam").addEventListener("click", toggleFull);
 canvas.addEventListener("dblclick", toggleFull);
 $("kapat").addEventListener("click", () => win.close());
 
-let vol = Number(localStorage.getItem("yayin-ses") ?? 100);
+let vol = Number(window.GOS_YAYIN_SES ?? 100);
 let muted = false;
 function applyVol() {
   const v = muted ? 0 : vol;
@@ -320,7 +320,7 @@ function applyVol() {
 $("ses").addEventListener("input", () => {
   vol = Number($("ses").value);
   muted = false;
-  localStorage.setItem("yayin-ses", String(vol));
+  invoke("veri_yaz", { ad: "yayin-ses", deger: vol }).catch(() => {});
   applyVol();
 });
 $("sustur").addEventListener("click", () => { muted = !muted; applyVol(); });

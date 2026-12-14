@@ -3,10 +3,12 @@
 // app.js'ten önce yüklenir; `ekipBasla()` onun sonunda çağrılır.
 "use strict";
 
+function store_ekip() { return window.ayar.get("ekipAcik", null); }
 const ek = {
   d: { ekipler: [], rahatsiz: false },
   cizilen: "", // son çizilenin özeti: aynı şeyi yeniden kurma
   gorsel: new Map(), // "<ekip>/<üye>" → { ozet, url }
+  acik: store_ekip(), // listede açık duran ekip ("": hiçbiri, null: henüz seçilmedi)
   onay: null, // "Ayrıl"a bir kez basılan ekip
   onayZ: 0,
 };
@@ -131,19 +133,45 @@ function ekipDugme(cls, simge, yazi, k, is) {
 
 const ekipUyeleri = (e) => [...e.uyeler].sort((a, b) => b.ben - a.ben || b.oda - a.oda || EKIP_SIRA[a.hal] - EKIP_SIRA[b.hal] || a.ad.localeCompare(b.ad, "tr"));
 
-function ekipKarti(e) {
-  const kart = el("div", "card room ekip");
-  const ust = el("div", "room-head");
-  const baslik = el("div", "room-title");
-  const ad = el("div", "room-name", e.ad);
+/** Listede bir satır: ad, çevrimiçi sayısı, çaldırma. Tıklayınca üyeler ve düğmeler altında açılır. */
+function ekipOgesi(e) {
+  const li = el("li", "ek-oge"), acik = ekipAcikMi(e);
+  const ust = el("div", "ek-ust");
+  const bas = el("button", "ek-bas");
+  bas.type = "button";
+  bas.dataset.k = `ac/${e.id}`;
+  bas.setAttribute("aria-expanded", String(acik));
+  const ad = el("b", "", e.ad);
   ad.setAttribute("translate", "no");
-  baslik.append(el("div", "label", "Ekip"), ad);
-  const acik = e.uyeler.filter((u) => u.hal !== "yok").length;
-  const sayi = el("span", "count", t("{0}/{1} çevrimiçi", acik, e.uyeler.length));
-  ust.append(baslik, sayi);
-  kart.append(ust);
-  if (!e.bagli) kart.append(el("p", "tor-status", "Ekip sunucularına bağlanılıyor…"));
+  const gorusmede = e.uyeler.filter((u) => u.oda).length;
+  const cevrimici = e.uyeler.filter((u) => u.hal !== "yok").length;
+  const alt = el("small", gorusmede ? "var" : "", !e.bagli ? "Bağlanılıyor…" : gorusmede ? t("{0} kişi görüşmede", gorusmede) : t("{0}/{1} çevrimiçi", cevrimici, e.uyeler.length));
+  bas.append(ad, alt);
+  if (e.cevapsiz.length) {
+    const r = el("i", "unread", String(e.cevapsiz.length));
+    r.title = t("Cevapsız çağrı");
+    bas.append(r);
+  }
+  bas.insertAdjacentHTML("beforeend", '<svg class="chev"><use href="#i-chevron"/></svg>');
+  bas.addEventListener("click", () => {
+    ek.acik = acik ? "" : e.id;
+    store.set("ekipAcik", ek.acik);
+    ekipCiz();
+  });
+  const cal = iconBtn("i-bell", "Herkesi çaldır", () => ekipCal(e.id, null));
+  cal.dataset.k = `hizli/${e.id}`;
+  cal.disabled = !e.uyeler.some(ekipCalinir);
+  ust.append(bas, cal);
+  li.append(ust);
+  if (acik) li.append(ekipAyrinti(e));
+  return li;
+}
 
+/** Hiç seçim yapılmadıysa ve tek ekip varsa o açık gelir. */
+const ekipAcikMi = (e) => (ek.acik === null ? ek.d.ekipler.length === 1 : ek.acik === e.id);
+
+function ekipAyrinti(e) {
+  const kart = el("div", "ek-ayrinti");
   for (const c of e.cevapsiz.slice(-3)) {
     const s = el("div", "cevapsiz");
     s.innerHTML = `<svg><use href="#i-bell"/></svg>`;
@@ -211,7 +239,7 @@ function ekipCiz() {
   if (gorunmuyor()) return;
   const { ekipler, rahatsiz } = ek.d;
   const ekibim = inCall && room && room.ekip ? ekipler.find((e) => e.id === room.ekip) : null;
-  const ozet = JSON.stringify([ekipler, rahatsiz, i18n.lang, ek.onay, inCall, ekibim && ekibim.id, kullaniciAdi, gorselim.url.length]);
+  const ozet = JSON.stringify([ekipler, rahatsiz, i18n.lang, ek.onay, ek.acik, inCall, ekibim && ekibim.id, kullaniciAdi, gorselim.url.length]);
   if (ozet === ek.cizilen) return;
   ek.cizilen = ozet;
 
@@ -221,12 +249,9 @@ function ekipCiz() {
   setHidden(rozet, !cevapsiz);
   $("ekip-rahatsiz").checked = rahatsiz;
   setHidden($("ekip-dnd"), !ekipler.length);
-  const yeni = $("ekip-yeni");
-  if (yeni.dataset.var !== String(!!ekipler.length)) {
-    yeni.dataset.var = String(!!ekipler.length);
-    yeni.open = !ekipler.length;
-  }
-  ekipDegistir($("ekipler"), inCall ? [] : ekipler.map(ekipKarti));
+  setHidden($("ekip-tanit"), !!ekipler.length); // nasıl çalıştığı yalnızca ilk ekipten önce
+  setHidden($("ekip-kart"), !ekipler.length);
+  ekipDegistir($("ekipler"), inCall ? [] : ekipler.map(ekipOgesi));
 
   // Görüşmede: ekipten henüz gelmemiş olanlar
   const gelmeyen = ekibim ? ekipUyeleri(ekibim).filter((u) => !u.ben && !u.oda) : [];
@@ -266,7 +291,8 @@ async function ekipForm(komut, girdi, dugme) {
   for (const x of ["ekip-kur", "ekip-katil"]) $(x).disabled = true;
   b.classList.add("loading");
   try {
-    await invoke(komut, komut === "ekip_kur" ? { ad: deger } : { kod: deger });
+    ek.acik = await invoke(komut, komut === "ekip_kur" ? { ad: deger } : { kod: deger });
+    store.set("ekipAcik", ek.acik);
     alan.value = "";
     toast(komut === "ekip_kur" ? "Ekip kuruldu. Davet kodunu arkadaşlarına gönder." : "Ekibe katıldın.");
     await ekipYenile();

@@ -45,7 +45,9 @@ The app is kept simple, but the parts that decide call quality are all there:
 | **Chat** | Text messages, images (previewed in the chat) and files up to 8 GB, sent person to person, end-to-end encrypted and verified with SHA-256 |
 | **Screen sharing** (720p30 to 4K60) | GPU capture + hardware H.264 (up to 1080p) or HEVC (2K and 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), hardware decoding for viewers. Can include computer audio |
 | **ChaCha20-Poly1305 + forward secrecy** | The password is turned into a key with Argon2id. Voice, chat, files and video are encrypted with per-call keys that are renewed regularly. A safety code shows whether anyone is in the middle |
-| **4 languages** | The interface is available in Turkish, English, German and Russian (chosen on the start screen). Defaults to the Windows language |
+| **Your data in one file** | Name, settings, teams and keys are kept in a single encrypted file next to the app. Export it with a password, import it on another computer, or destroy everything at once |
+| **Chat history (optional)** | Off by default. When on, messages and files are kept encrypted on your computer only; never in Ghost mode |
+| **5 languages** | The interface is available in Turkish, English, German, Russian and Chinese (chosen on the start screen). Defaults to the Windows language |
 | **Ping/RTT and loss statistics** | Connection status every 5 seconds |
 | **Pure Rust** | No CMake or C compiler needed (`unsafe-libopus` is used for Opus) |
 
@@ -120,7 +122,8 @@ own with `-- anahtar`.
 **Keeps running in the background:** closing the window doesn't quit the app; it keeps running in the notification
 area (bottom right, under the **^** arrow if Windows hides the icon), and a call in progress continues. Click the
 icon to bring the window back; to quit, right-click it and choose **Quit**. Only one copy runs at a time: opening
-the app again brings back the existing window (`--coklu` allows a second copy, e.g. for testing on one computer).
+the app again brings back the existing window (`--coklu` allows a second copy, e.g. for testing on one computer; put it in its own
+folder, because only one copy can use a data file).
 
 **Starts with Windows:** GOS starts when you sign in to Windows, without opening a window, as an icon in the notification
 area, so your team can ring you. This is on by default; turn it off with *⚙ Settings* → *Start with Windows* on the start
@@ -232,6 +235,7 @@ your IP address).
 | Renewal of per-call keys | Every 30 minutes | Every 2 minutes |
 | Safety code | On hover over a person | Shown in the people list |
 | Room name, per-person volume | Saved on the computer | Not saved |
+| Chat history | Optional, off by default | Never saved |
 | Connection | Direct (UDP), relayed by a room member if needed | **Tor network** (hidden .onion address) |
 | Who sees your IP address | Room members, the meeting server | **Nobody** |
 | Meeting server (MQTT), STUN | Used | **Not used** |
@@ -345,10 +349,10 @@ Room members never see them.
 
 A team is a fixed group of up to 8 people who can call each other without exchanging room names and passwords.
 
-1. In Normal mode open the **Team** tab, type a name under *Create or join a team* and press **Create**.
+1. In Normal mode open the **Team** tab, type a name under *New team's name* and press **Create**.
 2. Press **Copy invite code** and send it to your friends. They paste it into *Invite code* once and press **Join**; from
    then on they're members. You can be in up to 5 teams.
-3. The list shows everyone's status: online, in another call, do not disturb, offline. Press **Ring** next to a person, or
+3. Your teams are in one list; click a team to see its members. It shows everyone's status: online, in another call, do not disturb, offline. Press **Ring** next to a person, or
    **Ring everyone**. You enter the team's call right away and wait there.
 4. On the other side a small window appears at the bottom right and the ringtone plays, even when GOS is only an icon in the
    notification area. It doesn't take the keyboard focus away from a game. **Answer** joins the call; after **Decline** you
@@ -360,12 +364,36 @@ With **Do not disturb** nothing rings; calls are listed as missed. The ringtone 
 the topic name, the message key and the keys of the team's call are derived from it. Every message is encrypted and
 additionally signed with the sender's own Ed25519 key, so even a member can't ring in someone else's name. The servers
 can't read the team's name, its members or who rings whom, but they do see your IP address and when you're connected. The
-keys are stored only on your computer, encrypted with your Windows account (DPAPI), in
-`%LOCALAPPDATA%\com.mokoko.app\ekipler.bin`. Without a team, GOS doesn't connect to these servers outside room calls.
+keys are stored only on your computer, in your [data file](#your-data). Without a team, GOS doesn't connect to these servers outside room calls.
 
 **Ghost:** teams don't exist in Ghost mode. Choosing Ghost cuts the connection to the team servers; you appear offline and
 can't be rung until you return to Normal. If you're in a team, though, GOS connects as soon as it starts, **before** you
 choose a mode. If nobody should see that you're online, don't join a team on that computer.
+
+## Your data
+
+Everything GOS knows about you (username, picture, settings, teams, identity and keys) is in a single file named
+**`GOS-data.gos`** in the folder the app runs from. If that folder isn't writable (e.g. Program Files), the file is kept in
+`%LOCALAPPDATA%\com.mokoko.app`; *⚙ Settings* → *Your data* shows where it is. Data from 1.9.0 and earlier is moved there the first
+time you open the new version. AI voice models and the RVC pack are large and stay in that LocalAppData folder.
+
+The file is encrypted with a random key, and that key with your Windows account (DPAPI): copying the file itself to another
+computer doesn't work. To move, use:
+
+- **Export:** puts your data, and your chat history if you want, into one file encrypted with a password of your choice
+  (Argon2id, 256 MB + XChaCha20-Poly1305). This file **is your identity**: anyone who has it and the password can act as you in
+  your teams. If you forget the password, nobody can open it.
+- **Import:** asks for the password and replaces the data on this computer with the file's contents, then restarts. A wrong
+  password changes nothing. Don't use the same identity on two computers at the same time.
+- **Destroy Your Existence:** after you type a confirmation word, GOS leaves your teams, overwrites and deletes the data file,
+  the key and the chat history, removes the start-with-Windows entry, temporary files and its browser cache, and closes. If
+  you want, the added AI voices and the files downloaded from chats go too. Only `GOS.exe` is left.
+
+What makes this irreversible is the destroyed key: without it, encrypted remains on the disk can't be read. The limits: GOS
+can't reach backups you exported, copies made by Windows or a cloud service (File History, restore points, OneDrive), what
+Windows itself recorded about the app running, or messages on your friends' computers. Files that were never encrypted, such
+as ones in Downloads, are overwritten, but an SSD may keep old blocks for a while. If you're in Ghost mode, no server is
+contacted, so your teams keep listing you as offline; switch to Normal first if they should see that you left.
 
 ## Chat (text, images and files)
 
@@ -380,7 +408,15 @@ other person.
 - Downloads are saved to the `Downloads\Ghost of 50cr4735` folder. Every file is verified with SHA-256; a corrupted
   download isn't saved.
 - Safety: program files (`.exe`, `.bat`, `.ps1`, `.msi`…) are **not opened** from the app, only shown in their folder.
-- Messages are never stored anywhere; when the call ends they disappear from the screen too.
+- Messages aren't stored on any server. When the call ends they disappear from the screen too, unless you turned on chat
+  history.
+
+**Chat history (optional):** *⚙ Settings* → *Save chat history* on the start screen; it's off by default. Messages, and if you
+want copies of files and images (up to 200 MB each), are then kept encrypted in the `GOS-history` folder next to the app.
+The next time you're in the same team or room, the earlier messages are shown above the new ones. In *Open history* you
+can read all conversations, save files again, delete one conversation, delete only the files, or clear everything; you can
+also have messages deleted after 7, 30 or 90 days. Ghost chats are never saved. Everyone decides this for themselves: if
+someone in the call has history turned on, your messages stay on **their** computer, and the app doesn't announce it.
 
 **How does it work?** Messages travel over the same encrypted UDP path as the audio. Every message is
 acknowledged; without an acknowledgement it's resent every 600 ms (for up to 30 s), and duplicates are filtered
@@ -592,6 +628,8 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/room.rs`: rooms: key derivation, meeting, "room full" check, address announcements
 - `src/signal.rs`: a small hand-written MQTT 3.1.1 client (meeting; connects to three servers at once)
 - `src/ekip.rs`: teams: invite codes, signed member list and online status, ringing
+- `src/kasa.rs`: the encrypted data file, export and import, overwriting deletion
+- `src/gecmis.rs`: encrypted chat history on disk
 - `src/chat.rs`: chat: reliable messages (acknowledgements/resends), receiver-driven file transfer, SHA-256 verification
 - `src/tor.rs`: Ghost mode: Tor (Arti) onion service and client, local UDP bridge, constant-rate padding
 - `src/video/`: screen sharing: `transport.rs` (chunking, paced sending, NACK, bit rate control, in-order delivery),
@@ -600,7 +638,7 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
   `pencere.rs` (windows that can be shared),
   `mod.rs` (`VideoHub`: who is streaming, who is watching)
 - `src/main.rs`: the command-line version
-- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` team storage and ringing window, `src/otobaslat.rs` starting with Windows, `src/yayin.rs` screen sharing commands, `ui/` HTML/CSS/JS;
+- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` ringing window, `src/veri.rs` the user's data file, `src/gecmis.rs` recording chat history, `src/otobaslat.rs` starting with Windows, `src/yayin.rs` screen sharing commands, `ui/` HTML/CSS/JS;
   `ui/izle.*` the stream viewer window, `ui/i18n.js` translations)
 - `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono microphone, stereo output
 - `src/codec.rs`: Opus encoder/decoder settings

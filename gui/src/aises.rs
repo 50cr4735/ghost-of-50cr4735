@@ -81,7 +81,7 @@ pub async fn ai_sesler(app: AppHandle) -> Result<Vec<Ses>, String> {
 pub async fn ai_ekle(app: AppHandle) -> Result<Vec<Ses>, String> {
     crate::blocking(move || {
         let mut d = rfd::FileDialog::new()
-            .set_title(crate::metin(["Ses modelini seç (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Choose a voice model (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Stimmmodell auswählen (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Выберите модель голоса (Beatrice 2: .zip, .toml · RVC: .pth, .zip)"]))
+            .set_title(crate::metin(["Ses modelini seç (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Choose a voice model (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Stimmmodell auswählen (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Выберите модель голоса (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "选择语音模型（Beatrice 2：.zip、.toml · RVC：.pth、.zip）"]))
             .add_filter("Beatrice 2 / RVC", &["zip", "toml", "pth"]);
         if let Ok(i) = app.path().download_dir() {
             d = d.set_directory(i);

@@ -371,7 +371,7 @@ pub fn durum(st: &AppState) -> (Option<Yayinim>, Vec<BaskaYayin>) {
                 .filter(|(_, i)| i.width > 0)
                 .map(|(from, i)| BaskaYayin {
                     id: format!("{from:016x}"),
-                    ad: net.peer_name(from).unwrap_or_else(|| crate::metin(["Biri", "Someone", "Jemand", "Кто-то"]).into()),
+                    ad: net.peer_name(from).unwrap_or_else(|| crate::metin(["Biri", "Someone", "Jemand", "Кто-то", "某人"]).into()),
                     genislik: i.width,
                     yukseklik: i.height,
                     fps: i.fps,
@@ -403,7 +403,7 @@ fn etiket(kimlik: u64) -> String {
 }
 
 fn kendi_ad() -> String {
-    crate::metin(["Senin yayının", "Your stream", "Deine Übertragung", "Твоя трансляция"]).into()
+    crate::metin(["Senin yayının", "Your stream", "Deine Übertragung", "Твоя трансляция", "你的共享"]).into()
 }
 
 /// İzleme penceresini açar (açıksa öne getirir). `id` yoksa kendi yayınımız.
@@ -431,7 +431,7 @@ pub async fn yayin_ac(app: AppHandle, id: Option<String>) -> Result<(), String> 
     } else {
         let st = app.state::<AppState>();
         let y = st.yayin.lock().unwrap();
-        y.hub.as_ref().and_then(|h| h.net().peer_name(from)).unwrap_or_else(|| crate::metin(["Yayın", "Stream", "Übertragung", "Трансляция"]).into())
+        y.hub.as_ref().and_then(|h| h.net().peer_name(from)).unwrap_or_else(|| crate::metin(["Yayın", "Stream", "Übertragung", "Трансляция", "共享"]).into())
     };
     // Ana pencere ekran kartını kullanmaz (bellek/işlemci tasarrufu). İzleme penceresi ise donanım
     // çözücüsü için ekran kartı ister; farklı tarayıcı ayarları ayrı bir WebView2 veri klasörü gerektirir.
@@ -439,7 +439,7 @@ pub async fn yayin_ac(app: AppHandle, id: Option<String>) -> Result<(), String> 
     WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("izle.html".into()))
         .title(format!(
             "{ad} — {} · Ghost of 50cr4735",
-            crate::metin(["ekran paylaşımı", "screen share", "Bildschirmfreigabe", "показ экрана"])
+            crate::metin(["ekran paylaşımı", "screen share", "Bildschirmfreigabe", "показ экрана", "屏幕共享"])
         ))
         .inner_size(1280.0, 760.0)
         .min_inner_size(480.0, 300.0)
@@ -447,7 +447,11 @@ pub async fn yayin_ac(app: AppHandle, id: Option<String>) -> Result<(), String> 
         .theme(Some(tauri::Theme::Dark))
         .data_directory(dir)
         // Veri klasörü ayrı olduğundan seçili dili bilmez: söylenmezse Windows'un dilini alır, uygulamanınkini de değiştirirdi.
-        .initialization_script(format!("localStorage.setItem('mokoko.dil', '\"{}\"')", crate::metin(["tr", "en", "de", "ru"])))
+        .initialization_script(format!(
+            "window.GOS_DIL='{}';window.GOS_YAYIN_SES={};",
+            crate::dil_kodu(),
+            crate::veri::ayar_sayi("yayin-ses").unwrap_or(100.0)
+        ))
         // Tüm ekran paylaşılırken kendi yayınını gösteren pencere yayına girmez: yoksa iç içe sonsuz görüntü oluşurdu.
         .content_protected(kendi == Some(false))
         .additional_browser_args(
@@ -522,7 +526,7 @@ pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow, hevc: bool
         };
         y.izlemeler.insert(from, Izleme { rx, kuyruk });
         Ok(IzlemeBilgi {
-            ad: if ben { Some(kendi_ad()) } else { hub.net().peer_name(from) }.unwrap_or_else(|| crate::metin(["Yayın", "Stream", "Übertragung", "Трансляция"]).into()),
+            ad: if ben { Some(kendi_ad()) } else { hub.net().peer_name(from) }.unwrap_or_else(|| crate::metin(["Yayın", "Stream", "Übertragung", "Трансляция", "共享"]).into()),
             genislik: info.as_ref().map_or(0, |i| i.width),
             yukseklik: info.as_ref().map_or(0, |i| i.height),
             fps: info.as_ref().map_or(0, |i| i.fps),

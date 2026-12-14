@@ -82,6 +82,7 @@
           <button type="button" role="radio" aria-checked="false" data-dil="en"><img class="flag" src="img/bayrak/en.svg" alt=""><span>English</span></button>
           <button type="button" role="radio" aria-checked="false" data-dil="de"><img class="flag" src="img/bayrak/de.svg" alt=""><span>Deutsch</span></button>
           <button type="button" role="radio" aria-checked="false" data-dil="ru"><img class="flag" src="img/bayrak/ru.svg" alt=""><span>Русский</span></button>
+          <button type="button" role="radio" aria-checked="false" data-dil="zh"><img class="flag" src="img/bayrak/zh.svg" alt=""><span lang="zh-CN">中文</span></button>
         </div>
       </div>
       <button id="g-devam" class="btn primary" type="button"><span>Devam et</span><svg><use href="#i-arrow"/></svg></button>
@@ -98,11 +99,89 @@
 
   <!-- ───────────── Uygulama ayarları (giriş ekranının sol üstündeki düğme) ───────────── -->
   <dialog id="uyg-ayar" class="uyg-ayar koyu" aria-labelledby="ua-baslik">
-    <div class="ua-ust"><h2 id="ua-baslik">Ayarlar</h2><button id="ua-kapat" type="button" title="Kapat" aria-label="Kapat"><svg><use href="#i-x"/></svg></button></div>
+    <div class="ua-ust"><h2 id="ua-baslik">Ayarlar</h2><button class="ua-kapat" type="button" title="Kapat" aria-label="Kapat"><svg><use href="#i-x"/></svg></button></div>
     <label class="toggle"><input type="checkbox" id="efekt-ses" checked><span class="sw"></span><span class="t">Bildirim sesleri<small>Çağrı zili, katılma, ayrılma, mesaj, mikrofon ve mod sesleri</small></span></label>
     <label class="toggle"><input type="checkbox" id="muzik" checked><span class="sw"></span><span class="t">Fon müziği<small>Görüşme başlayana kadar çalar; her modun kendi müziği var</small></span></label>
     <label class="toggle"><input type="checkbox" id="oto-guncel" checked><span class="sw"></span><span class="t">Açılışta güncelleme denetimi<small>Uygulama açılınca GitHub'a yeni sürüm sorulur (Tor'dan geçmez)</small></span></label>
     <label class="toggle"><input type="checkbox" id="oto-baslat" checked><span class="sw"></span><span class="t">Windows ile başla<small id="oto-baslat-not">Bilgisayar açılınca GOS pencere açmadan, saatin yanındaki simgede başlar</small></span></label>
+
+    <h3>Sohbet geçmişi</h3>
+    <label class="toggle"><input type="checkbox" id="gecmis-acik"><span class="sw"></span><span class="t">Sohbet geçmişini kaydet<small>Yalnızca bu bilgisayarda, şifreli durur. Ghost sohbetleri hiçbir zaman kaydedilmez</small></span></label>
+    <label class="toggle"><input type="checkbox" id="gecmis-dosya"><span class="sw"></span><span class="t">Dosya ve görselleri de sakla<small>Geçmişe şifreli birer kopyası konur (200 MB'a kadar olanların)</small></span></label>
+    <label class="ua-satir"><span>Saklama süresi</span><select id="gecmis-sure"><option value="0">Süresiz</option><option value="90">90 gün</option><option value="30">30 gün</option><option value="7">7 gün</option></select></label>
+    <button id="gecmis-ac" class="btn soft" type="button"><svg><use href="#i-chat"/></svg><span>Geçmişi aç</span></button>
+
+    <h3>Verilerin</h3>
+    <p class="ua-not">Adın, görselin, ayarların, ekiplerin ve anahtarların bu şifreli dosyada durur. Uygulamayı taşırsan dosyayı da yanında taşı:</p>
+    <code id="veri-yol" class="ua-yol" translate="no"></code>
+    <div class="ua-ikili">
+      <button id="veri-disa" class="btn soft" type="button"><svg><use href="#i-open"/></svg><span>Dışa aktar</span></button>
+      <button id="veri-ice" class="btn soft" type="button"><svg><use href="#i-download"/></svg><span>İçe aktar</span></button>
+    </div>
+    <button id="veri-yok" class="btn danger" type="button"><svg><use href="#i-x"/></svg><span>Varlığını Yok Et</span></button>
+  </dialog>
+
+  <!-- Dışa aktar -->
+  <dialog id="disa" class="uyg-ayar koyu" aria-labelledby="da-baslik">
+    <div class="ua-ust"><h2 id="da-baslik">Dışa aktar</h2><button class="ua-kapat" type="button" title="Kapat" aria-label="Kapat"><svg><use href="#i-x"/></svg></button></div>
+    <p class="ua-not">Bütün bilgilerin parolayla şifrelenip tek bir dosyaya konur. Başka bir bilgisayarda "İçe aktar" ile açılır.</p>
+    <p class="ua-not uyari">Bu dosya senin GOS kimliğindir: dosyayı ve parolasını bilen biri ekiplerinde senin yerine geçebilir. Parolayı unutursan dosya açılamaz. AI ses modelleri dosyaya girmez.</p>
+    <label class="field"><span>Yedek parolası (en az 8 karakter)</span><input id="da-parola" type="password" autocomplete="off"></label>
+    <label class="field"><span>Parola, bir kez daha</span><input id="da-parola2" type="password" autocomplete="off"></label>
+    <label id="da-sohbet-satir" class="toggle"><input type="checkbox" id="da-sohbet" checked><span class="sw"></span><span class="t">Sohbet geçmişini de ekle</span></label>
+    <p id="da-hata" class="err" hidden></p>
+    <button id="da-kaydet" class="btn primary" type="button"><span>Kaydet</span></button>
+  </dialog>
+
+  <!-- İçe aktar -->
+  <dialog id="ice" class="uyg-ayar koyu" aria-labelledby="ia-baslik">
+    <div class="ua-ust"><h2 id="ia-baslik">İçe aktar</h2><button class="ua-kapat" type="button" title="Kapat" aria-label="Kapat"><svg><use href="#i-x"/></svg></button></div>
+    <code id="ia-dosya" class="ua-yol" translate="no"></code>
+    <p class="ua-not">Yedekteki ad, ayar, ekip ve anahtarlar bu bilgisayardakilerin yerine geçer. Yedekte sohbet geçmişi varsa buradaki geçmiş silinip onunki gelir. GOS yeniden başlar.</p>
+    <p class="ua-not uyari">Aynı kimliği iki bilgisayarda aynı anda kullanma: ekiptekiler durumunu karışık görür ve çağrılar kaybolabilir.</p>
+    <label class="field"><span>Yedek parolası</span><input id="ia-parola" type="password" autocomplete="off"></label>
+    <p id="ia-hata" class="err" hidden></p>
+    <button id="ia-al" class="btn primary" type="button"><span>İçe aktar ve yeniden başlat</span></button>
+  </dialog>
+
+  <!-- Varlığını Yok Et -->
+  <dialog id="yoket" class="uyg-ayar koyu" aria-labelledby="yo-baslik">
+    <div class="ua-ust"><h2 id="yo-baslik">Varlığını Yok Et</h2><button class="ua-kapat" type="button" title="Kapat" aria-label="Kapat"><svg><use href="#i-x"/></svg></button></div>
+    <p class="ua-not">Bu bilgisayardaki bütün GOS bilgilerin geri getirilemeyecek biçimde silinir ve GOS kapanır:</p>
+    <ul class="ua-liste">
+      <li>Adın, görselin, ayarların, kimliğin ve bütün anahtarların</li>
+      <li>Sohbet geçmişi ve saklanan dosyalar</li>
+      <li>Ekiplerin: hepsinden ayrılırsın, geri dönmek için yeni davet gerekir</li>
+      <li>Windows ile başlama kaydı, geçici dosyalar ve önbellek</li>
+    </ul>
+    <p id="yo-ghost" class="ua-not uyari" hidden>Ghost modundasın, sunuculara bağlanılmaz: ekiptekiler seni listede çevrimdışı görmeyi sürdürür. Ayrıldığını görmeleri için önce Normal moda geç.</p>
+    <label class="toggle"><input type="checkbox" id="yo-model" checked><span class="sw"></span><span class="t">Eklediğim AI seslerini ve RVC paketini de sil</span></label>
+    <label class="toggle"><input type="checkbox" id="yo-inen"><span class="sw"></span><span class="t">Sohbetten inen dosyaları da sil<small>İndirilenler'deki "Ghost of 50cr4735" klasörü</small></span></label>
+    <p class="ua-not">Dışa aktardığın yedekler, Windows'un kendi yedekleri ve arkadaşlarının bilgisayarındakiler silinmez.</p>
+    <label class="field"><span id="yo-soz-ad" translate="no"></span><input id="yo-soz" autocomplete="off" spellcheck="false"></label>
+    <p id="yo-hata" class="err" hidden></p>
+    <button id="yo-et" class="btn danger" type="button" disabled><svg><use href="#i-x"/></svg><span>Varlığımı yok et</span></button>
+  </dialog>
+
+  <!-- Sohbet geçmişi -->
+  <dialog id="gecmis" class="uyg-ayar gecmis koyu" aria-labelledby="gp-baslik">
+    <div class="ua-ust"><button id="gp-geri" type="button" title="Geri" aria-label="Geri" hidden><svg><use href="#i-back"/></svg></button><h2 id="gp-baslik">Sohbet geçmişi</h2><button class="ua-kapat" type="button" title="Kapat" aria-label="Kapat"><svg><use href="#i-x"/></svg></button></div>
+    <p id="gp-bos" class="ua-not" hidden>Kayıtlı sohbet yok.</p>
+    <div id="gp-liste" class="gp-liste"></div>
+    <div id="gp-temizle" class="ua-ikili">
+      <button id="gp-dosya-sil" class="btn soft" type="button"><span>Yalnızca dosyaları sil</span></button>
+      <button id="gp-hepsi-sil" class="btn danger" type="button"><span>Tümünü temizle</span></button>
+    </div>
+    <div id="gp-konusma" hidden>
+      <div id="gp-mesajlar" class="msgs"></div>
+      <button id="gp-sil" class="btn danger" type="button"><span>Bu sohbetin geçmişini sil</span></button>
+    </div>
+  </dialog>
+
+  <dialog id="onay" class="uyg-ayar koyu" aria-labelledby="onay-baslik">
+    <div class="ua-ust"><h2 id="onay-baslik"></h2></div>
+    <p id="onay-yazi" class="ua-not"></p>
+    <form method="dialog" class="ua-ikili"><button id="onay-hayir" class="btn soft" value="">Vazgeç</button><button id="onay-evet" class="btn danger" value="evet"></button></form>
   </dialog>
 
   <!-- ───────────── Mod seçimi: girişten sonra ───────────── -->
@@ -147,7 +226,7 @@
               <li class="on">Buluşma sunucuları yalnızca küçük şifreli mesajlar görür; oda adını, parolayı ve konuşmayı göremez</li>
               <li class="on">Her görüşmeye özel anahtarlar, 30 dakikada bir yenilenir; güvenlik kodu kişinin üzerine gelince görünür</li>
               <li class="off">IP adresini görüştüğün kişiler ve bağlantıya yardım eden sunucular görebilir</li>
-              <li class="off">Oda adın ve kişi ses ayarların bu bilgisayara, gelen dosyalar İndirilenler'e kaydedilir</li>
+              <li class="off">Adın, ayarların ve ekiplerin GOS'un yanındaki şifreli dosyaya, gelen dosyalar İndirilenler'e kaydedilir. Sohbet geçmişi yalnızca sen açarsan tutulur</li>
             </ul>
             <p class="gn-small" data-i18n>IP adresini gizlemek istiyorsan <b>Ghost</b>'u seç. Normal odalar Ghost odalarından ayrıdır: buluşmak için herkes aynı modu seçmeli.</p>
           </div>
@@ -157,7 +236,7 @@
               <li class="on">Parola Argon2id ile türetilir (256 MB, parola denemek çok pahalı)</li>
               <li class="on">Her görüşmeye özel anahtarlar; 2 dakikada bir yenilenir (görüşme bitince parola ele geçse bile kayıtlar çözülemez)</li>
               <li class="on">Kişi listesinde güvenlik kodu: karşı tarafla sesli karşılaştırın, aynıysa araya giren yok</li>
-              <li class="on">Oda adın ve kişi ses ayarları bu bilgisayara kaydedilmez (kullanıcı adın giriş ekranında kaydedilir)</li>
+              <li class="on">Oda adın, kişi ses ayarların ve sohbetin bu bilgisayara kaydedilmez (kullanıcı adın giriş ekranında kaydedilir)</li>
               <li class="on">Gelen dosyalar ve yapıştırdığın görseller geçici klasörde durur, görüşme bitince silinir (saklamak istediğini görüşme sırasında başka yere kopyala)</li>
               <li class="on">Sahte trafik: ses sabit boyutlu paketlerle gider ve Tor'a hep aynı hızda veri akar; konuşup konuşmadığın, yazıp yazmadığın trafikten anlaşılmaz</li>
               <li class="on">Tüm trafik Tor ağından geçer: IP adresini odadakiler dahil kimse görmez; buluşma sunucusu kullanılmaz</li>
@@ -206,21 +285,21 @@
       </div>
 
       <div id="ekip-bolum" class="stack" hidden>
-        <div id="ekipler" class="stack"></div>
+        <div class="card form">
+          <label class="field"><span>Yeni ekibin adı</span>
+            <span class="ek-satir"><input id="ekip-ad" maxlength="40" placeholder="ör. Gece Kuşları" autocomplete="off" spellcheck="false"><button id="ekip-kur" class="btn soft" type="button"><span>Kur</span></button></span>
+          </label>
+          <label class="field"><span>Davet kodu</span>
+            <span class="ek-satir"><input id="ekip-kod" placeholder="GOS-EKIP-…" autocomplete="off" spellcheck="false"><button id="ekip-katil" class="btn soft" type="button"><span>Katıl</span></button></span>
+          </label>
+          <p id="ekip-hata" class="err" hidden></p>
+          <p id="ekip-tanit" class="ek-not">Ekiptekiler birbirinin çevrimiçi olduğunu görür ve birbirini çaldırır; oda adı ve parola yazılmaz. GOS saatin yanındaki simgede dururken de çalar. En fazla 8 kişi.</p>
+        </div>
+        <div id="ekip-kart" class="card ek-kart" hidden>
+          <div class="label">Ekiplerin</div>
+          <ul id="ekipler" class="ek-liste"></ul>
+        </div>
         <label id="ekip-dnd" class="card toggle" hidden><input type="checkbox" id="ekip-rahatsiz"><span class="sw"></span><span class="t">Rahatsız etme<small>Çaldıranlar sende çalmaz; cevapsız çağrı olarak görünür</small></span></label>
-        <details id="ekip-yeni" class="card settings" open>
-          <summary><svg><use href="#i-users"/></svg><span>Ekip kur ya da katıl</span><svg class="chev"><use href="#i-chevron"/></svg></summary>
-          <div class="settings-body">
-            <p class="ek-not">Ekiptekiler birbirinin çevrimiçi olduğunu görür ve birbirini çaldırır; oda adı ve parola yazılmaz. GOS saatin yanındaki simgede dururken de çalar. En fazla 8 kişi.</p>
-            <label class="field"><span>Yeni ekibin adı</span>
-              <span class="ek-satir"><input id="ekip-ad" maxlength="40" placeholder="ör. Gece Kuşları" autocomplete="off" spellcheck="false"><button id="ekip-kur" class="btn soft" type="button"><span>Kur</span></button></span>
-            </label>
-            <label class="field"><span>Davet kodu</span>
-              <span class="ek-satir"><input id="ekip-kod" placeholder="GOS-EKIP-…" autocomplete="off" spellcheck="false"><button id="ekip-katil" class="btn soft" type="button"><span>Katıl</span></button></span>
-            </label>
-            <p id="ekip-hata" class="err" hidden></p>
-          </div>
-        </details>
       </div>
 
       <div id="kod-bolum" class="stack" hidden>
@@ -343,8 +422,10 @@
       </div>
 
       <div id="sohbet-kart" class="card chat" hidden>
+        <div id="gecmis-serit" class="gecmis-serit" hidden><svg><use href="#i-lock"/></svg><span id="gecmis-serit-yazi"></span><button id="gecmis-serit-sil" class="btn link" type="button">Bu sohbetin geçmişini sil</button></div>
         <div id="mesajlar" class="msgs" aria-live="polite">
-          <p id="sohbet-bos" class="chat-empty">Henüz mesaj yok. Yazdıkların, gönderdiğin görseller ve dosyalar yalnızca bu görüşmedekilere gider; kimse kaydetmez.</p>
+          <div id="eski-mesajlar" class="eski"></div>
+          <p id="sohbet-bos" class="chat-empty">Henüz mesaj yok. Yazdıkların, gönderdiğin görseller ve dosyalar yalnızca bu görüşmedekilere gider; sunucuda saklanmaz. Sohbet geçmişini açmış olanların kendi bilgisayarında kalır.</p>
         </div>
         <div class="composer">
           <button id="ekle" class="icon-btn" type="button" title="Dosya ya da görsel gönder"><svg><use href="#i-clip"/></svg></button>
@@ -472,7 +553,9 @@
   </div>
 
   <div id="toast" class="toast" role="status" hidden></div>
+  <script src="ayar.js"></script>
   <script src="i18n.js"></script>
+  <script src="veri.js"></script>
   <script src="ekip.js"></script>
   <script src="app.js"></script>
 </body>

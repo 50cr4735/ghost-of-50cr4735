@@ -67,7 +67,7 @@ enum Wire {
 }
 
 /// Sohbetteki bir dosya.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct DosyaBilgi {
     pub id: String,
     pub ad: String,
@@ -192,6 +192,16 @@ struct Inner {
     jobs: Mutex<Option<mpsc::Sender<Job>>>,
     /// Başkasından mesaj ya da dosya gelince çağrılır (bildirim sesi için)
     on_incoming: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Sohbet geçmişini tutan (isteğe bağlı)
+    on_log: Mutex<Option<Arc<dyn Fn(Olan) + Send + Sync>>>,
+}
+
+/// Sohbette olan biten (geçmişe yazmak için)
+pub enum Olan {
+    /// Yeni mesaj. Kendi gönderdiğimiz dosyaysa diskteki yeri de.
+    Mesaj(Mesaj, Option<PathBuf>),
+    /// Dosya indi: (kimliği, yeri)
+    Indi(String, PathBuf),
 }
 
 pub struct Chat {
@@ -322,6 +332,7 @@ impl Chat {
             dir,
             jobs: Mutex::new(Some(tx)),
             on_incoming: Mutex::new(None),
+            on_log: Mutex::new(None),
         });
         let w = Arc::downgrade(&inner);
         let h = move |f: fn(&Arc<Inner>, u64, &[u8])| {
@@ -510,6 +521,11 @@ impl Chat {
         *self.inner.on_incoming.lock().unwrap() = Some(f);
     }
 
+    /// Her yeni mesajda ve inen dosyada çağrılır. `None`: bırak (işlevin tuttuğu her şey de bırakılır).
+    pub fn set_on_log(&self, f: Option<Arc<dyn Fn(Olan) + Send + Sync>>) {
+        *self.inner.on_log.lock().unwrap() = f;
+    }
+
     pub fn stop(&self) {
         let i = &self.inner;
         if !i.running.swap(false, Ordering::Relaxed) {
@@ -540,8 +556,11 @@ impl Inner {
     fn push_log(&self, from: u64, ad: &str, benim: bool, zaman: u64, metin: Option<String>, dosya: Option<DosyaBilgi>) -> u64 {
         let mut st = self.st.lock().unwrap();
         let sira = st.log.last().map_or(1, |m| m.sira + 1);
-        st.log.push(Mesaj { sira, kimden: format!("{from:016x}"), ad: ad.to_string(), benim, zaman, metin, dosya });
+        let m = Mesaj { sira, kimden: format!("{from:016x}"), ad: ad.to_string(), benim, zaman, metin, dosya };
+        st.log.push(m.clone());
+        let yol = m.dosya.as_ref().filter(|_| benim).and_then(|d| st.files.get(&u64::from_str_radix(&d.id, 16).ok()?)?.path.clone());
         drop(st);
+        self.bildir(Olan::Mesaj(m, yol));
         if !benim {
             let f = self.on_incoming.lock().unwrap().clone();
             if let Some(f) = f {
@@ -549,6 +568,13 @@ impl Inner {
             }
         }
         sira
+    }
+
+    fn bildir(&self, o: Olan) {
+        let f = self.on_log.lock().unwrap().clone();
+        if let Some(f) = f {
+            f(o);
+        }
     }
 
     fn recipients(&self) -> Vec<u64> {
@@ -958,6 +984,9 @@ impl Inner {
                 std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
                 Ok(dest)
             });
+            if let Ok(p) = &res {
+                me.bildir(Olan::Indi(format!("{id:016x}"), p.clone()));
+            }
             let mut st = me.st.lock().unwrap();
             if let Some(f) = st.files.get_mut(&id) {
                 match res {

@@ -45,7 +45,9 @@ Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
 | **Sohbet** | Yazılı mesajlar, görseller (sohbette önizlemeli) ve 8 GB'a kadar dosyalar; doğrudan kişiden kişiye, uçtan uca şifreli, SHA-256 ile doğrulanarak |
 | **Ekran paylaşımı** (720p30 – 4K60) | Ekran kartında yakalama + donanım H.264 (1080p'ye kadar) ya da HEVC (2K ve 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
 | **ChaCha20-Poly1305 + ileri gizlilik** | Parola Argon2id ile anahtara çevrilir; ses, sohbet, dosya ve görüntü her görüşmeye özel, düzenli yenilenen anahtarlarla şifrelenir; güvenlik koduyla araya giren olup olmadığı görülür |
-| **4 dil** | Arayüz Türkçe, İngilizce, Almanca ve Rusça kullanılabilir (giriş ekranında seçilir). İlk açılışta Windows'un dilini seçer |
+| **Bilgilerin tek dosyada** | Ad, ayarlar, ekipler ve anahtarlar uygulamanın yanındaki tek bir şifreli dosyada durur. Parolayla dışa aktar, başka bilgisayarda içe aktar ya da hepsini bir kerede yok et |
+| **Sohbet geçmişi (isteğe bağlı)** | Varsayılan olarak kapalı. Açarsan mesajlar ve dosyalar yalnızca senin bilgisayarında, şifreli saklanır; Ghost modunda asla |
+| **5 dil** | Arayüz Türkçe, İngilizce, Almanca, Rusça ve Çince kullanılabilir (giriş ekranında seçilir). İlk açılışta Windows'un dilini seçer |
 | **Ping/RTT, kayıp istatistiği** | 5 saniyede bir bağlantı durumu |
 | **Saf Rust** | CMake veya C derleyicisi gerekmez (Opus için `unsafe-libopus` kullanıldı) |
 
@@ -115,7 +117,8 @@ Anahtar `%USERPROFILE%\.ghost50-imza` klasöründedir: yedekle, depoya koyma. Ç
 **Arka planda çalışmaya devam eder:** pencereyi kapatmak uygulamayı kapatmaz; uygulama sağ alttaki simge alanında
 (Windows simgeyi gizlerse **^** okunun altında) çalışmaya devam eder, süren görüşme kesilmez. Simgeye tıklayınca
 pencere geri gelir; tamamen kapatmak için simgeye sağ tıklayıp **Çıkış**'ı seç. Aynı anda tek kopya çalışır:
-uygulamayı yeniden açınca mevcut pencere öne gelir (`--coklu` ile ikinci kopya açılabilir, ör. aynı bilgisayarda deneme için).
+uygulamayı yeniden açınca mevcut pencere öne gelir (`--coklu` ile ikinci kopya açılabilir, ör. aynı bilgisayarda deneme için;
+veri dosyasını tek kopya kullanabildiğinden ikincisini ayrı bir klasöre koy).
 
 **Windows ile başlar:** GOS, Windows oturumunu açınca pencere göstermeden simge alanında başlar; böylece ekibin seni
 çaldırabilir. Varsayılan olarak açıktır; giriş ekranındaki *⚙ Ayarlar* → *Windows ile başla*'dan kapatılır. Hesabının başlangıç
@@ -220,6 +223,7 @@ Ghost'u seçmeli. Ghost'ta yalnızca oda vardır (bağlantı kodu IP adresini i�
 | Görüşmeye özel anahtarların yenilenmesi | 30 dakikada bir | 2 dakikada bir |
 | Güvenlik kodu | Kişinin üzerine gelince | Kişi listesinde görünür |
 | Oda adı, kişi ses ayarları | Bilgisayara kaydedilir | Kaydedilmez |
+| Sohbet geçmişi | İsteğe bağlı, varsayılan kapalı | Asla kaydedilmez |
 | Bağlantı | Doğrudan (UDP), gerekirse odadaki biri aktarır | **Tor ağı** (gizli .onion adresi) |
 | IP adresin kimde görünür | Odadakiler, buluşma sunucusu | **Kimsede** |
 | Buluşma sunucusu (MQTT), STUN | Kullanılır | **Kullanılmaz** |
@@ -326,10 +330,10 @@ biri **başka bir odaya** düşer (parola oda anahtarının parçasıdır). Odad
 
 Ekip, oda adı ve parola alışverişi olmadan birbirini arayabilen en fazla 8 kişilik sabit bir gruptur.
 
-1. Normal modda **Ekip** sekmesini aç, *Ekip kur ya da katıl* altında bir ad yazıp **Kur**'a bas.
+1. Normal modda **Ekip** sekmesini aç, *Yeni ekibin adı* kutusuna bir ad yazıp **Kur**'a bas.
 2. **Davet kodunu kopyala**'ya basıp arkadaşlarına gönder. Onlar kodu *Davet kodu* kutusuna bir kez yapıştırıp **Katıl**'a
    basar; artık üyedirler. En fazla 5 ekipte olabilirsin.
-3. Listede herkesin durumu görünür: çevrimiçi, başka bir görüşmede, rahatsız etme açık, çevrimdışı. Kişinin yanındaki
+3. Ekiplerin tek bir listede durur; ekibe tıklayınca üyeleri açılır. Herkesin durumu görünür: çevrimiçi, başka bir görüşmede, rahatsız etme açık, çevrimdışı. Kişinin yanındaki
    **Çaldır**'a ya da **Herkesi çaldır**'a bas. Hemen ekibin görüşmesine girer ve orada beklersin.
 4. Karşı tarafta sağ altta küçük bir pencere açılır ve zil çalar; GOS yalnızca simge alanında dursa bile. Pencere oyunun
    klavye odağını almaz. **Cevapla** görüşmeye sokar; **Reddet**'e basılırsa sen *Meşgul* görürsün. 30 saniye cevap
@@ -340,13 +344,39 @@ Ekip, oda adı ve parola alışverişi olmadan birbirini arayabilen en fazla 8 k
 **Nasıl çalışır:** ekip mesajları odalarla aynı herkese açık MQTT sunucularını kullanır. Davet kodunda rastgele 256 bitlik bir
 anahtar vardır; konu adı, mesaj anahtarı ve ekip görüşmesinin anahtarları ondan türetilir. Her mesaj şifrelenir ve gönderenin
 kendi Ed25519 anahtarıyla imzalanır; bir üye bile başkasının adına çaldıramaz. Sunucular ekip adını, üyeleri ve kimin kimi
-çaldırdığını okuyamaz; ama IP adresini ve bağlı olduğun zamanları görür. Anahtarlar yalnızca bilgisayarında, Windows hesabınla
-şifreli (DPAPI) olarak `%LOCALAPPDATA%\com.mokoko.app\ekipler.bin` dosyasında durur. Ekibin yoksa GOS oda görüşmeleri
+çaldırdığını okuyamaz; ama IP adresini ve bağlı olduğun zamanları görür. Anahtarlar yalnızca bilgisayarında,
+[veri dosyanda](#verilerin) durur. Ekibin yoksa GOS oda görüşmeleri
 dışında bu sunuculara bağlanmaz.
 
 **Ghost:** Ghost modunda ekip yoktur. Ghost'u seçince ekip sunucularıyla bağlantı kesilir; Normal'e dönene kadar çevrimdışı
 görünürsün ve çaldırılamazsın. Ancak bir ekipteysen GOS açılır açılmaz, **mod seçilmeden önce** bağlanır. Çevrimiçi olduğunu
 kimsenin görmemesi gerekiyorsa o bilgisayarda ekibe katılma.
+
+## Verilerin
+
+GOS'un senin hakkında bildiği her şey (kullanıcı adın, görselin, ayarların, ekiplerin, kimliğin ve anahtarların) uygulamanın
+çalıştırıldığı klasördeki tek bir dosyada, **`GOS-data.gos`**'ta durur. O klasöre yazılamıyorsa (ör. Program Files) dosya
+`%LOCALAPPDATA%\com.mokoko.app` klasörüne konur; yerini *⚙ Ayarlar* → *Verilerin* gösterir. 1.9.0 ve öncesinin bilgileri yeni
+sürümü ilk açışında buraya taşınır. AI ses modelleri ve RVC paketi büyük olduğu için o LocalAppData klasöründe kalır.
+
+Dosya rastgele bir anahtarla, o anahtar da Windows hesabınla (DPAPI) şifrelenir: dosyayı doğrudan başka bir bilgisayara
+kopyalamak işe yaramaz. Taşımak için:
+
+- **Dışa aktar:** bilgilerini ve istersen sohbet geçmişini, seçtiğin bir parolayla şifrelenmiş tek bir dosyaya koyar (Argon2id,
+  256 MB + XChaCha20-Poly1305). Bu dosya **senin kimliğindir**: dosyayı ve parolasını bilen biri ekiplerinde senin yerine
+  geçebilir. Parolayı unutursan dosyayı kimse açamaz.
+- **İçe aktar:** parolayı sorar, bu bilgisayardaki bilgilerin yerine dosyadakileri koyar ve yeniden başlar. Yanlış parola hiçbir
+  şeyi değiştirmez. Aynı kimliği iki bilgisayarda aynı anda kullanma.
+- **Varlığını Yok Et:** onay sözcüğünü yazdıktan sonra GOS ekiplerinden ayrılır; veri dosyasının, anahtarın ve sohbet geçmişinin
+  üstüne yazıp siler; Windows ile başlama kaydını, geçici dosyaları ve tarayıcı önbelleğini kaldırır ve kapanır. İstersen
+  eklediğin AI sesleri ve sohbetten inen dosyalar da silinir. Geriye yalnızca `GOS.exe` kalır.
+
+Geri döndürülemez olmasını sağlayan, anahtarın yok edilmesidir: anahtar olmadan diskte kalan şifreli parçalar okunamaz.
+Sınırları: GOS dışa aktardığın yedeklere, Windows'un ya da bulut hizmetlerinin aldığı kopyalara (Dosya Geçmişi, geri yükleme
+noktaları, OneDrive), Windows'un uygulamanın çalıştığına dair tuttuğu kayıtlara ve arkadaşlarının bilgisayarındaki mesajlara
+ulaşamaz. İndirilenler'deki gibi hiç şifrelenmemiş dosyaların üstüne yazılır ama bir SSD eski blokları bir süre tutabilir.
+Ghost modundaysan hiçbir sunucuya bağlanılmaz ve ekiptekiler seni çevrimdışı görmeyi sürdürür; ayrıldığını görsünler
+istiyorsan önce Normal'e geç.
 
 ## Sohbet (yazışma, görsel ve dosya)
 
@@ -359,7 +389,15 @@ Görüşme ekranının üstündeki **Sohbet** sekmesi. Odadaysan herkese, bire b
   **İndir** düğmesine basılır, böylece kimse istemediği büyük bir dosyayı indirmek zorunda kalmaz.
 - İnenler `İndirilenler\Ghost of 50cr4735` klasörüne kaydedilir. Her dosya SHA-256 ile doğrulanır; bozuk inen dosya kaydedilmez.
 - Güvenlik: program dosyaları (`.exe`, `.bat`, `.ps1`, `.msi`…) uygulamadan **açılmaz**, yalnızca klasörde gösterilir.
-- Mesajlar hiçbir yere kaydedilmez; görüşme bitince ekrandan da silinir.
+- Mesajlar hiçbir sunucuda saklanmaz. Sohbet geçmişini açmadıysan görüşme bitince ekrandan da silinir.
+
+**Sohbet geçmişi (isteğe bağlı):** giriş ekranında *⚙ Ayarlar* → *Sohbet geçmişini kaydet*; varsayılan olarak kapalıdır.
+Açarsan mesajlar ve istersen dosya ve görsellerin kopyaları (her biri en fazla 200 MB) uygulamanın yanındaki `GOS-history`
+klasöründe şifreli saklanır. Aynı ekibe ya da odaya bir daha girdiğinde önceki mesajlar yenilerin üstünde görünür. *Geçmişi
+aç* penceresinde bütün konuşmaları okuyabilir, dosyaları yeniden kaydedebilir, tek bir konuşmayı, yalnızca dosyaları ya da
+hepsini silebilirsin; mesajların 7, 30 ya da 90 gün sonra kendiliğinden silinmesini de seçebilirsin. Ghost sohbetleri asla
+kaydedilmez. Buna herkes kendisi karar verir: görüşmedeki biri geçmişi açtıysa yazdıkların **onun** bilgisayarında kalır ve
+uygulama bunu haber vermez.
 
 **Nasıl çalışıyor?** Mesajlar ses paketleriyle aynı şifreli UDP yolundan gider. Her mesaj onaylanır, onay gelmezse
 600 ms'de bir yeniden gönderilir (30 sn'ye kadar), çift gelenler ayıklanır. Dosyayı **alan taraf ister**: parçalar
@@ -561,6 +599,8 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/room.rs`: oda — anahtar türetme, buluşma, "oda dolu" denetimi, adres duyurusu
 - `src/signal.rs`: elle yazılmış küçük MQTT 3.1.1 istemcisi (buluşma; üç sunucuya birden bağlanır)
 - `src/ekip.rs`: ekipler — davet kodu, imzalı üye listesi ve çevrimiçi durumu, çaldırma
+- `src/kasa.rs`: şifreli veri dosyası, dışa ve içe aktarma, üstüne yazarak silme
+- `src/gecmis.rs`: diskteki şifreli sohbet geçmişi
 - `src/chat.rs`: sohbet — güvenilir mesajlar (onay/yeniden gönderme), alıcı güdümlü dosya aktarımı, SHA-256 doğrulama
 - `src/tor.rs`: Ghost modu — Tor (Arti) gizli hizmeti ve istemcisi, yerel UDP köprüsü, sabit hızlı dolgu
 - `src/video/`: ekran paylaşımı — `transport.rs` (parçalama, hızlı gönderim, NACK, bit hızı denetimi, sıralı teslim),
@@ -569,7 +609,7 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
   `pencere.rs` (paylaşılabilecek pencereler),
   `mod.rs` (`VideoHub`: kim yayında, kim izliyor)
 - `src/main.rs`: komut satırı sürümü
-- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/guncelle.rs` güncelleme, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/ekip.rs` ekiplerin saklanması ve çalma penceresi, `src/otobaslat.rs` Windows ile başlama, `src/yayin.rs` ekran paylaşımı komutları, `ui/` HTML/CSS/JS;
+- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/guncelle.rs` güncelleme, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/ekip.rs` çalma penceresi, `src/veri.rs` kullanıcının veri dosyası, `src/gecmis.rs` sohbet geçmişinin yazılması, `src/otobaslat.rs` Windows ile başlama, `src/yayin.rs` ekran paylaşımı komutları, `ui/` HTML/CSS/JS;
   `ui/izle.*` yayın izleme penceresi, `ui/i18n.js` çeviriler)
 - `src/audio.rs`: mikrofon/hoparlör (cpal, WASAPI), mono mikrofon, stereo çıkış
 - `src/codec.rs`: Opus kodlayıcı/çözücü ayarları

@@ -20,20 +20,26 @@ use tauri::{AppHandle, Emitter, Manager, State};
 mod aises;
 mod destek;
 mod ekip;
+mod gecmis;
 mod guncelle;
 mod imza;
 mod otobaslat;
 mod sesler;
 #[cfg(windows)]
 mod uyku;
+mod veri;
 mod yayin;
 
-/// Arayüzün seçili dili (0 Türkçe, 1 English, 2 Deutsch, 3 Русский): pencere ve dosya seçme başlıkları için.
-static DIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Arayüzün seçili dili (0 Türkçe, 1 English, 2 Deutsch, 3 Русский, 4 中文): pencere ve dosya seçme başlıkları için.
+pub(crate) static DIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Seçili dildeki metni verir: `metin(["Türkçe", "English", "Deutsch", "Русский"])`.
-pub(crate) fn metin(m: [&'static str; 4]) -> &'static str {
-    m[(DIL.load(std::sync::atomic::Ordering::Relaxed) as usize).min(3)]
+/// Seçili dildeki metni verir: `metin(["Türkçe", "English", "Deutsch", "Русский", "中文"])`.
+pub(crate) fn metin(m: [&'static str; 5]) -> &'static str {
+    m[(DIL.load(std::sync::atomic::Ordering::Relaxed) as usize).min(4)]
+}
+
+pub(crate) fn dil_kodu() -> &'static str {
+    metin(["tr", "en", "de", "ru", "zh"])
 }
 
 #[tauri::command]
@@ -42,6 +48,7 @@ fn dil_ayarla(app: AppHandle, dil: String) {
         "en" => 1,
         "de" => 2,
         "ru" => 3,
+        "zh" => 4,
         _ => 0,
     };
     DIL.store(n, std::sync::atomic::Ordering::Relaxed);
@@ -76,6 +83,8 @@ struct Inner {
     tor: Option<(String, mokoko::tor::TorRoom)>,
     /// Ghost: inen ve yapıştırılan dosyaların görüşmeye özel geçici klasörü (görüşme bitince silinir)
     ghost_dir: Option<std::path::PathBuf>,
+    /// Sohbet geçmişine yazan (Ghost'ta yok)
+    kayitci: Option<gecmis::Kayitci>,
 }
 
 #[derive(Default)]
@@ -336,7 +345,10 @@ async fn baglan(app: AppHandle, hedef: String, sifre: String, ayarlar: Ayarlar) 
         };
         let mut g = st.inner.lock().unwrap();
         g.prepared = None; // STUN canlı tutma durur; soket motorda yaşamaya devam eder.
-        g.chat = Some(Arc::new(sesler::sohbet(Chat::start(eng.net(), chat::default_dir()))));
+        let c = sesler::sohbet(Chat::start(eng.net(), chat::default_dir()));
+        // Kodla görüşmede kişiyi tanıtan kalıcı bir bilgi yok: hepsi tek konuşmada toplanır.
+        g.kayitci = gecmis::basla(&c, "kod", "", "");
+        g.chat = Some(Arc::new(c));
         g.portre = Some(Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone())));
         st.yayin.lock().unwrap().baslat(&eng);
         g.engine = Some(Arc::new(eng));
@@ -474,7 +486,12 @@ fn odaya_gir(
     };
     let mut g = st.inner.lock().unwrap();
     g.prepared = None;
-    g.chat = Some(Arc::new(sesler::sohbet(Chat::start(eng.net(), chat::default_dir()))));
+    let c = sesler::sohbet(Chat::start(eng.net(), chat::default_dir()));
+    g.kayitci = match &ekip {
+        Some(id) => gecmis::basla(&c, "ekip", &room.name, id),
+        None => gecmis::basla(&c, "oda", &room.name, &format!("{}\0{sifre}", mokoko::crypto::normalize_room(oda))),
+    };
+    g.chat = Some(Arc::new(c));
     g.portre = Some(Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone())));
     st.yayin.lock().unwrap().baslat(&eng);
     g.engine = Some(eng);
@@ -726,14 +743,14 @@ fn gorusmeyi_bitir(app: &AppHandle) {
     ekip::gorusme(app, false, None);
     yayin::yayin_pencereleri_kapat(app);
     st.yayin.lock().unwrap().bitir();
-    let (eng, deneme, room, sohbet, tor, ghost_dir, portre) = {
+    let (eng, deneme, room, sohbet, tor, ghost_dir, portre, kayitci) = {
         let mut g = st.inner.lock().unwrap();
-        (g.engine.take(), g.deneme.take(), g.room.take(), g.chat.take(), g.tor.take(), g.ghost_dir.take(), g.portre.take())
+        (g.engine.take(), g.deneme.take(), g.room.take(), g.chat.take(), g.tor.take(), g.ghost_dir.take(), g.portre.take(), g.kayitci.take())
     };
     if let Some(p) = portre {
         p.stop();
     }
-    if let Some(c) = sohbet {
+    if let Some(c) = &sohbet {
         c.stop();
     }
     if let Some(r) = room {
@@ -746,6 +763,10 @@ fn gorusmeyi_bitir(app: &AppHandle) {
         // "Ayrıldım" paketi Tor'dan çıksın, sonra Tor'u kapat ve geçici klasörünü sil.
         std::thread::sleep(std::time::Duration::from_millis(400));
         t.stop();
+    }
+    // Geçmişe yazılacaklar bitsin: büyük bir dosya kopyalanıyorsa bile herkese "ayrıldım" denmiş oldu.
+    if let (Some(c), Some(k)) = (&sohbet, kayitci) {
+        k.bitir(c);
     }
     // Yapıştırılıp gönderilen görsellerin geçici kopyaları (iki modda da artık gereksiz)
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join("Ghost50cr4735").join("gonderilen"));
@@ -770,6 +791,7 @@ fn programi_kapat(app: &AppHandle) {
         std::thread::spawn(move || {
             gorusmeyi_bitir(&a); // herkese "ayrıldım" der
             ekip::kapat(&a);
+            let _ = veri::kaydet_simdi();
             let _ = tx.send(());
         });
         // Ağ yavaşsa bile en fazla 3 sn bekle.
@@ -821,7 +843,7 @@ async fn mesaj_gonder(state: State<'_, AppState>, metin: String) -> Result<(), S
 async fn dosya_sec_gonder(app: AppHandle) -> Result<usize, String> {
     blocking(move || {
         let c = chat_of(&app.state::<AppState>())?;
-        let Some(paths) = rfd::FileDialog::new().set_title(metin(["Gönderilecek dosyaları seç", "Choose files to send", "Dateien zum Senden auswählen", "Выберите файлы для отправки"])).pick_files() else {
+        let Some(paths) = rfd::FileDialog::new().set_title(metin(["Gönderilecek dosyaları seç", "Choose files to send", "Dateien zum Senden auswählen", "Выберите файлы для отправки", "选择要发送的文件"])).pick_files() else {
             return Ok(0);
         };
         for p in &paths {
@@ -1074,8 +1096,8 @@ fn eski_izleri_sil() {
 // ── Sistem tepsisi: pencere kapatılınca uygulama arka planda çalışmaya devam eder ──
 
 const GITHUB: &str = "https://github.com/50cr4735/ghost-of-50cr4735";
-const T_GOSTER: [&str; 4] = ["Göster", "Show", "Anzeigen", "Показать"];
-const T_CIKIS: [&str; 4] = ["Çıkış", "Quit", "Beenden", "Выход"];
+const T_GOSTER: [&str; 5] = ["Göster", "Show", "Anzeigen", "Показать", "显示"];
+const T_CIKIS: [&str; 5] = ["Çıkış", "Quit", "Beenden", "Выход", "退出"];
 
 /// Tepsi simgesi kurulduysa true: ancak o zaman pencereyi kapatmak gizlemek olur
 /// (simge yoksa pencere gizlenirse uygulamaya geri dönülemezdi).
@@ -1196,6 +1218,14 @@ mod tek {
 }
 
 fn main() {
+    let baglam = tauri::generate_context!();
+    let kimlik = baglam.config().identifier.clone();
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().is_some_and(|a| a == "--temizle") {
+            return veri::temizle_sonra(&kimlik, &args[1..]);
+        }
+    }
     // Güncelleme sonrası açılış: önce eski sürümün kapanmasını bekle.
     #[cfg(windows)]
     {
@@ -1216,11 +1246,13 @@ fn main() {
     };
     guncelle::eski_adi_duzelt();
     std::thread::spawn(eski_izleri_sil);
-    let mut b = tauri::Builder::default();
+    let mut bas = veri::baslat(&kimlik);
     if arka {
-        b = b.append_invoke_initialization_script("window.GOS_ARKA=true;");
+        bas += "window.GOS_ARKA=true;";
     }
-    b.manage(AppState::default())
+    tauri::Builder::default()
+        .append_invoke_initialization_script(bas)
+        .manage(AppState::default())
         .setup(move |app| {
             destek::temizle(app.handle());
             if let Err(e) = tepsi_kur(app.handle()) {
@@ -1313,7 +1345,21 @@ fn main() {
             ekip::ekip_ghost,
             ekip::cagri_yanit,
             ekip::cagri_kapat,
-            otobaslat::otomatik_baslat
+            otobaslat::otomatik_baslat,
+            gecmis::gecmis_oku,
+            gecmis::gecmis_liste,
+            gecmis::gecmis_sil,
+            gecmis::gecmis_temizle,
+            gecmis::gecmis_dosya_bayt,
+            gecmis::gecmis_dosya_kaydet,
+            veri::veri_yaz,
+            veri::veri_eski,
+            veri::veri_durum,
+            veri::gecmis_ayar,
+            veri::veri_disa_aktar,
+            veri::veri_sec,
+            veri::veri_ice_aktar,
+            veri::veri_yok_et
         ])
         .on_window_event(|w, e| {
             // Ana pencere kapatılınca gizlenir; görüşme ve uygulama tepside sürer ("Çıkış" ile kapanır).
@@ -1337,6 +1383,6 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
+        .run(baglam)
         .expect("Ghost of 50cr4735 başlatılamadı");
 }

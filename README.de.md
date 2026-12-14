@@ -46,7 +46,9 @@ Die App ist bewusst einfach gehalten, aber alles, was über die Gesprächsqualit
 | **Chat** | Textnachrichten, Bilder (mit Vorschau im Chat) und Dateien bis 8 GB, von Person zu Person, Ende-zu-Ende-verschlüsselt und mit SHA-256 geprüft |
 | **Bildschirmfreigabe** (720p30 bis 4K60) | GPU-Aufnahme + Hardware-H.264 (bis 1080p) oder -HEVC (2K und 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), Hardware-Dekodierung bei den Zuschauern. Kann Computer-Audio einschließen |
 | **ChaCha20-Poly1305 + Forward Secrecy** | Das Passwort wird mit Argon2id zu einem Schlüssel. Sprache, Chat, Dateien und Video werden mit anrufbezogenen Schlüsseln verschlüsselt, die regelmäßig erneuert werden. Ein Sicherheitscode zeigt, ob jemand dazwischensitzt |
-| **4 Sprachen** | Die Oberfläche gibt es auf Türkisch, Englisch, Deutsch und Russisch (Auswahl auf dem Startbildschirm). Standard ist die Windows-Sprache |
+| **Deine Daten in einer Datei** | Name, Einstellungen, Teams und Schlüssel liegen in einer einzigen verschlüsselten Datei neben der App. Mit Passwort exportieren, auf einem anderen Computer importieren oder alles auf einmal vernichten |
+| **Chatverlauf (optional)** | Standardmäßig aus. Eingeschaltet bleiben Nachrichten und Dateien verschlüsselt nur auf deinem Computer; im Ghost-Modus nie |
+| **5 Sprachen** | Die Oberfläche gibt es auf Türkisch, Englisch, Deutsch, Russisch und Chinesisch (Auswahl auf dem Startbildschirm). Standard ist die Windows-Sprache |
 | **Ping/RTT- und Verluststatistik** | Verbindungsstatus alle 5 Sekunden |
 | **Reines Rust** | Kein CMake und kein C-Compiler nötig (für Opus wird `unsafe-libopus` verwendet) |
 
@@ -127,7 +129,8 @@ Der Schlüssel liegt in `%USERPROFILE%\.ghost50-imza`: sichern und nicht ins Rep
 (unten rechts, unter dem Pfeil **^**, wenn Windows das Symbol ausblendet), und ein laufender Anruf geht weiter. Ein
 Klick auf das Symbol holt das Fenster zurück; zum Beenden Rechtsklick und **Beenden** wählen. Es läuft immer nur
 eine Kopie: Ein erneutes Öffnen holt das vorhandene Fenster zurück (`--coklu` erlaubt eine zweite Kopie, z. B. zum
-Testen auf einem Computer).
+Testen auf einem Computer; lege sie in
+einen eigenen Ordner, denn nur eine Kopie kann eine Datendatei verwenden).
 
 **Startet mit Windows:** GOS startet bei der Windows-Anmeldung ohne Fenster als Symbol im Infobereich, damit dein Team dich
 anrufen kann. Das ist standardmäßig an; ausschalten kannst du es auf dem Startbildschirm unter *⚙ Einstellungen* → *Mit Windows
@@ -245,6 +248,7 @@ Ghost kennt nur Räume (der Verbindungscode ist deaktiviert, weil er deine IP-Ad
 | Erneuerung der anrufbezogenen Schlüssel | Alle 30 Minuten | Alle 2 Minuten |
 | Sicherheitscode | Beim Überfahren einer Person | In der Personenliste angezeigt |
 | Raumname, Lautstärke pro Person | Auf dem Computer gespeichert | Nicht gespeichert |
+| Chatverlauf | Optional, standardmäßig aus | Nie gespeichert |
 | Verbindung | Direkt (UDP), bei Bedarf über ein Raummitglied weitergeleitet | **Tor-Netzwerk** (versteckte .onion-Adresse) |
 | Wer deine IP-Adresse sieht | Raummitglieder, der Treffpunkt-Server | **Niemand** |
 | Treffpunkt-Server (MQTT), STUN | Genutzt | **Nicht genutzt** |
@@ -366,10 +370,10 @@ Raumschlüssels). Die Raummitglieder sehen ihn nie.
 
 Ein Team ist eine feste Gruppe von bis zu 8 Personen, die einander ohne Austausch von Raumnamen und Passwörtern anrufen.
 
-1. Öffne im Normal-Modus den Tab **Team**, gib unter *Team gründen oder beitreten* einen Namen ein und drücke **Gründen**.
+1. Öffne im Normal-Modus den Tab **Team**, gib bei *Name des neuen Teams* einen Namen ein und drücke **Gründen**.
 2. Drücke **Einladungscode kopieren** und schicke den Code deinen Freunden. Sie fügen ihn einmal bei *Einladungscode* ein und
    drücken **Beitreten**; danach sind sie Mitglied. Du kannst in bis zu 5 Teams sein.
-3. Die Liste zeigt den Status aller: online, in einem anderen Gespräch, nicht stören, offline. Drücke **Anrufen** neben einer
+3. Deine Teams stehen in einer Liste; ein Klick auf ein Team zeigt die Mitglieder. Du siehst den Status aller: online, in einem anderen Gespräch, nicht stören, offline. Drücke **Anrufen** neben einer
    Person oder **Alle anrufen**. Du betrittst sofort das Teamgespräch und wartest dort.
 4. Auf der anderen Seite erscheint unten rechts ein kleines Fenster und es klingelt, auch wenn GOS nur als Symbol im
    Infobereich läuft. Das Fenster nimmt einem Spiel nicht den Tastaturfokus. **Annehmen** führt ins Gespräch; nach
@@ -381,14 +385,41 @@ Bei **Nicht stören** klingelt nichts; Anrufe erscheinen als verpasst. Der Kling
 einen zufälligen 256-Bit-Schlüssel; daraus werden Topic-Name, Nachrichtenschlüssel und die Schlüssel des Teamgesprächs
 abgeleitet. Jede Nachricht ist verschlüsselt und zusätzlich mit dem eigenen Ed25519-Schlüssel des Absenders signiert; auch ein
 Mitglied kann also nicht im Namen eines anderen anrufen. Die Server können weder Teamname noch Mitglieder lesen noch wer wen
-anruft, sehen aber deine IP-Adresse und wann du verbunden bist. Die Schlüssel liegen nur auf deinem Computer, mit deinem
-Windows-Konto verschlüsselt (DPAPI), in `%LOCALAPPDATA%\com.mokoko.app\ekipler.bin`. Ohne Team verbindet sich GOS außerhalb
+anruft, sehen aber deine IP-Adresse und wann du verbunden bist. Die Schlüssel liegen nur auf deinem Computer, in deiner
+[Datendatei](#deine-daten). Ohne Team verbindet sich GOS außerhalb
 von Raumanrufen nicht mit diesen Servern.
 
 **Ghost:** Im Ghost-Modus gibt es keine Teams. Mit der Wahl von Ghost wird die Verbindung zu den Teamservern getrennt; bis du zu
 Normal zurückkehrst, erscheinst du offline und kannst nicht angerufen werden. Bist du in einem Team, verbindet sich GOS
 allerdings sofort beim Start, **bevor** du einen Modus wählst. Wenn niemand sehen soll, dass du online bist, tritt auf diesem
 Computer keinem Team bei.
+
+## Deine Daten
+
+Alles, was GOS über dich weiß (Benutzername, Bild, Einstellungen, Teams, Identität und Schlüssel), steht in einer einzigen
+Datei namens **`GOS-data.gos`** in dem Ordner, aus dem die App läuft. Ist dieser Ordner nicht beschreibbar (z. B. Programme),
+liegt sie in `%LOCALAPPDATA%\com.mokoko.app`; *⚙ Einstellungen* → *Deine Daten* zeigt den Ort. Daten aus 1.9.0 und früher werden
+beim ersten Öffnen der neuen Version dorthin übernommen. KI-Stimmmodelle und das RVC-Paket sind groß und bleiben in jenem
+LocalAppData-Ordner.
+
+Die Datei ist mit einem zufälligen Schlüssel verschlüsselt, dieser wiederum mit deinem Windows-Konto (DPAPI): Die Datei einfach
+auf einen anderen Computer zu kopieren, funktioniert nicht. Zum Umziehen dienen:
+
+- **Exportieren:** legt deine Daten und auf Wunsch den Chatverlauf in eine Datei, verschlüsselt mit einem Passwort deiner Wahl
+  (Argon2id, 256 MB + XChaCha20-Poly1305). Diese Datei **ist deine Identität**: Wer sie und das Passwort hat, kann sich in deinen
+  Teams als du ausgeben. Vergisst du das Passwort, kann sie niemand öffnen.
+- **Importieren:** fragt nach dem Passwort, ersetzt die Daten auf diesem Computer durch den Inhalt der Datei und startet neu. Ein
+  falsches Passwort ändert nichts. Verwende dieselbe Identität nicht gleichzeitig auf zwei Computern.
+- **Deine Existenz auslöschen:** Nach Eingabe eines Bestätigungsworts verlässt GOS deine Teams, überschreibt und löscht
+  Datendatei, Schlüssel und Chatverlauf, entfernt den Autostart-Eintrag, temporäre Dateien und den Browser-Cache und beendet
+  sich. Auf Wunsch verschwinden auch die hinzugefügten KI-Stimmen und aus Chats geladene Dateien. Übrig bleibt nur `GOS.exe`.
+
+Unwiderruflich wird das durch den vernichteten Schlüssel: Ohne ihn sind verschlüsselte Reste auf der Festplatte nicht lesbar. Die
+Grenzen: GOS erreicht weder exportierte Sicherungen noch Kopien von Windows oder Cloud-Diensten (Dateiversionsverlauf,
+Wiederherstellungspunkte, OneDrive), auch nicht Windows-eigene Aufzeichnungen darüber, dass die App lief, oder Nachrichten auf
+den Computern deiner Freunde. Nie verschlüsselte Dateien, etwa in Downloads, werden überschrieben, aber eine SSD kann alte
+Blöcke noch eine Weile behalten. Im Ghost-Modus wird kein Server kontaktiert, deine Teams führen dich also weiter als offline;
+wechsle vorher zu Normal, wenn sie sehen sollen, dass du gegangen bist.
 
 ## Chat (Text, Bilder und Dateien)
 
@@ -405,7 +436,16 @@ an die andere Person.
   beschädigter Download wird nicht gespeichert.
 - Sicherheit: Programmdateien (`.exe`, `.bat`, `.ps1`, `.msi`…) werden aus der App **nicht geöffnet**, sondern nur in
   ihrem Ordner gezeigt.
-- Nachrichten werden nirgends gespeichert; wenn der Anruf endet, verschwinden sie auch vom Bildschirm.
+- Nachrichten werden auf keinem Server gespeichert. Wenn der Anruf endet, verschwinden sie auch vom Bildschirm, sofern du den
+  Chatverlauf nicht eingeschaltet hast.
+
+**Chatverlauf (optional):** *⚙ Einstellungen* → *Chatverlauf speichern* auf dem Startbildschirm; standardmäßig aus.
+Eingeschaltet werden Nachrichten und auf Wunsch Kopien von Dateien und Bildern (je bis 200 MB) verschlüsselt im Ordner
+`GOS-history` neben der App aufbewahrt. Bist du wieder im selben Team oder Raum, stehen die früheren Nachrichten über den
+neuen. Unter *Verlauf öffnen* kannst du alle Unterhaltungen lesen, Dateien erneut speichern, eine Unterhaltung, nur die
+Dateien oder alles löschen; Nachrichten können auch nach 7, 30 oder 90 Tagen automatisch gelöscht werden. Ghost-Chats werden
+nie gespeichert. Das entscheidet jeder für sich: Hat jemand im Anruf den Verlauf eingeschaltet, bleiben deine Nachrichten auf
+**dessen** Computer, und die App weist nicht darauf hin.
 
 **Wie funktioniert das?** Nachrichten reisen über denselben verschlüsselten UDP-Weg wie das Audio. Jede Nachricht
 wird bestätigt; ohne Bestätigung wird sie alle 600 ms erneut gesendet (bis zu 30 s), und Duplikate werden
@@ -626,6 +666,8 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/room.rs`: Räume: Schlüsselableitung, Treffen, Prüfung „Raum voll“, Adressankündigungen
 - `src/signal.rs`: ein kleiner, selbst geschriebener MQTT-3.1.1-Client (Treffen; verbindet sich gleichzeitig mit drei Servern)
 - `src/ekip.rs`: Teams: Einladungscodes, signierte Mitgliederliste und Online-Status, Anrufen
+- `src/kasa.rs`: die verschlüsselte Datendatei, Export und Import, überschreibendes Löschen
+- `src/gecmis.rs`: verschlüsselter Chatverlauf auf der Festplatte
 - `src/chat.rs`: Chat: zuverlässige Nachrichten (Bestätigungen/Wiederholungen), empfängergesteuerte Dateiübertragung, SHA-256-Prüfung
 - `src/tor.rs`: Ghost-Modus: Tor-(Arti-)Onion-Dienst und -Client, lokale UDP-Brücke, Auffüllen mit konstanter Rate
 - `src/video/`: Bildschirmfreigabe: `transport.rs` (Zerlegen, gleichmäßiges Senden, NACK, Bitratensteuerung, Zustellung in
@@ -633,7 +675,7 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
   `encoder.rs` (Media-Foundation-Hardware-H.264/HEVC), `pipeline.rs` (Aufnahme → Umwandlung → Kodierung → Senden),
   `loopback.rs` (Computer-Audio), `pencere.rs` (teilbare Fenster), `mod.rs` (`VideoHub`: wer streamt, wer schaut zu)
 - `src/main.rs`: die Kommandozeilenversion
-- `gui/`: die Tauri-App (`src/main.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/ekip.rs` Speicherung der Teams und Anruffenster, `src/otobaslat.rs` Start mit Windows, `src/yayin.rs` Befehle der
+- `gui/`: die Tauri-App (`src/main.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/ekip.rs` Anruffenster, `src/veri.rs` die Datendatei des Nutzers, `src/gecmis.rs` Aufzeichnen des Chatverlaufs, `src/otobaslat.rs` Start mit Windows, `src/yayin.rs` Befehle der
   Bildschirmfreigabe, `ui/` HTML/CSS/JS; `ui/izle.*` das Zuschauerfenster, `ui/i18n.js` Übersetzungen)
 - `src/audio.rs`: Mikrofon/Lautsprecher (cpal, WASAPI), Mono-Mikrofon, Stereo-Ausgabe
 - `src/codec.rs`: Einstellungen des Opus-Encoders/-Decoders

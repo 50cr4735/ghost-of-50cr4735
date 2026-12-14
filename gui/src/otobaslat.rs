@@ -26,6 +26,12 @@ pub fn otomatik_baslat(acik: bool, kullanici: bool) -> Result<Hal, String> {
     }
 }
 
+/// Kayıt defterindeki her iki değeri de siler ("Varlığını Yok Et").
+pub fn kaldir() {
+    #[cfg(windows)]
+    win::kaldir();
+}
+
 #[cfg(windows)]
 mod win {
     use super::Hal;
@@ -63,6 +69,13 @@ mod win {
         let mut n = b.len() as u32;
         let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, ONAY, AD, RRF_RT_REG_BINARY, None, Some(b.as_mut_ptr().cast()), Some(&mut n)) };
         r == ERROR_SUCCESS && n > 0 && b[0] & 1 == 1
+    }
+
+    pub fn kaldir() {
+        if !std::env::args().any(|a| a == "--coklu") {
+            let _ = sil(RUN);
+            let _ = sil(ONAY);
+        }
     }
 
     pub fn uygula(acik: bool, kullanici: bool) -> Result<Hal, String> {

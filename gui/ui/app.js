@@ -52,12 +52,10 @@ const beklemeVarsayilan = ui.beklemeMetin.innerHTML;
 
 // ── Yardımcılar ──────────────────────────────────────────────
 function store_get_mode() {
-  try { const m = JSON.parse(localStorage.getItem("mokoko.mod")); return ["kod", "ekip"].includes(m) ? m : "oda"; } catch { return "oda"; }
+  const m = window.ayar.get("mod", "oda");
+  return ["kod", "ekip"].includes(m) ? m : "oda";
 }
-const store = {
-  get: (k, d) => { try { const v = localStorage.getItem("mokoko." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
-  set: (k, v) => { try { localStorage.setItem("mokoko." + k, JSON.stringify(v)); } catch {} },
-};
+const store = window.ayar; // ayar.js
 
 function setChip(kind, text) {
   if (ui.chip.dataset.kind !== kind) ui.chip.dataset.kind = kind;
@@ -69,6 +67,8 @@ function toast(msg, kind = "", raw = false) {
   // raw: sohbet mesajı gibi kullanıcı yazısı, çevrilmez
   if (raw) ui.toast.setAttribute("translate", "no"); else ui.toast.removeAttribute("translate");
   ui.toast.textContent = msg;
+  // Açık pencere (dialog) her şeyin üstündedir: bildirim onun içinde görünür.
+  ([...document.querySelectorAll("dialog[open]")].pop() || document.body).append(ui.toast);
   ui.toast.className = "toast " + kind;
   ui.toast.hidden = false;
   clearTimeout(toastTimer);
@@ -493,6 +493,8 @@ function setCallTab(sohbet) {
 function resetChat() {
   chat.sira = 0; chat.unread = 0; chat.last = null;
   chat.files.clear(); chat.ticks.clear();
+  gz.jeton++;
+  $("eski-mesajlar").replaceChildren();
   for (const el of [...ui.mesajlar.querySelectorAll(".msg")]) el.remove();
   for (const u of chatUrls) URL.revokeObjectURL(u);
   chatUrls.length = 0;
@@ -534,12 +536,11 @@ function iconBtn(icon, title, onClick) {
   return b;
 }
 
-function addMessage(m) {
-  const stick = nearBottom();
-  const box = el("div", "msg " + (m.benim ? "mine" : "theirs"));
-  const cont = chat.last && chat.last.kimden === m.kimden && m.zaman - chat.last.zaman < 120000;
-  if (cont) box.classList.add("cont");
-  chat.last = m;
+const mesajDevam = (once, m) => !!once && once.kimden === m.kimden && m.zaman - once.zaman < 120000;
+
+/** Bir mesajın kutusu. `dosya`: dosya mesajıysa kartı. */
+function mesajKutusu(m, devam, dosya) {
+  const box = el("div", "msg " + (m.benim ? "mine" : "theirs") + (devam ? " cont" : ""));
   const meta = el("div", "meta");
   if (!m.benim) {
     const b = el("b", "", m.ad);
@@ -553,9 +554,14 @@ function addMessage(m) {
     const bub = el("div", "bubble", m.metin);
     bub.setAttribute("translate", "no"); // kullanıcının yazdığı, çevrilmez
     box.append(bub);
-  } else if (m.dosya) {
-    box.append(fileCard(m.dosya));
-  }
+  } else if (dosya) box.append(dosya);
+  return box;
+}
+
+function addMessage(m) {
+  const stick = nearBottom();
+  const box = mesajKutusu(m, mesajDevam(chat.last, m), m.metin === null && m.dosya ? fileCard(m.dosya) : null);
+  chat.last = m;
   if (m.benim && m.metin !== null) {
     const tk = el("span", "tick", t("gönderiliyor"));
     tk.dataset.d = "gonderiliyor";
@@ -1025,6 +1031,7 @@ function enterCall(b) {
   ui.gorusme.hidden = false;
   const inRoom = !!b.oda;
   resetChat();
+  gecmisGoster();
   resetShare();
   ui.tGorusmeAd.textContent = $("oda-tur").textContent = inRoom ? (room.ekip ? "Ekip" : "Oda") : "Görüşme";
   if (!inRoom) room = null;
@@ -1793,7 +1800,7 @@ function ekranlariKapat() {
   secimKapat();
   intro.video.pause();
   setHidden(intro.el, true);
-  if (uygAyar.open) uygAyar.close();
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
   document.body.classList.remove("intro-acik");
   window.scrollTo(0, 0);
   muzikGuncelle();
@@ -1824,15 +1831,6 @@ function closeIntro() {
   document.addEventListener("pointerdown", (e) => { if (!kutu.contains(e.target)) ac(false); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") ac(false); });
 }
-
-// Uygulama ayarları: giriş ekranının sol üstündeki düğme. Esc ya da dışına tıklamak kapatır.
-const uygAyar = $("uyg-ayar");
-$("g-ayar").addEventListener("click", () => uygAyar.showModal());
-$("ua-kapat").addEventListener("click", () => uygAyar.close());
-uygAyar.addEventListener("mousedown", (e) => {
-  const k = uygAyar.getBoundingClientRect();
-  if (e.target === uygAyar && (e.clientX < k.left || e.clientX > k.right || e.clientY < k.top || e.clientY > k.bottom)) uygAyar.close();
-});
 
 // ── Mod seçimi: ikiye bölünmüş ekran. Seçilen taraf bütün pencereyi kaplar ve uygulamanın teması olur. ──
 const secim = { el: $("secim"), normal: $("sc-normal"), ghost: $("sc-ghost"), z1: 0, z2: 0 };
@@ -2039,6 +2037,7 @@ $("efekt-ses").addEventListener("change", (e) => {
 });
 ui.cikis.addEventListener("change", sesAyar);
 document.addEventListener("dil", muzikDugme);
+document.addEventListener("dil", () => { if (gun.son) gunYaz(...gun.son); });
 
 // ── Güncelleme: GitHub'daki son sürümü denetler, varsa indirip kurar ──
 // Uygulama açılınca bir kez kendiliğinden denetler (ayarlardan kapatılabilir). Yeni sürüm varsa üstte bir bildirim
@@ -2048,6 +2047,7 @@ let gunAdim = "denetle"; // düğmenin yapacağı iş: denetle | guncelle | sayf
 let gunSayfa = "";
 let gunTimer = 0;
 function gunYaz(text, kind = "") {
+  gun.son = [text, kind]; // dil değişince yeniden yazılır (sürüm numarası içeren çeviri geriye bulunamaz)
   put(gun.yazi, text);
   if ((gun.yazi.dataset.kind || "") !== kind) gun.yazi.dataset.kind = kind;
   gun.yazi.title = gun.yazi.textContent;
@@ -2194,5 +2194,6 @@ if (!pencereGizli) {
 }
 otoBaslatUygula(store.get("otoBaslat", true), false);
 ekipBasla();
+veriBasla();
 loadDevices().then(sesAyar);
 loadEffects();

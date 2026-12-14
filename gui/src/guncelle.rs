@@ -180,6 +180,11 @@ pub(crate) fn kendi_yolum() -> std::io::Result<PathBuf> {
     KENDI.get().cloned().map_or_else(std::env::current_exe, Ok)
 }
 
+#[cfg(test)]
+pub(crate) fn yolu_ayarla(p: PathBuf) {
+    let _ = KENDI.set(p);
+}
+
 /// Eski adla kurulmuş uygulamanın dosya adını `GOS.exe` yapar. Kullanıcı başka bir ad verdiyse ya da klasörde
 /// zaten `GOS.exe` varsa dokunmaz. Değiştiyse yeni yolu döner.
 fn adi_duzelt(exe: &Path) -> Option<PathBuf> {

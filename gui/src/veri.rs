@@ -1,0 +1,673 @@
+//! Kullanıcının bütün bilgileri (ayarlar, ad, görsel, ekipler ve anahtarları) uygulamanın yanındaki tek dosyada:
+//! `GOS-data.gos`. Açıksa sohbet geçmişi yanındaki `GOS-history` klasöründe. İkisi de şifrelidir (bkz. `mokoko::kasa`).
+//!
+//! Uygulamanın klasörüne yazılamıyorsa (ör. Program Files) ya da uygulama zip'in içinden çalıştırıldıysa
+//! `%LOCALAPPDATA%\<kimlik>` kullanılır. 1.9.0 ve öncesinin bilgileri ilk açılışta buraya taşınır.
+
+use crate::{blocking, ekip, guncelle, metin, AppState};
+use mokoko::gecmis::Gecmis;
+use mokoko::kasa::{self, hex, unhex, Dosya, Hata};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager};
+
+const DOSYA: &str = "GOS-data.gos";
+const GECMIS: &str = "GOS-history";
+/// Art arda değişen ayarlar (ör. ses kaydırağı) bu kadar beklenip birlikte yazılır.
+const BEKLE: Duration = Duration::from_millis(400);
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+pub struct GecmisAyar {
+    pub acik: bool,
+    /// Dosya ve görsellerin kopyası da saklansın
+    pub dosyalar: bool,
+    /// Bundan eski mesajlar silinir (0: süresiz)
+    pub gun: u32,
+}
+
+impl Default for GecmisAyar {
+    fn default() -> Self {
+        GecmisAyar { acik: false, dosyalar: true, gun: 0 }
+    }
+}
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+struct Icerik {
+    #[serde(default)]
+    ayarlar: BTreeMap<String, Value>,
+    #[serde(default)]
+    ekip: ekip::Dosya,
+    #[serde(default)]
+    gecmis: GecmisAyar,
+    /// Sohbet geçmişinin anahtarı (hex)
+    #[serde(default)]
+    gecmis_anahtar: String,
+}
+
+struct Ic {
+    icerik: Icerik,
+    /// Yok edildikten ya da içe aktarıldıktan sonra boş: artık hiçbir şey yazılmaz
+    dosya: Option<Dosya>,
+    kirli: bool,
+}
+
+struct Veri {
+    dir: PathBuf,
+    /// `%LOCALAPPDATA%\<kimlik>`: WebView2'nin önbelleği, AI modelleri; gerekirse veri dosyası da
+    yerel: PathBuf,
+    ic: Mutex<Ic>,
+    cv: Condvar,
+    gecmis: Gecmis,
+    /// Dosya bu açılışta oluşturuldu: arayüz eski sürümün ayarlarını getirir
+    yeni: bool,
+    uyari: Option<&'static str>,
+}
+
+static VERI: OnceLock<Veri> = OnceLock::new();
+
+fn veri() -> &'static Veri {
+    VERI.get().expect("veri::baslat çağrılmadı")
+}
+
+fn ic() -> MutexGuard<'static, Ic> {
+    veri().ic.lock().unwrap()
+}
+
+pub fn gecmis() -> &'static Gecmis {
+    &veri().gecmis
+}
+
+pub fn gecmis_ayar_al() -> GecmisAyar {
+    ic().icerik.gecmis
+}
+
+// ── Yalnızca bu Windows hesabı açabilir (DPAPI) ──────────────────────────────
+
+#[cfg(windows)]
+pub fn dpapi(veri: &[u8], sifrele: bool) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+    let giris = CRYPT_INTEGER_BLOB { cbData: veri.len() as u32, pbData: veri.as_ptr() as *mut u8 };
+    let mut cikis = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        let r = if sifrele {
+            CryptProtectData(&giris, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut cikis)
+        } else {
+            CryptUnprotectData(&giris, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut cikis)
+        };
+        r.ok()?;
+        let v = std::slice::from_raw_parts(cikis.pbData, cikis.cbData as usize).to_vec();
+        LocalFree(Some(HLOCAL(cikis.pbData.cast())));
+        Some(v)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn dpapi(_: &[u8], _: bool) -> Option<Vec<u8>> {
+    None
+}
+
+// ── Açılış ───────────────────────────────────────────────────────────────────
+
+struct Acilan {
+    dosya: Dosya,
+    icerik: Icerik,
+    yeni: bool,
+    uyari: Option<&'static str>,
+}
+
+/// Klasördeki veri dosyasını açar, yoksa oluşturur. Açılamayan dosya silinmez, kenara alınır.
+fn ac_ya_da_kur(dir: &Path) -> Result<Acilan, Hata> {
+    let yol = dir.join(DOSYA);
+    let mut uyari = None;
+    let mut sonuc = Dosya::ac(&yol, dpapi);
+    // Virüs tarayıcısı ya da yedekleme programı dosyayı kısa süre tutuyor olabilir.
+    for _ in 0..10 {
+        if !matches!(sonuc, Err(Hata::Io(_))) || !yol.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        sonuc = Dosya::ac(&yol, dpapi);
+    }
+    match sonuc {
+        Ok((dosya, v)) if v.is_empty() => return Ok(Acilan { dosya, icerik: Icerik::default(), yeni: true, uyari }),
+        Ok((dosya, v)) => {
+            if let Ok(icerik) = serde_json::from_slice(&v) {
+                return Ok(Acilan { dosya, icerik, yeni: false, uyari });
+            }
+        }
+        Err(Hata::Yok) => {}
+        Err(Hata::Acilmadi) => {}
+        Err(e) => return Err(e),
+    }
+    if yol.exists() {
+        let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        std::fs::rename(&yol, dir.join(format!("GOS-data.acilamadi-{t}.gos")))?;
+        let _ = std::fs::rename(dir.join(GECMIS), dir.join(format!("{GECMIS}.acilamadi-{t}")));
+        uyari = Some("GOS-data.gos bu Windows hesabında açılamadı ve kenara alındı; GOS boş bir dosyayla başladı. Başka bir bilgisayardan taşımak için orada \"Dışa aktar\"ı kullan.");
+    }
+    Ok(Acilan { dosya: Dosya::olustur(&yol, dpapi)?, icerik: Icerik::default(), yeni: true, uyari })
+}
+
+/// Daha önce yazılabilir bir klasör olmadığı için yerel klasöre konmuş verileri uygulamanın yanına getirir.
+fn tasi(nereden: &Path, nereye: &Path) -> std::io::Result<()> {
+    if nereye.join(DOSYA).exists() || !nereden.join(DOSYA).exists() {
+        return Ok(());
+    }
+    let (g1, g2) = (nereden.join(GECMIS), nereye.join(GECMIS));
+    if let Ok(rd) = std::fs::read_dir(&g1) {
+        std::fs::create_dir_all(&g2)?;
+        for e in rd.flatten() {
+            std::fs::copy(e.path(), g2.join(e.file_name()))?;
+        }
+    }
+    // Veri dosyası en son: yarıda kalırsa bir sonraki açılışta yeniden denenir.
+    let yarim = nereye.join("GOS-data.yarim");
+    std::fs::copy(nereden.join(DOSYA), &yarim)?;
+    std::fs::rename(&yarim, nereye.join(DOSYA))?;
+    let _ = kasa::karala_sil(&nereden.join(DOSYA), u64::MAX);
+    kasa::klasoru_karala(&g1, 4096);
+    Ok(())
+}
+
+pub fn yerel_klasor(kimlik: &str) -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join(kimlik)
+}
+
+/// Pencereler açılmadan önce bir kez çağrılır. Sayfaya verilecek başlangıç kodunu döner.
+pub fn baslat(kimlik: &str) -> String {
+    let yerel = yerel_klasor(kimlik);
+    let yaninda = guncelle::kendi_yolum().ok().filter(|e| !e.starts_with(std::env::temp_dir())).and_then(|e| Some(e.parent()?.to_path_buf()));
+    let mut dir = yerel.clone();
+    let mut acilan = None;
+    if let Some(d) = yaninda {
+        if let Err(e) = tasi(&yerel, &d) {
+            eprintln!("Bilgiler taşınamadı: {e}");
+        } else {
+            acilan = ac_ya_da_kur(&d).ok();
+            // Dosya orada ama açılamıyor: başka yerde sessizce boş bir kimlikle başlanmaz.
+            if acilan.is_some() || d.join(DOSYA).exists() {
+                dir = d;
+            }
+        }
+    }
+    if acilan.is_none() && dir == yerel {
+        let _ = std::fs::create_dir_all(&yerel);
+        acilan = ac_ya_da_kur(&yerel).map_err(|e| eprintln!("Veri dosyası açılamadı: {e:?}")).ok();
+    }
+    let (dosya, mut icerik, yeni, uyari) = match acilan {
+        Some(a) => (Some(a.dosya), a.icerik, a.yeni, a.uyari),
+        None => (None, Icerik::default(), false, Some("Veri dosyan açılamadı (GOS'un ikinci bir kopyası ya da başka bir program kullanıyor olabilir). Bilgilerin duruyor ama şimdi yapacağın değişiklikler kaydedilmez; GOS'u kapatıp yeniden aç.")),
+    };
+    let eski = yerel.join("ekipler.bin");
+    let mut eski_geldi = false;
+    if yeni {
+        if let Some(d) = std::fs::read(&eski).ok().and_then(|h| dpapi(&h, false)).and_then(|v| serde_json::from_slice(&v).ok()) {
+            icerik.ekip = d;
+            eski_geldi = true;
+        }
+    }
+    let anahtar = unhex::<32>(&icerik.gecmis_anahtar).unwrap_or_else(mokoko::keyring::random_bytes::<32>);
+    icerik.gecmis_anahtar = hex(&anahtar);
+    let gun = icerik.gecmis.gun;
+    let js = format!(
+        "window.GOS_AYAR={};window.GOS_YENI={yeni};",
+        serde_json::to_string(&icerik.ayarlar).unwrap_or_else(|_| "{}".into())
+    );
+    let _ = VERI.set(Veri {
+        gecmis: Gecmis::new(dir.join(GECMIS), anahtar),
+        dir,
+        yerel,
+        ic: Mutex::new(Ic { icerik, dosya, kirli: yeni }),
+        cv: Condvar::new(),
+        yeni,
+        uyari,
+    });
+    if kaydet_simdi().is_ok() && eski_geldi {
+        let _ = kasa::karala_sil(&eski, u64::MAX);
+    }
+    std::thread::spawn(kaydedici);
+    std::thread::spawn(move || buda(gun));
+    js
+}
+
+fn kaydedici() {
+    let v = veri();
+    loop {
+        drop(v.cv.wait_while(v.ic.lock().unwrap(), |i| !i.kirli).unwrap());
+        std::thread::sleep(BEKLE);
+        if let Err(e) = kaydet_simdi() {
+            eprintln!("Bilgiler kaydedilemedi: {e}");
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    }
+}
+
+/// Bekleyen değişiklikleri hemen yazar (uygulama kapanırken, ekip değişince).
+pub fn kaydet_simdi() -> Result<(), String> {
+    yaz(&mut ic())
+}
+
+fn yaz(i: &mut Ic) -> Result<(), String> {
+    if !i.kirli {
+        return Ok(());
+    }
+    if let Some(d) = &mut i.dosya {
+        let v = serde_json::to_vec(&i.icerik).map_err(|e| e.to_string())?;
+        d.yaz(&v).map_err(|e| e.to_string())?;
+    }
+    i.kirli = false;
+    Ok(())
+}
+
+fn buda(gun: u32) {
+    if gun > 0 {
+        let simdi = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        gecmis().buda(simdi.saturating_sub(gun as u64 * 86_400_000));
+    }
+}
+
+pub fn ekip_al() -> ekip::Dosya {
+    ic().icerik.ekip.clone()
+}
+
+pub fn ekip_yaz(d: ekip::Dosya) -> Result<(), String> {
+    let mut i = ic();
+    i.icerik.ekip = d;
+    i.kirli = true;
+    yaz(&mut i)
+}
+
+/// Sayı olarak saklanan bir ayar
+pub fn ayar_sayi(ad: &str) -> Option<f64> {
+    ic().icerik.ayarlar.get(ad)?.as_f64()
+}
+
+// ── Arayüz komutları ─────────────────────────────────────────────────────────
+
+/// Tek bir ayarı saklar (`null`: siler).
+#[tauri::command]
+pub fn veri_yaz(ad: String, deger: Value) -> Result<(), String> {
+    if ad.is_empty() || ad.len() > 200 {
+        return Err("Geçersiz ayar".into());
+    }
+    let mut i = ic();
+    if deger.is_null() {
+        i.icerik.ayarlar.remove(&ad);
+    } else if i.icerik.ayarlar.get(&ad) == Some(&deger) {
+        return Ok(());
+    } else {
+        i.icerik.ayarlar.insert(ad, deger);
+    }
+    i.kirli = true;
+    veri().cv.notify_all();
+    Ok(())
+}
+
+/// 1.9.0 ve öncesinin ayarlarını (WebView2'nin deposundaydı) bir kez alır ve hemen kaydeder.
+#[tauri::command]
+pub async fn veri_eski(ayarlar: BTreeMap<String, Value>) -> Result<(), String> {
+    blocking(move || {
+        if !veri().yeni {
+            return Err("Bilgiler zaten var".into());
+        }
+        let mut i = ic();
+        for (k, v) in ayarlar {
+            i.icerik.ayarlar.entry(k).or_insert(v);
+        }
+        i.kirli = true;
+        yaz(&mut i)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct VeriDurum {
+    /// Veri dosyasının yeri
+    yol: String,
+    uyari: Option<&'static str>,
+    gecmis: GecmisAyar,
+    gecmis_boyut: u64,
+}
+
+#[tauri::command]
+pub async fn veri_durum() -> Result<VeriDurum, String> {
+    blocking(|| {
+        let v = veri();
+        Ok(VeriDurum { yol: v.dir.join(DOSYA).to_string_lossy().into(), uyari: v.uyari, gecmis: gecmis_ayar_al(), gecmis_boyut: v.gecmis.boyut() })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn gecmis_ayar(ayar: GecmisAyar) -> Result<(), String> {
+    blocking(move || {
+        let mut i = ic();
+        i.icerik.gecmis = ayar;
+        i.kirli = true;
+        yaz(&mut i)?;
+        drop(i);
+        buda(ayar.gun);
+        Ok(())
+    })
+    .await
+}
+
+fn gorusme_yok(app: &AppHandle) -> Result<(), String> {
+    if app.state::<AppState>().inner.lock().unwrap().engine.is_some() {
+        return Err("Önce görüşmeyi bitir".into());
+    }
+    Ok(())
+}
+
+fn bugun() -> String {
+    // 1970'ten beri geçen günden takvim tarihi (Howard Hinnant'ın algoritması)
+    let g = (SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() / 86_400) as i64 + 719_468;
+    let (era, doe) = (g / 146_097, g % 146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (gun, ay) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    format!("{:04}-{ay:02}-{gun:02}", yoe + era * 400 + (ay <= 2) as i64)
+}
+
+/// Yer seçtirip parolalı bir yedek yazar. Vazgeçilirse `None`.
+#[tauri::command]
+pub async fn veri_disa_aktar(parola: String, sohbet: bool) -> Result<Option<String>, String> {
+    blocking(move || {
+        let Some(mut hedef) = rfd::FileDialog::new()
+            .set_title(metin(["Yedeğin kaydedileceği yer", "Where to save the backup", "Speicherort der Sicherung", "Куда сохранить копию", "选择备份保存位置"]))
+            .set_file_name(format!("GOS-backup-{}.gos", bugun()))
+            .add_filter("GOS", &["gos"])
+            .save_file()
+        else {
+            return Ok(None);
+        };
+        if hedef.extension().is_none() {
+            hedef.set_extension("gos");
+        }
+        disa_aktar(&hedef, &parola, sohbet)?;
+        Ok(Some(hedef.to_string_lossy().into()))
+    })
+    .await
+}
+
+fn disa_aktar(hedef: &Path, parola: &str, sohbet: bool) -> Result<(), String> {
+    let v = veri();
+    if hedef.file_name().is_some_and(|a| a.eq_ignore_ascii_case(DOSYA)) {
+        return Err("Bu ad GOS'un kendi veri dosyasına ait; başka bir ad seç".into());
+    }
+    let mut icerik = ic().icerik.clone();
+    if !sohbet {
+        icerik.gecmis_anahtar.clear(); // sohbet yedekte yoksa anahtarı da girmez
+    }
+    let icerik = serde_json::to_vec(&icerik).map_err(|e| e.to_string())?;
+    kasa::disa_aktar(hedef, parola, &icerik, &if sohbet { v.gecmis.dosyalar() } else { vec![] })
+}
+
+static SECILEN: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// İçe aktarılacak dosyayı seçtirir; dosyanın adını döner.
+#[tauri::command]
+pub async fn veri_sec() -> Result<Option<String>, String> {
+    blocking(|| {
+        let p = rfd::FileDialog::new()
+            .set_title(metin(["GOS yedeğini seç", "Choose a GOS backup", "GOS-Sicherung auswählen", "Выберите копию GOS", "选择 GOS 备份文件"]))
+            .add_filter("GOS", &["gos"])
+            .pick_file();
+        let ad = p.as_ref().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
+        *SECILEN.lock().unwrap() = p;
+        Ok(ad)
+    })
+    .await
+}
+
+/// Seçilen yedeği açar, bu bilgisayardaki bilgilerin yerine koyar ve uygulamayı yeniden başlatır.
+#[tauri::command]
+pub async fn veri_ice_aktar(app: AppHandle, parola: String) -> Result<(), String> {
+    blocking(move || {
+        gorusme_yok(&app)?;
+        let yol = SECILEN.lock().unwrap().clone().ok_or("Önce bir yedek dosyası seç")?;
+        ice_aktar(&yol, &parola)?;
+        yeniden_baslat(&app);
+        Ok(())
+    })
+    .await
+}
+
+fn ice_aktar(yol: &Path, parola: &str) -> Result<(), String> {
+    let v = veri();
+    let gelen = v.dir.join("GOS-history.gelen");
+    let _ = std::fs::remove_dir_all(&gelen);
+    let (json, sohbet) = kasa::ice_aktar(yol, parola, &gelen)?;
+    let sonuc = (|| {
+        let mut yeni: Icerik = serde_json::from_slice(&json).map_err(|_| "Bu yedek okunamadı (GOS'un daha yeni bir sürümüyle oluşturulmuş olabilir)".to_string())?;
+        let mut i = ic();
+        if !sohbet || unhex::<32>(&yeni.gecmis_anahtar).is_none() {
+            // Yedekte sohbet yok: buradaki geçmiş ve anahtarı kalır.
+            yeni.gecmis_anahtar = i.icerik.gecmis_anahtar.clone();
+        }
+        let mut d = i.dosya.take().ok_or("Bilgilerin kaydedilemiyor: veri dosyası açılamadı")?;
+        let yazildi = serde_json::to_vec(&yeni).map_err(|e| e.to_string()).and_then(|b| d.yaz(&b).map_err(|e| e.to_string()));
+        if let Err(e) = yazildi {
+            i.dosya = Some(d);
+            return Err(e);
+        }
+        // Dosya kapandı: yeniden başlayana kadar arayüz ve ekipler eskisini geri yazamaz.
+        Ok(())
+    })();
+    if sonuc.is_err() {
+        let _ = std::fs::remove_dir_all(&gelen);
+    } else if sohbet {
+        let _ = v.gecmis.temizle(false);
+        let hedef = v.dir.join(GECMIS);
+        kasa::klasoru_karala(&hedef, 4096);
+        std::fs::rename(&gelen, &hedef).map_err(|e| format!("Sohbet geçmişi yerine konamadı: {e}"))?;
+    }
+    sonuc
+}
+
+fn yeniden_baslat(app: &AppHandle) {
+    if let Ok(exe) = guncelle::kendi_yolum() {
+        let mut c = std::process::Command::new(exe);
+        c.args(["--bekle", &std::process::id().to_string()]);
+        if std::env::args().any(|a| a == "--coklu") {
+            c.arg("--coklu");
+        }
+        let _ = c.spawn();
+    }
+    crate::cik(app);
+}
+
+// ── Varlığını yok et ─────────────────────────────────────────────────────────
+
+/// Bu bilgisayardaki bütün GOS bilgilerini geri getirilemeyecek biçimde siler ve uygulamayı kapatır.
+/// `modeller`: eklenen AI sesleri ve RVC paketi de. `inenler`: İndirilenler'deki "Ghost of 50cr4735" klasörü de.
+#[tauri::command]
+pub async fn veri_yok_et(app: AppHandle, modeller: bool, inenler: bool) -> Result<(), String> {
+    blocking(move || {
+        gorusme_yok(&app)?;
+        crate::deneme_bitir(&app);
+        ekip::yok_ol(&app);
+        let kalan = yok_et(modeller) + if inenler { kasa::klasoru_karala(&mokoko::chat::default_dir(), u64::MAX) } else { 0 };
+        crate::otobaslat::kaldir();
+        crate::eski_izleri_sil();
+        // Kalan: WebView2'nin önbelleği. Uygulama açıkken silinemez; kapanınca kısa süre çalışan ikinci bir süreç siler.
+        if let Ok(exe) = guncelle::kendi_yolum() {
+            let dil = crate::DIL.load(std::sync::atomic::Ordering::Relaxed);
+            let _ = std::process::Command::new(exe).args(["--temizle", &std::process::id().to_string(), &dil.to_string(), &kalan.to_string()]).spawn();
+        }
+        crate::cik(&app);
+        Ok(())
+    })
+    .await
+}
+
+/// Silinemeyen dosya sayısını döner.
+fn yok_et(modeller: bool) -> usize {
+    let v = veri();
+    let mut kalan = 0;
+    let mut i = ic();
+    i.icerik = Icerik::default();
+    if let Some(d) = i.dosya.take() {
+        kalan += d.yok_et().is_err() as usize;
+    }
+    drop(i);
+    kalan += v.gecmis.temizle(false).is_err() as usize;
+    for d in [&v.dir, &v.yerel] {
+        let Ok(rd) = std::fs::read_dir(d) else { continue };
+        for e in rd.flatten() {
+            let ad = e.file_name().to_string_lossy().into_owned();
+            let p = e.path();
+            // Yalnızca GOS'un kendi adlandırdıkları: uygulamanın yanında kullanıcının başka dosyaları olabilir.
+            if ad.starts_with(GECMIS) && p.is_dir() {
+                kalan += kasa::klasoru_karala(&p, 4096);
+            } else if ad == DOSYA || ad.starts_with("GOS-data.") || (*d == v.yerel && ad.starts_with("ekipler.")) {
+                kalan += (kasa::karala_sil(&p, u64::MAX).is_err() && p.exists()) as usize;
+            }
+        }
+    }
+    if modeller {
+        for d in ["ai-modeller", "rvc-destek"] {
+            let d = v.yerel.join(d);
+            if d.exists() && std::fs::remove_dir_all(&d).is_err() {
+                kalan += 1;
+            }
+        }
+        let _ = std::fs::remove_file(v.yerel.join("rvc-destek.zip.yarim"));
+    }
+    kalan
+}
+
+/// `--temizle <süreç> <dil> <kalan>`: asıl süreç kapanınca WebView2'nin klasörlerini siler ve sonucu söyler.
+pub fn temizle_sonra(kimlik: &str, args: &[String]) {
+    let sayi = |i: usize| args.get(i).and_then(|a| a.parse::<u32>().ok());
+    let (Some(pid), Some(dil)) = (sayi(0), sayi(1)) else { return };
+    crate::DIL.store(dil as u8, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(windows)]
+    crate::tek::surec_bitsin(pid);
+    let yerel = yerel_klasor(kimlik);
+    let klasorler = [yerel.join("EBWebView"), yerel.join("izleyici")];
+    for _ in 0..40 {
+        for k in &klasorler {
+            kasa::klasoru_karala(k, 16 << 20);
+        }
+        if klasorler.iter().all(|k| !k.exists()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let _ = std::fs::remove_dir(&yerel); // boşsa (modeller duruyorsa kalır)
+    let tamam = sayi(2) == Some(0) && klasorler.iter().all(|k| !k.exists());
+    rfd::MessageDialog::new()
+        .set_title("GOS")
+        .set_level(if tamam { rfd::MessageLevel::Info } else { rfd::MessageLevel::Warning })
+        .set_description(if tamam {
+            metin([
+                "Bu bilgisayardaki GOS bilgilerin yok edildi. İstersen GOS.exe'yi de silebilirsin; yeniden açarsan boş başlar.",
+                "Your GOS data on this computer has been destroyed. You can delete GOS.exe too; if you open it again, it starts empty.",
+                "Deine GOS-Daten auf diesem Computer wurden vernichtet. Du kannst auch GOS.exe löschen; öffnest du sie erneut, startet sie leer.",
+                "Ваши данные GOS на этом компьютере уничтожены. Можно удалить и GOS.exe; при новом запуске он начнёт с нуля.",
+                "此电脑上的 GOS 数据已销毁。你也可以删除 GOS.exe；再次打开时将从零开始。",
+            ])
+            .to_string()
+        } else {
+            format!(
+                "{}\n{}",
+                metin([
+                    "Bazı dosyalar silinemedi (başka bir program kullanıyor olabilir). Bu klasörü elle silebilirsin:",
+                    "Some files couldn't be deleted (another program may be using them). You can delete this folder yourself:",
+                    "Einige Dateien konnten nicht gelöscht werden (vielleicht verwendet sie ein anderes Programm). Du kannst diesen Ordner selbst löschen:",
+                    "Некоторые файлы не удалось удалить (возможно, их использует другая программа). Эту папку можно удалить вручную:",
+                    "部分文件无法删除（可能正被其他程序使用）。你可以手动删除此文件夹：",
+                ]),
+                yerel.display()
+            )
+        })
+        .show();
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Bütün süreçte tek `VERI` olduğundan uçtan uca tek test: geçiş, kayıt, dışa/içe aktarma, yok etme.
+    #[test]
+    fn bastan_sona() {
+        let kok = std::env::temp_dir().join(format!("gos-veri-{}", hex(&mokoko::keyring::random_bytes::<6>())));
+        std::env::set_var("LOCALAPPDATA", &kok);
+        let yerel = kok.join("com.gostest.birim");
+        std::fs::create_dir_all(yerel.join("ai-modeller/x")).unwrap();
+        // 1.9.0'ın ekip dosyası
+        let eski = serde_json::json!({ "ad": "Ayla", "rahatsiz": true, "gorsel": [1, 2], "ekipler": [] });
+        std::fs::write(yerel.join("ekipler.bin"), dpapi(eski.to_string().as_bytes(), true).unwrap()).unwrap();
+
+        // Test exe'si geçici klasörde değilse veriler yanına yazılırdı: yalnızca yerel klasörle sına.
+        let a = ac_ya_da_kur(&yerel).unwrap();
+        assert!(a.yeni && a.uyari.is_none());
+        drop(a);
+        std::fs::remove_file(yerel.join(DOSYA)).unwrap();
+        guncelle::yolu_ayarla(yerel.join("GOS.exe"));
+
+        let js = baslat("com.gostest.birim");
+        assert!(js.contains("GOS_YENI=true"), "{js}");
+        assert!(!yerel.join("ekipler.bin").exists());
+        assert_eq!((ekip_al().ad.as_str(), ekip_al().rahatsiz), ("Ayla", true));
+        veri_yaz("oda".into(), "gizli-oda".into()).unwrap();
+        kaydet_simdi().unwrap();
+        let ham = std::fs::read(yerel.join(DOSYA)).unwrap();
+        assert!(!ham.windows(4).any(|w| w == b"Ayla") && !ham.windows(9).any(|w| w == b"gizli-oda"));
+
+        let k = mokoko::gecmis::Konusma { tur: "oda".into(), ad: "x".into() };
+        let id = gecmis().kimlik("oda", "x");
+        let satir = |m: &str| mokoko::gecmis::Satir { kimden: "0".into(), ad: "a".into(), benim: true, zaman: 5, metin: Some(m.into()), dosya: None, kopya: None };
+        gecmis().mesaj(&id, &k, satir("ilk")).unwrap();
+        let yedek = kok.join("yedek.gos");
+        assert!(disa_aktar(&yerel.join(DOSYA), "parola-123", true).is_err(), "kendi dosyasının üstüne yazmamalı");
+        disa_aktar(&yedek, "parola-123", true).unwrap();
+        veri_yaz("oda".into(), "baska".into()).unwrap();
+        gecmis().mesaj(&id, &k, satir("sonraki")).unwrap();
+        assert!(ice_aktar(&yedek, "yanlis-parola").is_err());
+        assert_eq!(gecmis().oku(&id).unwrap().1.len(), 2, "yanlış parola hiçbir şeyi değiştirmez");
+        ice_aktar(&yedek, "parola-123").unwrap();
+        // İçe aktardıktan sonra eski bilgiler geri yazılamaz
+        veri_yaz("oda".into(), "hayalet".into()).unwrap();
+        kaydet_simdi().unwrap();
+        let a = ac_ya_da_kur(&yerel).unwrap();
+        assert!(!a.yeni);
+        assert_eq!(a.icerik.ayarlar["oda"], "gizli-oda");
+        assert_eq!(a.icerik.ekip.ad, "Ayla");
+        assert_eq!(gecmis().oku(&id).unwrap().1.len(), 1);
+        ic().dosya = Some(a.dosya);
+
+        std::fs::write(yerel.join("benim-notum.txt"), b"x").unwrap();
+        assert_eq!(yok_et(true), 0);
+        let kalan: Vec<_> = std::fs::read_dir(&yerel).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(kalan, ["benim-notum.txt"]);
+
+        // Başka bir süreç dosyayı tutuyor: içeriğe dokunulmaz, hata döner
+        {
+            let _tutan = Dosya::olustur(&yerel.join(DOSYA), dpapi).unwrap();
+            assert!(matches!(ac_ya_da_kur(&yerel), Err(Hata::Io(_))));
+        }
+
+        // Başka hesaptan kopyalanmış dosya: silinmez, kenara alınır
+        std::fs::write(yerel.join(DOSYA), vec![7u8; 9000]).unwrap();
+        let a = ac_ya_da_kur(&yerel).unwrap();
+        assert!(a.yeni && a.uyari.is_some());
+        assert!(std::fs::read_dir(&yerel).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("GOS-data.acilamadi-")));
+        drop(a);
+        // Yerelden uygulamanın yanına taşıma
+        let yan = kok.join("yan");
+        std::fs::create_dir_all(&yan).unwrap();
+        tasi(&yerel, &yan).unwrap();
+        assert!(yan.join(DOSYA).exists() && !yerel.join(DOSYA).exists());
+        assert!(!ac_ya_da_kur(&yan).unwrap().icerik.ayarlar.contains_key("oda"));
+        assert!(bugun().starts_with("20") && bugun().len() == 10);
+        let _ = std::fs::remove_dir_all(kok);
+    }
+}

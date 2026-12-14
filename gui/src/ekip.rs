@@ -1,4 +1,4 @@
-//! Ekipler, uygulama tarafı: bilgilerin şifreli saklanması, çalma penceresi ve zil, arayüz komutları.
+//! Ekipler, uygulama tarafı: çalma penceresi ve zil, arayüz komutları. Bilgiler `veri` ile şifreli saklanır.
 //!
 //! Her şey Rust'ta yürür: pencere tepsideyken sayfa uyur ama çağrı yine çalar. Arayüze yalnızca "bir şey değişti"
 //! denir (`ekip` olayı); o da `ekip_durum` ile son durumu alır.
@@ -7,23 +7,23 @@ use crate::{blocking, metin};
 use mokoko::cue::Cue;
 use mokoko::ekip::{AramaDurum, EkipDurum, Ekipler, GelenBilgi, Kayit, Olay};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-#[derive(Serialize, Deserialize, Default)]
-struct Dosya {
+/// Veri dosyasında ekiplerle ilgili bölüm (bkz. `veri`)
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct Dosya {
     #[serde(default)]
-    ad: String,
+    pub ad: String,
     #[serde(default)]
-    rahatsiz: bool,
+    pub rahatsiz: bool,
     /// Ekipte görünen küçük görsel (WebP)
     #[serde(default)]
-    gorsel: Vec<u8>,
+    pub gorsel: Vec<u8>,
     #[serde(default)]
-    ekipler: Vec<Kayit>,
+    pub ekipler: Vec<Kayit>,
 }
 
 #[derive(Serialize, Clone)]
@@ -36,7 +36,6 @@ struct Bildirim {
 
 pub struct Yonetici {
     ekipler: Ekipler,
-    yol: PathBuf,
     /// Ad, rahatsız etme ve görsel (ekiplerin kendisi `ekipler`'dedir). Dosya bu kilit altında yazılır.
     tercih: Mutex<Dosya>,
     /// Ghost modu: ekip bağlantısı kapalı kalır
@@ -53,55 +52,11 @@ fn yonetici(app: &AppHandle) -> Result<Arc<Yonetici>, String> {
     app.try_state::<Arc<Yonetici>>().map(|y| y.inner().clone()).ok_or_else(|| "Ekipler açılamadı".into())
 }
 
-// ── Saklama: yalnızca bu Windows hesabı açabilir (DPAPI) ─────────────────────
-
-#[cfg(windows)]
-fn dpapi(veri: &[u8], sifrele: bool) -> Option<Vec<u8>> {
-    use windows::Win32::Foundation::{LocalFree, HLOCAL};
-    use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
-    let giris = CRYPT_INTEGER_BLOB { cbData: veri.len() as u32, pbData: veri.as_ptr() as *mut u8 };
-    let mut cikis = CRYPT_INTEGER_BLOB::default();
-    unsafe {
-        let r = if sifrele {
-            CryptProtectData(&giris, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut cikis)
-        } else {
-            CryptUnprotectData(&giris, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut cikis)
-        };
-        r.ok()?;
-        let v = std::slice::from_raw_parts(cikis.pbData, cikis.cbData as usize).to_vec();
-        LocalFree(Some(HLOCAL(cikis.pbData.cast())));
-        Some(v)
-    }
-}
-
-#[cfg(not(windows))]
-fn dpapi(_: &[u8], _: bool) -> Option<Vec<u8>> {
-    None
-}
-
-fn oku(yol: &std::path::Path) -> Dosya {
-    let Ok(ham) = std::fs::read(yol) else { return Dosya::default() };
-    match dpapi(&ham, false).and_then(|v| serde_json::from_slice(&v).ok()) {
-        Some(d) => d,
-        None => {
-            // Açılamayan dosyanın üstüne yazma (ör. başka Windows hesabından kopyalanmış)
-            let _ = std::fs::rename(yol, yol.with_extension("bozuk"));
-            Dosya::default()
-        }
-    }
-}
-
 impl Yonetici {
     fn kaydet(&self) {
         let mut t = self.tercih.lock().unwrap();
         t.ekipler = self.ekipler.kayitlar();
-        let sonuc = serde_json::to_vec(&*t).ok().and_then(|v| dpapi(&v, true)).ok_or_else(|| "şifrelenemedi".to_string()).and_then(|v| {
-            let gecici = self.yol.with_extension("yeni");
-            if let Some(d) = self.yol.parent() {
-                let _ = std::fs::create_dir_all(d);
-            }
-            std::fs::write(&gecici, v).and_then(|_| std::fs::rename(&gecici, &self.yol)).map_err(|e| e.to_string())
-        });
+        let sonuc = crate::veri::ekip_yaz(t.clone());
         if let Err(e) = sonuc {
             eprintln!("Ekipler kaydedilemedi: {e}");
         }
@@ -133,16 +88,13 @@ impl Yonetici {
 
 /// Uygulama açılırken: kayıtlı ekipler yüklenir ve (Normal modda) bağlanılır.
 pub fn baslat(app: &AppHandle) {
-    let Ok(dizin) = app.path().app_local_data_dir() else { return };
-    let yol = dizin.join("ekipler.bin");
-    let mut d = oku(&yol);
+    let mut d = crate::veri::ekip_al();
     let (tx, rx) = mpsc::channel::<Olay>();
     let ekipler = Ekipler::new(std::mem::take(&mut d.ekipler), Arc::new(move |o| drop(tx.send(o))));
     ekipler.ben(&d.ad, d.rahatsiz);
     ekipler.gorsel((!d.gorsel.is_empty()).then(|| Arc::new(d.gorsel.clone())));
     let y = Arc::new(Yonetici {
         ekipler,
-        yol,
         tercih: Mutex::new(d),
         ghost: AtomicBool::new(false),
         baglanti: Mutex::new(()),
@@ -205,7 +157,7 @@ fn haber_ver(app: &AppHandle) {
 pub fn tepsi_yazisi(app: &AppHandle, cevapsiz: bool) {
     if let Some(t) = app.tray_by_id("ana") {
         let _ = t.set_tooltip(Some(if cevapsiz {
-            metin(["GOS · Cevapsız çağrın var", "GOS · You have a missed call", "GOS · Du hast einen verpassten Anruf", "GOS · Пропущенный вызов"])
+            metin(["GOS · Cevapsız çağrın var", "GOS · You have a missed call", "GOS · Du hast einen verpassten Anruf", "GOS · Пропущенный вызов", "GOS · 你有未接来电"])
         } else {
             "Ghost of 50cr4735"
         }));
@@ -248,7 +200,7 @@ fn pencere_ac(app: &AppHandle, y: &Yonetici, g: &GelenBilgi) {
         .focusable(false)
         .theme(Some(tauri::Theme::Dark))
         .background_color(tauri::window::Color(12, 18, 30, 255))
-        .initialization_script(format!("window.CAGRI={bilgi};"));
+        .initialization_script(format!("window.GOS_DIL='{}';window.CAGRI={bilgi};", crate::dil_kodu()));
     // Sonradan `show()` pencereyi etkinleştirip oyunun odağını alırdı: baştan yerinde ve görünür oluşturulur.
     if let Ok(Some(m)) = app.primary_monitor() {
         let (s, a) = (m.scale_factor(), m.work_area());
@@ -320,6 +272,25 @@ pub fn oda(app: &AppHandle, id: &str) -> Result<(String, mokoko::crypto::RoomKey
         return Err("Ekipler Ghost modunda kullanılamaz.".into());
     }
     y.ekipler.oda(id).ok_or_else(|| "Ekip bulunamadı".into())
+}
+
+/// "Varlığını Yok Et": bütün ekiplerden ayrılır (sunuculardaki duyurusu ve görseli de silinir), bağlantıyı kapatır.
+/// Ghost modundayken hiçbir sunucuya bağlanılmaz: ekiptekiler bu kişiyi çevrimdışı görmeyi sürdürür.
+pub fn yok_ol(app: &AppHandle) {
+    let Ok(y) = yonetici(app) else { return };
+    if !y.ghost.load(Ordering::SeqCst) {
+        for _ in 0..40 {
+            if y.ekipler.liste().iter().all(|e| e.bagli) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        for e in y.ekipler.liste() {
+            y.ekipler.ayril(&e.id);
+        }
+    }
+    pencere_kapat(app, &y);
+    y.ekipler.stop();
 }
 
 /// Uygulama kapanıyor: ekiptekilere çevrimdışı görün.
@@ -452,25 +423,4 @@ pub async fn ekip_ghost(app: AppHandle, acik: bool) -> Result<(), String> {
         Ok(())
     })
     .await
-}
-
-#[cfg(all(test, windows))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn saklama() {
-        let yol = std::env::temp_dir().join(format!("gos-ekip-{}.bin", std::process::id()));
-        let d = Dosya { ad: "Ayla".into(), rahatsiz: true, gorsel: vec![1, 2, 3], ekipler: vec![] };
-        let sifreli = dpapi(&serde_json::to_vec(&d).unwrap(), true).unwrap();
-        assert!(!sifreli.windows(4).any(|w| w == b"Ayla"), "düz metin kaldı");
-        std::fs::write(&yol, &sifreli).unwrap();
-        let o = oku(&yol);
-        assert_eq!((o.ad.as_str(), o.rahatsiz, o.gorsel), ("Ayla", true, vec![1, 2, 3]));
-        // Bozuk dosya kenara alınır, silinmez
-        std::fs::write(&yol, b"bozuk").unwrap();
-        assert!(oku(&yol).ad.is_empty());
-        assert!(!yol.exists() && yol.with_extension("bozuk").exists());
-        let _ = std::fs::remove_file(yol.with_extension("bozuk"));
-    }
 }

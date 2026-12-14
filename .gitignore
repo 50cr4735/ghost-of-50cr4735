@@ -14,3 +14,7 @@ __pycache__/
 *.swp
 Thumbs.db
 desktop.ini
+
+# Kullanıcının kendi bilgileri (uygulama yanına yazar) ve yedekleri
+*.gos
+GOS-history*/
