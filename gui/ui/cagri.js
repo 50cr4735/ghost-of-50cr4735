@@ -7,6 +7,7 @@ const c = window.CAGRI || {};
 
 $("ad").textContent = c.ad || "";
 $("ekip").textContent = c.ekip_ad || "";
+if (c.ekip === "hat") $("alt").textContent = "Seni arıyor";
 const k = (c.ad || "?").trim().split(/\s+/);
 $("av").textContent = (k.length > 1 ? k[0][0] + k[k.length - 1][0] : k[0].slice(0, 2)).toLocaleUpperCase("tr");
 let h = 0;

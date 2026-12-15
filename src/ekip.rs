@@ -320,6 +320,8 @@ pub enum AramaDurum {
     Rahatsiz,
     Mesgul,
     Cevapsiz,
+    /// Doğrudan aramada: kimlik bulunamadı ya da karşı taraf çevrimdışı
+    Ulasilamiyor,
 }
 
 /// Bizi çaldıran biri
@@ -380,7 +382,12 @@ struct Durum {
     gorsel_duyur: bool,
     /// Listenin son bildirilen özeti
     ozet: Vec<u8>,
+    /// Başka bir yerden (doğrudan arama) çalan bir çağrı var mı
+    dis_mesgul: Option<MesgulFn>,
 }
+
+/// "Şu an başka bir çağrı çalıyor mu?"
+pub type MesgulFn = Arc<dyn Fn() -> bool + Send + Sync>;
 
 struct Ic {
     st: Mutex<Durum>,
@@ -500,6 +507,11 @@ impl Ekipler {
             self.iptal(None); // çıktık: boşuna çalmasın
         }
         self.ic.cv.notify_all();
+    }
+
+    /// Başka bir çağrı çalarken gelen ekip çağrısı "başka bir çağrıda" yanıtını alır.
+    pub fn mesgul_ayarla(&self, f: MesgulFn) {
+        self.ic.st.lock().unwrap().dis_mesgul = Some(f);
     }
 
     /// Ekipte görünen küçük görselimiz
@@ -709,6 +721,11 @@ impl Ekipler {
         self.ic.yolla(giden);
         (self.ic.olay)(Olay::CalanBitti { cevapsiz: false });
         ac.then_some(ekip)
+    }
+
+    /// Şu an çalan bir çağrımız var mı. Kilitliyse "yok" der: doğrudan aramaların kilidiyle kilitlenme olmasın.
+    pub fn caliyor(&self) -> bool {
+        self.ic.st.try_lock().is_ok_and(|s| s.gelen.is_some())
     }
 
     pub fn gelen(&self) -> Option<GelenBilgi> {
@@ -1086,7 +1103,7 @@ impl Durum {
                     Yanit::Acti // zaten aynı odadayız
                 } else if self.ben.rahatsiz {
                     Yanit::Rahatsiz
-                } else if self.gelen.is_some() {
+                } else if self.gelen.is_some() || self.dis_mesgul.as_ref().is_some_and(|f| f()) {
                     Yanit::Mesgul
                 } else {
                     Yanit::Caliyor

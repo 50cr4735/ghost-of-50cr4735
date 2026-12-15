@@ -1,0 +1,29 @@
+{
+  "surum": 1797323491,
+  "sponsorlar": [
+    {
+      "kademe": "altin",
+      "ad": "Gül Halı Perde",
+      "baglanti": "https://www.instagram.com/gul.hali/",
+      "gorsel": "altin-43bfbc1a6d.png",
+      "ozet": "43bfbc1a6d70c4dab86eb2d190c3ae7ccf2a9b36af9b8276b78b61da0903b204",
+      "baslangic": "2026-12-15"
+    },
+    {
+      "kademe": "gumus",
+      "ad": "Loop Guy",
+      "baglanti": "https://steamcommunity.com/profiles/76561198594984961",
+      "gorsel": "gumus-6d75b771c4.png",
+      "ozet": "6d75b771c4cd3f3d776ea7d57a74ef0d5824d459e8a3f46bedca830b15ee766e",
+      "baslangic": "2026-12-15"
+    },
+    {
+      "kademe": "bronz",
+      "ad": "50cr4735",
+      "baglanti": "https://github.com/50cr4735",
+      "gorsel": "bronz-e15757278e.png",
+      "ozet": "e15757278e032b5c15d10d158324da110c0332d8c5bd08414ecef10e66a28ff3",
+      "baslangic": "2026-12-15"
+    }
+  ]
+}

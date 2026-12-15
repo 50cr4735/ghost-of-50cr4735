@@ -1,6 +1,28 @@
 # Ghost of 50cr4735 — Rust ile P2P sesli görüşme
 
-[English](README.md) | **Türkçe** | [Deutsch](README.de.md) | [Русский](README.ru.md)
+[English](README.md) | **Türkçe** | [Deutsch](README.de.md) | [Русский](README.ru.md) | [中文](README.zh.md)
+
+<div align="center">
+
+<img src="docs/img/banner-tr.webp" alt="GOS: verilerin sende kalsın. Reklam yok, ücret yok, hesap yok." width="100%">
+
+### [⬇ GOS.exe'yi indir](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
+Windows 10/11 · ücretsiz ve açık kaynak (MIT)
+
+<table><tr>
+<td valign="top" width="33%"><h3 align="center">VERİLERİN SENDE KALSIN</h3><p align="center">Hesap yok, kendi sunucumuz yok. Ses, yazışma ve dosyalar uçtan uca şifreli olarak doğrudan bilgisayardan bilgisayara gider.</p></td>
+<td valign="top" width="33%"><h3 align="center">REKLAM YOK · ÜCRET YOK</h3><p align="center">Reklam yok, abonelik yok, takip yok. GOS açık kaynaktır ve sponsorlarıyla yaşar.</p></td>
+<td valign="top" width="33%"><h3 align="center">GHOST MODU</h3><p align="center">Gizlilik her şeyden önemliyse her şey Tor'dan geçer: IP adresini kimse göremez, konuştuğun kişiler bile.</p></td>
+</tr></table>
+
+<table><tr>
+<td align="center" width="25%"><img src="docs/img/tr/oda.webp" width="190" alt="Odalar"><br><b>Odalar</b><br><sub>8 kişiye kadar</sub></td>
+<td align="center" width="25%"><img src="docs/img/tr/dogrudan.webp" width="190" alt="Doğrudan arama"><br><b>Doğrudan arama</b><br><sub>GOS kimliğiyle</sub></td>
+<td align="center" width="25%"><img src="docs/img/tr/mod.webp" width="190" alt="Normal ya da Ghost"><br><b>Normal ya da Ghost</b><br><sub>Ghost, Tor üzerinden</sub></td>
+<td align="center" width="25%"><img src="docs/img/tr/parsomen.webp" width="190" alt="Sponsorlar"><br><b>Sponsorlar</b><br><sub>reklam yerine</sub></td>
+</tr></table>
+
+</div>
 
 ## İndir
 
@@ -24,7 +46,7 @@ kendi klasörlerinden birine koy (ör. `Belgeler\GOS`).
 *Stream • Voice • Ghost Mode.* (Önceki adı: Mokoko.)
 
 Sunucusuz, bilgisayarlar arasında doğrudan (UDP) çalışan bir görüşme programı:
-**8 kişiye kadar oda** ya da bağlantı koduyla bire bir görüşme; görüşme içinde **yazışma** (görsel ve dosya
+**8 kişiye kadar oda**, birbirini çaldıran **ekipler** ve telefon numarası gibi GOS kimliğiyle **doğrudan arama**; görüşme içinde **yazışma** (görsel ve dosya
 paylaşımı dahil) ve **4K 120 FPS'ye kadar ekran paylaşımı**. İki mod vardır: **Normal** (performans ve kalite)
 ve **Ghost** (en üst düzey gizlilik: her şey Tor ağından geçer; aşağıya bakın).
 Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
@@ -41,6 +63,7 @@ Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
 | **Saat kayması düzeltmesi** | İki ses kartının saatleri farklıysa gecikme zamanla birikmez |
 | **Ses değiştirici** (14 efekt) | Kadın, robot, cyborg, iblis, telsiz, mağara… Görüşme sırasında anında değiştirilebilir; değişmiş sesi karşı taraf duyar |
 | **Odalar (8 kişiye kadar)** | Aynı oda adını ve parolayı yazan herkes aynı görüşmede. Herkes herkesi doğrudan duyar; doğrudan bağlanamayan iki kişinin sesi odadaki başka bir üye üzerinden otomatik aktarılır |
+| **Doğrudan arama** | Herkesin bir **GOS kimliği** vardır (`XXXX-XXXX-XXXX-XXXX`). Birinin kimliğini yaz ve telefon gibi ara: karşıda çalar, açar ya da reddeder. *Rahatsız etme* açıkken çalmaz, cevapsız arama olarak görünür |
 | **Ekipler** | Davet koduyla bir kez katıl; sonra kimin çevrimiçi olduğunu gör ve Discord'daki gibi **birbirinizi çaldırın**. Uygulama yalnızca simge alanında dururken de çalar |
 | **Sohbet** | Yazılı mesajlar, görseller (sohbette önizlemeli) ve 8 GB'a kadar dosyalar; doğrudan kişiden kişiye, uçtan uca şifreli, SHA-256 ile doğrulanarak |
 | **Ekran paylaşımı** (720p30 – 4K60) | Ekran kartında yakalama + donanım H.264 (1080p'ye kadar) ya da HEVC (2K ve 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
@@ -75,7 +98,7 @@ WebView2'yi kullanır (Chromium'u paketlemez, bu yüzden küçük ve hafiftir). 
 
 **Giriş ekranı:** her açılışta kısa bir açılış animasyonu (taş büstün hayalete dönüşmesi, sonunda
 "GHOST OF 50cr4735" yazısı), kullanıcı adın, bayraklı dil seçimi, güncelleme denetimi ve bu GitHub sayfasının
-bağlantısı gelir. Ad ve dil yalnızca burada sorulur.
+bağlantısı gelir. Ad ve dil yalnızca burada sorulur. Üstteki **Hayaleti Özgür Bırakanlar** düğmesi GOS'un sponsorlarını gösteren bir parşömen açar (bkz. [Sponsorlar](#sponsorlar-hayaleti-özgür-bırakanlar)).
 
 **Görselin:** adının yanındaki yuvarlağa basıp bir görsel seç. Üstteki *GHOST OF …* yazısının solunda uygulama simgesinin
 yerini alır ve görüşmedekiler seni bu görselle görür. Görsel bilgisayarında ortasından kare kesilip 256×256'ya
@@ -295,8 +318,8 @@ kalan geçici klasörler programın bir sonraki açılışında silinir.
 ## Odada görüşme (8 kişiye kadar)
 
 1. Herkes **kulaklık taksın** ve `GOS.exe`'yi açsın. Kullanıcı adını bir kez giriş ekranında yazarsın, sonra modu seçersin. **Oda** sekmesi açık gelir.
-2. Biriniz **Oda adı** ve **Oda parolası** alanlarını doldursun. 🎲 düğmesi rastgele bir oda adı ve
-   güçlü bir parola üretir. *Davet metnini kopyala* ile oda adını ve parolayı WhatsApp vb. ile gönderin.
+2. Biriniz **Oda adı** ve **Oda parolası** alanlarını doldursun. 🎲 düğmesi sistemin güvenli rastgele
+   sayı üreticisiyle uzun, rastgele bir oda adı (24 harf ve rakam, ör. `j321cSD2…`; ~124 bit, oda adında büyük/küçük harf fark etmez) ve 32 karakterlik bir parola (~190 bit) üretir. *Davet metnini kopyala* ile oda adını ve parolayı WhatsApp vb. ile gönderin.
 3. Herkes **aynı oda adını ve aynı parolayı** yazıp **Odaya katıl**'a bassın. Kod alışverişi yok.
 4. Odadakiler listede görünür: kim bağlı, gecikmesi, kim konuşuyor (yeşil halka). Her kişinin sesini
    kendi kaydırıcısıyla ayrı ayarlayabilirsin; ayar o kişinin adıyla hatırlanır.
@@ -345,12 +368,44 @@ Ekip, oda adı ve parola alışverişi olmadan birbirini arayabilen en fazla 8 k
 anahtar vardır; konu adı, mesaj anahtarı ve ekip görüşmesinin anahtarları ondan türetilir. Her mesaj şifrelenir ve gönderenin
 kendi Ed25519 anahtarıyla imzalanır; bir üye bile başkasının adına çaldıramaz. Sunucular ekip adını, üyeleri ve kimin kimi
 çaldırdığını okuyamaz; ama IP adresini ve bağlı olduğun zamanları görür. Anahtarlar yalnızca bilgisayarında,
-[veri dosyanda](#verilerin) durur. Ekibin yoksa GOS oda görüşmeleri
-dışında bu sunuculara bağlanmaz.
+[veri dosyanda](#verilerin) durur. Ekibin yoksa ve GOS kimliğini kimseyle
+paylaşmadıysan ([Doğrudan arama](#doğrudan-arama-gos-kimliği)) GOS görüşmeler dışında bu sunuculara bağlanmaz.
 
 **Ghost:** Ghost modunda ekip yoktur. Ghost'u seçince ekip sunucularıyla bağlantı kesilir; Normal'e dönene kadar çevrimdışı
-görünürsün ve çaldırılamazsın. Ancak bir ekipteysen GOS açılır açılmaz, **mod seçilmeden önce** bağlanır. Çevrimiçi olduğunu
-kimsenin görmemesi gerekiyorsa o bilgisayarda ekibe katılma.
+görünürsün ve çaldırılamazsın. Ancak bir ekipteysen (ya da kimliğini paylaşmışsan ve *Doğrudan aramaları al* açıksa) GOS açılır
+açılmaz, **mod seçilmeden önce** bağlanır. Çevrimiçi olduğunu kimsenin görmemesi gerekiyorsa o bilgisayarda ekibe katılma ve
+*Doğrudan aramaları al*'ı kapat.
+
+## Doğrudan arama (GOS kimliği)
+
+<p align="center"><img src="docs/img/tr/zil.webp" width="340" alt="Çalma penceresi"></p>
+
+Telefon numarası gibi: herkesin 16 karakterlik bir **GOS kimliği** vardır, ör. `3C36-42RJ-JTTK-6HEU`. GOS'u ilk açtığında
+bilgisayarında üretilir ve [veri dosyanda](#verilerin) durur; veri dosyasını dışa/içe aktarınca kimlik de taşınır.
+
+1. Normal modda **Doğrudan** sekmesini aç. Kimliğin en üsttedir; kopyalama düğmesi onu kısa bir tarifle birlikte kopyalar.
+   Yalnızca güvendiğin kişilere ver: bilen herkes seni arayabilir.
+2. Karşı tarafın kimliğini *Arayacağın kişinin kimliği* alanına yapıştır ve **Ara**'ya bas. Hemen görüşmeye girersin ve
+   *Çalıyor…* yazısını görürsün.
+3. Karşı tarafta sağ altta küçük çalma penceresi senin adın ve görselinle açılır; GOS yalnızca simge alanında dururken de.
+   **Cevapla** sizi bağlar; **Reddet** sana *Aramanı reddetti* olarak görünür. 30 saniye içinde açılmazsa ya da sen önce
+   kapatırsan karşı taraf **cevapsız arama** görür: sekmede kırmızı bir rozet çıkar.
+4. **Rahatsız etme** (aynı sekmede): aramalar çalmaz, cevapsız olarak listelenir; arayan *Rahatsız etme açık* görür. Kişi
+   zaten başka bir görüşmedeyse arayan *Başka bir çağrıda* görür. *Son aramalar* son 30 aramayı **Ara** düğmesiyle listeler.
+
+**Gizlilik:** aramalar odalar ve ekiplerle aynı herkese açık MQTT sunucularını kullanır. Her kimliğin, kimlikten SHA-256 ile
+türetilen kendi konusu vardır; açık anahtarın (X25519) arayanlar için orada bekler. Çalma mesajı yalnızca ikinizin
+hesaplayabildiği bir anahtarla şifrelenir (X25519 + XChaCha20-Poly1305) ve adını, görselini ve görüşme için rastgele 256 bitlik
+bir anahtarı taşır. Ses sonra her zamanki şifrelemeyle doğrudan iki bilgisayar arasında akar. Sunucular adları, görselleri ve
+görüşme anahtarını okuyamaz; ama IP adresini, ne zaman çevrimiçi olduğunu ve konuna birinin yazdığını görür.
+
+Kimliğini paylaşmadan seni kimse arayamaz; bu yüzden kimliğini kopyalayana ya da birini arayana kadar GOS doğrudan arama için
+bu sunuculara hiç bağlanmaz. Sonrasında çalabilmek için Normal modda bağlı kalır. İstemiyorsan *⚙ Ayarlar*'dan **Doğrudan
+aramaları al**'ı kapat: GOS o zaman yalnızca sen birini ararken bağlanır ve seni kimse arayamaz. Ghost modunda doğrudan arama
+yoktur.
+
+**Hiç sunucu olmadan:** sekmenin altındaki *Sunucusuz bağlantı (IP koduyla)* bölümünde eski
+[bağlantı kodu](#bire-bir-görüşme-bağlantı-koduyla-eski-usul) yöntemi hâlâ çalışır.
 
 ## Verilerin
 
@@ -488,7 +543,7 @@ kare iletildi), yayına başlama ~0,6 sn; Quick Sync 2560×1440 ve 3840×2160 12
 
 ## Bire bir görüşme (bağlantı koduyla, eski usul)
 
-Arayüzde **Bağlantı kodu** sekmesi. Buluşma sunucusu kullanmaz, yalnızca STUN.
+Arayüzde: **Doğrudan** sekmesi → *Sunucusuz bağlantı (IP koduyla)*. Buluşma sunucusu kullanmaz, yalnızca STUN.
 
 1. İkiniz de **kulaklık takın** ve `GOS.exe`'ye **çift tıklayın**. (Aşağıdaki adımlar komut satırı sürümü
    `mokoko-cli.exe` için yazıldı; arayüzde aynısını düğmelerle yaparsınız: kodu kopyala, arkadaşının kodunu ve parolayı yaz, *Bağlan*.)
@@ -599,6 +654,7 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/room.rs`: oda — anahtar türetme, buluşma, "oda dolu" denetimi, adres duyurusu
 - `src/signal.rs`: elle yazılmış küçük MQTT 3.1.1 istemcisi (buluşma; üç sunucuya birden bağlanır)
 - `src/ekip.rs`: ekipler — davet kodu, imzalı üye listesi ve çevrimiçi durumu, çaldırma
+- `src/hat.rs`: doğrudan arama — GOS kimliği, şifreli çalma mesajları, arama geçmişi
 - `src/kasa.rs`: şifreli veri dosyası, dışa ve içe aktarma, üstüne yazarak silme
 - `src/gecmis.rs`: diskteki şifreli sohbet geçmişi
 - `src/chat.rs`: sohbet — güvenilir mesajlar (onay/yeniden gönderme), alıcı güdümlü dosya aktarımı, SHA-256 doğrulama
@@ -609,7 +665,7 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
   `pencere.rs` (paylaşılabilecek pencereler),
   `mod.rs` (`VideoHub`: kim yayında, kim izliyor)
 - `src/main.rs`: komut satırı sürümü
-- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/guncelle.rs` güncelleme, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/ekip.rs` çalma penceresi, `src/veri.rs` kullanıcının veri dosyası, `src/gecmis.rs` sohbet geçmişinin yazılması, `src/otobaslat.rs` Windows ile başlama, `src/yayin.rs` ekran paylaşımı komutları, `ui/` HTML/CSS/JS;
+- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/guncelle.rs` güncelleme, `src/sponsor.rs` imzalı sponsor listesi, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/ekip.rs` çalma penceresi, `src/veri.rs` kullanıcının veri dosyası, `src/gecmis.rs` sohbet geçmişinin yazılması, `src/otobaslat.rs` Windows ile başlama, `src/yayin.rs` ekran paylaşımı komutları, `ui/` HTML/CSS/JS;
   `ui/izle.*` yayın izleme penceresi, `ui/i18n.js` çeviriler)
 - `src/audio.rs`: mikrofon/hoparlör (cpal, WASAPI), mono mikrofon, stereo çıkış
 - `src/codec.rs`: Opus kodlayıcı/çözücü ayarları
@@ -646,7 +702,7 @@ Ses geri çağırmaları kilitsiz halka tamponlarla çalışır. Bu sayede ağ v
   yükleme hızı ister (yukarıdaki tablo). Ekran paylaşımı yalnızca Windows'ta ve donanım H.264 kodlayıcısı olan
   ekran kartlarında (son ~10 yılın Intel/NVIDIA/AMD kartları) çalışır. Tek bir pencere değil, bütün ekran paylaşılır.
 - Odada buluşma için TCP 1883 (MQTT) dışarı açık olmalı. Bazı kurum/okul ağları bunu engeller; o zaman
-  *Bağlantı kodu* sekmesi çalışır. Buluşma sunucuları ücretsiz, herkese açık hizmetlerdir; kapanırlarsa
+  *Sunucusuz bağlantı (IP koduyla)* çalışır. Buluşma sunucuları ücretsiz, herkese açık hizmetlerdir; kapanırlarsa
   yalnızca oda modu etkilenir.
 - Ekipler için de TCP 1883 gerekir. Çaldırılabilmen için GOS çalışıyor olmalı (simge alanında durması yeter). Davet kodunu bilen
   herkes ekibe girebilir ve üye çıkarma henüz yok: kod sızarsa yeni ekip kur. Bilgisayarın elektriği ya da bağlantısı
@@ -676,6 +732,28 @@ Ses geri çağırmaları kilitsiz halka tamponlarla çalışır. Bu sayede ağ v
 - **Karşı tarafın sesi kısıksa:** AGC karşı tarafın programında çalışır. Yani **arkadaşınızın da güncel
   `mokoko-cli.exe` ya da `GOS.exe` kullanması gerekir**. Hemen ek ses için kendi tarafınızda `+` ve Enter'a basın.
 - Arkadaşınızın durum satırında mikrofon seviyesi -45 dB'nin altındaysa Windows mikrofon seviyesini artırmalı.
+
+## Sponsorlar: Hayaleti Özgür Bırakanlar
+
+GOS'ta reklam yok, ücret yok, hesap yok. Bunu böyle tutmaya yardım eden sponsorlarımız:
+
+<!--SPONSORLAR-->
+<table align="center"><tr>
+<td align="center" width="33%"><a href="https://www.instagram.com/gul.hali/"><img src="sponsorlar/readme/altin-43bfbc1a6d.png" width="120" alt="Gül Halı Perde"></a><br><b>Gül Halı Perde</b><br><sub>ALTIN SPONSOR</sub></td>
+<td align="center" width="33%"><a href="https://steamcommunity.com/profiles/76561198594984961"><img src="sponsorlar/readme/gumus-6d75b771c4.png" width="100" alt="Loop Guy"></a><br><b>Loop Guy</b><br><sub>GÜMÜŞ SPONSOR</sub></td>
+<td align="center" width="33%"><a href="https://github.com/50cr4735"><img src="sponsorlar/readme/bronz-e15757278e.png" width="84" alt="50cr4735"></a><br><b>50cr4735</b><br><sub>BRONZ SPONSOR</sub></td>
+</tr></table>
+<!--/SPONSORLAR-->
+
+Bütün sponsorlar [SPONSORS.md](SPONSORS.md) sayfasında. Uygulamada giriş ekranının üstündeki **Hayaleti Özgür Bırakanlar**'a
+bas. GOS'a sponsor olmak mı istiyorsun? [Bir konu aç](https://github.com/50cr4735/ghost-of-50cr4735/issues/new?title=Sponsorship).
+
+Uygulama sponsor listesini parşömen açılınca bu deponun `sponsorlar/` klasöründen alır (en fazla 6 saatte bir, Ghost
+modunda asla); böylece sponsorlar yeni sürüm çıkmadan değişebilir. Liste güncellemelerle aynı anahtarla imzalıdır ve
+uygulama imzasız hiçbir şeyi göstermez; liste alınırken GitHub IP adresini görür.
+**Geliştirici için:** `sponsorlar\liste.txt` dosyasını düzenle, görselleri `sponsorlar\kaynak\` klasörüne koy ve
+`.\sponsor.ps1` çalıştır. Betik görselleri küçültür, listeyi imzalar, bu tabloyu ve `SPONSORS.md`'yi günceller, sorduktan
+sonra gönderir.
 
 ## Lisans
 

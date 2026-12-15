@@ -1,0 +1,8 @@
+# GOS sponsorları. Her hafta bu dosyayı düzenle, görselleri kaynak\ klasörüne koy, sonra: .\sponsor.ps1
+#
+# Biçim:  kademe | ad | bağlantı (https) | kaynak\ klasöründeki görsel
+# Kademe: altin, gumus ya da bronz (her biri en fazla bir kez). Görsel: jpg, png ya da bmp; kare olmayan görsel ortadan kırpılır.
+
+altin | Gül Halı Perde | https://www.instagram.com/gul.hali/ | gul-hali.jpg
+gumus | Loop Guy | https://steamcommunity.com/profiles/76561198594984961 | loop-guy.jpg
+bronz | 50cr4735 | https://github.com/50cr4735 | 50cr4735.jpg

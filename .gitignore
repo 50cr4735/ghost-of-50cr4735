@@ -18,3 +18,6 @@ desktop.ini
 # Kullanıcının kendi bilgileri (uygulama yanına yazar) ve yedekleri
 *.gos
 GOS-history*/
+
+# sponsor.ps1: sponsorların özgün görselleri (depoya küçültülmüş halleri girer)
+/sponsorlar/kaynak/

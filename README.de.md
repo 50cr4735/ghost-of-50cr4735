@@ -1,6 +1,28 @@
 # Ghost of 50cr4735: Peer-to-Peer-Sprachanrufe in Rust
 
-[English](README.md) | [Türkçe](README.tr.md) | **Deutsch** | [Русский](README.ru.md)
+[English](README.md) | [Türkçe](README.tr.md) | **Deutsch** | [Русский](README.ru.md) | [中文](README.zh.md)
+
+<div align="center">
+
+<img src="docs/img/banner-de.webp" alt="GOS: Deine Daten bleiben bei dir. Keine Werbung, keine Kosten, kein Konto." width="100%">
+
+### [⬇ GOS.exe herunterladen](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
+Windows 10/11 · kostenlos und Open Source (MIT)
+
+<table><tr>
+<td valign="top" width="33%"><h3 align="center">DEINE DATEN BLEIBEN BEI DIR</h3><p align="center">Kein Konto und kein eigener Server. Stimme, Chat und Dateien gehen Ende-zu-Ende-verschlüsselt direkt von Computer zu Computer.</p></td>
+<td valign="top" width="33%"><h3 align="center">KEINE WERBUNG · KEINE KOSTEN</h3><p align="center">Keine Werbung, kein Abo, kein Tracking. GOS ist Open Source und lebt von seinen Sponsoren.</p></td>
+<td valign="top" width="33%"><h3 align="center">GHOST-MODUS</h3><p align="center">Wenn Privatsphäre am wichtigsten ist, läuft alles über Tor: Niemand sieht deine IP-Adresse, nicht einmal deine Gesprächspartner.</p></td>
+</tr></table>
+
+<table><tr>
+<td align="center" width="25%"><img src="docs/img/de/oda.webp" width="190" alt="Räume"><br><b>Räume</b><br><sub>bis zu 8 Personen</sub></td>
+<td align="center" width="25%"><img src="docs/img/de/dogrudan.webp" width="190" alt="Direkte Anrufe"><br><b>Direkte Anrufe</b><br><sub>mit einer GOS-ID</sub></td>
+<td align="center" width="25%"><img src="docs/img/de/mod.webp" width="190" alt="Normal oder Ghost"><br><b>Normal oder Ghost</b><br><sub>Ghost läuft über Tor</sub></td>
+<td align="center" width="25%"><img src="docs/img/de/parsomen.webp" width="190" alt="Sponsoren"><br><b>Sponsoren</b><br><sub>statt Werbung</sub></td>
+</tr></table>
+
+</div>
 
 ## Download
 
@@ -24,8 +46,8 @@ Nötige steckt darin, und WebView2 ist in Windows 10/11 bereits enthalten. Lege 
 
 *Stream • Voice • Ghost Mode.* (Früher Mokoko.)
 
-Eine serverlose Anruf-App, die Computer direkt über UDP verbindet. Es gibt **Räume für bis zu 8 Personen** und
-Einzelgespräche per Verbindungscode. Während eines Anrufs kannst du **chatten** (auch Bilder und Dateien) und
+Eine serverlose Anruf-App, die Computer direkt über UDP verbindet. Es gibt **Räume für bis zu 8 Personen**,
+**Teams**, die einander anrufen, und **direkte Anrufe** an die GOS-ID einer Person, wie eine Telefonnummer. Während eines Anrufs kannst du **chatten** (auch Bilder und Dateien) und
 **deinen Bildschirm mit bis zu 4K 120 FPS teilen**. Es gibt zwei Modi: **Normal** für Leistung und Qualität und
 **Ghost** für maximale Privatsphäre, bei dem alles über das Tor-Netzwerk läuft (siehe unten).
 Die App ist bewusst einfach gehalten, aber alles, was über die Gesprächsqualität entscheidet, ist da:
@@ -42,6 +64,7 @@ Die App ist bewusst einfach gehalten, aber alles, was über die Gesprächsqualit
 | **Taktdrift-Korrektur** | Die Latenz wächst nicht mit der Zeit, wenn zwei Soundkarten mit leicht unterschiedlichem Takt laufen |
 | **Stimmverzerrer** (14 Effekte) | Frau, Roboter, Cyborg, Dämon, Walkie-Talkie, Höhle… Sofort umschaltbar während des Anrufs; die Gegenseite hört die veränderte Stimme |
 | **Räume (bis zu 8 Personen)** | Alle, die denselben Raumnamen und dasselbe Passwort eingeben, landen im selben Anruf. Jeder hört jeden direkt; können sich zwei nicht direkt verbinden, wird ihr Audio automatisch über ein anderes Mitglied weitergeleitet |
+| **Direkte Anrufe** | Jeder hat eine **GOS-ID** (`XXXX-XXXX-XXXX-XXXX`). Gib die ID einer Person ein und ruf sie an wie mit einem Telefon: Bei ihr klingelt es, sie nimmt an oder lehnt ab. Mit *Nicht stören* klingelt nichts, der Anruf erscheint als verpasst |
 | **Teams** | Einmal mit einem Einladungscode beitreten, dann sehen, wer online ist, und **einander anrufen** wie bei Discord. Es klingelt auch, wenn die App nur als Symbol im Infobereich läuft |
 | **Chat** | Textnachrichten, Bilder (mit Vorschau im Chat) und Dateien bis 8 GB, von Person zu Person, Ende-zu-Ende-verschlüsselt und mit SHA-256 geprüft |
 | **Bildschirmfreigabe** (720p30 bis 4K60) | GPU-Aufnahme + Hardware-H.264 (bis 1080p) oder -HEVC (2K und 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), Hardware-Dekodierung bei den Zuschauern. Kann Computer-Audio einschließen |
@@ -78,7 +101,7 @@ klein und leicht). Node.js wird nicht gebraucht.
 
 **Startbildschirm:** Jeder Start beginnt mit einer kurzen Intro-Animation (die Steinbüste verwandelt sich in den
 Geist und endet auf dem Titel „GHOST OF 50cr4735“), deinem Benutzernamen, der Sprachauswahl mit Flaggen, einer
-Update-Prüfung und einem Link zu dieser GitHub-Seite. Name und Sprache werden nur hier abgefragt.
+Update-Prüfung und einem Link zu dieser GitHub-Seite. Name und Sprache werden nur hier abgefragt. Der Knopf **Die den Geist befreien** oben entrollt ein Pergament mit den Sponsoren von GOS (siehe [Sponsoren](#sponsoren-die-den-geist-befreien)).
 
 **Dein Bild:** Klicke auf den Kreis neben deinem Namen und wähle ein Bild. Es ersetzt oben links neben *GHOST OF …* das
 Logo der App, und die Personen im Anruf sehen dich damit. Das Bild wird auf deinem Computer quadratisch zugeschnitten,
@@ -330,8 +353,8 @@ Schlüssel werden nur im Arbeitsspeicher gehalten. Stürzt die App ab oder schal
 ## Raumanrufe (bis zu 8 Personen)
 
 1. Alle **setzen Kopfhörer auf** und öffnen `GOS.exe`. Auf dem Startbildschirm gibst du einmal deinen Benutzernamen ein, dann wählst du den Modus. Der Reiter **Raum** ist standardmäßig offen.
-2. Einer von euch füllt **Raumname** und **Raumpasswort** aus. Der 🎲-Knopf erzeugt einen zufälligen Raumnamen und
-   ein starkes Passwort. Mit *Einladungstext kopieren* schickst du Raumnamen und Passwort über WhatsApp o. Ä.
+2. Einer von euch füllt **Raumname** und **Raumpasswort** aus. Der 🎲-Knopf erzeugt mit dem sicheren Zufallsgenerator
+   des Systems einen langen zufälligen Raumnamen (24 Buchstaben und Ziffern, z. B. `j321cSD2…`; ~124 Bit, Groß-/Kleinschreibung zählt beim Raumnamen nicht) und ein 32-stelliges Passwort (~190 Bit). Mit *Einladungstext kopieren* schickst du Raumnamen und Passwort über WhatsApp o. Ä.
 3. Alle geben **denselben Raumnamen und dasselbe Passwort** ein und drücken **Raum beitreten**. Kein Austausch von
    Codes.
 4. Die Raummitglieder erscheinen in der Liste: wer verbunden ist, ihre Latenz, wer spricht (grüner Ring). Die
@@ -386,13 +409,46 @@ einen zufälligen 256-Bit-Schlüssel; daraus werden Topic-Name, Nachrichtenschl�
 abgeleitet. Jede Nachricht ist verschlüsselt und zusätzlich mit dem eigenen Ed25519-Schlüssel des Absenders signiert; auch ein
 Mitglied kann also nicht im Namen eines anderen anrufen. Die Server können weder Teamname noch Mitglieder lesen noch wer wen
 anruft, sehen aber deine IP-Adresse und wann du verbunden bist. Die Schlüssel liegen nur auf deinem Computer, in deiner
-[Datendatei](#deine-daten). Ohne Team verbindet sich GOS außerhalb
-von Raumanrufen nicht mit diesen Servern.
+[Datendatei](#deine-daten). Ohne Team und ohne geteilte GOS-ID
+(siehe [Direkte Anrufe](#direkte-anrufe-gos-id)) verbindet sich GOS außerhalb von Anrufen nicht mit diesen Servern.
 
 **Ghost:** Im Ghost-Modus gibt es keine Teams. Mit der Wahl von Ghost wird die Verbindung zu den Teamservern getrennt; bis du zu
-Normal zurückkehrst, erscheinst du offline und kannst nicht angerufen werden. Bist du in einem Team, verbindet sich GOS
-allerdings sofort beim Start, **bevor** du einen Modus wählst. Wenn niemand sehen soll, dass du online bist, tritt auf diesem
-Computer keinem Team bei.
+Normal zurückkehrst, erscheinst du offline und kannst nicht angerufen werden. Bist du in einem Team (oder hast du deine GOS-ID
+geteilt und *Direkte Anrufe empfangen* ist an), verbindet sich GOS allerdings sofort beim Start, **bevor** du einen Modus wählst.
+Wenn niemand sehen soll, dass du online bist, tritt auf diesem Computer keinem Team bei und schalte *Direkte Anrufe empfangen* aus.
+
+## Direkte Anrufe (GOS-ID)
+
+<p align="center"><img src="docs/img/de/zil.webp" width="340" alt="Das Klingelfenster"></p>
+
+Wie eine Telefonnummer: Jeder hat eine **GOS-ID** aus 16 Zeichen, z. B. `3C36-42RJ-JTTK-6HEU`. Sie entsteht beim ersten Start
+auf deinem Computer und liegt in deiner [Datendatei](#deine-daten); beim Exportieren und Importieren zieht sie mit um.
+
+1. Öffne im Normal-Modus den Reiter **Direkt**. Oben steht deine ID; der Kopierknopf kopiert sie mit einer kurzen Anleitung.
+   Gib sie nur Menschen, denen du vertraust: Wer sie kennt, kann dich anrufen.
+2. Füge die ID der anderen Person bei *ID der Person, die du anrufen willst* ein und drücke **Anrufen**. Du bist sofort im
+   Gespräch und siehst *Klingelt…*.
+3. Bei ihr erscheint unten rechts das kleine Klingelfenster mit deinem Namen und Bild, auch wenn GOS nur als Symbol im
+   Infobereich läuft. **Annehmen** verbindet euch; nach **Ablehnen** siehst du *Hat deinen Anruf abgelehnt*. Nach 30 Sekunden
+   ohne Antwort, oder wenn du vorher auflegst, sieht sie einen **verpassten Anruf**: Der Reiter zeigt ein rotes Abzeichen.
+4. **Nicht stören** (im selben Reiter): Anrufe klingeln nicht und werden als verpasst aufgelistet; der Anrufer sieht
+   *„Nicht stören“ ist an*. Ist die Person schon in einem anderen Gespräch, sieht er *In einem anderen Anruf*. *Letzte Anrufe* listet die
+   letzten 30 Anrufe mit einem **Anrufen**-Knopf.
+
+**Privatsphäre:** Anrufe nutzen dieselben öffentlichen MQTT-Server wie Räume und Teams. Jede ID hat ein eigenes Thema, das
+per SHA-256 aus der ID abgeleitet wird; dort wartet dein öffentlicher Schlüssel (X25519) auf Anrufer. Die Klingelnachricht ist
+mit einem Schlüssel verschlüsselt, den nur ihr beide berechnen könnt (X25519 + XChaCha20-Poly1305), und enthält deinen Namen,
+dein Bild und einen zufälligen 256-Bit-Schlüssel für das Gespräch. Die Stimme fließt danach wie gewohnt verschlüsselt direkt
+zwischen den beiden Computern. Die Server können Namen, Bilder und den Gesprächsschlüssel nicht lesen, sehen aber deine
+IP-Adresse, wann du online bist und dass jemand in dein Thema geschrieben hat.
+
+Bevor du deine ID teilst, kann dich niemand anrufen; deshalb verbindet sich GOS für direkte Anrufe erst mit diesen Servern,
+wenn du die ID kopierst oder jemanden anrufst. Danach bleibt es im Normal-Modus verbunden, damit es klingeln kann. Wenn du das
+nicht willst, schalte in *⚙ Einstellungen* **Direkte Anrufe empfangen** aus: Dann verbindet sich GOS nur, während du jemanden
+anrufst, und niemand kann dich anrufen. Im Ghost-Modus gibt es keine direkten Anrufe.
+
+**Ganz ohne Server:** Unter *Verbindung ohne Server (mit IP-Code)* unten im Reiter funktioniert der alte
+[Verbindungscode](#einzelgespräche-per-verbindungscode-der-alte-weg) weiterhin.
 
 ## Deine Daten
 
@@ -545,7 +601,7 @@ Auf diesem Computer gemessen: Intel Iris Xe (Quick Sync) kodiert 1920×1080 mit 
 
 ## Einzelgespräche (per Verbindungscode, der alte Weg)
 
-Der Reiter **Verbindungscode** in der App. Er nutzt keinen Treffpunkt-Server, nur STUN.
+In der App: Reiter **Direkt** → *Verbindung ohne Server (mit IP-Code)*. Sie nutzt keinen Treffpunkt-Server, nur STUN.
 
 1. Ihr beide **setzt Kopfhörer auf** und **doppelklickt** `GOS.exe`. (Die folgenden Schritte sind für die
    Kommandozeilenversion `mokoko-cli.exe` geschrieben; in der App machst du dasselbe mit Knöpfen: deinen Code
@@ -666,6 +722,7 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/room.rs`: Räume: Schlüsselableitung, Treffen, Prüfung „Raum voll“, Adressankündigungen
 - `src/signal.rs`: ein kleiner, selbst geschriebener MQTT-3.1.1-Client (Treffen; verbindet sich gleichzeitig mit drei Servern)
 - `src/ekip.rs`: Teams: Einladungscodes, signierte Mitgliederliste und Online-Status, Anrufen
+- `src/hat.rs`: direkte Anrufe: GOS-IDs, verschlüsselte Klingelnachrichten, Anrufliste
 - `src/kasa.rs`: die verschlüsselte Datendatei, Export und Import, überschreibendes Löschen
 - `src/gecmis.rs`: verschlüsselter Chatverlauf auf der Festplatte
 - `src/chat.rs`: Chat: zuverlässige Nachrichten (Bestätigungen/Wiederholungen), empfängergesteuerte Dateiübertragung, SHA-256-Prüfung
@@ -675,7 +732,7 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
   `encoder.rs` (Media-Foundation-Hardware-H.264/HEVC), `pipeline.rs` (Aufnahme → Umwandlung → Kodierung → Senden),
   `loopback.rs` (Computer-Audio), `pencere.rs` (teilbare Fenster), `mod.rs` (`VideoHub`: wer streamt, wer schaut zu)
 - `src/main.rs`: die Kommandozeilenversion
-- `gui/`: die Tauri-App (`src/main.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/ekip.rs` Anruffenster, `src/veri.rs` die Datendatei des Nutzers, `src/gecmis.rs` Aufzeichnen des Chatverlaufs, `src/otobaslat.rs` Start mit Windows, `src/yayin.rs` Befehle der
+- `gui/`: die Tauri-App (`src/main.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/sponsor.rs` signierte Sponsorenliste, `src/ekip.rs` Anruffenster, `src/veri.rs` die Datendatei des Nutzers, `src/gecmis.rs` Aufzeichnen des Chatverlaufs, `src/otobaslat.rs` Start mit Windows, `src/yayin.rs` Befehle der
   Bildschirmfreigabe, `ui/` HTML/CSS/JS; `ui/izle.*` das Zuschauerfenster, `ui/i18n.js` Übersetzungen)
 - `src/audio.rs`: Mikrofon/Lautsprecher (cpal, WASAPI), Mono-Mikrofon, Stereo-Ausgabe
 - `src/codec.rs`: Einstellungen des Opus-Encoders/-Decoders
@@ -714,7 +771,7 @@ langsamer werden.
   Grafikkarten mit Hardware-H.264-Encoder (Intel/NVIDIA/AMD-Karten etwa der letzten 10 Jahre). Geteilt wird der ganze
   Bildschirm, nicht ein einzelnes Fenster.
 - Das Treffen in einem Raum braucht ausgehendes TCP 1883 (MQTT). Manche Firmen-/Schulnetze sperren es; dann
-  funktioniert der Reiter *Verbindungscode*. Die Treffpunkt-Server sind kostenlose öffentliche Dienste; werden sie
+  funktioniert die *Verbindung ohne Server (mit IP-Code)*. Die Treffpunkt-Server sind kostenlose öffentliche Dienste; werden sie
   abgeschaltet, ist nur der Raummodus betroffen.
 - Auch Teams brauchen TCP 1883. Du kannst nur angerufen werden, solange GOS läuft (das Symbol im Infobereich genügt). Jeder
   mit dem Einladungscode kann dem Team beitreten, und Mitglieder lassen sich noch nicht entfernen: Gerät ein Code in falsche
@@ -751,6 +808,28 @@ Die Kommandozeilenversion gibt alle 5 Sekunden eine Statuszeile aus (auf Türkis
   Enter.
 - Liegt der Mikrofonpegel in der Statuszeile deines Freundes unter -45 dB, sollte er seinen Mikrofonpegel in Windows
   erhöhen.
+
+## Sponsoren: Die den Geist befreien
+
+GOS hat keine Werbung, keine Kosten und keine Konten. Diese Sponsoren helfen, dass es so bleibt:
+
+<!--SPONSORLAR-->
+<table align="center"><tr>
+<td align="center" width="33%"><a href="https://www.instagram.com/gul.hali/"><img src="sponsorlar/readme/altin-43bfbc1a6d.png" width="120" alt="Gül Halı Perde"></a><br><b>Gül Halı Perde</b><br><sub>GOLD-SPONSOR</sub></td>
+<td align="center" width="33%"><a href="https://steamcommunity.com/profiles/76561198594984961"><img src="sponsorlar/readme/gumus-6d75b771c4.png" width="100" alt="Loop Guy"></a><br><b>Loop Guy</b><br><sub>SILBER-SPONSOR</sub></td>
+<td align="center" width="33%"><a href="https://github.com/50cr4735"><img src="sponsorlar/readme/bronz-e15757278e.png" width="84" alt="50cr4735"></a><br><b>50cr4735</b><br><sub>BRONZE-SPONSOR</sub></td>
+</tr></table>
+<!--/SPONSORLAR-->
+
+Alle Sponsoren stehen in [SPONSORS.md](SPONSORS.md). In der App drückst du oben auf dem Startbildschirm auf
+**Die den Geist befreien**. Du willst GOS unterstützen? [Eröffne ein Issue](https://github.com/50cr4735/ghost-of-50cr4735/issues/new?title=Sponsorship).
+
+Die App lädt die Sponsorenliste aus dem Ordner `sponsorlar/` dieses Repositorys, wenn du das Pergament öffnest (höchstens
+alle 6 Stunden, nie im Ghost-Modus); so können Sponsoren ohne neue Version wechseln. Die Liste ist mit demselben Schlüssel
+signiert wie Updates, und die App zeigt nichts Unsigniertes; beim Abrufen sieht GitHub deine IP-Adresse.
+**Für den Maintainer:** `sponsorlar\liste.txt` bearbeiten, Bilder in `sponsorlar\kaynak\` legen und `.\sponsor.ps1`
+ausführen. Das Skript verkleinert die Bilder, signiert die Liste, aktualisiert diese Tabelle und `SPONSORS.md` und pusht
+nach einer Rückfrage.
 
 ## Lizenz
 

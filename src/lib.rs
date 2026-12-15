@@ -19,6 +19,7 @@ pub mod ekip;
 pub mod engine;
 pub mod esnek;
 pub mod gecmis;
+pub mod hat;
 pub mod jitter;
 pub mod kasa;
 pub mod keyring;

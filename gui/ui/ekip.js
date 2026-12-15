@@ -31,7 +31,9 @@ async function ekipYenile() {
     else if (b.tur === "ayrildi") toast(t("{0}, {1} ekibinden ayrıldı", b.ad, b.ekip));
   }
   ekipCiz();
+  hatCiz(d.hat);
   if (d.girilecek) ekipGir(d.girilecek);
+  else if (d.hat_gir) hatGir();
 }
 
 /** Ekibin görüşmesine girer. Zaten oradaysak bir şey yapmaz; başka bir görüşmedeysek önce ondan çıkar. */
@@ -302,6 +304,7 @@ async function ekipForm(komut, girdi, dugme) {
 }
 
 function ekipBasla() {
+  hatBasla();
   $("ekip-kur").addEventListener("click", () => ekipForm("ekip_kur", "ekip-ad", "ekip-kur"));
   $("ekip-katil").addEventListener("click", () => ekipForm("ekip_katil", "ekip-kod", "ekip-katil"));
   $("ekip-ad").addEventListener("keydown", (e) => { if (e.key === "Enter" && !$("ekip-kur").disabled) $("ekip-kur").click(); });

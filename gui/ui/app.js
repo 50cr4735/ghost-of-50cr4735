@@ -240,6 +240,7 @@ function setMode(m) {
   ui.kodBolum.hidden = m !== "kod";
   $("t-ekip").setAttribute("aria-selected", String(m === "ekip"));
   $("ekip-bolum").hidden = m !== "ekip";
+  if (typeof hat !== "undefined") { hat.cizilen = ""; hatCiz(hat.d); }
 }
 
 function showRoomError(msg, el) {
@@ -249,18 +250,24 @@ function showRoomError(msg, el) {
   if (el) { el.setAttribute("aria-invalid", "true"); el.focus(); }
 }
 
-const SIFAT = ["mavi", "kizil", "yesil", "mor", "altin", "gumus", "sessiz", "hizli", "cesur", "neseli", "gizli", "buzlu", "sicak", "uykulu", "parlak"];
-const ISIM = ["kartal", "tilki", "kurt", "baykus", "ayi", "yunus", "sahin", "panda", "kaplan", "geyik", "vasak", "turna", "ejder", "pelikan", "kunduz"];
-const pick = (a) => a[Math.floor(Math.random() * a.length)];
-function randomRoom() {
-  ui.oda.value = `${pick(SIFAT)}-${pick(ISIM)}-${10 + Math.floor(Math.random() * 90)}`;
-  if (!ui.odaSifre.value) {
-    const abc = "abcdefghjkmnpqrstuvwxyz23456789";
-    const r = crypto.getRandomValues(new Uint32Array(8));
-    ui.odaSifre.value = Array.from(r, (x) => abc[x % abc.length]).join("");
-    ui.odaSifre.type = "text";
-    ui.goz2.querySelector("use").setAttribute("href", "#i-eye-off");
+// Rastgele oda adı ve parola: büyük/küçük harf ve rakamlardan oluşan uzun, tahmin edilemez diziler.
+// Web Crypto kullanılır; 62'ye tam bölünmeyen baytlar atılır (sapma olmasın diye).
+const ABC62 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+function rastgele(n) {
+  let s = "";
+  while (s.length < n) {
+    for (const x of crypto.getRandomValues(new Uint8Array(n * 2))) {
+      if (x < 248 && s.length < n) s += ABC62[x % 62];
+    }
   }
+  return s;
+}
+function randomRoom() {
+  // Oda adı büyük/küçük harf ayırmaz: 24 karakter ≈ 124 bit. Parola ayırır: 32 karakter ≈ 190 bit.
+  ui.oda.value = rastgele(24);
+  ui.odaSifre.value = rastgele(32);
+  ui.odaSifre.type = "text";
+  ui.goz2.querySelector("use").setAttribute("href", "#i-eye-off");
   showRoomError("");
 }
 
@@ -457,8 +464,8 @@ function renderPeople(d) {
   for (const [id, r] of rows) {
     if (!seen.has(id)) { r.li.remove(); rows.delete(id); if (id !== "ben") kisiGorseli({ id }); }
   }
-  put(ui.odaSayi, `${d.kisiler.length + 1}/${d.en_fazla}`);
-  setHidden(ui.yalniz, d.kisiler.length > 0 || !!room.ekip);
+  put(ui.odaSayi, `${d.kisiler.length + 1}/${room.hat ? 2 : d.en_fazla}`);
+  setHidden(ui.yalniz, d.kisiler.length > 0 || !!(room.ekip || room.hat));
   setHidden(ui.odaUyari, d.sunucu > 0);
   put(ui.torDurum, d.tor || "");
   setHidden(ui.torDurum, !d.tor);
@@ -1033,7 +1040,7 @@ function enterCall(b) {
   resetChat();
   gecmisGoster();
   resetShare();
-  ui.tGorusmeAd.textContent = $("oda-tur").textContent = inRoom ? (room.ekip ? "Ekip" : "Oda") : "Görüşme";
+  ui.tGorusmeAd.textContent = $("oda-tur").textContent = inRoom ? (room.ekip ? "Ekip" : room.hat ? "Doğrudan arama" : "Oda") : "Görüşme";
   if (!inRoom) room = null;
   ui.odaKart.hidden = !inRoom;
   ui.kisiKart.hidden = inRoom;
@@ -1043,7 +1050,7 @@ function enterCall(b) {
     ui.odaAd.textContent = b.oda;
     ui.odaSayi.textContent = `1/${b.en_fazla}`;
     ui.sure2.textContent = "00:00";
-    ui.yalniz.hidden = !!room.ekip;
+    ui.yalniz.hidden = !!(room.ekip || room.hat);
     ui.odaUyari.hidden = true;
   }
   ui.pDurum.textContent = b.hedef ? "Bağlanıyor…" : "Gelen bağlantı bekleniyor…";
@@ -1064,9 +1071,13 @@ function enterCall(b) {
   ui.mikUyari.hidden = true;
   setChip("busy", inRoom ? "Odada" : "Bağlanıyor");
   if (!b.sifreli) toast("Parola girmediğin için görüşme şifresiz.", "warn");
+  else if (inRoom && room.hat === "giden") toast(t("{0} aranıyor…", b.oda));
+  else if (inRoom && room.hat) toast(t("{0} ile görüşmedesin.", b.oda));
   else if (inRoom) toast(t(room.ekip ? "“{0}” ekibinin görüşmesindesin." : "“{0}” odasına katıldın.", b.oda));
   if (inRoom) sfx("baglandi");
   ekipCiz();
+  hat.cizilen = "";
+  hatCiz(hat.d);
   chatGorunur();
   schedule(0);
 }
@@ -1177,9 +1188,12 @@ async function poll() {
 
   if (room) {
     renderPeople(d);
+    hatKisiler(d.kisiler);
     const n = d.kisiler.filter((k) => k.durum === "bagli" || k.durum === "aktarmali").length;
     if (n > 0) setChip("live", `Odada · ${n + 1} kişi`);
     else if (d.kisiler.length) setChip("busy", "Bağlanıyor");
+    else if (room.hat === "giden") setChip("busy", "Aranıyor…");
+    else if (room.hat) setChip("busy", "Bağlanıyor");
     else setChip("ok", "Odada yalnızsın");
     meterMik = d.sessiz ? 0 : iner(level(d.mik_anlik), meterMik);
     meterHop = iner(level(d.hop_anlik), meterHop);
@@ -1881,6 +1895,127 @@ intro.ad.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.prevent
 intro.ad.addEventListener("input", () => { if (!$("g-hata").hidden) introErr(""); });
 $("profil").addEventListener("click", showSecim);
 $("g-github").addEventListener("click", () => invoke("github_ac").catch(() => toast("GitHub açılamadı", "warn")));
+
+// ── Sponsorlar: giriş ekranındaki sekme, aşağı doğru açılan bir parşömen açar ──
+// Liste GitHub'dan imzalı gelir (Rust: sponsor.rs); hiç alınamadıysa aşağıdaki gömülü liste gösterilir.
+const SPONSOR_GOMULU = [
+  { kademe: "altin", ad: "Gül Halı Perde", site: "instagram.com", gorsel: "img/sponsor/gul-hali.webp" },
+  { kademe: "gumus", ad: "Loop Guy", site: "steamcommunity.com", gorsel: "img/sponsor/loop-guy.webp" },
+  { kademe: "bronz", ad: "50cr4735", site: "github.com", gorsel: "img/sponsor/50cr4735.webp" },
+];
+const KADEME_AD = { altin: "Altın Sponsor", gumus: "Gümüş Sponsor", bronz: "Bronz Sponsor" };
+// Parıltıların yerleri (kart içinde, yüzde) ve süreleri: altında çok, bronzda az
+const YILDIZ = {
+  altin: [[8, 22, 16, 0], [88, 18, 13, .7], [16, 70, 11, 1.4], [84, 66, 15, .35], [30, 12, 10, 1.9], [70, 40, 9, 1.1], [50, 88, 12, 2.3], [94, 44, 9, 1.7]],
+  gumus: [[10, 26, 12, .4], [86, 22, 11, 1.2], [18, 72, 9, 2], [82, 70, 12, .9], [64, 12, 8, 1.6]],
+  bronz: [[12, 30, 10, .8], [86, 62, 10, 1.9], [78, 18, 8, 2.6]],
+};
+const svgKullan = (sinif, ad) => `<svg class="${sinif}"><use href="#${ad}"/></svg>`;
+let sponsorSurum = -1;
+function sponsorCiz(liste, surum) {
+  if (surum === sponsorSurum) return;
+  sponsorSurum = surum;
+  const kap = $("ps-kademeler");
+  kap.replaceChildren();
+  for (const sp of liste) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `ps-sponsor ${sp.kademe}`;
+    b.dataset.git = sp.kademe;
+    b.innerHTML =
+      [1, 2, 3, 4].map((k) => svgKullan(`ps-kose k${k}`, "i-kose")).join("") +
+      `<span class="ps-yildizlar">${YILDIZ[sp.kademe].map(() => svgKullan("ps-yildiz", "i-yildiz")).join("")}</span>` +
+      `<span class="ps-kurdele">${svgKullan("", "i-crown")}<span></span>${svgKullan("", "i-crown")}</span>` +
+      `<span class="ps-madalyon"><span class="ps-isinlar"></span>${svgKullan("ps-defne", "i-laurel")}` +
+      `<span class="ps-cerceve"><img alt=""></span>${sp.kademe === "bronz" ? "" : svgKullan("ps-tac", "i-crown")}</span>` +
+      `<b class="ps-ad" translate="no"></b><span class="ps-git"><span translate="no"></span>${svgKullan("", "i-open")}</span>`;
+    // Konumlar CSSOM ile verilir: uygulamanın içerik güvenliği politikası satır içi style="" özniteliğini engeller
+    b.querySelectorAll(".ps-yildiz").forEach((y, i) => {
+      const [x, yy, boy, g] = YILDIZ[sp.kademe][i];
+      for (const [k, v] of [["--x", `${x}%`], ["--y", `${yy}%`], ["--b", `${boy}px`], ["--g", `${g}s`], ["--s", `${2 + (g % 1) * 1.6}s`]]) y.style.setProperty(k, v);
+    });
+    b.querySelector(".ps-kurdele > span").textContent = KADEME_AD[sp.kademe];
+    b.querySelector("img").src = sp.gorsel;
+    b.querySelector(".ps-ad").textContent = sp.ad;
+    b.querySelector(".ps-git > span").textContent = sp.site;
+    b.title = sp.site;
+    b.addEventListener("click", () => invoke("sponsor_ac", { hedef: sp.kademe }).catch(() => toast("Bağlantı açılamadı.", "warn")));
+    kap.append(b);
+  }
+}
+sponsorCiz(SPONSOR_GOMULU, 0);
+async function sponsorlariYukle(yenile) {
+  try {
+    const v = await invoke("sponsorlar", { yenile });
+    if (v && v.sponsorlar.length) sponsorCiz(v.sponsorlar, v.surum);
+  } catch {}
+}
+sponsorlariYukle(false);
+
+const parsomen = $("parsomen");
+const ps = {
+  tomar: parsomen.querySelector(".ps-tomar"), kagit: parsomen.querySelector(".ps-kagit"),
+  ust: parsomen.querySelector(".ps-rulo:not(.alt)"), alt: parsomen.querySelector(".ps-rulo.alt"), perde: parsomen.querySelector(".ps-perde"),
+  acik: false, animler: [],
+};
+// Web Animations ile: Windows'ta "animasyon efektleri" kapalı olsa da oynar (istenerek açılan, kısa bir süsleme).
+function psOynat(el, kareler, secenek) {
+  const a = el.animate(kareler, { fill: "both", ...secenek });
+  ps.animler.push(a);
+  return a;
+}
+function parsomenAc(ac) {
+  if (ac === ps.acik) return;
+  ps.acik = ac;
+  $("g-sponsor").setAttribute("aria-expanded", String(ac));
+  for (const a of ps.animler) a.cancel();
+  ps.animler = [];
+  const EGRI = "cubic-bezier(.45, .05, .2, 1)";
+  if (ac) {
+    parsomen.hidden = false;
+    parsomen.classList.add("acik");
+    parsomen.querySelector(".ps-ic").scrollTop = 0;
+    // Kapalı tomar (iki rulo üst üste) yukarıdan iner, sonra alt rulo kâğıdı aça aça aşağı yuvarlanır.
+    const h = ps.kagit.getBoundingClientRect().height;
+    const yol = Math.max(0, h - 14);
+    const sure = Math.min(1500, 650 + yol * 1.4);
+    psOynat(ps.perde, [{ opacity: 0 }, { opacity: 1 }], { duration: 350 });
+    psOynat(ps.tomar, [{ transform: "translateY(-60px)", opacity: 0 }, { transform: "translateY(4px)", opacity: 1, offset: .75 }, { transform: "none", opacity: 1 }],
+      { duration: 420, easing: "ease-out" });
+    psOynat(ps.kagit, [{ clipPath: "inset(0 0 100% 0)" }, { clipPath: "inset(0 0 0% 0)" }], { duration: sure, delay: 380, easing: EGRI });
+    psOynat(ps.alt, [{ transform: `translateY(${-yol}px)` }, { transform: "none" }], { duration: sure, delay: 380, easing: EGRI });
+    psOynat(ps.alt, [{ "--don": "0px" }, { "--don": `${yol}px` }], { duration: sure, delay: 380, easing: EGRI, composite: "replace" });
+    // Alt rulo yere oturunca hafif bir sekme
+    psOynat(ps.tomar, [{ transform: "none" }, { transform: "translateY(3px)" }, { transform: "none" }], { duration: 260, delay: 380 + sure - 40, easing: "ease-out", composite: "add" });
+    setTimeout(() => { if (ps.acik) parsomen.querySelector(".ps-kapat").focus({ preventScroll: true }); }, 400);
+    if (!ghost) sponsorlariYukle(true);
+  } else {
+    parsomen.classList.remove("acik");
+    const h = ps.kagit.getBoundingClientRect().height;
+    const yol = Math.max(0, h - 14);
+    const sure = Math.min(900, 400 + yol * .8);
+    psOynat(ps.kagit, [{ clipPath: "inset(0 0 0% 0)" }, { clipPath: "inset(0 0 100% 0)" }], { duration: sure, easing: EGRI });
+    psOynat(ps.alt, [{ transform: "none" }, { transform: `translateY(${-yol}px)` }], { duration: sure, easing: EGRI });
+    psOynat(ps.tomar, [{ transform: "none", opacity: 1 }, { transform: "translateY(-60px)", opacity: 0 }], { duration: 300, delay: sure, easing: "ease-in" });
+    const son = psOynat(ps.perde, [{ opacity: 1 }, { opacity: 0 }], { duration: 300, delay: sure });
+    son.finished.then(() => {
+      if (ps.acik) return;
+      parsomen.hidden = true;
+      for (const a of ps.animler) a.cancel();
+      ps.animler = [];
+    }).catch(() => {});
+  }
+}
+$("g-sponsor").addEventListener("click", () => parsomenAc(!ps.acik));
+ps.perde.addEventListener("click", () => parsomenAc(false));
+parsomen.querySelector(".ps-kapat").addEventListener("click", () => { parsomenAc(false); $("g-sponsor").focus({ preventScroll: true }); });
+parsomen.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.stopPropagation(); parsomenAc(false); $("g-sponsor").focus({ preventScroll: true }); }
+});
+for (const b of parsomen.querySelectorAll(".ps-diger[data-git], .ps-baglantilar [data-git]")) {
+  b.addEventListener("click", () => invoke("sponsor_ac", { hedef: b.dataset.git }).catch(() => toast("Bağlantı açılamadı.", "warn")));
+}
+$("g-devam").addEventListener("click", () => { if (ps.acik) parsomenAc(false); });
 $("marka").addEventListener("click", showIntro);
 $("marka").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showIntro(); } });
 

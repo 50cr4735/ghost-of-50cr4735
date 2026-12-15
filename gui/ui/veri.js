@@ -8,7 +8,7 @@ const gz = {
   urls: [], // geçmiş penceresindeki görseller
   acik: null, // geçmiş penceresinde açık konuşmanın kimliği
 };
-const gecmisTur = (o) => (o.tur === "ekip" ? "Ekip" : o.tur === "oda" ? "Oda" : "Bire bir");
+const gecmisTur = (o) => (o.tur === "ekip" ? "Ekip" : o.tur === "oda" ? "Oda" : o.tur === "hat" ? "Doğrudan arama" : "Bire bir");
 
 // ── Pencereler ───────────────────────────────────────────────
 /** Kapatma düğmesi ve dışına tıklama, uygulamadaki bütün pencerelerde aynı çalışır. */

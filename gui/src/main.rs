@@ -25,6 +25,8 @@ mod guncelle;
 mod imza;
 mod otobaslat;
 mod sesler;
+mod sponsor;
+mod sponsor_liste;
 #[cfg(windows)]
 mod uyku;
 mod veri;
@@ -423,10 +425,45 @@ async fn odaya_katil(
 #[tauri::command]
 async fn ekip_gir(app: AppHandle, id: String, ad: String, ayarlar: Ayarlar) -> Result<BaglantiBilgi, String> {
     blocking(move || {
-        let (oda, anahtarlar) = ekip::oda(&app, &id)?;
-        odaya_gir(&app, &oda, "", &ad, ayarlar, Some((id, anahtarlar)))
+        let (oda, keys) = ekip::oda(&app, &id)?;
+        odaya_gir(&app, &oda, "", &ad, ayarlar, Some(Ozel { tur: "ekip", id, keys }))
     })
     .await
+}
+
+/// Doğrudan arama: kimliği çaldırır ve görüşmenin odasına girer; açan kişi oraya gelir.
+#[tauri::command]
+async fn hat_ara(app: AppHandle, no: String, ad: String, ayarlar: Ayarlar) -> Result<BaglantiBilgi, String> {
+    blocking(move || {
+        let oda = ekip::hat_ara(&app, &no)?;
+        let baslik = if oda.ad.is_empty() { oda.no.clone() } else { oda.ad.clone() };
+        let sonuc = odaya_gir(&app, &baslik, "", &ad, ayarlar, Some(Ozel { tur: "hat", id: oda.no, keys: oda.keys }));
+        if sonuc.is_err() {
+            ekip::hat_iptal(&app);
+        }
+        sonuc
+    })
+    .await
+}
+
+/// Açılan doğrudan aramanın odasına girer.
+#[tauri::command]
+async fn hat_gir(app: AppHandle, ad: String, ayarlar: Ayarlar) -> Result<BaglantiBilgi, String> {
+    blocking(move || {
+        let oda = ekip::hat_oda(&app)?;
+        gorusmeyi_bitir(&app); // başka bir görüşmedeysek
+        odaya_gir(&app, &oda.ad, "", &ad, ayarlar, Some(Ozel { tur: "hat", id: oda.no, keys: oda.keys }))
+    })
+    .await
+}
+
+/// Ekibin ya da doğrudan aramanın odası: anahtarlar oradan gelir, sohbet geçmişi o kişiye/ekibe göre tutulur.
+struct Ozel {
+    /// "ekip" | "hat"
+    tur: &'static str,
+    /// Ekibin kimliği ya da karşı tarafın GOS kimliği
+    id: String,
+    keys: mokoko::crypto::RoomKeys,
 }
 
 fn deneme_bitir(app: &AppHandle) {
@@ -436,15 +473,8 @@ fn deneme_bitir(app: &AppHandle) {
     }
 }
 
-/// `ekip`: ekibin görüşmesiyse kimliği ve odanın anahtarları
-fn odaya_gir(
-    app: &AppHandle,
-    oda: &str,
-    sifre: &str,
-    ad: &str,
-    ayarlar: Ayarlar,
-    ekip: Option<(String, mokoko::crypto::RoomKeys)>,
-) -> Result<BaglantiBilgi, String> {
+/// `ozel`: ekibin ya da doğrudan aramanın odası
+fn odaya_gir(app: &AppHandle, oda: &str, sifre: &str, ad: &str, ayarlar: Ayarlar, ozel: Option<Ozel>) -> Result<BaglantiBilgi, String> {
     let st = app.state::<AppState>();
     deneme_bitir(app);
     // Süren bir hazırlık varsa bitsin: soketi ve dış adresi kullanılır.
@@ -468,7 +498,10 @@ fn odaya_gir(
         (public, ka)
     };
     let sink = event_sink(&st.events, true);
-    let (ekip, keys) = ekip.unzip();
+    let (ozel, keys) = match ozel {
+        Some(o) => (Some((o.tur, o.id)), Some(o.keys)),
+        None => (None, None),
+    };
     let room = Room::join(
         socket,
         JoinParams { room: oda, password: sifre, name: ad, public, keepalive_server: ka, keys },
@@ -482,13 +515,13 @@ fn odaya_gir(
         sifreli: eng.encrypted(),
         hedef: None,
         oda: Some(room.name.clone()),
-        en_fazla: MAX_PEOPLE,
+        en_fazla: if matches!(ozel, Some(("hat", _))) { 2 } else { MAX_PEOPLE },
     };
     let mut g = st.inner.lock().unwrap();
     g.prepared = None;
     let c = sesler::sohbet(Chat::start(eng.net(), chat::default_dir()));
-    g.kayitci = match &ekip {
-        Some(id) => gecmis::basla(&c, "ekip", &room.name, id),
+    g.kayitci = match &ozel {
+        Some((tur, id)) => gecmis::basla(&c, tur, &room.name, id),
         None => gecmis::basla(&c, "oda", &room.name, &format!("{}\0{sifre}", mokoko::crypto::normalize_room(oda))),
     };
     g.chat = Some(Arc::new(c));
@@ -497,7 +530,8 @@ fn odaya_gir(
     g.engine = Some(eng);
     g.room = Some(Arc::new(room));
     drop(g);
-    ekip::gorusme(app, true, ekip.as_deref());
+    let ekip = ozel.as_ref().filter(|o| o.0 == "ekip").map(|o| o.1.as_str());
+    ekip::gorusme(app, true, ekip);
     Ok(bilgi)
 }
 
@@ -1164,6 +1198,31 @@ fn github_ac() -> Result<(), String> {
     std::process::Command::new("explorer").arg(GITHUB).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Sponsor parşömenindeki bağlantılar. Adresler burada sabittir: arayüz yalnızca hangisini açacağını söyler.
+const SPONSOR_ADRES: &[(&str, &str)] = &[
+    ("altin", "https://www.instagram.com/gul.hali/"),
+    ("gumus", "https://steamcommunity.com/profiles/76561198594984961"),
+    ("bronz", "https://github.com/50cr4735"),
+    ("hepsi", "https://github.com/50cr4735/ghost-of-50cr4735/blob/main/SPONSORS.md"),
+    ("iletisim", "https://github.com/50cr4735/ghost-of-50cr4735/issues"),
+    ("github", "https://github.com/50cr4735"),
+];
+
+/// Sponsor ve iletişim bağlantıları. Kademe bağlantıları imzalı sponsor listesinden gelir (bkz. `sponsor.rs`);
+/// liste hiç alınamadıysa buradaki gömülü bağlantılar kullanılır. Arayüz adres veremez, yalnızca hangisi olduğunu söyler.
+#[tauri::command]
+fn sponsor_ac(hedef: String) -> Result<(), String> {
+    let adres = match sponsor::baglanti(&hedef) {
+        Some(Some(u)) if sponsor::KADEMELER.contains(&hedef.as_str()) => u,
+        Some(None) if sponsor::KADEMELER.contains(&hedef.as_str()) => return Err("Bilinmeyen bağlantı".into()),
+        _ => SPONSOR_ADRES.iter().find(|(k, _)| *k == hedef).ok_or("Bilinmeyen bağlantı")?.1.to_string(),
+    };
+    if sponsor::site(&adres).is_none() {
+        return Err("Bilinmeyen bağlantı".into());
+    }
+    std::process::Command::new("explorer").arg(adres).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Tek kopya: aynı anda yalnızca bir uygulama çalışır. İkinci kez açılınca ilkine
 /// "pencereni göster" denir ve ikincisi kapanır. `--coklu` ile çalıştırılırsa bu atlanır.
 #[cfg(windows)]
@@ -1331,6 +1390,16 @@ fn main() {
             yayin::yayin_hevc,
             yayin::yayin_ses,
             ekip_gir,
+            hat_ara,
+            hat_gir,
+            sponsor_ac,
+            sponsor::sponsorlar,
+            ekip::hat_rahatsiz,
+            ekip::hat_al,
+            ekip::hat_vazgec,
+            ekip::hat_paylasildi,
+            ekip::hat_goruldu,
+            ekip::hat_gecmis_sil,
             ekip::ekip_durum,
             ekip::ekip_kur,
             ekip::ekip_katil,

@@ -1,0 +1,3 @@
+# İmzalı sponsor listesi bayt bayt aynı kalmalı: satır sonları dönüştürülmez
+/sponsorlar/sponsorlar.json -text
+/sponsorlar/sponsorlar.sig -text

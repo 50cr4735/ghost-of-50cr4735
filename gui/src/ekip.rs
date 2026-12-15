@@ -6,6 +6,7 @@
 use crate::{blocking, metin};
 use mokoko::cue::Cue;
 use mokoko::ekip::{AramaDurum, EkipDurum, Ekipler, GelenBilgi, Kayit, Olay};
+use mokoko::hat::{self, Hat, HatDurum};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -24,6 +25,9 @@ pub struct Dosya {
     pub gorsel: Vec<u8>,
     #[serde(default)]
     pub ekipler: Vec<Kayit>,
+    /// Doğrudan arama: kimlik anahtarı, rahatsız etme, son aramalar
+    #[serde(default)]
+    pub hat: hat::Kayit,
 }
 
 #[derive(Serialize, Clone)]
@@ -36,6 +40,9 @@ struct Bildirim {
 
 pub struct Yonetici {
     ekipler: Ekipler,
+    hat: Hat,
+    /// Açılan doğrudan aramanın odası: arayüz girer
+    hat_oda: Mutex<Option<hat::Oda>>,
     /// Ad, rahatsız etme ve görsel (ekiplerin kendisi `ekipler`'dedir). Dosya bu kilit altında yazılır.
     tercih: Mutex<Dosya>,
     /// Ghost modu: ekip bağlantısı kapalı kalır
@@ -56,6 +63,7 @@ impl Yonetici {
     fn kaydet(&self) {
         let mut t = self.tercih.lock().unwrap();
         t.ekipler = self.ekipler.kayitlar();
+        t.hat = self.hat.kayit();
         let sonuc = crate::veri::ekip_yaz(t.clone());
         if let Err(e) = sonuc {
             eprintln!("Ekipler kaydedilemedi: {e}");
@@ -67,8 +75,10 @@ impl Yonetici {
         let _g = self.baglanti.lock().unwrap();
         if self.ghost.load(Ordering::SeqCst) {
             self.ekipler.kes();
+            self.hat.normal(false);
         } else {
             self.ekipler.baglan();
+            self.hat.normal(true);
         }
     }
 
@@ -76,9 +86,9 @@ impl Yonetici {
         let caldiriyor = || {
             self.ekipler.liste().iter().flat_map(|e| &e.uyeler).any(|u| matches!(u.arama, Some(AramaDurum::Araniyor | AramaDurum::Caliyor)))
         };
-        crate::sesler::zil(if self.ekipler.gelen().is_some() {
+        crate::sesler::zil(if self.ekipler.gelen().is_some() || self.hat.caliyor() {
             Some(Cue::Zil)
-        } else if caldiriyor() {
+        } else if caldiriyor() || self.hat.ariyor() {
             Some(Cue::Arama)
         } else {
             None
@@ -90,11 +100,17 @@ impl Yonetici {
 pub fn baslat(app: &AppHandle) {
     let mut d = crate::veri::ekip_al();
     let (tx, rx) = mpsc::channel::<Olay>();
+    let tx2 = tx.clone();
     let ekipler = Ekipler::new(std::mem::take(&mut d.ekipler), Arc::new(move |o| drop(tx.send(o))));
+    let gorsel = (!d.gorsel.is_empty()).then(|| Arc::new(d.gorsel.clone()));
     ekipler.ben(&d.ad, d.rahatsiz);
-    ekipler.gorsel((!d.gorsel.is_empty()).then(|| Arc::new(d.gorsel.clone())));
+    ekipler.gorsel(gorsel.clone());
+    let hat = Hat::new(std::mem::take(&mut d.hat), Arc::new(move |o| drop(tx2.send(o))));
+    hat.ben(&d.ad, gorsel);
     let y = Arc::new(Yonetici {
         ekipler,
+        hat,
+        hat_oda: Mutex::new(None),
         tercih: Mutex::new(d),
         ghost: AtomicBool::new(false),
         baglanti: Mutex::new(()),
@@ -102,6 +118,11 @@ pub fn baslat(app: &AppHandle) {
         bildirim: Mutex::new(vec![]),
         pencere: Mutex::new(None),
     });
+    // Biri çalarken öbür yerden gelen çağrı "başka bir çağrıda" yanıtını alır.
+    let w = Arc::downgrade(&y);
+    y.ekipler.mesgul_ayarla(Arc::new(move || w.upgrade().is_some_and(|y| y.hat.caliyor())));
+    let w = Arc::downgrade(&y);
+    y.hat.mesgul_ayarla(Arc::new(move || w.upgrade().is_some_and(|y| y.ekipler.caliyor())));
     app.manage(y.clone());
     let a = app.clone();
     let y2 = y.clone();
@@ -224,6 +245,14 @@ fn pencere_ac(app: &AppHandle, y: &Yonetici, g: &GelenBilgi) {
 pub async fn cagri_yanit(app: AppHandle, cagri: String, ac: bool) -> Result<(), String> {
     blocking(move || {
         let y = yonetici(&app)?;
+        if y.hat.gelen().is_some_and(|g| g.cagri == cagri) {
+            if let Some(oda) = y.hat.yanitla(&cagri, ac) {
+                *y.hat_oda.lock().unwrap() = Some(oda);
+                crate::pencereyi_goster(&app);
+                haber_ver(&app);
+            }
+            return Ok(());
+        }
         if let Some(ekip) = y.ekipler.yanitla(&cagri, ac) {
             *y.girilecek.lock().unwrap() = Some(ekip);
             crate::pencereyi_goster(&app);
@@ -255,7 +284,28 @@ pub async fn cagri_kapat(app: AppHandle, goster: bool) -> Result<(), String> {
 pub fn gorusme(app: &AppHandle, gorusmede: bool, oda: Option<&str>) {
     if let Ok(y) = yonetici(app) {
         y.ekipler.gorusme(gorusmede, oda);
+        y.hat.gorusme(gorusmede);
     }
+}
+
+/// Doğrudan arama: kimliği arar, görüşmenin odasını verir (arayan hemen girer).
+pub fn hat_ara(app: &AppHandle, no: &str) -> Result<hat::Oda, String> {
+    let y = yonetici(app)?;
+    if y.ghost.load(Ordering::SeqCst) {
+        return Err("Doğrudan arama Ghost modunda kullanılamaz.".into());
+    }
+    y.hat.ara(no)
+}
+
+pub fn hat_iptal(app: &AppHandle) {
+    if let Ok(y) = yonetici(app) {
+        y.hat.iptal();
+    }
+}
+
+/// Açtığımız doğrudan aramanın odası (bir kez alınır)
+pub fn hat_oda(app: &AppHandle) -> Result<hat::Oda, String> {
+    yonetici(app)?.hat_oda.lock().unwrap().take().ok_or_else(|| "Çağrı bulunamadı".into())
 }
 
 pub fn ghost(app: &AppHandle, acik: bool) {
@@ -288,15 +338,18 @@ pub fn yok_ol(app: &AppHandle) {
         for e in y.ekipler.liste() {
             y.ekipler.ayril(&e.id);
         }
+        y.hat.yok_et(); // anahtar duyurusu sunuculardan silinir
     }
     pencere_kapat(app, &y);
     y.ekipler.stop();
+    y.hat.stop();
 }
 
 /// Uygulama kapanıyor: ekiptekilere çevrimdışı görün.
 pub fn kapat(app: &AppHandle) {
     if let Ok(y) = yonetici(app) {
         y.ekipler.stop();
+        y.hat.stop();
     }
 }
 
@@ -305,6 +358,9 @@ pub fn kapat(app: &AppHandle) {
 #[derive(Serialize)]
 pub struct Durum {
     ekipler: Vec<EkipDurum>,
+    hat: HatDurum,
+    /// Doğrudan bir çağrı açıldı: arayüz görüşmeye girer
+    hat_gir: bool,
     rahatsiz: bool,
     girilecek: Option<String>,
     bildirimler: Vec<Bildirim>,
@@ -316,7 +372,8 @@ pub fn ekip_durum(app: AppHandle) -> Result<Durum, String> {
     let rahatsiz = y.tercih.lock().unwrap().rahatsiz;
     let girilecek = y.girilecek.lock().unwrap().take();
     let bildirimler = std::mem::take(&mut *y.bildirim.lock().unwrap());
-    Ok(Durum { ekipler: y.ekipler.liste(), rahatsiz, girilecek, bildirimler })
+    let hat_gir = y.hat_oda.lock().unwrap().is_some();
+    Ok(Durum { ekipler: y.ekipler.liste(), hat: y.hat.durum(), hat_gir, rahatsiz, girilecek, bildirimler })
 }
 
 #[tauri::command]
@@ -356,6 +413,7 @@ pub async fn ekip_ben(app: AppHandle, ad: Option<String>, rahatsiz: Option<bool>
             }
             (t.ad, t.rahatsiz) = (yeni_ad, yeni_r);
             y.ekipler.ben(&t.ad, t.rahatsiz);
+            y.hat.ben(&t.ad, (!t.gorsel.is_empty()).then(|| Arc::new(t.gorsel.clone())));
         }
         y.kaydet();
         haber_ver(&app);
@@ -381,7 +439,9 @@ pub async fn ekip_gorselim(app: AppHandle, request: Request<'_>) -> Result<(), S
             }
             t.gorsel = b.clone();
         }
-        y.ekipler.gorsel((!b.is_empty()).then(|| Arc::new(b)));
+        let g = (!b.is_empty()).then(|| Arc::new(b));
+        y.hat.ben(&y.tercih.lock().unwrap().ad.clone(), g.clone());
+        y.ekipler.gorsel(g);
         y.kaydet();
         Ok(())
     })
@@ -390,7 +450,8 @@ pub async fn ekip_gorselim(app: AppHandle, request: Request<'_>) -> Result<(), S
 
 #[tauri::command]
 pub fn ekip_gorsel(app: AppHandle, id: String, uye: String) -> Result<Response, String> {
-    let g = yonetici(&app)?.ekipler.uye_gorsel(&id, &uye).ok_or("Görsel yok")?;
+    let y = yonetici(&app)?;
+    let g = if id == "hat" { y.hat.gorsel(&uye) } else { y.ekipler.uye_gorsel(&id, &uye) }.ok_or("Görsel yok")?;
     Ok(Response::new(g.to_vec()))
 }
 
@@ -423,4 +484,56 @@ pub async fn ekip_ghost(app: AppHandle, acik: bool) -> Result<(), String> {
         Ok(())
     })
     .await
+}
+
+// ── Doğrudan arama komutları ─────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn hat_rahatsiz(app: AppHandle, acik: bool) -> Result<(), String> {
+    blocking(move || {
+        yonetici(&app)?.hat.rahatsiz(acik);
+        Ok(())
+    })
+    .await
+}
+
+/// Aramaları al: kapalıyken GOS sunuculara yalnızca sen ararken bağlanır.
+#[tauri::command]
+pub async fn hat_al(app: AppHandle, acik: bool) -> Result<(), String> {
+    blocking(move || {
+        yonetici(&app)?.hat.kapali(!acik);
+        Ok(())
+    })
+    .await
+}
+
+/// Kimlik kopyalandı: artık aranabilmek için sunuculara bağlı durulur.
+#[tauri::command]
+pub async fn hat_paylasildi(app: AppHandle) -> Result<(), String> {
+    blocking(move || {
+        yonetici(&app)?.hat.etkinlestir();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn hat_vazgec(app: AppHandle) -> Result<(), String> {
+    blocking(move || {
+        hat_iptal(&app);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn hat_goruldu(app: AppHandle) -> Result<(), String> {
+    yonetici(&app)?.hat.goruldu();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hat_gecmis_sil(app: AppHandle) -> Result<(), String> {
+    yonetici(&app)?.hat.gecmis_sil();
+    Ok(())
 }
