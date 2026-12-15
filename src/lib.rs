@@ -36,3 +36,5 @@ pub mod video;
 pub mod voice;
 pub mod yanki;
 mod yarim;
+#[cfg(test)]
+mod hiz;

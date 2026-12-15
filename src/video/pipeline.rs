@@ -44,6 +44,12 @@ const HIZ_ARTIR: Duration = Duration::from_secs(2);
 const BOSTA_KAPAT: Duration = Duration::from_secs(2);
 /// İzleyici yokken döngü aralığı (yeni izleyici en çok bu kadar bekler)
 const BOSTA_UYKU: Duration = Duration::from_millis(20);
+/// Kodlayıcıya kare verildikten sonra çıktısı bu süre boyunca her 1 ms'de yoklanır (gecikme eklenmesin).
+/// Bazı kodlayıcılar son kareyi yenisi gelene dek tutar: sınır, onlarda döngünün sık yoklamada kalmamasını sağlar.
+const CIKTI_BEKLE: Duration = Duration::from_millis(25);
+/// Çıktı beklenmezken döngü sıradaki kare zamanına kadar en çok bu kadarlık adımlarla uyur. Yakalanan kareler
+/// havuzda bekler (3 tampon, en yenisi alınır): 240 Hz ekranda bile adım başına en çok bir kare gelir, taşmaz.
+const ADIM: Duration = Duration::from_millis(4);
 
 struct Parts {
     /// Paylaşılan pencere (yoksa tüm ekran)
@@ -251,6 +257,7 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
     let mut son_izleyici = start;
     let mut hevc = HevcDurum { hata: 0, sonra: None, kapali: std::env::var("MOKOKO_HEVC").is_ok_and(|v| v == "0") };
     let mut cikmayan = Cikmayan::default();
+    let mut cikti_bekleniyor = false;
     let mut hiz_degisti = start;
     while running.load(Ordering::Relaxed) {
         let mut hata = None;
@@ -258,6 +265,7 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
             Ok(v) => {
                 for f in v {
                     cikmayan = Cikmayan::default();
+                    cikti_bekleniyor = false;
                     out.push(f);
                 }
             }
@@ -431,6 +439,7 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
                 }
                 cikmayan.ilk.get_or_insert(now);
                 cikmayan.verilen += 1;
+                cikti_bekleniyor = true;
                 pending_key = false;
                 fresh = false;
                 last_encode = now;
@@ -446,7 +455,14 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
             count = 0;
             count_at = now;
         }
-        thread::sleep(Duration::from_millis(1));
+        // Her 1 ms'de uyanmak (saniyede 1000 kez) durağan ekranda bile işlemciyi meşgul ederdi: kodlanan karenin
+        // çıktısı beklenirken sık, yoksa sıradaki kare zamanına kadar kısa adımlarla uyunur (son adım tam o ana denk gelir).
+        let uyku = if cikti_bekleniyor && now - last_encode < CIKTI_BEKLE {
+            Duration::from_millis(1)
+        } else {
+            next_due.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), ADIM)
+        };
+        thread::sleep(uyku);
     }
     Ok(())
 }

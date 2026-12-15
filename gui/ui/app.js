@@ -1457,8 +1457,20 @@ function streamRow(id) {
   return { li, name, sub, btn };
 }
 
+// Paylaşırken yanıp sönen nokta: CSS animasyonu yerine 0,8 sn'lik zamanlayıcı (sonsuz animasyon her karede birleştirme
+// yaptırırdı). Windows'ta animasyonlar kapalıysa yanıp sönmez; paylaşım alanı gizlenince kendiliğinden durur.
+const azHareket = matchMedia("(prefers-reduced-motion: reduce)");
+const recNokta = { el: document.querySelector(".rec"), zaman: 0 };
+function recYanip(ac) {
+  ac = ac && !azHareket.matches;
+  if (ac === Boolean(recNokta.zaman)) return;
+  clearInterval(recNokta.zaman);
+  recNokta.zaman = ac ? setInterval(() => (yui.acik.hidden ? recYanip(false) : recNokta.el.classList.toggle("sonuk")), 800) : 0;
+  if (!ac) recNokta.el.classList.remove("sonuk");
+}
 function renderShare(d) {
   const y = d.yayinim;
+  recYanip(Boolean(y));
   if (y) {
     setHidden(yui.acik, false);
     setHidden(yui.paylas, true);
@@ -1701,22 +1713,75 @@ document.addEventListener("dil", () => {
 });
 
 // ── Giriş ekranı: açılış animasyonu, kullanıcı adı, dil, GitHub ──
-const intro = { el: $("acilis"), video: $("g-video"), baslik: $("g-baslik"), ad: $("g-ad"), devam: $("g-devam") };
+const intro = {
+  el: $("acilis"), video: $("g-video"), son: $("g-son"), baslik: $("g-baslik"), ad: $("g-ad"), devam: $("g-devam"),
+  bitti: false, // video bitti ya da giriş kapandı: oynatıcı bırakıldı, son kare resmi gösteriliyor
+};
+const INTRO_VIDEO = "img/giris.mp4", INTRO_SON = "img/giris-son.webp";
 const introTitle = () => intro.baslik.classList.add("show");
+// Sponsor süslemelerinin parıldaması (style.css): sonsuz bir CSS animasyonu, hiçbir şeyin değişmediği beklemelerde
+// bile her karede birleştirme yaptırır. Bunun yerine 3 sn'de bir kısa, bir kezlik bir parıldama başlatılır (.parla):
+// parşömen kapalıyken sekme 9 sn'de bir, açıkken kademeler sırayla. Giriş ekranı kapanınca zamanlayıcı da durur.
+const PARILTI_SIRA = ["altin", "gumus", "bronz"];
+const parilti = { n: 0, zaman: 0 };
+function parildamaBaslat() {
+  if (!parilti.zaman) parilti.zaman = setInterval(parildat, 3000);
+}
+function parildat() {
+  if (intro.el.hidden) {
+    clearInterval(parilti.zaman);
+    parilti.zaman = 0;
+    return;
+  }
+  const n = parilti.n++;
+  if (document.hidden) return;
+  const hedef = ps.acik ? $("ps-kademeler").querySelectorAll(`.ps-sponsor.${PARILTI_SIRA[n % 3]}`) : n % 3 ? [] : [$("g-sponsor")];
+  for (const el of hedef) {
+    el.classList.add("parla");
+    setTimeout(() => el.classList.remove("parla"), 1400);
+  }
+}
 // Video, Windows'ta "animasyon efektleri" kapalı olsa da oynar (bir kez, 10 sn; giriş ekranının kendisi).
 // O ayar açıkken yalnızca başlığın titreyerek gelişi kapanır (CSS).
 function playIntro() {
   intro.baslik.classList.remove("show");
   const v = intro.video;
+  if (intro.bitti) {
+    // Bırakılan oynatıcı yeniden kurulur; son kare resmi, videonun ilk karesi gelene dek altta kalır
+    intro.bitti = false;
+    v.src = INTRO_VIDEO;
+    v.hidden = false;
+    v.addEventListener("playing", () => { if (!intro.bitti) intro.son.hidden = true; }, { once: true });
+  }
   try { v.currentTime = 0; } catch {}
   const p = v.play();
   if (p) p.catch(introTitle);
   muzikGuncelle(true);
+  parildamaBaslat();
 }
-// Videodaki eski yazı kutusunun belirdiği anda (~4. sn) bizim başlığımız gelir. Video bitince son karede durur.
-intro.video.addEventListener("timeupdate", () => { if (intro.video.currentTime >= 3.95) introTitle(); });
-intro.video.addEventListener("ended", introTitle);
-intro.video.addEventListener("error", introTitle);
+// Video bitince (ya da giriş kapanınca) oynatıcı bırakılır: çözücü ve kare tamponları (~25 MB) bellekte kalmaz.
+// Yerine son kare durur: maskesi içine işlenmiş hazır bir resim.
+function videoBirak() {
+  if (intro.bitti) return;
+  intro.bitti = true;
+  if (!intro.son.getAttribute("src")) intro.son.src = INTRO_SON;
+  intro.son.hidden = false;
+  intro.video.hidden = true;
+  intro.video.removeAttribute("src");
+  intro.video.load();
+}
+// Videodaki eski yazı kutusunun belirdiği anda (~4. sn) bizim başlığımız gelir. Sonuna doğru son kare resmi
+// önceden çözülür: video bittiği karede yer değiştirirler.
+intro.video.addEventListener("timeupdate", () => {
+  const t = intro.video.currentTime;
+  if (t >= 3.95) introTitle();
+  if (t >= 8 && !intro.son.getAttribute("src")) {
+    intro.son.src = INTRO_SON;
+    intro.son.decode().catch(() => {});
+  }
+});
+intro.video.addEventListener("ended", () => { introTitle(); videoBirak(); });
+intro.video.addEventListener("error", () => { if (intro.video.getAttribute("src")) { introTitle(); videoBirak(); } });
 
 /** Pencere tepsiden açıldı: ekip durumu yenilenir (kabul edilen çağrıya girilir); gizli başladıysak giriş şimdi oynar. */
 let gizliBasladi = pencereGizli;
@@ -1814,6 +1879,7 @@ function ekranlariKapat() {
   secimKapat();
   intro.video.pause();
   setHidden(intro.el, true);
+  videoBirak();
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
   document.body.classList.remove("intro-acik");
   window.scrollTo(0, 0);
@@ -1830,7 +1896,7 @@ function closeIntro() {
   intro.el.classList.add("leaving");
   intro.video.pause();
   clearTimeout(introTimer);
-  introTimer = setTimeout(() => setHidden(intro.el, true), 260);
+  introTimer = setTimeout(() => { setHidden(intro.el, true); videoBirak(); }, 260);
   showSecim();
 }
 
@@ -1904,11 +1970,11 @@ const SPONSOR_GOMULU = [
   { kademe: "bronz", ad: "50cr4735", site: "github.com", gorsel: "img/sponsor/50cr4735.webp" },
 ];
 const KADEME_AD = { altin: "Altın Sponsor", gumus: "Gümüş Sponsor", bronz: "Bronz Sponsor" };
-// Parıltıların yerleri (kart içinde, yüzde) ve süreleri: altında çok, bronzda az
+// Parıltılar: [x %, y %, boy px, gecikme sn]. Hepsi kartın parıldama anında, 50 ms'lik adımlarla yanar (bkz. style.css).
 const YILDIZ = {
-  altin: [[8, 22, 16, 0], [88, 18, 13, .7], [16, 70, 11, 1.4], [84, 66, 15, .35], [30, 12, 10, 1.9], [70, 40, 9, 1.1], [50, 88, 12, 2.3], [94, 44, 9, 1.7]],
-  gumus: [[10, 26, 12, .4], [86, 22, 11, 1.2], [18, 72, 9, 2], [82, 70, 12, .9], [64, 12, 8, 1.6]],
-  bronz: [[12, 30, 10, .8], [86, 62, 10, 1.9], [78, 18, 8, 2.6]],
+  altin: [[8, 22, 16, 0], [88, 18, 13, .15], [16, 70, 11, .3], [84, 66, 15, .1], [30, 12, 10, .4], [70, 40, 9, .25]],
+  gumus: [[10, 26, 12, .05], [86, 22, 11, .2], [18, 72, 9, .35], [82, 70, 12, .15]],
+  bronz: [[12, 30, 10, .1], [86, 62, 10, .3], [78, 18, 8, .2]],
 };
 const svgKullan = (sinif, ad) => `<svg class="${sinif}"><use href="#${ad}"/></svg>`;
 let sponsorSurum = -1;
@@ -1923,16 +1989,17 @@ function sponsorCiz(liste, surum) {
     b.className = `ps-sponsor ${sp.kademe}`;
     b.dataset.git = sp.kademe;
     b.innerHTML =
+      `<span class="ps-isikalan"><span class="ps-isik"></span></span>` +
       [1, 2, 3, 4].map((k) => svgKullan(`ps-kose k${k}`, "i-kose")).join("") +
       `<span class="ps-yildizlar">${YILDIZ[sp.kademe].map(() => svgKullan("ps-yildiz", "i-yildiz")).join("")}</span>` +
       `<span class="ps-kurdele">${svgKullan("", "i-crown")}<span></span>${svgKullan("", "i-crown")}</span>` +
       `<span class="ps-madalyon"><span class="ps-isinlar"></span>${svgKullan("ps-defne", "i-laurel")}` +
-      `<span class="ps-cerceve"><img alt=""></span>${sp.kademe === "bronz" ? "" : svgKullan("ps-tac", "i-crown")}</span>` +
+      `<span class="ps-cerceve"><img alt="" decoding="async"></span>${sp.kademe === "bronz" ? "" : `<span class="ps-tac">${svgKullan("", "i-crown")}</span>`}</span>` +
       `<b class="ps-ad" translate="no"></b><span class="ps-git"><span translate="no"></span>${svgKullan("", "i-open")}</span>`;
     // Konumlar CSSOM ile verilir: uygulamanın içerik güvenliği politikası satır içi style="" özniteliğini engeller
     b.querySelectorAll(".ps-yildiz").forEach((y, i) => {
       const [x, yy, boy, g] = YILDIZ[sp.kademe][i];
-      for (const [k, v] of [["--x", `${x}%`], ["--y", `${yy}%`], ["--b", `${boy}px`], ["--g", `${g}s`], ["--s", `${2 + (g % 1) * 1.6}s`]]) y.style.setProperty(k, v);
+      for (const [k, v] of [["--x", `${x}%`], ["--y", `${yy}%`], ["--b", `${Math.round(boy * 1.9)}px`], ["--g", `${g}s`]]) y.style.setProperty(k, v);
     });
     b.querySelector(".ps-kurdele > span").textContent = KADEME_AD[sp.kademe];
     b.querySelector("img").src = sp.gorsel;
@@ -1943,19 +2010,19 @@ function sponsorCiz(liste, surum) {
     kap.append(b);
   }
 }
-sponsorCiz(SPONSOR_GOMULU, 0);
+// Kartlar parşömen ilk açılınca çizilir; liste değişmediyse Rust görselleri yeniden göndermez (bilinen sürüm).
 async function sponsorlariYukle(yenile) {
   try {
-    const v = await invoke("sponsorlar", { yenile });
+    const v = await invoke("sponsorlar", { yenile, bilinen: sponsorSurum > 0 ? sponsorSurum : null });
     if (v && v.sponsorlar.length) sponsorCiz(v.sponsorlar, v.surum);
   } catch {}
 }
-sponsorlariYukle(false);
 
 const parsomen = $("parsomen");
 const ps = {
-  tomar: parsomen.querySelector(".ps-tomar"), kagit: parsomen.querySelector(".ps-kagit"),
-  ust: parsomen.querySelector(".ps-rulo:not(.alt)"), alt: parsomen.querySelector(".ps-rulo.alt"), perde: parsomen.querySelector(".ps-perde"),
+  tomar: parsomen.querySelector(".ps-tomar"), kagit: parsomen.querySelector(".ps-kagit"), golge: parsomen.querySelector(".ps-golge"),
+  acilim: parsomen.querySelector(".ps-acilim"), sayfa: parsomen.querySelector(".ps-sayfa"),
+  alt: parsomen.querySelector(".ps-rulo.alt"), perde: parsomen.querySelector(".ps-perde"),
   acik: false, animler: [],
 };
 // Web Animations ile: Windows'ta "animasyon efektleri" kapalı olsa da oynar (istenerek açılan, kısa bir süsleme).
@@ -1964,14 +2031,32 @@ function psOynat(el, kareler, secenek) {
   ps.animler.push(a);
   return a;
 }
+function psTemizle() {
+  for (const a of ps.animler) a.cancel();
+  ps.animler = [];
+}
+// Kâğıdın açıklığı: 0 (sarılı) … 1 (açık). Hepsi transform: kâğıt bir kez çizilir, açılırken yeniden boyanmaz.
+// .ps-acilim kâğıdın penceresini aşağıdan kırpar, .ps-sayfa ters yönde kayıp yerinde durur; gölge boyla uzar.
+function psKareler(h, yol, a) {
+  const kap = h * (1 - a); // kâğıdın henüz açılmamış (gizli) alt kısmı
+  return {
+    acilim: { transform: `translateY(${-kap}px)` }, sayfa: { transform: `translateY(${kap}px)` },
+    alt: { transform: `translateY(${-(1 - a) * yol}px)` }, golge: { transform: `scaleY(${Math.max(.06, a)})` },
+  };
+}
+function psAcilma(h, yol, bas, son, sure, gecikme, egri) {
+  const k0 = psKareler(h, yol, bas), k1 = psKareler(h, yol, son);
+  const s = { duration: sure, delay: gecikme, easing: egri };
+  for (const ad of ["acilim", "sayfa", "alt", "golge"]) psOynat(ps[ad], [k0[ad], k1[ad]], s);
+}
 function parsomenAc(ac) {
   if (ac === ps.acik) return;
   ps.acik = ac;
   $("g-sponsor").setAttribute("aria-expanded", String(ac));
-  for (const a of ps.animler) a.cancel();
-  ps.animler = [];
+  psTemizle();
   const EGRI = "cubic-bezier(.45, .05, .2, 1)";
   if (ac) {
+    if (sponsorSurum < 0) sponsorCiz(SPONSOR_GOMULU, 0);
     parsomen.hidden = false;
     parsomen.classList.add("acik");
     parsomen.querySelector(".ps-ic").scrollTop = 0;
@@ -1982,27 +2067,25 @@ function parsomenAc(ac) {
     psOynat(ps.perde, [{ opacity: 0 }, { opacity: 1 }], { duration: 350 });
     psOynat(ps.tomar, [{ transform: "translateY(-60px)", opacity: 0 }, { transform: "translateY(4px)", opacity: 1, offset: .75 }, { transform: "none", opacity: 1 }],
       { duration: 420, easing: "ease-out" });
-    psOynat(ps.kagit, [{ clipPath: "inset(0 0 100% 0)" }, { clipPath: "inset(0 0 0% 0)" }], { duration: sure, delay: 380, easing: EGRI });
-    psOynat(ps.alt, [{ transform: `translateY(${-yol}px)` }, { transform: "none" }], { duration: sure, delay: 380, easing: EGRI });
-    psOynat(ps.alt, [{ "--don": "0px" }, { "--don": `${yol}px` }], { duration: sure, delay: 380, easing: EGRI, composite: "replace" });
+    psAcilma(h, yol, 0, 1, sure, 380, EGRI);
     // Alt rulo yere oturunca hafif bir sekme
-    psOynat(ps.tomar, [{ transform: "none" }, { transform: "translateY(3px)" }, { transform: "none" }], { duration: 260, delay: 380 + sure - 40, easing: "ease-out", composite: "add" });
+    const sekme = psOynat(ps.tomar, [{ transform: "none" }, { transform: "translateY(3px)" }, { transform: "none" }], { duration: 260, delay: 380 + sure - 40, easing: "ease-out", composite: "add" });
+    // Açılış bitince animasyonlar bırakılır: son halleri zaten öğelerin kendi halidir (katmanlar ve bellek serbest kalır)
+    sekme.finished.then(() => { if (ps.acik) psTemizle(); }).catch(() => {});
     setTimeout(() => { if (ps.acik) parsomen.querySelector(".ps-kapat").focus({ preventScroll: true }); }, 400);
-    if (!ghost) sponsorlariYukle(true);
+    sponsorlariYukle(!ghost);
   } else {
     parsomen.classList.remove("acik");
     const h = ps.kagit.getBoundingClientRect().height;
     const yol = Math.max(0, h - 14);
     const sure = Math.min(900, 400 + yol * .8);
-    psOynat(ps.kagit, [{ clipPath: "inset(0 0 0% 0)" }, { clipPath: "inset(0 0 100% 0)" }], { duration: sure, easing: EGRI });
-    psOynat(ps.alt, [{ transform: "none" }, { transform: `translateY(${-yol}px)` }], { duration: sure, easing: EGRI });
+    psAcilma(h, yol, 1, 0, sure, 0, EGRI);
     psOynat(ps.tomar, [{ transform: "none", opacity: 1 }, { transform: "translateY(-60px)", opacity: 0 }], { duration: 300, delay: sure, easing: "ease-in" });
     const son = psOynat(ps.perde, [{ opacity: 1 }, { opacity: 0 }], { duration: 300, delay: sure });
     son.finished.then(() => {
       if (ps.acik) return;
       parsomen.hidden = true;
-      for (const a of ps.animler) a.cancel();
-      ps.animler = [];
+      psTemizle();
     }).catch(() => {});
   }
 }
@@ -2038,8 +2121,8 @@ function chatGorunur() {
   invoke("sohbet_gorunuyor", { acik: v }).catch(() => {});
 }
 
-// Fon müziği. Açılışta videonun kendi film müziği: video sessiz oynar, müzik Web Audio ile aynı anda başlar. Sonuna
-// doğru aynı tondaki uzun parçaya (ses/giris.ogg, 96 sn) yumuşakça geçer; giriş ve mod seçiminde o sürer.
+// Fon müziği. Açılışta videonun film müziği (ses/acilis.ogg; video dosyasında ses yok) Web Audio ile videoyla aynı anda
+// başlar. Sonuna doğru aynı tondaki uzun parçaya (ses/giris.ogg, 96 sn) yumuşakça geçer; giriş ve mod seçiminde o sürer.
 // Mod seçilince o modun müziği (ses/normal.ogg, ses/ghost.ogg) devralır ve görüşme başlayana kadar döner.
 // Üçünü de araclar/fon_muzigi.py üretir. Pencere gizlenince müzik duraklar; çalmayan parça bellekte tutulmaz.
 const muzik = { ctx: null, gain: null, src: [], calan: null, token: 0, acik: store.get("muzik", true), parca: null };
@@ -2072,7 +2155,7 @@ async function muzikGuncelle(bastan = false) {
   muzikDur(bastan ? 0.15 : hedef ? 1.6 : 0.5);
   muzik.calan = hedef;
   const token = muzik.token;
-  if (inCall) muzik.parca = null;
+  if (!hedef || inCall) muzik.parca = null; // çalmayacaksa çözülmüş parça (12–18 MB) bellekte durmasın
   if (!hedef) {
     // Çalacak bir şey yokken ses aygıtı boşuna açık kalmasın
     setTimeout(() => { if (token === muzik.token && muzik.ctx) muzik.ctx.suspend().catch(() => {}); }, 700);
@@ -2082,7 +2165,7 @@ async function muzikGuncelle(bastan = false) {
   try {
     // Açılış müziği yalnızca video oynarken gerekir
     [veri, acilis] = await Promise.all([parcaYukle(hedef),
-      hedef === "giris" && introGorunur() && !intro.video.ended ? sesOku("img/giris.mp4", muzikCtx()) : null]);
+      hedef === "giris" && introGorunur() && !intro.bitti ? sesOku("ses/acilis.ogg", muzikCtx()) : null]);
   }
   catch { if (token === muzik.token) muzik.calan = null; return; }
   if (token !== muzik.token) return;
@@ -2118,7 +2201,10 @@ async function muzikGuncelle(bastan = false) {
     a.gain.setValueCurveAtTime(egri(Math.cos), t1, GECIS_B - GECIS_A);
     b.gain.setValueAtTime(0, t0);
     b.gain.setValueCurveAtTime(egri(Math.sin), t1, GECIS_B - GECIS_A);
-    kaynak(acilis, a).start(t0, off);
+    const ac = kaynak(acilis, a);
+    ac.start(t0, off);
+    // Açılış parçası bitince bırakılır (çözülmüş hali ~4 MB)
+    ac.onended = () => { const i = src.indexOf(ac); if (i >= 0) src.splice(i, 1); };
     uzun.disconnect();
     uzun.connect(b);
     uzun.start(t1, DONGU_PAY);

@@ -1,6 +1,9 @@
 /* Ghost of 50cr4735 — üç renk takımı: giriş ekranı (koyu camgöbeği), Normal mod (koyu yeşil), Ghost modu (koyu kırmızı).
-   Kaynak dostu: bulanıklık (backdrop-filter) yok, gölgeler statik, animasyonlar yalnızca
-   transform/opacity ile (GPU'da birleştirilir), sürekli animasyon yalnızca "bağlanıyor" noktasında. */
+   Kaynak dostu: WebView2 ekran kartı kapalı çalışır (bellek için), sayfayı işlemci birleştirir ve ekranda değişen her
+   kare birkaç ms işlemci demektir. Bu yüzden: bulanıklık (backdrop-filter) ve kıpırdayan öğede filtre yok, gölgeler
+   statik, animasyonlar yalnızca transform/opacity ile; süren animasyonlar az kareyle (steps) ve yalnızca gerektiğinde.
+   Sonsuz bir animasyon, değeri değişmeyen beklemelerde bile (steps de olsa) birleştiriciyi saniyede 60 kez çalıştırır:
+   ekranda uzun kalan süslemeler ve göstergeler, app.js'in zamanlayıcıyla eklediği bir sınıfla bir kez oynar. */
 
 :root {
   --radius: 14px;
@@ -89,7 +92,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .chip[data-kind="live"] i { background: var(--ok); box-shadow: 0 0 0 3px rgba(61, 214, 140, .18); }
 .chip[data-kind="warn"] i, .nat[data-kind="warn"] i { background: var(--warn); }
 .chip[data-kind="err"] i, .nat[data-kind="err"] i { background: var(--danger); }
-.chip[data-kind="busy"] i { background: var(--warn); animation: pulse 1.4s ease-in-out infinite; }
+.chip[data-kind="busy"] i { background: var(--warn); animation: pulse 1.4s steps(7, end) infinite; }
 @keyframes pulse { 50% { opacity: .3; } }
 
 /* ── Yerleşim ────────────────────────────────── */
@@ -319,9 +322,8 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px 
 ::-webkit-scrollbar-track { background: transparent; }
 
 @media (prefers-reduced-motion: reduce) {
-  /* Sponsor sekmesi ve parşömen (.hareketli) bilerek hariç: istenerek açılan, kısa süsleme animasyonlarıdır */
-  :not(.hareketli, .hareketli *), :not(.hareketli, .hareketli *)::before, :not(.hareketli, .hareketli *)::after {
-    animation: none !important; transition: none !important; }
+  /* Sponsor süslemeleri bunu !important ile yener (bkz. Sponsorlar); parşömenin açılışı Web Animations ile oynar. */
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
 /* ── Ses efekti ──────────────────────────────── */
@@ -536,8 +538,9 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px 
 .share-live { display: flex; flex-direction: column; gap: 8px; }
 .live-row { display: flex; align-items: center; gap: 8px; }
 .live-row .muted { margin-left: auto; font-size: 12.5px; }
-.rec { width: 9px; height: 9px; border-radius: 50%; background: #e5484d; box-shadow: 0 0 0 3px rgba(229, 72, 77, .2); animation: rec 1.6s ease-in-out infinite; }
-@keyframes rec { 50% { opacity: .45; } }
+.rec { width: 9px; height: 9px; border-radius: 50%; background: #e5484d; box-shadow: 0 0 0 3px rgba(229, 72, 77, .2); }
+/* Yanıp sönmesi app.js'te (0,8 sn'de bir): CSS animasyonu paylaşım boyunca her karede birleştirme yaptırırdı */
+.rec.sonuk { opacity: .45; }
 .share-live .mono { font-size: 12px; }
 .bar.slim { height: 4px; }
 .btn.danger.stop { margin-top: 4px; }
@@ -599,11 +602,13 @@ button.mod-simge { padding: 0; border: 0; cursor: pointer; transition: box-shado
   transition: opacity .25s ease-out; }
 .intro.leaving { opacity: 0; pointer-events: none; }
 .intro-hero { position: relative; flex: 1 1 auto; min-height: 210px; overflow: hidden; }
-/* Videonun yalnızca üst ~%66'sı görünür: alttaki eski yazı kutusu kesilir, yerine bizim başlığımız gelir.
-   Kenarlar arka plana erir (video kendi koyu camgöbeği zemininde). */
-.intro-hero video { position: absolute; top: 0; left: 50%; height: calc(100% / .66); aspect-ratio: 9 / 16;
-  transform: translateX(-50%); pointer-events: none;
-  mask-image: linear-gradient(180deg, transparent 0, #000 5%, #000 50%, transparent 65%),
+/* Video, özgün çekimin yalnızca görünen üst kısmıdır (altındaki eski yazı kutusu kesildi, yerine bizim başlığımız
+   gelir) ve kenarları arka plana erir. Bitince yerini aynı maskenin içine işlendiği son kare resmi alır (.intro-son):
+   oynatıcı bırakılır, maske de her ekran güncellemesinde yeniden uygulanmaz. */
+.intro-hero video, .intro-son { position: absolute; top: 0; left: 50%; height: 100%; aspect-ratio: 540 / 634;
+  transform: translateX(-50%); pointer-events: none; }
+.intro-hero video {
+  mask-image: linear-gradient(180deg, transparent 0, #000 7.57%, #000 75.65%, transparent 98.35%),
               linear-gradient(90deg, transparent 0, #000 15%, #000 85%, transparent 100%);
   mask-composite: intersect; }
 .intro-title { position: absolute; left: 0; right: 0; bottom: 12px; width: max-content; margin: 0 auto;
@@ -834,14 +839,23 @@ body.intro-acik { overflow: hidden; }
 .hat-cagri { display: flex; align-items: center; gap: 10px; margin: 2px 0 12px; padding: 12px 14px; border-radius: var(--radius-sm);
   border: 1px solid rgb(var(--a1) / .4); background: rgb(var(--a1) / .07); color: var(--tint); font-weight: 600; }
 .hat-cagri[hidden] { display: none; }
-.hat-cagri svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; animation: hat-titre 1.2s ease-in-out infinite; }
+.hat-cagri svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; animation: hat-titre 1.2s steps(2, end) infinite; }
 .hat-cagri[data-durum="red"], .hat-cagri[data-durum="rahatsiz"], .hat-cagri[data-durum="mesgul"],
 .hat-cagri[data-durum="cevapsiz"], .hat-cagri[data-durum="ulasilamiyor"] { border-color: rgba(229, 72, 77, .45); background: rgba(229, 72, 77, .08); color: var(--danger-text); }
 .hat-cagri:not([data-durum="araniyor"]):not([data-durum="caliyor"]) svg { animation: none; }
 @keyframes hat-titre { 0%, 100% { transform: rotate(0); } 10%, 30% { transform: rotate(-14deg); } 20%, 40% { transform: rotate(14deg); } 50% { transform: rotate(0); } }
 @media (prefers-reduced-motion: reduce) { .hat-cagri svg { animation: none; } }
 
-/* ── Sponsorlar: giriş ekranındaki sekme ve parşömen ── */
+/* ── Sponsorlar: giriş ekranındaki sekme ve parşömen ──
+   WebView2 ekran kartı kapalı çalışır (bellek için): ekranda değişen her kare, pencerenin işlemcide yeniden
+   birleştirilmesi demektir (birkaç ms). Bu yüzden buradaki süslemeler sürekli oynamaz: app.js birkaç saniyede bir
+   .parla sınıfını ekler, süslemeler kısa bir "parıldama" boyunca bir kez, saniyede 20 adımla (steps) ve yalnızca
+   transform/opacity ile oynar. Arada çalışan animasyon yoktur: sonsuz bir animasyon, değeri değişmeyen beklemede bile
+   her karede birleştirme yaptırırdı (parşömen açıkken ~%20 çekirdek). Filtre, karışım kipi, bulanıklık ya da her karede
+   yeniden boyanan (arka plan, gölge, özel özellik) animasyon yoktur; filtreler yalnızca kıpırdamayan öğelerde (bir kez
+   çizilir). Hepsi aynı 50 ms'lik ızgaraya oturur: aynı anda oynayanlar tek kare tutar.
+   Windows'ta animasyonlar kapalı olsa da oynarlar (!important, "hareketi azalt" kuralını yener): istenerek açılan,
+   kısa süslemelerdir. */
 .sponsor-sekme { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2; height: 34px; max-width: calc(100% - 112px);
   display: flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 17px; cursor: pointer; overflow: hidden;
   border: 1px solid transparent; color: #f6d98a;
@@ -853,40 +867,45 @@ body.intro-acik { overflow: hidden; }
 .sponsor-sekme[aria-expanded="true"] { box-shadow: 0 0 22px rgba(240, 195, 80, .6); }
 .ss-yazi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 700 10.5px/1.7 "Palatino Linotype", "Book Antiqua", Georgia, "Microsoft YaHei", serif; letter-spacing: 1.6px;
-  background: linear-gradient(100deg, #c9962a 0%, #fff4c2 22%, #e6b850 40%, #c9962a 60%, #fff4c2 80%, #e6b850 100%);
-  background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
-  animation: ss-parilti 4.5s linear infinite; }
+  background: linear-gradient(100deg, #d9a93a 0%, #fff4c2 30%, #e6b850 52%, #fff1b8 76%, #d9a93a 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
 .ss-defne { width: 17px; height: 17px; flex: none; color: #e9c15a; filter: drop-shadow(0 0 3px rgba(240, 190, 70, .45)); }
 .ss-defne + .ss-yazi + .ss-defne { transform: scaleX(-1); }
 .sponsor-sekme::after { content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(105deg, transparent 35%, rgba(255, 240, 190, .28) 50%, transparent 65%); transform: translateX(-120%);
-  animation: ss-isik 5s ease-in-out 1.5s infinite; }
-@keyframes ss-parilti { to { background-position: -250% 0; } }
-@keyframes ss-isik { 0%, 70% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 240, 190, .3) 50%, transparent 65%); transform: translateX(-120%); }
+/* Işık geçişi: parşömen kapalıyken 9 sn'de bir, 1,08 sn'de 22 adım */
+.sponsor-sekme.parla::after { animation: ss-isik 1.08s linear !important; }
+@keyframes ss-isik { from { transform: translateX(-120%); animation-timing-function: steps(22, end); } to { transform: translateX(120%); } }
 
 .parsomen { position: fixed; inset: 0; z-index: 30; display: flex; justify-content: center; align-items: flex-start; }
 .parsomen[hidden] { display: none; }
-.ps-perde { position: absolute; inset: 0; background: rgba(3, 7, 10, .72); backdrop-filter: blur(2px); }
-.ps-tomar { position: relative; width: min(calc(100% - 22px), 400px); max-height: calc(100% - 14px); margin-top: 6px; display: flex; flex-direction: column;
-  filter: drop-shadow(0 18px 30px rgba(0, 0, 0, .6)); }
-.ps-kagit { position: relative; flex: 1 1 auto; min-height: 0; margin: -7px 8px; overflow: hidden; color: #3a2a14;
+.ps-perde { position: absolute; inset: 0; background: rgba(3, 7, 10, .8); }
+.ps-tomar { position: relative; width: min(calc(100% - 22px), 400px); max-height: calc(100% - 14px); margin-top: 6px; display: flex; flex-direction: column; }
+/* Kâğıdın gölgesi ayrı ve hiç değişmeyen bir katman (filtre olsaydı içindeki her kıpırtıda yeniden hesaplanırdı) */
+.ps-golge { position: absolute; left: 10px; right: 10px; top: 10px; bottom: 10px; pointer-events: none; transform-origin: 50% 0;
+  box-shadow: 0 18px 30px rgba(0, 0, 0, .55), 0 4px 10px rgba(0, 0, 0, .35); }
+/* Açılma: .ps-kagit sabit bir pencere; .ps-acilim aşağı kayar, .ps-sayfa onun tersine kayıp yerinde kalır. Kâğıt
+   böylece her karede yeniden çizilmeden, yalnızca transform ile yukarıdan aşağı açılır. */
+.ps-kagit { position: relative; flex: 1 1 auto; min-height: 0; margin: -7px 8px; display: flex; flex-direction: column; overflow: hidden; }
+.ps-acilim, .ps-sayfa { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.ps-acilim { overflow: hidden; }
+.ps-sayfa { color: #3a2a14;
   background:
     radial-gradient(120% 70% at 50% 50%, transparent 55%, rgba(110, 66, 20, .38) 100%),
     radial-gradient(40% 25% at 15% 20%, rgba(150, 100, 40, .12), transparent 70%),
     radial-gradient(35% 22% at 85% 75%, rgba(150, 100, 40, .14), transparent 70%),
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .24 0 0 0 0 .1 0 0 0 .22 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),
     linear-gradient(180deg, #ecdcb5, #e3cb98 45%, #dcc08b); }
-.ps-ic { max-height: calc(100vh - 44px); overflow-y: auto; padding: 22px 22px 20px; display: flex; flex-direction: column; align-items: center; gap: 12px;
-  scrollbar-width: thin; scrollbar-color: rgba(110, 70, 25, .45) transparent; }
+.ps-ic { flex: 1 1 auto; min-height: 0; max-height: calc(100vh - 44px); overflow-y: auto; padding: 22px 22px 20px;
+  display: flex; flex-direction: column; align-items: center; gap: 12px; scrollbar-width: thin; scrollbar-color: rgba(110, 70, 25, .45) transparent; }
 .ps-rulo { position: relative; z-index: 2; height: 16px; border-radius: 8px;
   background: linear-gradient(180deg, #b48a4a, #f0dcae 35%, #c79f5f 60%, #6f4b1f); box-shadow: 0 2px 4px rgba(0, 0, 0, .45); }
 .ps-rulo i { position: absolute; top: -3px; bottom: -3px; left: -8px; right: -8px; z-index: -1; border-radius: 6px;
   background: linear-gradient(90deg, #4a2e10 0 10px, transparent 10px calc(100% - 10px), #4a2e10 calc(100% - 10px)); }
 .ps-rulo.alt { z-index: 3; }
-/* Rulonun dönüyormuş gibi görünmesi: açılırken damarlar kayar */
+/* Rulonun damarları */
 .ps-rulo::before { content: ""; position: absolute; inset: 1px 0; border-radius: 8px; pointer-events: none;
-  background: repeating-linear-gradient(180deg, rgba(90, 55, 15, .0) 0 3px, rgba(90, 55, 15, .22) 3px 4px); background-size: 100% 8px;
-  background-position: 0 var(--don, 0px); }
+  background: repeating-linear-gradient(180deg, rgba(90, 55, 15, .0) 0 3px, rgba(90, 55, 15, .22) 3px 4px); background-size: 100% 8px; }
 /* Kâğıdın ruloya sarıldığı yerdeki gölge */
 .ps-rulo.alt::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: 100%; height: 16px; pointer-events: none;
   background: linear-gradient(0deg, rgba(70, 40, 10, .38), transparent); }
@@ -906,38 +925,36 @@ body.intro-acik { overflow: hidden; }
 .ps-ayrac span { flex: 1; height: 1px; background: linear-gradient(90deg, transparent, #8a6428 40%, #8a6428 60%, transparent); }
 .ps-ayrac svg { width: 24px; height: 24px; }
 
-/* ── Kademe kartları ── */
-@property --aci { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-@property --don { syntax: "<length>"; inherits: false; initial-value: 0px; }
+/* ── Kademe kartları (süslemelerin kuralları: yukarıdaki not) ──
+   app.js 3 sn'de bir sıradaki kademenin kartlarına .parla ekler (altın, gümüş, bronz: her kademe 9 sn'de bir).
+   ~1,3 sn içinde ışık geçer, ışınlar bir dilim döner, taç zıplar, yıldızlar parlar; geri kalanında hiçbir şey kıpırdamaz. */
 .ps-kademeler { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 22px; padding-top: 10px; }
 .ps-sponsor { --m1: #b8860b; --m2: #ffe28a; --m3: #fff6cf; --m4: #8b6508; --yazi: #4a3005; --kurdele: #8e1b1b; --kurdele2: #5c0f0f; --parilti: 255, 214, 90;
   position: relative; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 14px 16px; cursor: pointer;
   border-radius: 18px; border: 3px solid transparent; color: var(--yazi); font-family: "Palatino Linotype", Georgia, "Microsoft YaHei", serif;
   background:
     radial-gradient(130% 85% at 50% 0%, #fffbe9 0%, #fbe7a6 30%, #e8bf52 62%, #b8860b 100%) padding-box,
-    conic-gradient(from var(--aci), var(--m4), var(--m2), var(--m1), var(--m3), var(--m4), var(--m2), var(--m4)) border-box;
-  box-shadow: 0 0 0 1px rgba(60, 35, 5, .45), 0 6px 18px rgba(80, 50, 10, .35), 0 0 26px rgba(var(--parilti), .45), inset 0 0 0 2px rgba(255, 250, 225, .55), inset 0 -10px 24px rgba(120, 80, 10, .25);
-  animation: ps-donus 5s linear infinite, ps-nefes 3.2s ease-in-out infinite; transition: transform .2s; }
+    conic-gradient(from 200deg, var(--m4), var(--m2), var(--m1), var(--m3), var(--m4), var(--m2), var(--m1), var(--m3), var(--m4)) border-box;
+  box-shadow: 0 0 0 1px rgba(60, 35, 5, .45), 0 6px 18px rgba(80, 50, 10, .35), 0 0 34px rgba(var(--parilti), .6), inset 0 0 0 2px rgba(255, 250, 225, .55), inset 0 -10px 24px rgba(120, 80, 10, .25);
+  transition: transform .2s; }
 .ps-sponsor:hover, .ps-sponsor:focus-visible { transform: translateY(-3px) scale(1.015); outline: none; }
-.ps-sponsor.gumus { --m1: #8e959c; --m2: #f4f6f8; --m3: #ffffff; --m4: #545b62; --yazi: #2c3238; --kurdele: #22324f; --kurdele2: #141f33; --parilti: 205, 225, 245; width: 92%;
+.ps-sponsor.gumus { --m1: #8e959c; --m2: #f4f6f8; --m3: #ffffff; --m4: #545b62; --yazi: #2c3238; --kurdele: #22324f; --kurdele2: #141f33; --parilti: 205, 225, 245;
+  width: 92%;
   background:
     radial-gradient(130% 85% at 50% 0%, #ffffff 0%, #eef1f4 32%, #c3c9cf 66%, #8e959c 100%) padding-box,
-    conic-gradient(from var(--aci), var(--m4), var(--m2), var(--m1), var(--m3), var(--m4), var(--m2), var(--m4)) border-box;
-  animation-duration: 6.5s, 3.8s; }
-.ps-sponsor.bronz { --m1: #a0602a; --m2: #f3bd86; --m3: #ffe0c0; --m4: #5e3010; --yazi: #4a240a; --kurdele: #3d2a12; --kurdele2: #24180a; --parilti: 240, 160, 90; width: 85%;
+    conic-gradient(from 200deg, var(--m4), var(--m2), var(--m1), var(--m3), var(--m4), var(--m2), var(--m1), var(--m3), var(--m4)) border-box; }
+.ps-sponsor.bronz { --m1: #a0602a; --m2: #f3bd86; --m3: #ffe0c0; --m4: #5e3010; --yazi: #4a240a; --kurdele: #3d2a12; --kurdele2: #24180a; --parilti: 240, 160, 90;
+  width: 85%;
   background:
     radial-gradient(130% 85% at 50% 0%, #fff1e2 0%, #f6cfa6 32%, #cf8a4c 66%, #8a4d1c 100%) padding-box,
-    conic-gradient(from var(--aci), var(--m4), var(--m2), var(--m1), var(--m3), var(--m4), var(--m2), var(--m4)) border-box;
-  animation-duration: 8s, 4.4s; }
-@keyframes ps-donus { to { --aci: 360deg; } }
-@keyframes ps-nefes { 50% { box-shadow: 0 0 0 1px rgba(60, 35, 5, .45), 0 6px 18px rgba(80, 50, 10, .35), 0 0 40px rgba(var(--parilti), .75), inset 0 0 0 2px rgba(255, 250, 225, .55), inset 0 -10px 24px rgba(120, 80, 10, .25); } }
-/* Parlak ışık geçişi */
-.ps-sponsor::before { content: ""; position: absolute; inset: 0; border-radius: 15px; pointer-events: none; z-index: 1;
-  background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 240, .65) 46%, rgba(255, 255, 255, .9) 50%, rgba(255, 255, 240, .65) 54%, transparent 70%);
-  background-size: 260% 100%; mix-blend-mode: soft-light; animation: ps-isik 3.6s ease-in-out infinite; }
-.gumus::before { animation-duration: 4.6s; animation-delay: .8s; }
-.bronz::before { animation-duration: 5.6s; animation-delay: 1.6s; }
-@keyframes ps-isik { 0%, 50% { background-position: 130% 0; } 100% { background-position: -130% 0; } }
+    conic-gradient(from 200deg, var(--m4), var(--m2), var(--m1), var(--m3), var(--m4), var(--m2), var(--m1), var(--m3), var(--m4)) border-box; }
+
+/* Parlak ışık geçişi: kartın içinde kırpılan, yalnızca kayan bir şerit */
+.ps-isikalan { position: absolute; inset: 0; border-radius: 15px; overflow: hidden; pointer-events: none; z-index: 1; }
+.ps-isik { position: absolute; top: -20%; bottom: -20%; left: 0; width: 40%; transform: translateX(-130%) skewX(-18deg);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 240, .2) 36%, rgba(255, 255, 255, .5) 50%, rgba(255, 255, 240, .2) 64%, transparent); }
+.ps-sponsor.parla .ps-isik { animation: ps-isik .9s linear !important; }
+@keyframes ps-isik { from { transform: translateX(-130%) skewX(-18deg); animation-timing-function: steps(18, end); } to { transform: translateX(380%) skewX(-18deg); } }
 
 /* Köşe süsleri */
 .ps-kose { position: absolute; width: 30px; height: 30px; fill: var(--m4); stroke: var(--m4); stroke-width: 1.6; stroke-linecap: round; opacity: .8;
@@ -963,13 +980,13 @@ body.intro-acik { overflow: hidden; }
 /* Madalyon: ışınlar, defne, metal halka, taç */
 .ps-madalyon { position: relative; z-index: 2; display: grid; place-items: center; margin: 14px 0 16px; }
 .bronz .ps-madalyon { margin: 6px 0 14px; }
-.ps-isinlar { position: absolute; width: 250px; height: 250px; border-radius: 50%; pointer-events: none;
-  background: repeating-conic-gradient(from 0deg, rgba(255, 245, 200, .75) 0 5deg, transparent 5deg 15deg);
-  -webkit-mask: radial-gradient(circle, #000 18%, transparent 68%); mask: radial-gradient(circle, #000 18%, transparent 68%);
-  animation: ps-cevir 26s linear infinite; }
-.gumus .ps-isinlar { width: 200px; height: 200px; opacity: .7; animation-duration: 34s; }
-.bronz .ps-isinlar { width: 170px; height: 170px; opacity: .5; animation-duration: 42s; animation-direction: reverse; }
-@keyframes ps-cevir { to { transform: rotate(360deg); } }
+/* Işınlar hazır sönümlü bir resim (maske yok); parıldamada bir dilim (15°, desenin kendi tekrarı) döner */
+.ps-isinlar { position: absolute; width: 250px; height: 250px; pointer-events: none;
+  background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-50 -50 100 100'><defs><radialGradient id='g' cx='0' cy='0' r='70.7' gradientUnits='userSpaceOnUse'><stop offset='.18' stop-color='%23fff5c8' stop-opacity='.75'/><stop offset='.68' stop-color='%23fff5c8' stop-opacity='0'/></radialGradient></defs><path fill='url(%23g)' d='M0 0L70.9 -3.1L70.9 3.1ZM0 0L69.3 15.4L67.7 21.4ZM0 0L63.0 32.8L59.9 38.1ZM0 0L52.3 48.0L48.0 52.3ZM0 0L38.1 59.9L32.8 63.0ZM0 0L21.4 67.7L15.4 69.3ZM0 0L3.1 70.9L-3.1 70.9ZM0 0L-15.4 69.3L-21.4 67.7ZM0 0L-32.8 63.0L-38.1 59.9ZM0 0L-48.0 52.3L-52.3 48.0ZM0 0L-59.9 38.1L-63.0 32.8ZM0 0L-67.7 21.4L-69.3 15.4ZM0 0L-70.9 3.1L-70.9 -3.1ZM0 0L-69.3 -15.4L-67.7 -21.4ZM0 0L-63.0 -32.8L-59.9 -38.1ZM0 0L-52.3 -48.0L-48.0 -52.3ZM0 0L-38.1 -59.9L-32.8 -63.0ZM0 0L-21.4 -67.7L-15.4 -69.3ZM0 0L-3.1 -70.9L3.1 -70.9ZM0 0L15.4 -69.3L21.4 -67.7ZM0 0L32.8 -63.0L38.1 -59.9ZM0 0L48.0 -52.3L52.3 -48.0ZM0 0L59.9 -38.1L63.0 -32.8ZM0 0L67.7 -21.4L69.3 -15.4Z'/></svg>") center / 100% 100% no-repeat; }
+.ps-sponsor.parla .ps-isinlar { animation: ps-cevir .9s linear !important; }
+.gumus .ps-isinlar { width: 200px; height: 200px; opacity: .7; }
+.bronz .ps-isinlar { width: 170px; height: 170px; opacity: .5; }
+@keyframes ps-cevir { from { transform: rotate(0deg); animation-timing-function: steps(18, end); } to { transform: rotate(15deg); } }
 .ps-cerceve { position: relative; width: 112px; height: 112px; padding: 6px; border-radius: 50%;
   background: conic-gradient(from 20deg, var(--m4), var(--m2), var(--m1), var(--m3), var(--m4), var(--m2), var(--m1), var(--m3), var(--m4));
   box-shadow: 0 0 0 2px rgba(60, 35, 5, .4), 0 4px 14px rgba(60, 35, 5, .45), 0 0 22px rgba(var(--parilti), .7); }
@@ -982,18 +999,26 @@ body.intro-acik { overflow: hidden; }
   filter: drop-shadow(0 1px 0 rgba(255, 245, 200, .8)) drop-shadow(0 0 6px rgba(255, 210, 80, .45)); }
 .gumus .ps-defne { width: 138px; height: 138px; color: #6c747c; filter: drop-shadow(0 1px 0 rgba(255, 255, 255, .9)); }
 .bronz .ps-defne { width: 116px; height: 116px; color: #7a4318; filter: drop-shadow(0 1px 0 rgba(255, 230, 200, .8)); }
-.ps-tac { position: absolute; top: -30px; left: 50%; width: 38px; height: 38px; z-index: 2; transform: translateX(-50%);
-  fill: var(--m2); stroke: var(--m4); stroke-width: 1.1; stroke-linejoin: round;
-  filter: drop-shadow(0 2px 2px rgba(60, 35, 5, .45)) drop-shadow(0 0 8px rgba(var(--parilti), .9)); animation: ps-tac 2.8s ease-in-out infinite; }
-.gumus .ps-tac { width: 30px; height: 30px; top: -25px; }
-@keyframes ps-tac { 50% { transform: translateX(-50%) translateY(-3px); } }
+/* Taç kıpırdar ama parıltısı (filtre) içindeki, kıpırdamayan resimde: bir kez çizilir */
+.ps-tac { position: absolute; top: -30px; left: 50%; width: 38px; height: 38px; margin-left: -19px; z-index: 2; }
+.ps-sponsor.parla .ps-tac { animation: ps-tac .9s linear !important; }
+.ps-tac svg { display: block; width: 100%; height: 100%; fill: var(--m2); stroke: var(--m4); stroke-width: 1.1; stroke-linejoin: round;
+  filter: drop-shadow(0 2px 2px rgba(60, 35, 5, .45)) drop-shadow(0 0 8px rgba(var(--parilti), .9)); }
+.gumus .ps-tac { width: 30px; height: 30px; top: -25px; margin-left: -15px; }
+@keyframes ps-tac {
+  0% { transform: translateY(0); animation-timing-function: steps(9, end); }
+  50% { transform: translateY(-5px); animation-timing-function: steps(9, end); }
+  100% { transform: translateY(0); } }
 
-/* Parıltılar */
+/* Parıltılar: hâleleri resmin içinde (filtre yok) */
 .ps-yildizlar { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
-.ps-yildiz { position: absolute; left: var(--x); top: var(--y); width: calc(var(--b, 14px) * 1.4); height: calc(var(--b, 14px) * 1.4); margin: -10px 0 0 -10px; fill: #fffdf0;
-  filter: drop-shadow(0 0 3px #fff) drop-shadow(0 0 6px rgba(var(--parilti), 1)) drop-shadow(0 0 10px rgba(var(--parilti), .8)); transform: scale(0);
-  animation: ps-parla var(--s, 2.4s) ease-in-out var(--g, 0s) infinite; }
-@keyframes ps-parla { 0%, 100% { transform: scale(0) rotate(0); opacity: 0; } 45% { transform: scale(1) rotate(45deg); opacity: 1; } 60% { transform: scale(.85) rotate(60deg); opacity: .9; } }
+.ps-yildiz { position: absolute; left: var(--x); top: var(--y); width: var(--b, 20px); height: var(--b, 20px); margin: calc(var(--b, 20px) / -2) 0 0 calc(var(--b, 20px) / -2);
+  fill: #fffdf0; stroke: none; transform: scale(0); opacity: 0; }
+.ps-sponsor.parla .ps-yildiz { animation: ps-parla .9s linear var(--g, 0s) !important; }
+@keyframes ps-parla {
+  0% { transform: scale(0) rotate(0deg); opacity: 0; animation-timing-function: steps(9, end); }
+  50% { transform: scale(1) rotate(45deg); opacity: 1; animation-timing-function: steps(9, end); }
+  100% { transform: scale(0) rotate(90deg); opacity: 0; } }
 
 .ps-ad { position: relative; z-index: 2; font-size: 22px; font-weight: 700; letter-spacing: .6px; text-align: center;
   text-shadow: 0 1px 0 rgba(255, 250, 225, .9), 0 -1px 0 rgba(60, 35, 5, .25); }

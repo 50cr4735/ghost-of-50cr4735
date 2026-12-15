@@ -178,9 +178,10 @@ pub fn baglanti(kademe: &str) -> Option<Option<String>> {
 }
 
 /// Sponsor listesi. `yenile`: gerekirse GitHub'dan yenisi çekilir (parşömen açılınca; Ghost'ta asla).
-/// Doğrulanmış liste yoksa `None` döner; arayüz gömülü listeyi gösterir.
+/// Doğrulanmış liste yoksa `None` döner; arayüz gömülü listeyi gösterir. Arayüzdeki liste (`bilinen` sürüm) zaten
+/// güncelse görseller yeniden kodlanıp gönderilmez: sponsor dizisi boş döner.
 #[tauri::command]
-pub async fn sponsorlar(app: AppHandle, yenile: bool) -> Option<Gorunum> {
+pub async fn sponsorlar(app: AppHandle, yenile: bool, bilinen: Option<u64>) -> Option<Gorunum> {
     tauri::async_runtime::spawn_blocking(move || {
         let d = klasor(&app)?;
         let eski = saklanan(&d);
@@ -195,6 +196,9 @@ pub async fn sponsorlar(app: AppHandle, yenile: bool) -> Option<Gorunum> {
         let yeni = if git { self::yenile(&d, eski.as_ref().map(|(l, _)| l.surum)).ok().flatten() } else { None };
         let (l, g) = yeni.or(eski)?;
         baglantilari_ayarla(&l);
+        if bilinen == Some(l.surum) {
+            return Some(Gorunum { surum: l.surum, sponsorlar: Vec::new() });
+        }
         Some(gorunum(&l, &g))
     })
     .await

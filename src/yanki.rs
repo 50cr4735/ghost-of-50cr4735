@@ -630,6 +630,8 @@ pub struct Esitleyici {
     olcum: u32,
     aykiri: u32,
     t: Vec<f32>,
+    /// Bir kanalın örnekleri (her çağrıda yeniden ayrılmasın)
+    kanal: Vec<f32>,
 }
 
 /// Hoparlör sesi bu kadar geriden okunur: geri çağırmalar sırayla gelmese de örnek hep hazır olsun (12 ms).
@@ -666,6 +668,7 @@ impl Esitleyici {
             olcum: 0,
             aykiri: 0,
             t: vec![0.0; 8192],
+            kanal: Vec::with_capacity(4096),
         }
     }
 
@@ -690,8 +693,9 @@ impl Esitleyici {
                 break;
             }
             for c in 0..2 {
-                let x: Vec<f32> = self.t[c..k].iter().step_by(2).copied().collect();
-                self.rs[c].process(&x, &mut self.buf[c]);
+                self.kanal.clear();
+                self.kanal.extend(self.t[c..k].iter().step_by(2));
+                self.rs[c].process(&self.kanal, &mut self.buf[c]);
             }
         }
         self.mik.oku();

@@ -1444,6 +1444,18 @@ fn main() {
                     uyku::gizlendi(w.app_handle());
                 }
             }
+            // Simge durumundaki ana pencerenin sayfası uyutulur (WebView2 bunu kendisi yapmaz, çizmeyi sürdürür)
+            #[cfg(windows)]
+            if let tauri::WindowEvent::Resized(_) = e {
+                if let Some(ww) = w.app_handle().get_webview_window(w.label()) {
+                    let kucuk = w.is_minimized().unwrap_or(false);
+                    if w.label() == "main" {
+                        uyku::kucultuldu(&ww, kucuk);
+                    } else if w.label().starts_with("yayin-") {
+                        uyku::izleyici_kucultuldu(&ww, kucuk);
+                    }
+                }
+            }
             if let tauri::WindowEvent::Destroyed = e {
                 if w.label().starts_with("yayin-") {
                     yayin::birak(w.app_handle(), w.label());

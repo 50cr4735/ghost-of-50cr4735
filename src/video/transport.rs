@@ -16,7 +16,7 @@
 use crate::engine::Net;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -32,6 +32,8 @@ const VHDR: usize = 21;
 /// Gönderim anının başlıktaki yeri
 const STAMP_AT: usize = 17;
 const FEEDBACK_EVERY: Duration = Duration::from_millis(250);
+/// Gönderme kuyruğu boşken döngü en çok bu kadar bekler (bilgi paketi, izleyici zaman aşımı ve hız denetimi için)
+const BOS_BEKLE: Duration = Duration::from_millis(20);
 /// Yayın bu hızla başlar, ağ elverdikçe en yüksek hıza çıkar.
 const START_KBPS: u32 = 8_000;
 const WATCH_TIMEOUT: Duration = Duration::from_millis(3500);
@@ -301,6 +303,8 @@ pub(crate) struct OutInner {
     target_kbps: AtomicU32,
     watcher_count: AtomicUsize,
     running: AtomicBool,
+    /// Gönderme kuyruğuna paket girdi (ya da yayın bitiyor): kuyruk boşken bekleyen gönderme döngüsünü uyandırır.
+    uyandir: Condvar,
     pub(crate) sent_bytes: AtomicUsize,
     start: Instant,
 }
@@ -344,6 +348,7 @@ impl StreamOut {
             key_wanted: AtomicBool::new(true),
             watcher_count: AtomicUsize::new(0),
             running: AtomicBool::new(true),
+            uyandir: Condvar::new(),
             sent_bytes: AtomicUsize::new(0),
             start: now,
         });
@@ -509,6 +514,7 @@ impl StreamOut {
             st.queue.push_back(Pkt::All(p.clone()));
             pkts.push(p);
         }
+        i.uyandir.notify_one();
         st.history.push_back((frame, pkts));
         while st.history.len() > HISTORY {
             st.history.pop_front();
@@ -523,6 +529,11 @@ impl StreamOut {
         let i = &self.inner;
         if !i.running.swap(false, Ordering::Relaxed) {
             return;
+        }
+        {
+            // Kuyruk boşken bekleyen gönderme döngüsü hemen çıksın (kilitle: bekleme başlamadan bildirim kaybolmasın)
+            let _st = i.st.lock().unwrap();
+            i.uyandir.notify_all();
         }
         if let Some(t) = self.thread.lock().unwrap().take() {
             let _ = t.join();
@@ -638,6 +649,9 @@ impl OutInner {
             st.yeniden.insert(k, now);
             st.queued_bytes += x.len();
             st.urgent.push_back(Pkt::To(from, x));
+        }
+        if !st.urgent.is_empty() {
+            self.uyandir.notify_one();
         }
     }
 
@@ -799,7 +813,19 @@ impl OutInner {
                 self.sent_bytes.fetch_add(n, Ordering::Relaxed);
             }
             // İzleyici yokken gönderilecek bir şey de yok: saniyede bin kez uyanma.
-            thread::sleep(Duration::from_millis(if watchers.is_empty() { 20 } else { 1 }));
+            if watchers.is_empty() {
+                thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            // Kuyrukta paket varken 1 ms'lik adımlarla gönderilir (hız sınırı: kare ağa yayılarak gider). Kuyruk boşken
+            // yeni kare ya da yeniden gönderme isteği gelene dek beklenir: durağan ekranda saniyede bin kez boşuna uyanılmaz.
+            let st = self.st.lock().unwrap();
+            if st.queue.is_empty() && st.urgent.is_empty() && self.running.load(Ordering::Relaxed) {
+                let _ = self.uyandir.wait_timeout(st, BOS_BEKLE);
+            } else {
+                drop(st);
+                thread::sleep(Duration::from_millis(1));
+            }
         }
     }
 }
