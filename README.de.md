@@ -67,7 +67,8 @@ Die App ist bewusst einfach gehalten, aber alles, was über die Gesprächsqualit
 | **Direkte Anrufe** | Jeder hat eine **GOS-ID** (`XXXX-XXXX-XXXX-XXXX`). Gib die ID einer Person ein und ruf sie an wie mit einem Telefon: Bei ihr klingelt es, sie nimmt an oder lehnt ab. Mit *Nicht stören* klingelt nichts, der Anruf erscheint als verpasst |
 | **Teams** | Einmal mit einem Einladungscode beitreten, dann sehen, wer online ist, und **einander anrufen** wie bei Discord. Es klingelt auch, wenn die App nur als Symbol im Infobereich läuft |
 | **Chat** | Textnachrichten, Bilder (mit Vorschau im Chat) und Dateien bis 8 GB, von Person zu Person, Ende-zu-Ende-verschlüsselt und mit SHA-256 geprüft |
-| **Bildschirmfreigabe** (720p30 bis 4K60) | GPU-Aufnahme + Hardware-H.264 (bis 1080p) oder -HEVC (2K und 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), Hardware-Dekodierung bei den Zuschauern. Kann Computer-Audio einschließen |
+| **Bildschirmfreigabe** (720p30 bis 4K60) | GPU-Aufnahme + Hardware-H.264 (720p) oder -HEVC (1080p, 2K und 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), Hardware-Dekodierung bei den Zuschauern. Kann Computer-Audio einschließen |
+| **Bildschirmfotos und Bildschirmaufnahme** | Während eines Gesprächs macht F12 ein Bildschirmfoto, F10 startet und beendet eine Bildschirmaufnahme (H.264-MP4 bis 1080p60 mit Computer-Audio; Gesprächsstimmen werden nicht aufgenommen). Ein kleines Fenster unten rechts teilt sie im Chat (sie bleiben im Ordner `Kayıtlar` neben `GOS.exe`, ist er nicht beschreibbar, in Bilder bzw. Videos\Ghost of 50cr4735; im Ghost-Modus werden sie nach dem Gespräch gelöscht) oder löscht sie; ohne Auswahl wird gelöscht. Funktioniert im Hintergrund und in Spielen; die Tasten lassen sich in den Einstellungen ändern |
 | **ChaCha20-Poly1305 + Forward Secrecy** | Das Passwort wird mit Argon2id zu einem Schlüssel. Sprache, Chat, Dateien und Video werden mit anrufbezogenen Schlüsseln verschlüsselt, die regelmäßig erneuert werden. Ein Sicherheitscode zeigt, ob jemand dazwischensitzt |
 | **Deine Daten in einer Datei** | Name, Einstellungen, Teams und Schlüssel liegen in einer einzigen verschlüsselten Datei neben der App. Mit Passwort exportieren, auf einem anderen Computer importieren oder alles auf einmal vernichten |
 | **Chatverlauf (optional)** | Standardmäßig aus. Eingeschaltet bleiben Nachrichten und Dateien verschlüsselt nur auf deinem Computer; im Ghost-Modus nie |
@@ -583,8 +584,8 @@ Maximum pro Zuschauer:
 
 **Wie funktioniert das?** Windows Graphics Capture nimmt den Bildschirm (mit Mauszeiger) in den Grafikspeicher auf →
 der Direct3D-11-Videoprozessor wandelt ihn in NV12 um und skaliert ihn → ein **Hardware-H.264- oder -HEVC**-Encoder über
-Media Foundation (H.264 bis 1080p, HEVC ab 2K; kann jemand HEVC nicht dekodieren oder die Grafikkarte es nicht
-kodieren, wird auch ab 2K H.264 verwendet, der Wechsel geschieht im laufenden Stream; geringe Latenz, keine B-Frames; spitzenbegrenztes VBR auf Intel, weil Quick Sync Bitratenänderungen im
+Media Foundation (H.264 bei 720p, HEVC ab 1080p; fest nach gewählter Qualität: wer HEVC nicht dekodieren kann, sieht
+die Übertragung nicht und die übertragende Person erfährt es, und eine Grafikkarte ohne HEVC-Encoder kann nur 720p übertragen; geringe Latenz, keine B-Frames; spitzenbegrenztes VBR auf Intel, weil Quick Sync Bitratenänderungen im
 CBR-Modus ignoriert) → jeder Frame wird in 1120-Byte-Teile zerlegt und in gleichmäßigen Abständen mit der 1,25-fachen
 Bitrate gesendet (Pacing, Bursts von höchstens ~5 ms). Das Bild geht nie durch die CPU. Jeder Teil trägt seine
 Sendezeit; alle 250 ms meldet der Zuschauer Verluste und wie viel zusätzliche Verzögerung er gegenüber dem Minimum
@@ -730,10 +731,10 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/video/`: Bildschirmfreigabe: `transport.rs` (Zerlegen, gleichmäßiges Senden, NACK, Bitratensteuerung, Zustellung in
   Reihenfolge), `gpu.rs` (Bildschirme, Direct3D 11, NV12-Umwandlung), `capture.rs` (Windows Graphics Capture),
   `encoder.rs` (Media-Foundation-Hardware-H.264/HEVC), `pipeline.rs` (Aufnahme → Umwandlung → Kodierung → Senden),
-  `loopback.rs` (Computer-Audio), `pencere.rs` (teilbare Fenster), `mod.rs` (`VideoHub`: wer streamt, wer schaut zu)
+  `loopback.rs` (Computer-Audio), `anlik.rs` (Bildschirmfotos), `kayit.rs` (Bildschirmaufnahme als MP4), `pencere.rs` (teilbare Fenster), `mod.rs` (`VideoHub`: wer streamt, wer schaut zu)
 - `src/main.rs`: die Kommandozeilenversion
 - `gui/`: die Tauri-App (`src/main.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/sponsor.rs` signierte Sponsorenliste, `src/ekip.rs` Anruffenster, `src/veri.rs` die Datendatei des Nutzers, `src/gecmis.rs` Aufzeichnen des Chatverlaufs, `src/otobaslat.rs` Start mit Windows, `src/yayin.rs` Befehle der
-  Bildschirmfreigabe, `ui/` HTML/CSS/JS; `ui/izle.*` das Zuschauerfenster, `ui/i18n.js` Übersetzungen)
+  Bildschirmfreigabe, `src/anlik.rs` Tastenkürzel für Bildschirmfotos und Aufnahmen, `ui/` HTML/CSS/JS; `ui/izle.*` das Zuschauerfenster, `ui/i18n.js` Übersetzungen)
 - `src/audio.rs`: Mikrofon/Lautsprecher (cpal, WASAPI), Mono-Mikrofon, Stereo-Ausgabe
 - `src/codec.rs`: Einstellungen des Opus-Encoders/-Decoders
 - `src/jitter.rs`: adaptiver Jitter-Puffer, Wiederherstellung aus der Redundanz
@@ -768,7 +769,9 @@ langsamer werden.
   Personen (bis ~0,8 Mbit/s bei 8 Personen, für Heiminternet kein Problem).
 - Bei der Bildschirmfreigabe sendet auch der Streamer an jeden Zuschauer einzeln: Mehrere Zuschauer in hoher Qualität
   brauchen einen schnellen Upload (siehe Tabelle oben). Bildschirmfreigabe funktioniert nur unter Windows und mit
-  Grafikkarten mit Hardware-H.264-Encoder (Intel/NVIDIA/AMD-Karten etwa der letzten 10 Jahre). Geteilt wird der ganze
+  Grafikkarten mit Hardware-H.264-Encoder (Intel/NVIDIA/AMD-Karten etwa der letzten 10 Jahre); ab 1080p braucht es
+  zusätzlich einen Hardware-HEVC-Encoder und bei den Zuschauern HEVC-Dekodierung (fehlt sie in Windows, die kostenlosen
+  „HEVC-Videoerweiterungen“ aus dem Microsoft Store). Geteilt wird der ganze
   Bildschirm, nicht ein einzelnes Fenster.
 - Das Treffen in einem Raum braucht ausgehendes TCP 1883 (MQTT). Manche Firmen-/Schulnetze sperren es; dann
   funktioniert die *Verbindung ohne Server (mit IP-Code)*. Die Treffpunkt-Server sind kostenlose öffentliche Dienste; werden sie

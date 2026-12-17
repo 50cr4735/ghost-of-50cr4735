@@ -640,7 +640,7 @@ function updateFile(a) {
   } else if (a.durum === "iniyor") {
     x.btns.append(iconBtn("i-x", "İndirmeyi iptal et", () => invoke("dosya_iptal", { id }).catch(() => {})));
   } else if (a.durum === "tamam" || a.durum === "sunuluyor") {
-    if (a.durum === "tamam") x.btns.append(iconBtn("i-open", "Aç", () => ac(false)));
+    x.btns.append(iconBtn("i-open", "Aç", () => ac(false)));
     x.btns.append(iconBtn("i-folder", "Klasörde göster", () => ac(true)));
     if (f.gorsel && !x.img) loadImage(x, id);
   }
@@ -1177,6 +1177,7 @@ async function poll() {
   try { if (d.sohbet) renderChat(d.sohbet); } catch {}
   for (const o of d.olaylar) {
     if (o.tur === "uyari") toast(o.mesaj, "warn");
+    else if (o.tur === "bilgi") toast(o.mesaj);
     else if (room && o.tur === "katildi") toast(t("{0} bağlandı.", o.mesaj));
     else if (room && o.tur === "ayrildi") toast(t("{0} odadan ayrıldı.", o.mesaj));
   }
@@ -1270,7 +1271,7 @@ const yui = {
   izleyici: $("y-izleyici"), bilgi: $("y-bilgi"), mSes: $("m-yayin-ses"), durdur: $("y-durdur"),
   yenile: $("y-yenile"), gor: $("y-gor"), sesAd: $("y-ses-ad"), sesNot: $("y-ses-not"), ne: $("y-ne"),
 };
-const share = { list: null, rows: new Map(), known: new Set(), err: null, meter: 0, busy: false };
+const share = { list: null, rows: new Map(), known: new Set(), err: null, meter: 0, busy: false, hevcUyari: 0 };
 
 function resetShare() {
   for (const r of share.rows.values()) r.li.remove();
@@ -1349,8 +1350,8 @@ function screenOf() {
   return list.find((e) => String(e.no) === no) || share.list.ekranlar[0] || share.list.pencereler[0];
 }
 
-// Biçimi arka uç seçer (bkz. video/transport.rs `bicim`): 1080p ve altı H.264, üstü HEVC.
-const RES_NAME = { 720: "720p (HD) · H.264", 1080: "1080p (Full HD) · H.264", 1440: "2K (1440p) · HEVC", 2160: "4K (2160p) · HEVC" };
+// Biçim kaliteye göre (bkz. video/transport.rs `Bicim::yayin_icin`): 720p H.264, 1080p ve üstü HEVC.
+const RES_NAME = { 720: "720p (HD) · H.264", 1080: "1080p (Full HD) · HEVC", 1440: "2K (1440p) · HEVC", 2160: "4K (2160p) · HEVC" };
 
 /** Seçili çözünürlük + kare hızı → kalite kaydı */
 function chosenQuality() {
@@ -1482,9 +1483,11 @@ function renderShare(d) {
     put(yui.bilgi, y.izleyici || y.izliyorum
       ? `${y.genislik}×${y.yukseklik} · ${y.fps_anlik}/${y.fps} FPS · ${mbps(y.kbps)} Mbps · ${y.bicim} · ${enc}`
       : `${y.genislik}×${y.yukseklik} · ${y.fps} FPS · ${enc} · izleyen olunca gönderilir`);
-    // Seçilen kural uygulanamadıysa nedenini söyle
-    const tip = y.yukseklik > 1080 && y.bicim === "H.264" && y.izleyici ? t("HEVC kullanılamadı: izleyenlerden biri çözemiyor ya da ekran kartın bu biçimde kodlayamıyor.") : "";
+    // HEVC'yi çözemeyen izleyiciler görüntüyü göremez
+    const tip = y.hevc_cozemeyen ? t("{0} izleyici HEVC çözemiyor; yayını göremez. 720p yayın H.264 ile gider.", y.hevc_cozemeyen) : "";
     if (yui.bilgi.title !== tip) yui.bilgi.title = tip;
+    if (y.hevc_cozemeyen > share.hevcUyari) toast(tip, "warn");
+    share.hevcUyari = y.hevc_cozemeyen;
     setHidden(yui.mSes.parentElement, !y.ses);
     share.meter = iner(Math.min(1, y.ses_duzey * 1.6), share.meter);
     meter(yui.mSes, share.meter);
@@ -2371,6 +2374,77 @@ $("ys-neler").addEventListener("click", () => invoke("guncelleme_sayfasi").catch
 $("oto-guncel").checked = store.get("otoGuncelleme", true);
 $("oto-guncel").addEventListener("change", (e) => store.set("otoGuncelleme", e.target.checked));
 // Windows ile başlama: varsayılan açık. Her açılışta yeniden yazılır (uygulama taşınmış olabilir).
+// ── Kısayollar: ekran görüntüsü ve video kaydı (gui/src/anlik.rs) ──────────────
+// Tuş { vk: Windows sanal tuş kodu, mod: 1 Alt · 2 Ctrl · 4 Shift · 8 Win, ad: gösterilen ad }; false: kapalı.
+const TUS_VARSAYILAN = { goruntu: { vk: 123, mod: 0, ad: "F12" }, kayit: { vk: 121, mod: 0, ad: "F10" } };
+const tuslar = { goruntu: store.get("kisayol-goruntu", TUS_VARSAYILAN.goruntu), kayit: store.get("kisayol-kayit", TUS_VARSAYILAN.kayit) };
+const tusNot = $("tus-not").textContent;
+let tusBekleyen = null; // yeni tuşu bekleyen düğmenin adı
+function tusCiz(alinan = {}) {
+  for (const k of ["goruntu", "kayit"]) {
+    const b = $("tus-" + k), v = tuslar[k];
+    b.classList.toggle("bekliyor", tusBekleyen === k);
+    b.classList.toggle("kapali", !v && tusBekleyen !== k);
+    b.classList.toggle("alinamadi", !!v && alinan[k] === false);
+    put(b, tusBekleyen === k ? t("Bir tuşa bas…") : v ? v.ad : t("Kapalı"));
+  }
+}
+async function kisayollariUygula() {
+  const tus = (v) => (v ? { vk: v.vk, mod: v.mod } : null);
+  try {
+    const d = await invoke("kisayol_ayarla", { goruntu: tus(tuslar.goruntu), kayit: tus(tuslar.kayit) });
+    tusCiz(d);
+    const sorun = [!d.goruntu && "Ekran görüntüsü", !d.kayit && "Video kaydı"].filter(Boolean);
+    put($("tus-not"), sorun.length ? t("Bu tuşu başka bir program kullanıyor; başka bir tuş seç.") : tusNot);
+    $("tus-not").classList.toggle("uyari", sorun.length > 0);
+  } catch (e) {
+    tusCiz();
+    put($("tus-not"), String(e));
+    $("tus-not").classList.add("uyari");
+  }
+}
+// Tuşun adı: değiştiriciler + tuş (F12, Ctrl+Shift+S, Alt+F10…)
+function tusAdi(e) {
+  const ad = /^F\d{1,2}$/.test(e.key) ? e.key : e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5)
+    : e.code.startsWith("Numpad") ? "Num " + e.code.slice(6) : { PrintScreen: "PrtSc", ScrollLock: "ScrLk", Pause: "Pause", Insert: "Ins", Home: "Home", End: "End",
+      PageUp: "PgUp", PageDown: "PgDn", Delete: "Del" }[e.code] || (e.key.length === 1 ? e.key.toLocaleUpperCase() : e.code);
+  return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win", ad].filter(Boolean).join("+");
+}
+for (const k of ["goruntu", "kayit"]) {
+  $("tus-" + k).addEventListener("click", () => { tusBekleyen = tusBekleyen === k ? null : k; tusCiz(); });
+  $("tus-" + k).addEventListener("blur", () => { if (tusBekleyen === k) { tusBekleyen = null; tusCiz(); } });
+}
+document.addEventListener("keydown", (e) => {
+  if (!tusBekleyen) {
+    // GOS penceresi öndeyken Windows'un klavye kancası çağrılmaz: kısayolu pencere bildirir (gui/src/anlik.rs).
+    // Rust yalnızca kancayla dinlenen tuşu işler; RegisterHotKey ile alınan tuş buraya zaten gelmez.
+    if (!inCall || e.repeat) return;
+    const mod = (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+    if (Object.values(tuslar).some((v) => v && v.vk === e.keyCode && v.mod === mod)) {
+      e.preventDefault();
+      invoke("kisayol_tus", { vk: e.keyCode, degistirici: mod }).catch(() => {});
+    }
+    return;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+  if (["Control", "Alt", "Shift", "Meta", "AltGraph"].includes(e.key)) return; // yalnız değiştirici: asıl tuşu bekle
+  const k = tusBekleyen;
+  tusBekleyen = null;
+  if (e.key === "Escape") return tusCiz();
+  let v = false;
+  if (e.key !== "Backspace") {
+    v = { vk: e.keyCode, mod: (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0), ad: tusAdi(e) };
+    const diger = tuslar[k === "goruntu" ? "kayit" : "goruntu"];
+    if (diger && diger.vk === v.vk && diger.mod === v.mod) { toast("İki kısayol aynı tuş olamaz.", "warn"); return tusCiz(); }
+    // Tek başına harf, rakam ya da boşluk her yerde yazmayı bozardı
+    if (!v.mod && (e.key.length === 1 || e.key === "Enter" || e.key === "Tab")) { toast("Harf, rakam ya da Enter tek başına kısayol olamaz; Ctrl, Alt ya da Shift ile birlikte bas.", "warn"); return tusCiz(); }
+  }
+  tuslar[k] = v;
+  store.set("kisayol-" + k, v);
+  kisayollariUygula();
+}, true);
+
 const otoBaslat = $("oto-baslat");
 const otoBaslatNot = $("oto-baslat-not").textContent;
 async function otoBaslatUygula(acik, kullanici) {
@@ -2414,6 +2488,7 @@ if (!pencereGizli) {
   prepare();
 }
 otoBaslatUygula(store.get("otoBaslat", true), false);
+kisayollariUygula();
 ekipBasla();
 veriBasla();
 loadDevices().then(sesAyar);

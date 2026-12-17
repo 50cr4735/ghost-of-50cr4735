@@ -66,7 +66,8 @@ The app is kept simple, but the parts that decide call quality are all there:
 | **Direct calls** | Everyone has a **GOS ID** (`XXXX-XXXX-XXXX-XXXX`). Type someone's ID and call them like a phone: it rings on their side, they answer or decline. With *Do not disturb* it doesn't ring and shows up as a missed call |
 | **Teams** | Join once with an invite code, then see who is online and **ring each other** like on Discord. It rings even while the app is just an icon in the notification area |
 | **Chat** | Text messages, images (previewed in the chat) and files up to 8 GB, sent person to person, end-to-end encrypted and verified with SHA-256 |
-| **Screen sharing** (720p30 to 4K60) | GPU capture + hardware H.264 (up to 1080p) or HEVC (2K and 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), hardware decoding for viewers. Can include computer audio |
+| **Screen sharing** (720p30 to 4K60) | GPU capture + hardware H.264 (720p) or HEVC (1080p, 2K and 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), hardware decoding for viewers. Can include computer audio |
+| **Screenshots and screen recording** | During a call, F12 takes a screenshot and F10 starts and stops a screen recording (H.264 MP4 up to 1080p60 with computer audio; call voices aren't recorded). A small window in the bottom right shares it to the chat (it's kept in a `Kayıtlar` folder next to `GOS.exe`, or in Pictures or Videos\Ghost of 50cr4735 if that folder isn't writable; in Ghost mode it's deleted after the call) or deletes it; if you don't choose, it's deleted. Works in the background and in games; the keys can be changed in the settings |
 | **ChaCha20-Poly1305 + forward secrecy** | The password is turned into a key with Argon2id. Voice, chat, files and video are encrypted with per-call keys that are renewed regularly. A safety code shows whether anyone is in the middle |
 | **Your data in one file** | Name, settings, teams and keys are kept in a single encrypted file next to the app. Export it with a password, import it on another computer, or destroy everything at once |
 | **Chat history (optional)** | Off by default. When on, messages and files are kept encrypted on your computer only; never in Ghost mode |
@@ -549,8 +550,8 @@ Maximum per viewer:
 
 **How does it work?** Windows Graphics Capture grabs the screen (mouse cursor included) into graphics memory →
 the Direct3D 11 video processor converts it to NV12 and scales it → a **hardware H.264 or HEVC** encoder via Media
-Foundation (H.264 up to 1080p, HEVC for 2K and above; if a viewer can't decode HEVC or the graphics card can't encode
-it, 2K and above use H.264 too, switching on the fly; low latency, no B-frames; peak-constrained VBR on Intel, because Quick Sync ignores bit rate changes
+Foundation (H.264 at 720p, HEVC at 1080p and above; fixed by the chosen quality: a viewer who can't decode HEVC
+can't see the stream and the streamer is told, and a graphics card that can't encode HEVC can only stream 720p; low latency, no B-frames; peak-constrained VBR on Intel, because Quick Sync ignores bit rate changes
 in CBR mode) → each frame is split into 1120-byte chunks and sent at evenly spaced intervals at 1.25× the bit rate
 (pacing, bursts of at most ~5 ms). The image never goes through the CPU. Each chunk carries its send time; every
 250 ms the viewer reports loss and how much extra delay it sees compared to the path's minimum (queuing delay).
@@ -691,11 +692,11 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/tor.rs`: Ghost mode: Tor (Arti) onion service and client, local UDP bridge, constant-rate padding
 - `src/video/`: screen sharing: `transport.rs` (chunking, paced sending, NACK, bit rate control, in-order delivery),
   `gpu.rs` (screens, Direct3D 11, NV12 conversion), `capture.rs` (Windows Graphics Capture), `encoder.rs`
-  (Media Foundation hardware H.264 / HEVC), `pipeline.rs` (capture → convert → encode → send), `loopback.rs` (computer audio),
+  (Media Foundation hardware H.264 / HEVC), `pipeline.rs` (capture → convert → encode → send), `loopback.rs` (computer audio), `anlik.rs` (screenshots), `kayit.rs` (screen recording to MP4),
   `pencere.rs` (windows that can be shared),
   `mod.rs` (`VideoHub`: who is streaming, who is watching)
 - `src/main.rs`: the command-line version
-- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/sponsor.rs` signed sponsor list, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` ringing window, `src/veri.rs` the user's data file, `src/gecmis.rs` recording chat history, `src/otobaslat.rs` starting with Windows, `src/yayin.rs` screen sharing commands, `ui/` HTML/CSS/JS;
+- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/sponsor.rs` signed sponsor list, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` ringing window, `src/veri.rs` the user's data file, `src/gecmis.rs` recording chat history, `src/otobaslat.rs` starting with Windows, `src/yayin.rs` screen sharing commands, `src/anlik.rs` screenshot and recording shortcuts, `ui/` HTML/CSS/JS;
   `ui/izle.*` the stream viewer window, `ui/i18n.js` translations)
 - `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono microphone, stereo output
 - `src/codec.rs`: Opus encoder/decoder settings
@@ -730,7 +731,8 @@ Audio callbacks use lock-free ring buffers, so the audio doesn't stutter even if
   of people (up to ~0.8 Mbps with 8 people, fine for home internet).
 - In screen sharing the streamer also sends to each viewer separately: several viewers at high quality need a fast
   upload (see the table above). Screen sharing works only on Windows and on graphics cards with a hardware H.264
-  encoder (Intel/NVIDIA/AMD cards from roughly the last 10 years). The whole screen is shared, not a single window.
+  encoder (Intel/NVIDIA/AMD cards from roughly the last 10 years); 1080p and above also need a hardware HEVC encoder, and
+  viewers need HEVC decoding (the free "HEVC Video Extensions" from the Microsoft Store if Windows lacks it). The whole screen is shared, not a single window.
 - Meeting in a room needs outgoing TCP 1883 (MQTT). Some corporate/school networks block it; the *Serverless connection
   (with IP code)* works then. The meeting servers are free public services; if they shut down, only room mode is affected.
 - Teams also need TCP 1883. You can only be rung while GOS is running (the notification area icon is enough). Anyone who has

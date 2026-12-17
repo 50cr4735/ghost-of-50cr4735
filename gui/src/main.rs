@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 mod aises;
+mod anlik;
 mod destek;
 mod ekip;
 mod gecmis;
@@ -111,7 +112,7 @@ struct HazirBilgi {
 
 #[derive(Serialize, Clone)]
 struct Olay {
-    /// "katildi" | "ayrildi" | "uyari"
+    /// "katildi" | "ayrildi" | "uyari" | "bilgi"
     tur: &'static str,
     mesaj: String,
 }
@@ -597,6 +598,9 @@ fn ghost_oda(app: &AppHandle, oda: &str, sifre: &str, ad: &str, ayarlar: Ayarlar
     st.yayin.lock().unwrap().baslat(&eng);
     g.engine = Some(eng);
     g.tor = Some((oda.to_string(), tor));
+    drop(g);
+    // Ekipler Ghost'ta kapalı kalır (ekip::gorusme çağrılmaz); ekran görüntüsü ve kayıt kısayolları yine çalışır.
+    anlik::gorusme(true);
     Ok(bilgi)
 }
 
@@ -1318,6 +1322,7 @@ fn main() {
                 eprintln!("Tepsi simgesi kurulamadı: {e}");
             }
             ekip::baslat(app.handle());
+            anlik::baslat(app.handle());
             // Tepsi simgesi yoksa gizli pencereye dönülemezdi: o zaman yine gösterilir.
             if arka && TEPSI_VAR.load(std::sync::atomic::Ordering::SeqCst) {
                 #[cfg(windows)]
@@ -1388,6 +1393,12 @@ fn main() {
             yayin::yayin_kare,
             yayin::yayin_anahtar,
             yayin::yayin_hevc,
+            yayin::yayin_bilgi,
+            anlik::kisayol_ayarla,
+            anlik::kisayol_tus,
+            anlik::kisayollar,
+            anlik::anlik_onizleme,
+            anlik::anlik_sec,
             yayin::yayin_ses,
             ekip_gir,
             hat_ara,

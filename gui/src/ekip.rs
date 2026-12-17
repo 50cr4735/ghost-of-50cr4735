@@ -282,6 +282,7 @@ pub async fn cagri_kapat(app: AppHandle, goster: bool) -> Result<(), String> {
 
 /// Görüşme başladı ya da bitti. `oda`: ekibin görüşmesiyse o ekip.
 pub fn gorusme(app: &AppHandle, gorusmede: bool, oda: Option<&str>) {
+    crate::anlik::gorusme(gorusmede);
     if let Ok(y) = yonetici(app) {
         y.ekipler.gorusme(gorusmede, oda);
         y.hat.gorusme(gorusmede);

@@ -63,7 +63,8 @@ Windows 10/11 · 免费开源（MIT）
 | **房间（最多 8 人）** | 输入相同房间名和密码的人会进入同一个通话。每个人都直接听到其他所有人；如果两个人无法直接连接，他们的音频会自动通过另一位成员中转 |
 | **团队** | 用邀请码加入一次，之后就能看到谁在线，并像 Discord 一样 **互相呼叫**。即使应用只是通知区域里的一个图标，也会响铃 |
 | **聊天** | 文字消息、图片（在聊天中预览）和最大 8 GB 的文件，点对点发送，端到端加密，并用 SHA-256 校验 |
-| **屏幕共享**（720p30 到 4K60） | GPU 采集 + 硬件 H.264（最高 1080p）或 HEVC（2K 和 4K）编码（Intel Quick Sync / NVIDIA NVENC / AMD AMF），观看者使用硬件解码。可包含电脑声音 |
+| **屏幕共享**（720p30 到 4K60） | GPU 采集 + 硬件 H.264（720p）或 HEVC（1080p、2K 和 4K）编码（Intel Quick Sync / NVIDIA NVENC / AMD AMF），观看者使用硬件解码。可包含电脑声音 |
+| **截图和屏幕录制** | 通话期间按 F12 截图，按 F10 开始或结束屏幕录制（最高 1080p60 的 H.264 MP4，含电脑声音；不会录到通话中的声音）。屏幕右下角的小窗口可将其分享到聊天（文件保留在 `GOS.exe` 旁边的 `Kayıtlar` 文件夹中，无法写入时保留在“图片”或“视频”\Ghost of 50cr4735 中；Ghost 模式下通话结束后删除）或删除；不做选择则会删除。在后台和游戏中也可用；按键可在设置中更改 |
 | **ChaCha20-Poly1305 + 前向保密** | 密码通过 Argon2id 转换为密钥。语音、聊天、文件和视频使用每次通话的密钥加密，并定期更新。安全码可以显示是否有人在中间 |
 | **你的数据在一个文件里** | 名字、设置、团队和密钥保存在应用旁边的一个加密文件中。可以用密码导出，在另一台电脑上导入，或一次性全部销毁 |
 | **聊天记录（可选）** | 默认关闭。开启后，消息和文件只加密保存在你的电脑上；Ghost 模式下从不保存 |
@@ -450,8 +451,8 @@ Ghost 聊天从不保存。每个人自己决定这件事：如果通话中有�
   （绝不会显示损坏或绿色的帧）。
 
 **工作原理：** Windows Graphics Capture 把屏幕（包括鼠标指针）抓取到显存中 → Direct3D 11 视频处理器把它转换为 NV12 并缩放 →
-通过 Media Foundation 的 **硬件 H.264 或 HEVC** 编码器编码（H.264 最高 1080p，2K 及以上用 HEVC；如果有观看者无法解码 HEVC
-或显卡无法编码，2K 及以上也会即时切换为 H.264；低延迟，无 B 帧；Intel 上使用峰值受限的 VBR，因为 Quick Sync 在 CBR 模式下
+通过 Media Foundation 的 **硬件 H.264 或 HEVC** 编码器编码（720p 用 H.264，1080p 及以上用 HEVC；只由所选画质决定：无法解码 HEVC 的观看者看不到共享，
+共享者会收到提示；无法编码 HEVC 的显卡只能共享 720p；低延迟，无 B 帧；Intel 上使用峰值受限的 VBR，因为 Quick Sync 在 CBR 模式下
 会忽略码率变化）→ 每一帧被切成 1120 字节的块，以码率的 1.25 倍均匀间隔发送（平滑发送，突发最多约 5 ms）。图像从不经过 CPU。
 每个块都带有发送时间；观看者每 250 ms 报告一次丢包，以及相比路径最小值多出的延迟（排队延迟）。直播者按最差的观看者设置码率
 （队列超过 60 ms 时降低，低于 35 ms 且无丢包时缓慢提高）。丢失的块用 NACK 请求。观看窗口使用 WebView2 的 **WebCodecs** 解码器
@@ -579,11 +580,11 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "shared-password"
 - `src/tor.rs`：Ghost 模式：Tor（Arti）洋葱服务和客户端、本地 UDP 桥接、恒定速率填充
 - `src/video/`：屏幕共享：`transport.rs`（分块、平滑发送、NACK、码率控制、按序交付）、`gpu.rs`（屏幕、Direct3D 11、NV12 转换）、
   `capture.rs`（Windows Graphics Capture）、`encoder.rs`（Media Foundation 硬件 H.264 / HEVC）、`pipeline.rs`（采集 → 转换 → 编码 → 发送）、
-  `loopback.rs`（电脑声音）、`pencere.rs`（可共享的窗口）、`mod.rs`（`VideoHub`：谁在直播、谁在观看）
+  `loopback.rs`（电脑声音）、`anlik.rs`（截图）、`kayit.rs`（录制为 MP4）、`pencere.rs`（可共享的窗口）、`mod.rs`（`VideoHub`：谁在直播、谁在观看）
 - `src/main.rs`：命令行版本
 - `gui/`：Tauri 应用（`src/main.rs` 命令，`src/guncelle.rs` 更新，`src/sponsor.rs` 签名的赞助者列表，`src/imza.rs` 更新签名，`src/uyku.rs` 在托盘中挂起，
   `src/ekip.rs` 来电窗口，`src/veri.rs` 用户数据文件，`src/gecmis.rs` 记录聊天记录，`src/otobaslat.rs` 随 Windows 启动，
-  `src/yayin.rs` 屏幕共享命令，`ui/` HTML/CSS/JS；`ui/izle.*` 直播观看窗口，`ui/i18n.js` 翻译）
+  `src/yayin.rs` 屏幕共享命令，`src/anlik.rs` 截图和录制快捷键，`ui/` HTML/CSS/JS；`ui/izle.*` 直播观看窗口，`ui/i18n.js` 翻译）
 - `src/audio.rs`：麦克风/扬声器（cpal，WASAPI），单声道麦克风，立体声输出
 - `src/codec.rs`：Opus 编码器/解码器设置
 - `src/jitter.rs`：自适应抖动缓冲，从冗余中恢复
@@ -612,7 +613,8 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "shared-password"
   但仍然不要选择短或容易猜到的密码：知道密码的人都能加入房间。
 - 一个房间最多 8 人。因为每个人都分别发送给其他所有人（网状），上行带宽随人数增长（8 人时最多约 0.8 Mbps，家庭网络足够）。
 - 屏幕共享时，直播者也要分别发送给每位观看者：多位高画质观看者需要很快的上行（见上表）。屏幕共享只在 Windows 上、
-  且只在带硬件 H.264 编码器的显卡上可用（大约近 10 年的 Intel/NVIDIA/AMD 显卡）。
+  且只在带硬件 H.264 编码器的显卡上可用（大约近 10 年的 Intel/NVIDIA/AMD 显卡）；1080p 及以上还需要硬件 HEVC
+  编码器，观看者需要能解码 HEVC（Windows 缺少时可从 Microsoft Store 免费安装“HEVC 视频扩展”）。
 - 在房间中会面需要出站 TCP 1883（MQTT）。一些公司/学校网络会屏蔽它；那时可以使用 *无服务器连接（使用 IP 码）*。会面服务器是
   免费的公共服务；如果它们关闭，只影响房间模式。
 - 团队和直接呼叫也需要 TCP 1883。只有 GOS 运行时你才能被呼叫（通知区域的图标就够了）。任何拥有邀请码的人都能加入团队，

@@ -4,6 +4,9 @@
 
 pub mod transport;
 
+/// Anlık ekran görüntüsü (JPEG)
+#[cfg(windows)]
+pub mod anlik;
 #[cfg(windows)]
 pub mod capture;
 #[cfg(windows)]
@@ -12,6 +15,9 @@ pub mod encoder;
 mod kalite;
 #[cfg(windows)]
 pub mod gpu;
+/// Ekran kaydı (MP4)
+#[cfg(windows)]
+pub mod kayit;
 #[cfg(windows)]
 pub mod loopback;
 #[cfg(windows)]
@@ -219,28 +225,27 @@ mod tests {
         // Yalnızca önizleme
         let n = Arc::new(AtomicU32::new(0));
         let k = n.clone();
-        out.onizle(Some((Box::new(move |_| { k.fetch_add(1, Ordering::Relaxed); }), true)));
+        out.onizle(Some(Box::new(move |_| { k.fetch_add(1, Ordering::Relaxed); })));
         assert!(out.izleniyor() && out.watchers() == 0 && out.take_key_request());
-        assert_eq!(out.bicim(), Bicim::Hevc);
-        out.onizleme_hevc(false);
-        assert_eq!(out.bicim(), Bicim::H264);
         for i in 0..5 {
             out.push(sahte(i, i == 0, 2000));
         }
         assert_eq!(n.load(Ordering::Relaxed), 5);
         bekle(&|| out.target_kbps() == 16000, "önizleme en yüksek hızda değil");
 
-        // Gerçek izleyici: hız ağa göre, biçim onun çözebildiğine göre (önizlememiz HEVC çözemese de)
+        // Gerçek izleyici: hız ağa göre. Biçim kaliteye göre sabit; HEVC çözemeyen izleyici yalnızca sayılır.
         let rx = hb.watch(a.my_id(), true, Box::new(|_| {}));
         bekle(&|| out.watchers() == 1, "izleyici gelmedi");
         assert_eq!(out.target_kbps(), ag);
-        assert_eq!(out.bicim(), Bicim::Hevc);
-        for (w, h, b) in [(1920, 1080, Bicim::H264), (1280, 720, Bicim::H264), (2560, 1080, Bicim::H264), (3840, 2160, Bicim::Hevc)] {
-            out.set_format(w, h, 60);
-            assert_eq!(out.bicim(), b, "{w}x{h}");
+        for (h, b) in [(720, Bicim::H264), (1080, Bicim::Hevc), (1440, Bicim::Hevc), (2160, Bicim::Hevc)] {
+            assert_eq!(Bicim::yayin_icin(h), b, "{h}p");
         }
+        out.set_bicim(Bicim::Hevc);
+        assert_eq!(out.hevc_cozemeyen(), 0);
         rx.set_hevc(false);
-        bekle(&|| out.bicim() == Bicim::H264, "HEVC çözemeyen izleyiciye HEVC gidiyor");
+        bekle(&|| out.hevc_cozemeyen() == 1, "HEVC çözemeyen izleyici sayılmadı");
+        out.set_bicim(Bicim::H264);
+        assert_eq!(out.hevc_cozemeyen(), 0);
         out.onizle(None);
         assert!(out.izleniyor());
         hb.stop();

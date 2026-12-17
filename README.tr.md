@@ -66,7 +66,8 @@ Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
 | **Doğrudan arama** | Herkesin bir **GOS kimliği** vardır (`XXXX-XXXX-XXXX-XXXX`). Birinin kimliğini yaz ve telefon gibi ara: karşıda çalar, açar ya da reddeder. *Rahatsız etme* açıkken çalmaz, cevapsız arama olarak görünür |
 | **Ekipler** | Davet koduyla bir kez katıl; sonra kimin çevrimiçi olduğunu gör ve Discord'daki gibi **birbirinizi çaldırın**. Uygulama yalnızca simge alanında dururken de çalar |
 | **Sohbet** | Yazılı mesajlar, görseller (sohbette önizlemeli) ve 8 GB'a kadar dosyalar; doğrudan kişiden kişiye, uçtan uca şifreli, SHA-256 ile doğrulanarak |
-| **Ekran paylaşımı** (720p30 – 4K60) | Ekran kartında yakalama + donanım H.264 (1080p'ye kadar) ya da HEVC (2K ve 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
+| **Ekran paylaşımı** (720p30 – 4K60) | Ekran kartında yakalama + donanım H.264 (720p) ya da HEVC (1080p, 2K ve 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
+| **Ekran görüntüsü ve ekran kaydı** | Görüşmedeyken F12 ekran görüntüsü alır, F10 ekran kaydını başlatıp bitirir (bilgisayar sesiyle 1080p60'a kadar H.264 MP4; görüşmedeki sesler kayda girmez). Ekranın sağ altındaki küçük pencereden sohbete paylaşılır (`GOS.exe`'nin yanındaki `Kayıtlar` klasöründe kalır, oraya yazılamazsa Resimler ya da Videolar\Ghost of 50cr4735 klasöründe; Ghost modunda görüşme bitince silinir) ya da silinir; seçim yapılmazsa silinir. Arka planda ve oyundayken de çalışır; tuşlar ayarlardan değiştirilebilir |
 | **ChaCha20-Poly1305 + ileri gizlilik** | Parola Argon2id ile anahtara çevrilir; ses, sohbet, dosya ve görüntü her görüşmeye özel, düzenli yenilenen anahtarlarla şifrelenir; güvenlik koduyla araya giren olup olmadığı görülür |
 | **Bilgilerin tek dosyada** | Ad, ayarlar, ekipler ve anahtarlar uygulamanın yanındaki tek bir şifreli dosyada durur. Parolayla dışa aktar, başka bilgisayarda içe aktar ya da hepsini bir kerede yok et |
 | **Sohbet geçmişi (isteğe bağlı)** | Varsayılan olarak kapalı. Açarsan mesajlar ve dosyalar yalnızca senin bilgisayarında, şifreli saklanır; Ghost modunda asla |
@@ -525,8 +526,8 @@ sekmelerden gelir. Dosya Gezgini gibi başka programları başlatan programları
 
 **Nasıl çalışıyor?** Windows Graphics Capture ekranı (fare imleci dahil) ekran kartı belleğine yakalar →
 Direct3D 11 video işlemcisi görüntüyü NV12'ye çevirip ölçekler → Media Foundation üzerinden **donanım H.264 ya da
-HEVC** kodlayıcı (1080p ve altı H.264, 2K ve üstü HEVC; izleyenlerden biri HEVC çözemiyorsa ya da ekran kartı
-kodlayamıyorsa 2K ve üstü de H.264 gider, geçiş yayın sürerken olur; düşük gecikme, B karesiz; Intel'de tepe sınırlı değişken bit hızı, çünkü Quick Sync sabit bit hızı
+HEVC** kodlayıcı (720p H.264, 1080p ve üstü HEVC; seçilen kaliteye göre sabittir: HEVC çözemeyen izleyici yayını
+göremez ve yayıncıya söylenir, HEVC kodlayamayan ekran kartı yalnızca 720p yayın açabilir; düşük gecikme, B karesiz; Intel'de tepe sınırlı değişken bit hızı, çünkü Quick Sync sabit bit hızı
 kipinde hız değişikliğini uygulamıyor) → kare 1120 baytlık parçalara bölünür ve bit hızının 1,25 katıyla
 düzgün aralıklarla (pacing, en fazla ~5 ms'lik yığın) gönderilir. Görüntü hiç işlemciye inmez. Her parçada
 gönderim anı vardır; izleyici yolun en kısa gecikmesine göre ne kadar fazladan beklendiğini (kuyruk gecikmesi)
@@ -661,11 +662,11 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/tor.rs`: Ghost modu — Tor (Arti) gizli hizmeti ve istemcisi, yerel UDP köprüsü, sabit hızlı dolgu
 - `src/video/`: ekran paylaşımı — `transport.rs` (parçalama, hızlı gönderim, NACK, bit hızı denetimi, sıralı teslim),
   `gpu.rs` (ekranlar, Direct3D 11, NV12 dönüşümü), `capture.rs` (Windows Graphics Capture), `encoder.rs`
-  (Media Foundation donanım H.264 / HEVC), `pipeline.rs` (yakala → dönüştür → kodla → gönder), `loopback.rs` (bilgisayar sesi),
+  (Media Foundation donanım H.264 / HEVC), `pipeline.rs` (yakala → dönüştür → kodla → gönder), `loopback.rs` (bilgisayar sesi), `anlik.rs` (ekran görüntüsü), `kayit.rs` (MP4'e ekran kaydı),
   `pencere.rs` (paylaşılabilecek pencereler),
   `mod.rs` (`VideoHub`: kim yayında, kim izliyor)
 - `src/main.rs`: komut satırı sürümü
-- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/guncelle.rs` güncelleme, `src/sponsor.rs` imzalı sponsor listesi, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/ekip.rs` çalma penceresi, `src/veri.rs` kullanıcının veri dosyası, `src/gecmis.rs` sohbet geçmişinin yazılması, `src/otobaslat.rs` Windows ile başlama, `src/yayin.rs` ekran paylaşımı komutları, `ui/` HTML/CSS/JS;
+- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/guncelle.rs` güncelleme, `src/sponsor.rs` imzalı sponsor listesi, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/ekip.rs` çalma penceresi, `src/veri.rs` kullanıcının veri dosyası, `src/gecmis.rs` sohbet geçmişinin yazılması, `src/otobaslat.rs` Windows ile başlama, `src/yayin.rs` ekran paylaşımı komutları, `src/anlik.rs` ekran görüntüsü ve kayıt kısayolları, `ui/` HTML/CSS/JS;
   `ui/izle.*` yayın izleme penceresi, `ui/i18n.js` çeviriler)
 - `src/audio.rs`: mikrofon/hoparlör (cpal, WASAPI), mono mikrofon, stereo çıkış
 - `src/codec.rs`: Opus kodlayıcı/çözücü ayarları
@@ -700,7 +701,8 @@ Ses geri çağırmaları kilitsiz halka tamponlarla çalışır. Bu sayede ağ v
   (8 kişide en çok ~0,8 Mbps, ev interneti için sorun değil).
 - Ekran paylaşımında da yayıncı her izleyiciye ayrı gönderir: yüksek kalitede birden çok izleyici, yüksek
   yükleme hızı ister (yukarıdaki tablo). Ekran paylaşımı yalnızca Windows'ta ve donanım H.264 kodlayıcısı olan
-  ekran kartlarında (son ~10 yılın Intel/NVIDIA/AMD kartları) çalışır. Tek bir pencere değil, bütün ekran paylaşılır.
+  ekran kartlarında (son ~10 yılın Intel/NVIDIA/AMD kartları) çalışır; 1080p ve üstü için donanım HEVC kodlayıcısı,
+  izleyicide de HEVC çözme gerekir (Windows'ta yoksa Microsoft Store'daki ücretsiz "HEVC Video Uzantıları"). Tek bir pencere değil, bütün ekran paylaşılır.
 - Odada buluşma için TCP 1883 (MQTT) dışarı açık olmalı. Bazı kurum/okul ağları bunu engeller; o zaman
   *Sunucusuz bağlantı (IP koduyla)* çalışır. Buluşma sunucuları ücretsiz, herkese açık hizmetlerdir; kapanırlarsa
   yalnızca oda modu etkilenir.

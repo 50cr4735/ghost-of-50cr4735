@@ -108,57 +108,11 @@ pub struct Loopback {
 impl Loopback {
     /// Bilgisayar sesini (`pid` verilirse yalnızca o programınkini) yakalayıp `out`'un izleyicilerine göndermeye başlar.
     pub fn start(net: Net, out: Arc<StreamOut>, pid: Option<u32>, kbps: i32) -> Result<Loopback, String> {
-        let running = Arc::new(AtomicBool::new(true));
-        let r = running.clone();
         let level = Arc::new(AtomicU32::new(0));
         let lv = level.clone();
-        let (tx, rx) = mpsc::channel::<Result<(), String>>();
-        let t = thread::Builder::new()
-            .name("mokoko-yayin-ses".into())
-            .spawn(move || {
-                super::capture::init_thread();
-                let _oncelik = crate::oncelik::ses();
-                let setup = unsafe {
-                    (|| -> Result<(IAudioClient, IAudioCaptureClient, HANDLE, bool), String> {
-                        let client = activate(pid)?;
-                        let flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
-                        let mut float = true;
-                        if client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &format(true), None).is_err() {
-                            // Bazı sistemlerde yalnızca 16 bit kabul edilir; istemci yeniden açılmalı.
-                            let c2 = activate(pid)?;
-                            c2.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &format(false), None)
-                                .map_err(|e| err("Bilgisayar sesi başlatılamadı", e))?;
-                            float = false;
-                            return finish(c2, float);
-                        }
-                        finish(client, float)
-                    })()
-                };
-                let (client, cap, ev, float) = match setup {
-                    Ok(x) => {
-                        let _ = tx.send(Ok(()));
-                        x
-                    }
-                    Err(e) => {
-                        let _ = tx.send(Err(e));
-                        return;
-                    }
-                };
-                run(&cap, ev, float, kbps, &net, &out, &r, &lv);
-                unsafe {
-                    let _ = client.Stop();
-                    let _ = CloseHandle(ev);
-                }
-            })
-            .map_err(|e| e.to_string())?;
-        match rx.recv() {
-            Ok(Ok(())) => Ok(Loopback { running, level, thread: Mutex::new(Some(t)) }),
-            Ok(Err(e)) => {
-                let _ = t.join();
-                Err(e)
-            }
-            Err(_) => Err("Bilgisayar sesi başlatılamadı".into()),
-        }
+        let mut gonder = Gonderici::new(kbps, net, out)?;
+        let (running, t) = yakala("mokoko-yayin-ses", pid, Box::new(move |pcm: &[f32]| gonder.ekle(pcm, &lv)))?;
+        Ok(Loopback { running, level, thread: Mutex::new(Some(t)) })
     }
 
     pub fn stop(&self) {
@@ -175,6 +129,61 @@ impl Drop for Loopback {
     }
 }
 
+/// Yakalanan ses (48 kHz stereo, sol-sağ sırayla) bu işleve parça parça verilir.
+pub type PcmFn = Box<dyn FnMut(&[f32]) + Send>;
+
+/// Mokoko dışındaki bilgisayar seslerini (`pid` verilirse yalnızca o programınkini) ayrı bir iş parçacığında yakalar.
+/// Dönen bayrak indirilince iş parçacığı biter.
+pub fn yakala(ad: &str, pid: Option<u32>, mut f: PcmFn) -> Result<(Arc<AtomicBool>, JoinHandle<()>), String> {
+    let running = Arc::new(AtomicBool::new(true));
+    let r = running.clone();
+    let (tx, rx) = mpsc::channel::<Result<(), String>>();
+    let t = thread::Builder::new()
+        .name(ad.into())
+        .spawn(move || {
+            super::capture::init_thread();
+            let _oncelik = crate::oncelik::ses();
+            let setup = unsafe {
+                (|| -> Result<(IAudioClient, IAudioCaptureClient, HANDLE, bool), String> {
+                    let client = activate(pid)?;
+                    let flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
+                    if client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &format(true), None).is_err() {
+                        // Bazı sistemlerde yalnızca 16 bit kabul edilir; istemci yeniden açılmalı.
+                        let c2 = activate(pid)?;
+                        c2.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &format(false), None)
+                            .map_err(|e| err("Bilgisayar sesi başlatılamadı", e))?;
+                        return finish(c2, false);
+                    }
+                    finish(client, true)
+                })()
+            };
+            let (client, cap, ev, float) = match setup {
+                Ok(x) => {
+                    let _ = tx.send(Ok(()));
+                    x
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                    return;
+                }
+            };
+            dongu(&cap, ev, float, &r, &mut f);
+            unsafe {
+                let _ = client.Stop();
+                let _ = CloseHandle(ev);
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    match rx.recv() {
+        Ok(Ok(())) => Ok((running, t)),
+        Ok(Err(e)) => {
+            let _ = t.join();
+            Err(e)
+        }
+        Err(_) => Err("Bilgisayar sesi başlatılamadı".into()),
+    }
+}
+
 unsafe fn finish(client: IAudioClient, float: bool) -> Result<(IAudioClient, IAudioCaptureClient, HANDLE, bool), String> {
     let ev = CreateEventW(None, false, false, None).map_err(|e| err("Olay", e))?;
     client.SetEventHandle(ev).map_err(|e| err("Bilgisayar sesi", e))?;
@@ -183,13 +192,8 @@ unsafe fn finish(client: IAudioClient, float: bool) -> Result<(IAudioClient, IAu
     Ok((client, cap, ev, float))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run(cap: &IAudioCaptureClient, ev: HANDLE, float: bool, kbps: i32, net: &Net, out: &StreamOut, running: &AtomicBool, level: &AtomicU32) {
-    let Ok(mut enc) = Encoder::new_music(kbps) else { return };
+fn dongu(cap: &IAudioCaptureClient, ev: HANDLE, float: bool, running: &AtomicBool, f: &mut PcmFn) {
     let mut pcm: Vec<f32> = Vec::with_capacity(FRAME * 8); // sol, sağ, sol, sağ…
-    let mut opus = vec![0u8; EN_BUYUK];
-    let mut prev: Vec<u8> = Vec::new();
-    let mut seq: u32 = 0;
     while running.load(Ordering::Relaxed) {
         if unsafe { WaitForSingleObject(ev, 100) } != WAIT_OBJECT_0 {
             continue;
@@ -222,31 +226,58 @@ fn run(cap: &IAudioCaptureClient, ev: HANDLE, float: bool, kbps: i32, net: &Net,
                 let _ = cap.ReleaseBuffer(frames);
             }
         }
-        while pcm.len() >= FRAME * 2 {
-            let frame: Vec<f32> = pcm.drain(..FRAME * 2).map(|x| x.clamp(-1.0, 1.0)).collect();
+        if !pcm.is_empty() {
+            f(&pcm);
+            pcm.clear();
+        }
+    }
+}
+
+/// Yayının sesi: 20 ms'lik Opus kareleri yalnızca izleyenlere gider.
+struct Gonderici {
+    enc: Encoder,
+    net: Net,
+    out: Arc<StreamOut>,
+    pcm: Vec<f32>,
+    opus: Vec<u8>,
+    prev: Vec<u8>,
+    seq: u32,
+}
+
+impl Gonderici {
+    fn new(kbps: i32, net: Net, out: Arc<StreamOut>) -> Result<Gonderici, String> {
+        let enc = Encoder::new_music(kbps).map_err(|e| format!("Ses kodlayıcı: {e:?}"))?;
+        Ok(Gonderici { enc, net, out, pcm: Vec::with_capacity(FRAME * 8), opus: vec![0u8; EN_BUYUK], prev: Vec::new(), seq: 0 })
+    }
+
+    fn ekle(&mut self, yeni: &[f32], level: &AtomicU32) {
+        self.pcm.extend_from_slice(yeni);
+        while self.pcm.len() >= FRAME * 2 {
+            let frame: Vec<f32> = self.pcm.drain(..FRAME * 2).map(|x| x.clamp(-1.0, 1.0)).collect();
             level.store(frame.iter().fold(0f32, |m, x| m.max(x.abs())).to_bits(), Ordering::Relaxed);
-            let watchers = out.watcher_ids();
+            let watchers = self.out.watcher_ids();
             if watchers.is_empty() {
-                prev.clear();
+                self.prev.clear();
                 continue;
             }
-            let Ok(len) = enc.encode(&frame, &mut opus) else { continue };
+            let Ok(len) = self.enc.encode(&frame, &mut self.opus) else { continue };
             // [sıra u32][uzunluk u16][opus][önceki karenin opus'u (kayıp için yedek)]
-            let mut body = Vec::with_capacity(6 + len + prev.len());
-            body.extend_from_slice(&seq.to_be_bytes());
+            let mut body = Vec::with_capacity(6 + len + self.prev.len());
+            body.extend_from_slice(&self.seq.to_be_bytes());
             body.extend_from_slice(&(len as u16).to_be_bytes());
-            body.extend_from_slice(&opus[..len]);
+            body.extend_from_slice(&self.opus[..len]);
+            let net = &self.net;
             let (yedekli, yedeksiz): (Vec<u64>, Vec<u64>) = watchers.iter().partition(|w| net.yedek_gerek(**w));
             if !yedeksiz.is_empty() {
                 net.send_many(&yedeksiz, KIND_STREAM_AUDIO, &body);
             }
             if !yedekli.is_empty() {
-                body.extend_from_slice(&prev);
+                body.extend_from_slice(&self.prev);
                 net.send_many(&yedekli, KIND_STREAM_AUDIO, &body);
             }
-            prev.clear();
-            prev.extend_from_slice(&opus[..len]);
-            seq = seq.wrapping_add(1);
+            self.prev.clear();
+            self.prev.extend_from_slice(&self.opus[..len]);
+            self.seq = self.seq.wrapping_add(1);
         }
     }
 }

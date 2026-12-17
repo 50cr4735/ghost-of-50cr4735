@@ -68,16 +68,16 @@ fn hedef(win: bool, w: u32, h: u32, max_h: u32) -> (u32, u32) {
     if win { window_size(w, h, max_h) } else { target_size(w, h, max_h) }
 }
 
-fn build(mon: &Monitor, win: Option<(isize, u32)>, luid: Option<(u32, i32)>, max_h: u32, fps: u32, kbps: u32) -> Result<Parts, String> {
+fn build(mon: &Monitor, win: Option<(isize, u32)>, luid: Option<(u32, i32)>, max_h: u32, fps: u32, kbps: u32, bicim: Bicim) -> Result<Parts, String> {
     let gpu = Gpu::new(luid)?;
     let cap = Capture::new(&gpu, mon, win.map(|w| w.0))?;
     let (sw, sh) = cap.size();
     let (w, h) = hedef(win.is_some(), sw, sh, max_h);
     let conv = Converter::new(&gpu, sw, sh, w, h, fps, 6)?;
     // 120 FPS'yi (özellikle 4K'da) her kodlayıcı desteklemez: olmazsa 60 FPS ile başla.
-    let enc = match HwEncoder::new(&gpu, Bicim::H264, w, h, fps, kbps) {
+    let enc = match HwEncoder::new(&gpu, bicim, w, h, fps, kbps) {
         Ok(e) => e,
-        Err(e) if fps > 60 => HwEncoder::new(&gpu, Bicim::H264, w, h, 60, kbps).map_err(|_| e)?,
+        Err(e) if fps > 60 => HwEncoder::new(&gpu, bicim, w, h, 60, kbps).map_err(|_| e)?,
         Err(e) => return Err(e),
     };
     Ok(Parts { win, mon: mon.clone(), luid, gpu, cap: Some(cap), conv, enc })
@@ -104,24 +104,8 @@ fn kodlayici_yenile(p: &mut Parts, bicim: Bicim, w: u32, h: u32, kbps: u32) -> R
     Ok(())
 }
 
-/// HEVC kodlayıcı hata verirse: H.264'e dönülür ama HEVC bir süre sonra yeniden denenir (tek bir aksama yayının geri
-/// kalanını H.264'te bırakmasın). Art arda hatalarda ara uzar.
-struct HevcDurum {
-    hata: u32,
-    sonra: Option<Instant>,
-    kapali: bool,
-}
-
-impl HevcDurum {
-    fn olur(&self) -> bool {
-        !self.kapali && self.sonra.is_none_or(|t| Instant::now() >= t)
-    }
-    fn bozuldu(&mut self) {
-        self.hata += 1;
-        self.kapali |= self.hata >= 6;
-        self.sonra = Some(Instant::now() + Duration::from_secs(5 * 3u64.pow(self.hata.min(5) - 1)));
-    }
-}
+/// Kodlayıcı hata verirse ya da kare çıkarmazsa aynı biçimle yeniden kurulur; bir dakikada bu kadar olursa yayın biter.
+const ONARIM_EN_COK: usize = 3;
 
 /// Kodlayıcıya kare verildiği halde çıkmıyor mu? Bazı kodlayıcılar son kareyi yenisi gelene kadar içinde tutar;
 /// yeni kare verilmiyorsa (ekran durağan, kuyruk dolu) bu bir arıza değildir.
@@ -154,7 +138,8 @@ impl Pipeline {
         let error = Arc::new(Mutex::new(None));
         let fps_now = Arc::new(AtomicU32::new(0));
         let (tx, rx) = mpsc::channel::<Result<PipeInfo, String>>();
-        let kodlayici = Arc::new(Mutex::new((String::new(), Bicim::H264)));
+        let bicim = Bicim::yayin_icin(max_h);
+        let kodlayici = Arc::new(Mutex::new((String::new(), bicim)));
         let (r, e, f, kd) = (running.clone(), error.clone(), fps_now.clone(), kodlayici.clone());
         let t = thread::Builder::new()
             .name("mokoko-ekran".into())
@@ -184,10 +169,14 @@ impl Pipeline {
                 };
                 let fps = fps.min(mon.refresh.max(30)).max(1);
                 // Önce ekranın bağlı olduğu ekran kartı (kopyalama yok); kodlayıcısı yoksa diğer kartlar.
-                let mut parts = build(&mon, win, Some(mon.adapter_luid), max_h, fps, kbps);
+                let mut parts = build(&mon, win, Some(mon.adapter_luid), max_h, fps, kbps, bicim);
                 if parts.is_err() {
                     let first_err = parts.as_ref().err().cloned().unwrap_or_default();
-                    parts = build(&mon, win, None, max_h, fps, kbps).map_err(|_| first_err);
+                    parts = build(&mon, win, None, max_h, fps, kbps, bicim).map_err(|_| first_err);
+                }
+                // 1080p ve üstü her zaman HEVC: kodlayamayan ekran kartında H.264'e dönülmez.
+                if bicim == Bicim::Hevc && parts.is_err() && build(&mon, win, None, max_h, fps, kbps, Bicim::H264).is_ok() {
+                    parts = Err("Ekran kartın HEVC kodlayamıyor. 1080p, 2K ve 4K yayınlar HEVC ile gönderilir; 720p seç.".into());
                 }
                 let mut p = match parts {
                     Ok(p) => p,
@@ -204,7 +193,8 @@ impl Pipeline {
                     adapter: p.gpu.adapter_name.clone(),
                 };
                 out.set_format(info.width as u16, info.height as u16, info.fps as u8);
-                *kd.lock().unwrap() = (info.encoder.clone(), Bicim::H264);
+                out.set_bicim(bicim);
+                *kd.lock().unwrap() = (info.encoder.clone(), bicim);
                 let _ = tx.send(Ok(info));
                 if let Err(x) = run(&mut p, &out, &r, &f, &kd, max_h) {
                     *e.lock().unwrap() = Some(x);
@@ -255,12 +245,13 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
     let mut bekleyen: Option<(Frame, Instant)> = None;
     let mut pencere_bak = start;
     let mut son_izleyici = start;
-    let mut hevc = HevcDurum { hata: 0, sonra: None, kapali: std::env::var("MOKOKO_HEVC").is_ok_and(|v| v == "0") };
+    let mut onarim: Vec<Instant> = Vec::new();
+    let mut kod_hatasi: Option<String> = None;
     let mut cikmayan = Cikmayan::default();
     let mut cikti_bekleniyor = false;
     let mut hiz_degisti = start;
     while running.load(Ordering::Relaxed) {
-        let mut hata = None;
+        let mut hata = kod_hatasi.take();
         match p.enc.poll() {
             Ok(v) => {
                 for f in v {
@@ -273,38 +264,23 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
         }
         let want = out.target_kbps();
 
-        // Biçim: 1080p ve altı H.264, üstü HEVC (izleyenlerin hepsi çözebiliyorsa). HEVC kodlayıcı hata verir ya da kare çıkarmazsa H.264'e dön.
-        let takildi = cikmayan.takildi(p.enc.wants_input());
-        let hevc_hata = p.enc.bicim == Bicim::Hevc && (hata.is_some() || takildi);
-        if hevc_hata {
-            hevc.bozuldu();
-        } else if let Some(e) = hata {
-            return Err(e);
-        } else if takildi {
-            let (w, h) = (p.enc.width, p.enc.height);
-            kodlayici_yenile(p, Bicim::H264, w, h, want)?;
+        // Kodlayıcı hata verdi ya da kare çıkarmıyor: aynı biçimle yeniden kur (art arda olursa yayını bitir).
+        if hata.is_some() || cikmayan.takildi(p.enc.wants_input()) {
+            onarim.retain(|t| t.elapsed() < Duration::from_secs(60));
+            let neden = hata.unwrap_or_else(|| "Kodlayıcı görüntü üretmiyor".into());
+            if onarim.len() >= ONARIM_EN_COK {
+                return Err(neden);
+            }
+            onarim.push(Instant::now());
+            let (b, w, h) = (p.enc.bicim, p.enc.width, p.enc.height);
+            kodlayici_yenile(p, b, w, h, want).map_err(|_| neden)?;
+            *kodlayici.lock().unwrap() = (p.enc.name.clone(), b);
             cikmayan = Cikmayan::default();
-            have_frame &= p.cap.is_some();
+            cikti_bekleniyor = false;
             pending_key = true;
-        }
-        if out.izleniyor() || hevc_hata {
-            let istenen = if hevc.olur() { out.bicim() } else { Bicim::H264 };
-            if istenen != p.enc.bicim {
-                let (w, h) = (p.enc.width, p.enc.height);
-                match kodlayici_yenile(p, istenen, w, h, want) {
-                    Ok(()) => {
-                        *kodlayici.lock().unwrap() = (p.enc.name.clone(), istenen);
-                        out.set_bicim(istenen);
-                        pending_key = true;
-                        cikmayan = Cikmayan::default();
-                        if p.cap.is_none() {
-                            have_frame = false;
-                            bekleyen = None;
-                        }
-                    }
-                    Err(_) if istenen == Bicim::Hevc => hevc.bozuldu(), // bu kart (şu an) HEVC kodlayamıyor
-                    Err(e) => return Err(e),
-                }
+            if p.cap.is_none() {
+                have_frame = false;
+                bekleyen = None;
             }
         }
         if p.enc.fixed_rate {
@@ -319,7 +295,6 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
                         pending_key = true;
                         cikmayan = Cikmayan::default();
                     }
-                    Err(e) if b == Bicim::H264 => return Err(e),
                     Err(_) => {} // eski kodlayıcı eski hızla sürüyor
                 }
                 last_rebuild = Instant::now();
@@ -399,15 +374,7 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
                 pending_key = true;
                 if (w, h) != (p.enc.width, p.enc.height) {
                     let (b, kbps) = (p.enc.bicim, p.enc.bitrate());
-                    if let Err(e) = kodlayici_yenile(p, b, w, h, kbps) {
-                        if b == Bicim::H264 {
-                            return Err(e);
-                        }
-                        hevc.bozuldu();
-                        kodlayici_yenile(p, Bicim::H264, w, h, kbps)?;
-                        *kodlayici.lock().unwrap() = (p.enc.name.clone(), Bicim::H264);
-                        out.set_bicim(Bicim::H264);
-                    }
+                    kodlayici_yenile(p, b, w, h, kbps)?;
                     cikmayan = Cikmayan::default();
                     out.set_format(w as u16, h as u16, p.enc.fps as u8);
                     if p.cap.is_none() {
@@ -431,10 +398,7 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
             if watchers && have_frame && room && p.enc.wants_input() && (fresh || pending_key || refresh || force) {
                 let tex = p.conv.convert()?;
                 if let Err(e) = p.enc.encode(&tex, (now - start).as_millis() as u64, pending_key) {
-                    if p.enc.bicim == Bicim::H264 {
-                        return Err(e);
-                    }
-                    hevc.bozuldu(); // sıradaki turda H.264'e geçilir
+                    kod_hatasi = Some(e); // sıradaki turda kodlayıcı yeniden kurulur
                     continue;
                 }
                 cikmayan.ilk.get_or_insert(now);
@@ -535,8 +499,8 @@ mod tests {
         }
         let _ = c.wait();
         println!("{:?}", pipe.kodlayici.lock().unwrap());
-        // 1080p altı: izleyici HEVC çözse de H.264
-        assert_eq!(pipe.kodlayici.lock().unwrap().1, Bicim::H264);
+        // 1080p yayın: pencere küçük olsa da HEVC
+        assert_eq!(pipe.kodlayici.lock().unwrap().1, Bicim::Hevc);
         println!("bitti {:?}: {:?}, {} kare", t.elapsed(), pipe.error.lock().unwrap(), n.load(Ordering::Relaxed));
         assert_eq!(boyutlar, [(640, 360), (1000, 700), (400, 300)]);
         assert_eq!(pipe.error.lock().unwrap().as_deref(), Some("Paylaşılan pencere kapandı"));
@@ -547,11 +511,11 @@ mod tests {
         ha.stop();
     }
 
-    /// 1080p'den büyük yayında biçim izleyicilere göre: HEVC çözen tek izleyiciye HEVC; çözemeyen biri (ör. eski sürüm) gelince herkese
-    /// H.264; o gidince yeniden HEVC; izleyici "çözemedim" derse H.264, "yine denerim" derse HEVC. Her geçiş anahtar kareyle başlamalı.
+    /// Biçim yalnızca kaliteye göre: 2K yayın, HEVC çözemediğini söyleyen izleyiciye de HEVC gider (yayıncı bunu görür);
+    /// 720p yayın H.264'tür.
     #[test]
     #[ignore]
-    fn hevc_izleyicilere_gore() {
+    fn bicim_kaliteye_gore() {
         let mk = |targets: Vec<SocketAddr>| {
             let sock = engine::bind_socket(Some(0), false).unwrap();
             let port = sock.local_addr().unwrap().port();
@@ -591,52 +555,34 @@ public class Buyuk : Form { [DllImport("user32")] public static extern bool SetW
         };
         let out = Arc::new(StreamOut::start(a.net(), StreamInfo { id: 7, width: 0, height: 0, fps: 30, kbps: 10000, audio: false, ended: false }));
         ha.set_out(Some(out.clone()));
-        let pipe = Pipeline::start(out.clone(), Kaynak::Pencere { hwnd: p.hwnd, pid: p.pid }, 1440, 30, 10000).unwrap();
-        // Gelen kareler: (an, HEVC mi, anahtar mı). HEVC karesi VPS (0x40) ile, H.264 karesi SPS (0x67/0x27) ile başlar.
+        // Gelen kareler: HEVC mi? HEVC karesi VPS (0x40) ile, H.264 karesi SPS (0x67/0x27) ile başlar.
         let izle = |h: &Arc<VideoHub>, hevc: bool| {
-            let v = Arc::new(Mutex::new(Vec::<(Instant, bool, bool)>::new()));
+            let v = Arc::new(Mutex::new(Vec::<bool>::new()));
             let k = v.clone();
-            let mut son = false;
             let rx = h.watch(a.my_id(), hevc, Box::new(move |f: EncodedFrame| {
                 if f.key {
                     let i = f.data.windows(3).position(|w| w == [0, 0, 1]).unwrap();
-                    son = matches!(f.data[i + 3], 0x40 | 0x42 | 0x46);
+                    k.lock().unwrap().push(matches!(f.data[i + 3], 0x40 | 0x42 | 0x46));
                 }
-                k.lock().unwrap().push((Instant::now(), son, f.key));
             }));
             (rx, v)
         };
-        let bekle = |ad: &str, hevc: bool, en_cok: f64| {
+        for (max_h, hevc_mi) in [(1440, true), (720, false)] {
+            let pipe = Pipeline::start(out.clone(), Kaynak::Pencere { hwnd: p.hwnd, pid: p.pid }, max_h, 30, 10000).unwrap();
+            let (rb, vb) = izle(&hb, true);
+            let (rc, vc) = izle(&hc, false);
             let t = Instant::now();
-            while (pipe.kodlayici.lock().unwrap().1 == Bicim::Hevc) != hevc {
-                assert!(t.elapsed().as_secs_f64() < en_cok, "{ad}: biçim değişmedi");
-                thread::sleep(Duration::from_millis(10));
+            while (vb.lock().unwrap().is_empty() || vc.lock().unwrap().is_empty() || out.hevc_cozemeyen() != hevc_mi as usize) && t.elapsed() < Duration::from_secs(8) {
+                thread::sleep(Duration::from_millis(20));
             }
-            println!("{ad}: {:?} sonra {:?}", t.elapsed(), pipe.kodlayici.lock().unwrap());
-        };
-        let (rb, vb) = izle(&hb, true);
-        bekle("HEVC izleyici", true, 3.0);
-        println!("boyut {}x{}", out.info().width, out.info().height);
-        thread::sleep(Duration::from_secs(3));
-        let (rc, vc) = izle(&hc, false);
-        bekle("eski izleyici geldi", false, 2.0);
-        thread::sleep(Duration::from_secs(3));
-        rc.stop();
-        bekle("eski izleyici gitti", true, 10.0);
-        thread::sleep(Duration::from_secs(2));
-        rb.set_hevc(false);
-        bekle("çözemedim", false, 2.0);
-        thread::sleep(Duration::from_secs(2));
-        rb.set_hevc(true);
-        bekle("yine denerim", true, 10.0);
-        thread::sleep(Duration::from_secs(2));
-        let vb = vb.lock().unwrap();
-        let en_uzun = vb.windows(2).map(|w| w[1].0 - w[0].0).max().unwrap();
-        println!("{} kare, en uzun ara {en_uzun:?}, hata {:?}", vb.len(), pipe.error.lock().unwrap());
-        assert!(vb.windows(2).all(|w| w[0].1 == w[1].1 || w[1].2), "biçim anahtar kare olmadan değişti");
-        assert!(en_uzun < Duration::from_millis(1200) && vb.len() > 150);
-        assert!(vc.lock().unwrap().iter().all(|x| !x.1), "eski izleyiciye HEVC gitti");
-        pipe.stop();
+            println!("{max_h}p: {:?}, {:?} / {:?}, çözemeyen {}", pipe.kodlayici.lock().unwrap(), vb.lock().unwrap(), vc.lock().unwrap(), out.hevc_cozemeyen());
+            assert_eq!(pipe.kodlayici.lock().unwrap().1 == Bicim::Hevc, hevc_mi);
+            assert!(!vb.lock().unwrap().is_empty() && vb.lock().unwrap().iter().chain(vc.lock().unwrap().iter()).all(|&x| x == hevc_mi));
+            assert_eq!(out.hevc_cozemeyen(), hevc_mi as usize);
+            rb.stop();
+            rc.stop();
+            pipe.stop();
+        }
         let _ = ps.kill();
         let _ = std::fs::remove_file(&betik);
         for h in [hc, hb, ha] {

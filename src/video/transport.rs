@@ -42,11 +42,10 @@ const HISTORY: usize = 300;
 /// 2K ve üstünde HEVC bu oranda daha az veriyle H.264 kadar iyi: dar hatlar ve aynı hattan giden ses rahatlasın.
 const HEVC_ORAN: f64 = 0.75;
 pub const MIN_KBPS: u32 = 400;
-/// İZLE paketindeki bayrak: bu izleyici HEVC çözebiliyor
+/// İZLE paketindeki bayrak: bu izleyici HEVC çözebiliyor (biçimi değiştirmez; yayıncıya çözemeyenler gösterilir)
 const COZER_HEVC: u8 = 1;
 /// Büyük HEVC görüntünün tamamını gösterebiliyor (1.5.0'ın izleme penceresi yalnızca 1280×720'lik köşesini gösterir)
 const COZER_HEVC_BUYUK: u8 = 2;
-const HEVC_BEKLE: Duration = Duration::from_secs(5);
 /// Gönderme kuyruğu bundan uzunsa (hedef hızla ms) yeni kare kodlanmaz, bekletilir. Kodlanmış veriyi
 /// atmak kare zincirini kırar (izleyici anahtar kare bekler, donar); kodlamadan önce bekletmek yalnızca
 /// kare hızını düşürür. Hızlı değişen oyun görüntüsünde kodlayıcı hedefin birkaç katını üretebiliyor.
@@ -54,11 +53,11 @@ pub const ENCODE_HOLD_MS: f64 = 100.0;
 /// Kuyrukta (yeni kare gelmeden önce) bu kadar birikme varsa artık gecikme demek: kuyruk boşaltılır.
 const FLUSH_MS: f64 = 3000.0;
 
-/// Bu yüksekliğe kadar (1080p ve altı) hep H.264, üstünde (2K, 4K) HEVC.
-const H264_BOY: u16 = 1080;
+/// Bu yüksekliğe kadar (720p) H.264, üstünde (1080p, 2K, 4K) HEVC.
+const H264_BOY: u32 = 720;
 
-/// Görüntünün sıkıştırma biçimi: 1080p ve altı H.264, 2K ve üstü HEVC. HEVC'yi çözemeyen bir izleyici varsa o
-/// yayında da H.264 kullanılır (herkes çözebilir); yoksa o kişi hiç görüntü alamazdı.
+/// Görüntünün sıkıştırma biçimi: 720p yayınlar H.264, 1080p, 2K ve 4K yayınlar HEVC. Biçim yayının seçilen
+/// kalitesine göre baştan belirlenir; ekran kartının ya da izleyicilerin desteğine göre değişmez.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Bicim {
     #[default]
@@ -67,6 +66,15 @@ pub enum Bicim {
 }
 
 impl Bicim {
+    /// En fazla `max_h` yükseklikteki yayının biçimi.
+    pub fn yayin_icin(max_h: u32) -> Bicim {
+        if max_h <= H264_BOY {
+            Bicim::H264
+        } else {
+            Bicim::Hevc
+        }
+    }
+
     pub fn ad(self) -> &'static str {
         match self {
             Bicim::H264 => "H.264",
@@ -161,8 +169,6 @@ pub(crate) struct OutState {
     yeniden: HashMap<(u64, u32, u16), Instant>,
     pub(crate) next_frame: u32,
     last_key_req: Instant,
-    /// HEVC çözemeyen bir izleyicinin son görüldüğü an
-    h264_gerek: Option<Instant>,
     /// Son düşürme ve son artırma
     last_rate_change: Instant,
     last_inc: Instant,
@@ -290,7 +296,6 @@ impl Hiz {
 /// Yayıncının kendi yayınını izlemesi: kodlanan kareler ağa uğramadan buraya gelir.
 struct Onizleme {
     sink: FrameSink,
-    hevc: bool,
 }
 
 pub(crate) struct OutInner {
@@ -332,7 +337,6 @@ impl StreamOut {
                 history: VecDeque::new(),
                 next_frame: 0,
                 last_key_req: now - Duration::from_secs(10),
-                h264_gerek: None,
                 last_rate_change: now,
                 last_inc: now,
                 hiz: Hiz::default(),
@@ -394,20 +398,13 @@ impl StreamOut {
     }
 
     /// Yayıncının kendi yayınını görmesi: kodlanan her kare `sink`'e de verilir (None: kapat).
-    /// `hevc`: bu bilgisayar HEVC çözebiliyor.
-    pub fn onizle(&self, sink: Option<(FrameSink, bool)>) {
+    pub fn onizle(&self, sink: Option<FrameSink>) {
         let i = &self.inner;
         let var = sink.is_some();
-        *i.onizleme.lock().unwrap() = sink.map(|(sink, hevc)| Onizleme { sink, hevc });
+        *i.onizleme.lock().unwrap() = sink.map(|sink| Onizleme { sink });
         i.onizleniyor.store(var, Ordering::Relaxed);
         if var {
             i.key_wanted.store(true, Ordering::Release);
-        }
-    }
-
-    pub fn onizleme_hevc(&self, var: bool) {
-        if let Some(o) = self.inner.onizleme.lock().unwrap().as_mut() {
-            o.hevc = var;
         }
     }
 
@@ -416,29 +413,14 @@ impl StreamOut {
         self.inner.anahtar_iste(&mut self.inner.st.lock().unwrap(), Instant::now());
     }
 
-    /// Kodlanacak biçim: 1080p ve altı H.264, üstü HEVC. HEVC çözemeyen bir izleyici gelince H.264'e dönülür; o gidince
-    /// biçim ileri geri oynamasın diye `HEVC_BEKLE` kadar beklenir. Kendi önizlememiz başkalarının biçimini değiştirmez.
-    pub fn bicim(&self) -> Bicim {
-        let mut st = self.inner.st.lock().unwrap();
-        if st.info.height <= H264_BOY {
-            return Bicim::H264;
-        }
-        if st.watchers.is_empty() {
-            return match &*self.inner.onizleme.lock().unwrap() {
-                Some(o) if o.hevc => Bicim::Hevc,
-                Some(_) => Bicim::H264,
-                None => st.bicim, // izleyici tam şu an gitti: boşuna geçiş yapma
-            };
+    /// HEVC yayında, HEVC çözemediğini bildiren izleyici sayısı (bunlar görüntüyü göremez).
+    pub fn hevc_cozemeyen(&self) -> usize {
+        let st = self.inner.st.lock().unwrap();
+        if st.bicim != Bicim::Hevc {
+            return 0;
         }
         let gerek = COZER_HEVC | COZER_HEVC_BUYUK;
-        if st.watchers.values().any(|w| w.cozer & gerek != gerek) {
-            st.h264_gerek = Some(Instant::now());
-        }
-        if st.h264_gerek.is_some_and(|t| t.elapsed() < HEVC_BEKLE) {
-            Bicim::H264
-        } else {
-            Bicim::Hevc
-        }
+        st.watchers.values().filter(|w| w.cozer & gerek != gerek).count()
     }
 
     /// Kodlayıcının şu an ürettiği biçim.

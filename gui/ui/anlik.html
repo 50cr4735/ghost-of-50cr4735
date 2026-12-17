@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="dark">
+  <title>Ghost of 50cr4735</title>
+  <link rel="stylesheet" href="anlik.css">
+</head>
+<body>
+  <svg class="simgeler" width="0" height="0" aria-hidden="true">
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+  </svg>
+  <!-- Paylaş / Sil (gui/src/anlik.rs) -->
+  <main id="sec" role="alertdialog" aria-labelledby="baslik" hidden>
+    <div class="resim">
+      <img id="onizleme" alt="" hidden>
+      <span id="oynat" class="oynat" hidden><svg><use href="#i-play"/></svg></span>
+      <span id="sure" class="sure" translate="no" hidden></span>
+    </div>
+    <p class="bilgi"><b id="baslik">Ekran görüntüsü</b><span id="boyut" translate="no"></span></p>
+    <div class="dugmeler">
+      <button id="paylas" class="paylas" type="button"><svg><use href="#i-send"/></svg><span>Paylaş</span></button>
+      <button id="sil" class="sil" type="button"><svg><use href="#i-trash"/></svg><span>Sil</span></button>
+    </div>
+    <div class="zaman"><i id="cubuk"></i></div>
+  </main>
+  <!-- Kayıt sürerken ekranın sağ üstünde (tıklamalar arkaya geçer) -->
+  <div id="kayit" class="kayit" hidden><i></i><span>KAYIT</span><b id="gecen" translate="no">0:00</b></div>
+  <script src="i18n.js"></script>
+  <script src="anlik.js"></script>
+</body>
+</html>

@@ -99,6 +99,7 @@ async function hevcVar() {
 // Destekleniyor göründüğü halde çözülemiyorsa (30 sn'de 4 hata ya da görüntü hiç çıkmaması) bir süre H.264 istenir,
 // sonra HEVC yeniden denenir: tek bir aksama yayının geri kalanını H.264'te bırakmasın. Her seferinde ara uzar.
 const hevcHata = [];
+const HEVC_YOK = "Bu yayın HEVC ile gönderiliyor ama bu bilgisayar HEVC'yi çözemiyor. Microsoft Store'dan \"HEVC Video Uzantıları\" kurulursa izlenebilir; yayıncı 720p seçerse H.264 ile gider.";
 let verilen = 0; // çözücü kurulduğundan beri verilen / çıkan kare, ilkinin verildiği an
 let cikan = 0;
 let ilkVerilen = 0;
@@ -111,6 +112,7 @@ function hevcBildir(v) {
 }
 function hevcYok() {
   hevcHata.length = 0;
+  if (!info.ben) status(HEVC_YOK);
   hevcBildir(false);
   setTimeout(() => hevcBildir(true), hevcAra);
   hevcAra = Math.min(hevcAra * 3, 900000);
@@ -231,16 +233,22 @@ async function loop() {
       if (key) {
         const c = codecOf(data);
         if (info.ben && !hevc && c && c.startsWith("hev1")) {
-          // Kendi yayınımız başkalarının biçimini değiştirmez: onlar HEVC izlemeyi sürdürür.
           waitKey = true;
           codec = "";
-          status("Yayının HEVC ile gidiyor ama bu bilgisayar HEVC'yi çözemiyor. İzleyenler yayını görüyor.", true);
+          status("Yayının HEVC ile gidiyor ama bu bilgisayar HEVC'yi çözemiyor. HEVC çözebilen izleyiciler yayını görüyor.", true);
           continue;
         }
         if (c && (c !== codec || String(gorunen) !== boyut || dec.state !== "configured")) {
           const cfg = await configFor(c);
           if (!cfg) {
-            if (c.startsWith("hev1")) { hevcYok(); continue; }
+            if (c.startsWith("hev1")) {
+              // 1080p ve üstü yayınlar HEVC'dir. Eski sürüm yayıncılar bu bildirimle H.264'e döner.
+              if (hevc) hevcYok();
+              waitKey = true;
+              codec = "";
+              status(HEVC_YOK);
+              continue;
+            }
             status(`Bu bilgisayar bu yayını çözemiyor (${c}). Windows ve Microsoft Edge WebView2 güncel mi?`, true);
             continue;
           }
@@ -284,7 +292,27 @@ setInterval(() => {
     ? "Görüntü işlemciyle çözülüyor (ekran kartı bu biçimi çözemiyor). Yüksek çözünürlükte bilgisayarı yorabilir; daha düşük kalite iste."
     : "Gelen kare hızı ve veri hızı. Görüntü ekran kartıyla çözülüyor (Görev Yöneticisi'nde GPU → \"Video Decode\" grafiği).";
   if (canvas.width > 2) $("bicim").textContent = `${canvas.width}×${canvas.height}` + (info && info.fps ? ` · en fazla ${info.fps} FPS` : "");
+  bilgiTazele();
 }, 1000);
+
+// Yayıncı kare hızını ya da sesi değiştirip yayını yeniden başlatabilir: pencere açıkken bilgiler güncel kalsın.
+let tazeleniyor = false;
+async function bilgiTazele() {
+  if (!info || tazeleniyor) return;
+  tazeleniyor = true;
+  try {
+    const b = await invoke("yayin_bilgi");
+    if (b) {
+      info.fps = b.fps;
+      if (!info.ben && b.ses !== info.ses) {
+        info.ses = b.ses;
+        $("ses-kutu").hidden = !b.ses;
+        if (b.ses) applyVol();
+      }
+    }
+  } catch {}
+  tazeleniyor = false;
+}
 
 // ── Denetimler ───────────────────────────────────────────────
 let hideTimer = 0;
@@ -324,6 +352,21 @@ $("ses").addEventListener("input", () => {
   applyVol();
 });
 $("sustur").addEventListener("click", () => { muted = !muted; applyVol(); });
+
+// Ekran görüntüsü / kayıt kısayolu: GOS penceresi öndeyken Windows'un klavye kancası çağrılmaz, tuşu pencere bildirir
+// (gui/src/anlik.rs). Liste yalnızca kancayla dinlenen tuşları içerir; pencere odak aldıkça tazelenir.
+let kisayollar = [];
+const kisayolTazele = () => invoke("kisayollar").then((k) => { kisayollar = k.filter(Boolean); }).catch(() => {});
+kisayolTazele();
+addEventListener("focus", kisayolTazele);
+document.addEventListener("keydown", (e) => {
+  if (e.repeat || !kisayollar.length) return;
+  const mod = (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+  if (kisayollar.some((k) => k.vk === e.keyCode && k.mod === mod)) {
+    e.preventDefault();
+    invoke("kisayol_tus", { vk: e.keyCode, degistirici: mod }).catch(() => {});
+  }
+}, true);
 
 document.addEventListener("keydown", async (e) => {
   if (e.target instanceof HTMLInputElement && e.key !== "Escape") return;

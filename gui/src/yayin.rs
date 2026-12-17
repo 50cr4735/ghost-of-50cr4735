@@ -1,6 +1,6 @@
 //! Ekran paylaşımı (yayın) komutları.
 //!
-//! Yayıncı: ekran → donanım H.264 (1080p ve altı) ya da HEVC (2K ve üstü) → yalnızca izleyenlere. İzleyici: her yayın ayrı bir pencerede
+//! Yayıncı: ekran → donanım H.264 (720p) ya da HEVC (1080p, 2K, 4K) → yalnızca izleyenlere. İzleyici: her yayın ayrı bir pencerede
 //! (`yayin-<kimlik>`) açılır; o pencere ekran kartı açık ayrı bir WebView2 ortamında çalışır ve
 //! kareleri WebCodecs ile donanımda çözer. Kareler `yayin_kare` ile toplu çekilir. Kendi yayınımız da aynı pencerede
 //! açılır (kimlik bizimki): kareler kodlayıcıdan doğrudan gelir, ağa uğramaz.
@@ -316,6 +316,8 @@ pub struct Yayinim {
     kodlayici: String,
     /// "H.264" ya da "HEVC"
     bicim: &'static str,
+    /// HEVC çözemediğini bildiren izleyiciler (görüntüyü göremezler)
+    hevc_cozemeyen: usize,
     ses: bool,
     ses_duzey: f32,
     /// Tüm ekran değil, tek pencere paylaşılıyor
@@ -353,6 +355,7 @@ pub fn durum(st: &AppState) -> (Option<Yayinim>, Vec<BaskaYayin>) {
             izleyici: b.out.watchers(),
             kodlayici,
             bicim: bicim.ad(),
+            hevc_cozemeyen: b.out.hevc_cozemeyen(),
             ses: b.ses.is_some(),
             ses_duzey: b.ses.as_ref().map_or(0.0, |s| f32::from_bits(s.level.load(Ordering::Relaxed))),
             pencere: b.pencere,
@@ -518,7 +521,7 @@ pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow, hevc: bool
         let ben = from == hub.net().my_id();
         let (rx, info) = if ben {
             let out = y.benim.as_ref().ok_or("Şu an ekranını paylaşmıyorsun")?.out.clone();
-            out.onizle(Some((sink, hevc)));
+            out.onizle(Some(sink));
             let info = out.info();
             (Alici::Ben(out), Some(info))
         } else {
@@ -536,6 +539,23 @@ pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow, hevc: bool
         })
     })
     .await
+}
+
+#[derive(Serialize)]
+pub struct IzlenenBilgi {
+    fps: u8,
+    ses: bool,
+}
+
+/// İzlenen yayının güncel kare hızı ve sesi (yayıncı yayını yeni ayarlarla yeniden başlatmış olabilir). Yayın yoksa None.
+#[tauri::command]
+pub fn yayin_bilgi(app: AppHandle, window: tauri::WebviewWindow) -> Result<Option<IzlenenBilgi>, String> {
+    let from = from_label(&app, window.label())?;
+    let st = app.state::<AppState>();
+    let y = st.yayin.lock().unwrap();
+    let Some(hub) = y.hub.as_ref() else { return Ok(None) };
+    let info = if from == hub.net().my_id() { y.benim.as_ref().map(|b| b.out.info()) } else { hub.stream_of(from) };
+    Ok(info.filter(|i| i.fps > 0 && !i.ended).map(|i| IzlenenBilgi { fps: i.fps, ses: i.audio }))
 }
 
 /// Bekleyen kareleri döner (yoksa 250 ms'ye kadar bekler).
@@ -608,7 +628,8 @@ pub async fn yayin_anahtar(app: AppHandle, window: tauri::WebviewWindow) -> Resu
     Ok(())
 }
 
-/// Bu bilgisayar HEVC'yi çözemedi (`var` = false: yayıncı H.264'e dönsün) ya da yeniden deneyebilir (true).
+/// Bu bilgisayar HEVC'yi çözemedi (`var` = false) ya da yeniden deneyebilir (true). 1.11.1 ve öncesinin yayıncıları buna
+/// göre H.264'e döner; yenileri yalnızca çözemeyenleri yayıncıya gösterir.
 #[tauri::command]
 pub async fn yayin_hevc(app: AppHandle, window: tauri::WebviewWindow, var: bool) -> Result<(), String> {
     let from = from_label(&app, window.label())?;
@@ -616,8 +637,7 @@ pub async fn yayin_hevc(app: AppHandle, window: tauri::WebviewWindow, var: bool)
     let rx = st.yayin.lock().unwrap().izlemeler.get(&from).map(|i| i.rx.clone());
     match rx {
         Some(Alici::Ag(r)) => r.set_hevc(var),
-        Some(Alici::Ben(o)) => o.onizleme_hevc(var),
-        None => {}
+        Some(Alici::Ben(_)) | None => {}
     }
     Ok(())
 }
