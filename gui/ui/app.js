@@ -1287,12 +1287,12 @@ async function poll() {
 
 // ── Ekran paylaşımı ──────────────────────────────────────────
 const yui = {
-  liste: $("yayinlar"), paylas: $("paylas"), form: $("paylas-form"), ekran: $("y-ekran"), kalite: $("y-kalite"), fps: $("y-fps"),
+  liste: $("yayinlar"), paylas: $("paylas"), form: $("paylas-form"), ekran: $("y-ekran"), kalite: $("y-kalite"), fps: $("y-fps"), bicim: $("y-bicim"),
   ses: $("y-ses"), not: $("y-not"), baslat: $("y-baslat"), vazgec: $("y-vazgec"), acik: $("yayin-acik"),
   izleyici: $("y-izleyici"), bilgi: $("y-bilgi"), mSes: $("m-yayin-ses"), durdur: $("y-durdur"),
   yenile: $("y-yenile"), gor: $("y-gor"), sesAd: $("y-ses-ad"), sesNot: $("y-ses-not"), ne: $("y-ne"),
 };
-const share = { list: null, rows: new Map(), known: new Set(), err: null, meter: 0, busy: false, hevcUyari: 0 };
+const share = { list: null, rows: new Map(), known: new Set(), err: null, meter: 0, busy: false, cozemeyenUyari: 0 };
 
 function resetShare() {
   for (const r of share.rows.values()) r.li.remove();
@@ -1306,7 +1306,7 @@ function resetShare() {
   yui.paylas.disabled = false;
 }
 
-const shortEnc = (n) => n.replace(/(\s*Hardware)?\s*(H\.?26[45]|HEVC)?\s*Encoder(\s+MFT)?$/i, "").replace(/\s*Video$/i, "");
+const shortEnc = (n) => n.replace(/(\s*Hardware(\s+Accelerated)?)?\s*(H\.?26[45]|HEVC|AV1)?\s*Encoder(\s+MFT)?$/i, "").replace(/\s*Video$/i, "");
 const mbps = (kbps) => (kbps / 1000).toLocaleString(i18n.locale(), { minimumFractionDigits: kbps < 10000 ? 1 : 0, maximumFractionDigits: kbps < 10000 ? 1 : 0 });
 
 async function openShareForm() {
@@ -1322,6 +1322,7 @@ async function openShareForm() {
   if (!share.list.kodlayicilar.length) toast("Donanım H.264 kodlayıcı bulunamadı; ekran kartı sürücünü güncellemeyi dene.", "warn");
   fillSources("e" + store.get("yayin-ekran", 0));
   yui.ses.checked = store.get("yayin-sesi", true);
+  fillBicim(store.get("yayin-bicim", "h264"));
   fillQualities();
   yui.paylas.hidden = true;
   yui.form.hidden = false;
@@ -1355,6 +1356,7 @@ async function refreshSources() {
   try {
     share.list = await invoke("ekranlar");
     fillSources(yui.ekran.value);
+    fillBicim(yui.bicim.value);
     fillQualities();
   } catch (e) {
     toast(String(e), "warn");
@@ -1371,8 +1373,21 @@ function screenOf() {
   return list.find((e) => String(e.no) === no) || share.list.ekranlar[0] || share.list.pencereler[0];
 }
 
-// Biçim kaliteye göre (bkz. video/transport.rs `Bicim::yayin_icin`): 720p H.264, 1080p ve üstü HEVC.
-const RES_NAME = { 720: "720p (HD) · H.264", 1080: "1080p (Full HD) · HEVC", 1440: "2K (1440p) · HEVC", 2160: "4K (2160p) · HEVC" };
+const RES_NAME = { 720: "720p (HD)", 1080: "1080p (Full HD)", 1440: "2K (1440p)", 2160: "4K (2160p)" };
+
+/** Sıkıştırma biçimi: ilk açılışta H.264, sonra kullanıcının son seçimi. Ekran kartının kodlayamadığı biçim seçilemez. */
+function fillBicim(want) {
+  const opts = share.list.bicimler.map((b) => {
+    const o = new Option(b.ad, b.id);
+    if (!b.var) { o.disabled = true; o.textContent += " — " + t("ekran kartın kodlayamıyor"); }
+    return o;
+  });
+  yui.bicim.replaceChildren(...opts);
+  const ok = opts.filter((o) => !o.disabled);
+  yui.bicim.value = (ok.find((o) => o.value === want) || ok.find((o) => o.value === "h264") || ok[0] || opts[0]).value;
+}
+
+const chosenBicim = () => share.list.bicimler.find((b) => b.id === yui.bicim.value) || share.list.bicimler[0];
 
 /** Seçili çözünürlük + kare hızı → kalite kaydı */
 function chosenQuality() {
@@ -1417,7 +1432,11 @@ function qualityNote() {
   const q = chosenQuality();
   const e = screenOf();
   if (!q) return;
-  const parts = [t("İzleyen her kişiye en fazla ~{0} Mbps gider (3 izleyici ≈ {1} Mbps yükleme). İnternetin yetmezse kalite kendiliğinden düşer; sesin bozulmasın diye hat asla doldurulmaz.", mbps(q.kbps), mbps(q.kbps * 3))];
+  const b = chosenBicim();
+  const kbps = Math.round(q.kbps * (b ? b.oran : 1));
+  const parts = [t("İzleyen her kişiye en fazla ~{0} Mbps gider (3 izleyici ≈ {1} Mbps yükleme). İnternetin yetmezse kalite kendiliğinden düşer; sesin bozulmasın diye hat asla doldurulmaz.", mbps(kbps), mbps(kbps * 3))];
+  if (b && b.id === "hevc") parts.push(t("HEVC'yi izleyicilerin ekran kartı çözebilmeli (Windows'ta \"HEVC Video Uzantıları\" gerekir); çözemeyenler yayını göremez."));
+  if (b && b.id === "av1") parts.push(t("AV1 yayınını yalnızca bu sürümü ya da daha yenisini kullanan izleyiciler görebilir. Ekran kartı AV1 çözemeyen izleyicide görüntüyü işlemci çözer; yüksek çözünürlükte bilgisayarı yorabilir."));
   if (q.fps >= 120) parts.push(t("120 FPS'nin farkını yalnızca 120 Hz ve üstü ekranı olan izleyiciler görür."));
   if (q.fps >= 120 && q.yukseklik >= 2160) parts.push(t("4K 120 FPS'yi her ekran kartı çözemez; izleyicide takılırsa 60 FPS seç."));
   if (windowChosen()) parts.push(t("Yalnızca bu pencere görünür; masaüstün ve diğer pencerelerin görünmez. Pencereyi simge durumuna küçültürsen görüntü donar."));
@@ -1434,12 +1453,13 @@ async function startShare() {
   if (!windowChosen()) store.set("yayin-ekran", Number(yui.ekran.value.slice(1)));
   const q = chosenQuality();
   store.set("yayin-kalite", q ? q.id : "1080p60");
+  store.set("yayin-bicim", yui.bicim.value);
   store.set("yayin-sesi", yui.ses.checked);
   try {
     if (!q) throw "Çözünürlük ve kare hızı seç.";
     const win = windowChosen();
     const no = yui.ekran.value.slice(1);
-    const b = await invoke("yayin_baslat", { ekran: win ? 0 : Number(no), pencere: win ? no : null, kalite: q.id, ses: yui.ses.checked });
+    const b = await invoke("yayin_baslat", { ekran: win ? 0 : Number(no), pencere: win ? no : null, kalite: q.id, bicim: yui.bicim.value, ses: yui.ses.checked });
     share.err = null;
     yui.form.hidden = true;
     yui.acik.hidden = false;
@@ -1504,11 +1524,11 @@ function renderShare(d) {
     put(yui.bilgi, y.izleyici || y.izliyorum
       ? `${y.genislik}×${y.yukseklik} · ${y.fps_anlik}/${y.fps} FPS · ${mbps(y.kbps)} Mbps · ${y.bicim} · ${enc}`
       : `${y.genislik}×${y.yukseklik} · ${y.fps} FPS · ${enc} · izleyen olunca gönderilir`);
-    // HEVC'yi çözemeyen izleyiciler görüntüyü göremez
-    const tip = y.hevc_cozemeyen ? t("{0} izleyici HEVC çözemiyor; yayını göremez. 720p yayın H.264 ile gider.", y.hevc_cozemeyen) : "";
+    // Biçimi (HEVC, AV1) çözemeyen izleyiciler görüntüyü göremez
+    const tip = y.cozemeyen ? t("{0} izleyici {1} çözemiyor; yayını göremez. Sıkıştırmayı H.264 yaparsan herkes görebilir.", y.cozemeyen, y.bicim) : "";
     if (yui.bilgi.title !== tip) yui.bilgi.title = tip;
-    if (y.hevc_cozemeyen > share.hevcUyari) toast(tip, "warn");
-    share.hevcUyari = y.hevc_cozemeyen;
+    if (y.cozemeyen > share.cozemeyenUyari) toast(tip, "warn");
+    share.cozemeyenUyari = y.cozemeyen;
     setHidden(yui.mSes.parentElement, !y.ses);
     share.meter = iner(Math.min(1, y.ses_duzey * 1.6), share.meter);
     meter(yui.mSes, share.meter);
@@ -1553,6 +1573,7 @@ yui.ekran.addEventListener("change", fillQualities);
 yui.yenile.addEventListener("click", refreshSources);
 yui.kalite.addEventListener("change", () => fillFps());
 yui.fps.addEventListener("change", qualityNote);
+yui.bicim.addEventListener("change", qualityNote);
 yui.baslat.addEventListener("click", startShare);
 yui.durdur.addEventListener("click", stopShare);
 yui.gor.addEventListener("click", () => invoke("yayin_ac", { id: null }).catch((e) => toast(String(e), "warn")));

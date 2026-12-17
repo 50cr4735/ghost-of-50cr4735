@@ -1,4 +1,5 @@
-//! Donanım H.264 / HEVC kodlayıcı (Media Foundation): Intel Quick Sync, NVIDIA NVENC ya da AMD AMF.
+//! Donanım H.264 / HEVC / AV1 kodlayıcı (Media Foundation): Intel Quick Sync, NVIDIA NVENC ya da AMD AMF.
+//! AV1'i yalnızca yeni kartlar kodlar (NVIDIA RTX 40, AMD RX 7000, Intel Arc ve Core Ultra).
 //! Girdi ekran kartındaki NV12 dokusudur; görüntü işlemciye hiç inmez.
 //!
 //! Donanım kodlayıcılar eşzamansızdır: "girdi istiyorum" ve "çıktı hazır" olaylarıyla çalışır.
@@ -75,7 +76,32 @@ fn altbicim(b: Bicim) -> GUID {
     match b {
         Bicim::H264 => MFVideoFormat_H264,
         Bicim::Hevc => MFVideoFormat_HEVC,
+        Bicim::Av1 => MFVideoFormat_AV1,
     }
+}
+
+/// Bu bilgisayarda donanım kodlayıcısı gerçekten açılabilen biçimler (ilk çağrıda denenir, sonra saklanır). Kayıtlı
+/// olması yetmez: Intel sürücüsü AV1 kodlayamayan Iris Xe'de de AV1 kodlayıcı kaydediyor (açılıyor, başlatılamıyor).
+pub fn kodlanabilen() -> Vec<Bicim> {
+    static SONUC: std::sync::OnceLock<Vec<Bicim>> = std::sync::OnceLock::new();
+    SONUC
+        .get_or_init(|| {
+            // Ayrı iş parçacığında: COM ve Media Foundation çağıranın iş parçacığında başlatılmasın.
+            std::thread::spawn(|| {
+                super::capture::init_thread();
+                let kartlar = super::gpu::adapter_luids();
+                Bicim::HEPSI
+                    .into_iter()
+                    .filter(|&b| {
+                        !unsafe { enum_hw(b, None) }.is_empty()
+                            && kartlar.iter().any(|&l| Gpu::new(Some(l)).is_ok_and(|g| HwEncoder::new(&g, b, 1280, 720, 30, 3000).is_ok()))
+                    })
+                    .collect()
+            })
+            .join()
+            .unwrap_or_else(|_| vec![Bicim::H264])
+        })
+        .clone()
 }
 
 /// `kart` verilirse yalnızca o ekran kartının kodlayıcıları.
@@ -106,14 +132,83 @@ unsafe fn enum_hw(bicim: Bicim, kart: Option<(u32, i32)>) -> Vec<IMFActivate> {
     list
 }
 
-/// Annex B akışında SPS (H.264: NAL tür 7, HEVC: 33) var mı?
+const OBU_DIZI_BASLIGI: u8 = 1;
+const OBU_ZAMAN_AYIRICI: u8 = 2;
+
+/// AV1 OBU dizisindeki OBU'lar: (tür, başlangıç, bitiş). Boyut alanı olmayan OBU dizinin sonuna kadar sürer.
+fn obular(d: &[u8]) -> Vec<(u8, usize, usize)> {
+    let mut v = Vec::new();
+    let mut i = 0;
+    while i < d.len() {
+        let h = d[i];
+        let mut j = i + 1 + (h >> 2 & 1) as usize;
+        let son = if h & 2 != 0 {
+            let mut n = 0usize;
+            let mut tamam = false;
+            for k in 0..8 {
+                let Some(&b) = d.get(j) else { break };
+                j += 1;
+                n |= ((b & 0x7f) as usize) << (7 * k);
+                if b & 0x80 == 0 {
+                    tamam = true;
+                    break;
+                }
+            }
+            if !tamam {
+                break;
+            }
+            j.saturating_add(n)
+        } else {
+            d.len()
+        };
+        if son > d.len() {
+            break;
+        }
+        v.push((h >> 3 & 0xf, i, son));
+        i = son;
+    }
+    v
+}
+
+/// Kodlayıcının verdiği dizi başlığı AV1'de "av1C" kaydı da olabilir: içindeki OBU'lar alınır.
+fn av1_basligi(b: Vec<u8>) -> Vec<u8> {
+    if b.len() > 4 && b[0] == 0x81 {
+        b[4..].to_vec()
+    } else {
+        b
+    }
+}
+
+/// Anahtar karede dizi başlığı yoksa ekler (yeni izleyici ve çözücü yeniden kurulumu onunla başlar).
+/// AV1'de başlık zaman ayırıcıdan sonra gelmeli.
+fn baslik_ekle(bytes: &[u8], bicim: Bicim, baslik: &[u8]) -> Vec<u8> {
+    let mut data = Vec::with_capacity(bytes.len() + baslik.len());
+    if baslik.is_empty() || has_sps(bytes, bicim) {
+        data.extend_from_slice(bytes);
+        return data;
+    }
+    let yer = match bicim {
+        Bicim::Av1 => obular(bytes).first().filter(|o| o.0 == OBU_ZAMAN_AYIRICI).map_or(0, |o| o.2),
+        _ => 0,
+    };
+    data.extend_from_slice(&bytes[..yer]);
+    data.extend_from_slice(baslik);
+    data.extend_from_slice(&bytes[yer..]);
+    data
+}
+
+/// Akışta dizi başlığı (H.264: NAL tür 7, HEVC: 33, AV1: dizi başlığı OBU'su) var mı?
 fn has_sps(d: &[u8], bicim: Bicim) -> bool {
+    if bicim == Bicim::Av1 {
+        return obular(d).iter().any(|o| o.0 == OBU_DIZI_BASLIGI);
+    }
     let mut i = 0;
     while i + 3 < d.len() {
         if d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1 {
             let sps = match bicim {
                 Bicim::H264 => d[i + 3] & 0x1f == 7,
                 Bicim::Hevc => d[i + 3] >> 1 & 0x3f == 33,
+                Bicim::Av1 => false,
             };
             if sps {
                 return true;
@@ -205,6 +300,7 @@ impl HwEncoder {
             let profil = match bicim {
                 Bicim::H264 => eAVEncH264VProfile_High.0 as u32,
                 Bicim::Hevc => eAVEncH265VProfile_Main_420_8.0 as u32,
+                Bicim::Av1 => eAVEncAV1VProfile_Main_420_8.0 as u32,
             };
             out.SetUINT32(&MF_MT_MPEG2_PROFILE, profil).map_err(|e| err("Ortam türü", e))?;
             let _ = out.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32);
@@ -233,7 +329,7 @@ impl HwEncoder {
 
             let info = mft.GetOutputStreamInfo(0).map_err(|e| err("Kodlayıcı", e))?;
             let provides_samples = info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0) as u32 != 0;
-            let seq_header = out_seq_header(&mft);
+            let seq_header = out_seq_header(&mft, bicim);
 
             let events: IMFMediaEventGenerator = mft.cast().map_err(|e| err("Kodlayıcı olayları", e))?;
             mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0).ok();
@@ -315,7 +411,7 @@ impl HwEncoder {
                     if let Ok(t) = self.mft.GetOutputAvailableType(0, 0) {
                         let _ = self.mft.SetOutputType(0, &t, 0);
                     }
-                    self.seq_header = out_seq_header(&self.mft);
+                    self.seq_header = out_seq_header(&self.mft, self.bicim);
                     return Ok(None);
                 }
                 Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(None),
@@ -328,12 +424,8 @@ impl HwEncoder {
             let mut p = std::ptr::null_mut();
             let mut len = 0u32;
             buffer.Lock(&mut p, None, Some(&mut len)).map_err(|e| err("Çıktı", e))?;
-            let mut data = Vec::with_capacity(len as usize + self.seq_header.len());
             let bytes = std::slice::from_raw_parts(p, len as usize);
-            if key && !has_sps(bytes, self.bicim) && !self.seq_header.is_empty() {
-                data.extend_from_slice(&self.seq_header);
-            }
-            data.extend_from_slice(bytes);
+            let data = if key { baslik_ekle(bytes, self.bicim, &self.seq_header) } else { bytes.to_vec() };
             let _ = buffer.Unlock();
             Ok(Some(EncodedFrame { data, key, ts_ms: (time / 10_000).max(0) as u32 }))
         }
@@ -398,16 +490,20 @@ impl HwEncoder {
     }
 }
 
-fn out_seq_header(mft: &IMFTransform) -> Vec<u8> {
-    unsafe {
+fn out_seq_header(mft: &IMFTransform, bicim: Bicim) -> Vec<u8> {
+    let v = unsafe {
         let Ok(t) = mft.GetOutputCurrentType(0) else { return Vec::new() };
         let Ok(n) = t.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER) else { return Vec::new() };
         let mut v = vec![0u8; n as usize];
-        if t.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut v, None).is_ok() {
-            v
-        } else {
-            Vec::new()
+        if t.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut v, None).is_err() {
+            return Vec::new();
         }
+        v
+    };
+    if bicim == Bicim::Av1 {
+        av1_basligi(v)
+    } else {
+        v
     }
 }
 
@@ -425,6 +521,31 @@ impl Drop for HwEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// AV1 anahtar karesinde dizi başlığı yoksa zaman ayırıcıdan sonra eklenir; varsa dokunulmaz.
+    #[test]
+    fn av1_dizi_basligi() {
+        let ayirici = [0x12, 0x00];
+        let baslik = [0x0a, 0x03, 0xaa, 0xbb, 0xcc];
+        let kare = [0x32, 0x02, 0x11, 0x22];
+        let tu: Vec<u8> = ayirici.iter().chain(&kare).copied().collect();
+        assert_eq!(obular(&tu).iter().map(|o| o.0).collect::<Vec<_>>(), [2, 6]);
+        assert!(!has_sps(&tu, Bicim::Av1));
+        let ekli = baslik_ekle(&tu, Bicim::Av1, &baslik);
+        assert_eq!(ekli, [&ayirici[..], &baslik, &kare].concat());
+        assert!(has_sps(&ekli, Bicim::Av1));
+        assert_eq!(baslik_ekle(&ekli, Bicim::Av1, &baslik), ekli);
+        // av1C kaydı: 4 baytlık başlıktan sonra OBU'lar
+        assert_eq!(av1_basligi([&[0x81, 0x00, 0x0c, 0x00][..], &baslik].concat()), baslik);
+        // Zaman ayırıcısız dizi ve bozuk boyut
+        assert_eq!(baslik_ekle(&kare, Bicim::Av1, &baslik), [&baslik[..], &kare].concat());
+        assert_eq!(obular(&[0x32, 0x09, 0x00]).len(), 0);
+        // H.264'te SPS yoksa başa eklenir
+        let idr = [0, 0, 0, 1, 0x65, 0x88];
+        let sps = [0, 0, 0, 1, 0x67, 0x64];
+        assert_eq!(baslik_ekle(&idr, Bicim::H264, &sps), [&sps[..], &idr].concat());
+        assert_eq!(baslik_ekle(&[&sps[..], &idr].concat(), Bicim::H264, &sps), [&sps[..], &idr].concat());
+    }
 
     /// Intel'in HEVC kodlayıcısı kapanınca donanım oturumunu geri vermiyor; oturum D3D aygıtına bağlı (aynı
     /// aygıtta 8. açılış başarısız). Her açılışta aygıt da yenilenince sınır yok (`pipeline::kodlayici_yenile`).
@@ -444,13 +565,14 @@ mod tests {
         }
     }
 
-    /// Her ekran kartında iki biçimin de açılıp açılmadığı ve hızının değişip değişmediği.
+    /// Her ekran kartında her biçimin açılıp açılmadığı ve hızının değişip değişmediği.
     #[test]
     #[ignore]
     fn kartlar() {
         super::super::capture::init_thread();
+        println!("kodlanabilen: {:?}", kodlanabilen());
         for luid in super::super::gpu::adapter_luids() {
-            for b in [Bicim::H264, Bicim::Hevc] {
+            for b in Bicim::HEPSI {
                 let gpu = Gpu::new(Some(luid)).unwrap();
                 println!("{} {}: {:?}", gpu.adapter_name, b.ad(), unsafe { enum_hw(b, Some(luid)) }.iter().map(|a| unsafe { attr_string(a, &MFT_FRIENDLY_NAME_Attribute) }).collect::<Vec<_>>());
                 for (w, h, f) in [(1920, 1080, 60), (2560, 1440, 60), (2560, 1440, 120), (3840, 2160, 120)] {

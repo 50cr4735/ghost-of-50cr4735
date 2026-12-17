@@ -1,6 +1,6 @@
 //! Ekran paylaşımı (yayın) komutları.
 //!
-//! Yayıncı: ekran → donanım H.264 (720p) ya da HEVC (1080p, 2K, 4K) → yalnızca izleyenlere. İzleyici: her yayın ayrı bir pencerede
+//! Yayıncı: ekran → donanım H.264, HEVC ya da AV1 (yayıncının seçimi) → yalnızca izleyenlere. İzleyici: her yayın ayrı bir pencerede
 //! (`yayin-<kimlik>`) açılır; o pencere ekran kartı açık ayrı bir WebView2 ortamında çalışır ve
 //! kareleri WebCodecs ile donanımda çözer. Kareler `yayin_kare` ile toplu çekilir. Kendi yayınımız da aynı pencerede
 //! açılır (kimlik bizimki): kareler kodlayıcıdan doğrudan gelir, ağa uğramaz.
@@ -10,7 +10,7 @@ use mokoko::engine::Engine;
 use mokoko::video::loopback::{self, Loopback};
 use mokoko::video::pencere::{self, Kaynak};
 use mokoko::video::pipeline::Pipeline;
-use mokoko::video::{gpu, EncodedFrame, StreamIn, StreamInfo, StreamOut, VideoHub, QUALITIES};
+use mokoko::video::{gpu, Bicim, Cozebilen, EncodedFrame, StreamIn, StreamInfo, StreamOut, VideoHub, QUALITIES};
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
@@ -154,12 +154,24 @@ pub struct Kalite {
     kbps: u32,
 }
 
+/// Sıkıştırma seçeneği
+#[derive(Serialize)]
+pub struct BicimSecenek {
+    id: &'static str,
+    ad: &'static str,
+    /// Bu bilgisayarın ekran kartı kodlayabiliyor
+    var: bool,
+    /// En yüksek hız bununla çarpılır (H.264: 1)
+    oran: f64,
+}
+
 #[derive(Serialize)]
 pub struct Ekranlar {
     ekranlar: Vec<Ekran>,
     pencereler: Vec<Pencere>,
     kaliteler: Vec<Kalite>,
     kodlayicilar: Vec<String>,
+    bicimler: Vec<BicimSecenek>,
 }
 
 #[tauri::command]
@@ -184,7 +196,9 @@ pub async fn ekranlar() -> Result<Ekranlar, String> {
             .collect();
         let kaliteler = QUALITIES.iter().map(|q| Kalite { id: q.0, ad: q.1, yukseklik: q.2, fps: q.3, kbps: q.4 }).collect();
         let kodlayicilar = mokoko::video::encoder::list_encoders().into_iter().map(|e| e.0).collect();
-        Ok(Ekranlar { ekranlar, pencereler, kaliteler, kodlayicilar })
+        let var = mokoko::video::encoder::kodlanabilen();
+        let bicimler = Bicim::HEPSI.into_iter().map(|b| BicimSecenek { id: b.kimlik(), ad: b.ad(), var: var.contains(&b), oran: b.oran() }).collect();
+        Ok(Ekranlar { ekranlar, pencereler, kaliteler, kodlayicilar, bicimler })
     })
     .await
 }
@@ -201,9 +215,14 @@ pub struct YayinBilgi {
 }
 
 /// `pencere` verilirse ("pencere:işlem") yalnızca o pencere ve o programın sesi, yoksa tüm ekran paylaşılır.
+/// `bicim`: "h264", "hevc" ya da "av1" (verilmezse H.264).
 #[tauri::command]
-pub async fn yayin_baslat(app: AppHandle, ekran: usize, pencere: Option<String>, kalite: String, ses: bool) -> Result<YayinBilgi, String> {
+pub async fn yayin_baslat(app: AppHandle, ekran: usize, pencere: Option<String>, kalite: String, bicim: Option<String>, ses: bool) -> Result<YayinBilgi, String> {
     blocking(move || {
+        let bicim = match bicim.as_deref() {
+            None => Bicim::H264,
+            Some(b) => Bicim::kimlikten(b).ok_or("Bilinmeyen sıkıştırma biçimi")?,
+        };
         let kaynak = match &pencere {
             None => Kaynak::Ekran(ekran),
             Some(p) => p
@@ -235,7 +254,7 @@ pub async fn yayin_baslat(app: AppHandle, ekran: usize, pencere: Option<String>,
             eng.net(),
             StreamInfo { id, width: 0, height: 0, fps, kbps, audio: false, ended: false },
         ));
-        let pipe = match Pipeline::start(out.clone(), kaynak, yuk as u32, fps as u32, kbps) {
+        let pipe = match Pipeline::start(out.clone(), kaynak, yuk as u32, fps as u32, kbps, bicim) {
             Ok(p) => p,
             Err(e) => {
                 out.stop();
@@ -314,10 +333,10 @@ pub struct Yayinim {
     kbps: u32,
     izleyici: usize,
     kodlayici: String,
-    /// "H.264" ya da "HEVC"
+    /// "H.264", "HEVC" ya da "AV1"
     bicim: &'static str,
-    /// HEVC çözemediğini bildiren izleyiciler (görüntüyü göremezler)
-    hevc_cozemeyen: usize,
+    /// Bu biçimi çözemediğini bildiren izleyiciler (görüntüyü göremezler)
+    cozemeyen: usize,
     ses: bool,
     ses_duzey: f32,
     /// Tüm ekran değil, tek pencere paylaşılıyor
@@ -355,7 +374,7 @@ pub fn durum(st: &AppState) -> (Option<Yayinim>, Vec<BaskaYayin>) {
             izleyici: b.out.watchers(),
             kodlayici,
             bicim: bicim.ad(),
-            hevc_cozemeyen: b.out.hevc_cozemeyen(),
+            cozemeyen: b.out.cozemeyen(),
             ses: b.ses.is_some(),
             ses_duzey: b.ses.as_ref().map_or(0.0, |s| f32::from_bits(s.level.load(Ordering::Relaxed))),
             pencere: b.pencere,
@@ -394,7 +413,7 @@ pub fn durum(st: &AppState) -> (Option<Yayinim>, Vec<BaskaYayin>) {
 pub fn imza(benim: &Option<Yayinim>, digerleri: &[BaskaYayin], h: &mut impl std::hash::Hasher) {
     use std::hash::Hash;
     if let Some(b) = benim {
-        (b.genislik, b.yukseklik, b.izleyici, b.bicim, b.izliyorum, &b.hata, (b.ses_duzey * 12.0) as u8).hash(h);
+        (b.genislik, b.yukseklik, b.izleyici, b.bicim, b.cozemeyen, b.izliyorum, &b.hata, (b.ses_duzey * 12.0) as u8).hash(h);
     }
     for y in digerleri {
         (&y.id, &y.ad, y.genislik, y.yukseklik, y.fps, y.ses, y.izliyorum, y.dogrudan).hash(h);
@@ -484,9 +503,10 @@ fn from_label(app: &AppHandle, label: &str) -> Result<u64, String> {
         .map_err(|e| e.to_string())
 }
 
-/// İzleme penceresi açılınca çağırır: yayını almaya başlar. `hevc`: bu pencere HEVC çözebiliyor.
+/// İzleme penceresi açılınca çağırır: yayını almaya başlar. `hevc`, `av1`: bu pencere o biçimi çözebiliyor.
 #[tauri::command]
-pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow, hevc: bool) -> Result<IzlemeBilgi, String> {
+pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow, hevc: bool, av1: Option<bool>) -> Result<IzlemeBilgi, String> {
+    let cozer = Cozebilen { hevc, av1: av1.unwrap_or(false) };
     let from = from_label(&app, window.label())?;
     blocking(move || {
         let st = app.state::<AppState>();
@@ -525,7 +545,7 @@ pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow, hevc: bool
             let info = out.info();
             (Alici::Ben(out), Some(info))
         } else {
-            (Alici::Ag(hub.watch(from, hevc, sink)), hub.stream_of(from))
+            (Alici::Ag(hub.watch(from, cozer, sink)), hub.stream_of(from))
         };
         y.izlemeler.insert(from, Izleme { rx, kuyruk });
         Ok(IzlemeBilgi {
@@ -628,15 +648,15 @@ pub async fn yayin_anahtar(app: AppHandle, window: tauri::WebviewWindow) -> Resu
     Ok(())
 }
 
-/// Bu bilgisayar HEVC'yi çözemedi (`var` = false) ya da yeniden deneyebilir (true). 1.11.1 ve öncesinin yayıncıları buna
-/// göre H.264'e döner; yenileri yalnızca çözemeyenleri yayıncıya gösterir.
+/// Bu pencerenin çözebildiği biçimler değişti: bir biçim çözülemedi ya da yeniden denenebilir. 1.11.1 ve öncesinin
+/// yayıncıları HEVC çözülemeyince H.264'e döner; yenileri yalnızca çözemeyenleri yayıncıya gösterir.
 #[tauri::command]
-pub async fn yayin_hevc(app: AppHandle, window: tauri::WebviewWindow, var: bool) -> Result<(), String> {
+pub async fn yayin_cozer(app: AppHandle, window: tauri::WebviewWindow, hevc: bool, av1: bool) -> Result<(), String> {
     let from = from_label(&app, window.label())?;
     let st = app.state::<AppState>();
     let rx = st.yayin.lock().unwrap().izlemeler.get(&from).map(|i| i.rx.clone());
     match rx {
-        Some(Alici::Ag(r)) => r.set_hevc(var),
+        Some(Alici::Ag(r)) => r.set_cozer(Cozebilen { hevc, av1 }),
         Some(Alici::Ben(_)) | None => {}
     }
     Ok(())

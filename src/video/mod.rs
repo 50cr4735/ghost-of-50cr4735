@@ -29,7 +29,7 @@ use crate::engine::Net;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
-pub use transport::{Bicim, EncodedFrame, FrameSink, StreamIn, StreamInfo, StreamOut};
+pub use transport::{Bicim, Cozebilen, EncodedFrame, FrameSink, StreamIn, StreamInfo, StreamOut};
 use transport::{KIND_FEEDBACK, KIND_INFO, KIND_NACK, KIND_VIDEO, KIND_WATCH};
 
 /// Yayın kalitesi seçenekleri: (kimlik, ad, yükseklik, fps, en yüksek kbps).
@@ -135,9 +135,9 @@ impl VideoHub {
     }
 
     /// `from` kişisinin yayınını izlemeye başlar; kareler sırayla `sink`'e gelir.
-    /// `hevc`: bu bilgisayar HEVC çözebiliyor (yayıncı buna göre biçim seçer).
-    pub fn watch(&self, from: u64, hevc: bool, sink: FrameSink) -> Arc<StreamIn> {
-        let i = Arc::new(StreamIn::start(self.net.clone(), from, hevc, sink));
+    /// `cozer`: bu bilgisayarın çözebildiği biçimler (yayıncıya bildirilir; çözemeyenler ona gösterilir).
+    pub fn watch(&self, from: u64, cozer: Cozebilen, sink: FrameSink) -> Arc<StreamIn> {
+        let i = Arc::new(StreamIn::start(self.net.clone(), from, cozer, sink));
         if let Some(info) = self.stream_of(from) {
             i.set_stream(info.id);
         }
@@ -202,8 +202,8 @@ mod tests {
         EncodedFrame { data: d, key, ts_ms: n * 16 }
     }
 
-    /// 1080p ve altı H.264, üstü HEVC; kendi önizlememiz izleyici sayılmaz, kareyi ağa uğramadan alır ve yalnızken
-    /// en yüksek hızla kodlanır. Önizleme başkalarının biçimini değiştirmez.
+    /// Biçimi çözemeyen izleyiciler sayılır; kendi önizlememiz izleyici sayılmaz, kareyi ağa uğramadan alır ve
+    /// yalnızken en yüksek hızla kodlanır.
     #[test]
     fn bicim_kurali_ve_onizleme() {
         use std::sync::atomic::{AtomicU32, Ordering};
@@ -233,19 +233,24 @@ mod tests {
         assert_eq!(n.load(Ordering::Relaxed), 5);
         bekle(&|| out.target_kbps() == 16000, "önizleme en yüksek hızda değil");
 
-        // Gerçek izleyici: hız ağa göre. Biçim kaliteye göre sabit; HEVC çözemeyen izleyici yalnızca sayılır.
-        let rx = hb.watch(a.my_id(), true, Box::new(|_| {}));
+        // Gerçek izleyici: hız ağa göre. Biçim yayıncının seçimi; çözemeyen izleyici yalnızca sayılır.
+        let rx = hb.watch(a.my_id(), Cozebilen { hevc: true, av1: false }, Box::new(|_| {}));
         bekle(&|| out.watchers() == 1, "izleyici gelmedi");
         assert_eq!(out.target_kbps(), ag);
-        for (h, b) in [(720, Bicim::H264), (1080, Bicim::Hevc), (1440, Bicim::Hevc), (2160, Bicim::Hevc)] {
-            assert_eq!(Bicim::yayin_icin(h), b, "{h}p");
+        for b in Bicim::HEPSI {
+            assert_eq!(Bicim::kimlikten(b.kimlik()), Some(b));
         }
+        assert_eq!(Bicim::kimlikten("vp9"), None);
         out.set_bicim(Bicim::Hevc);
-        assert_eq!(out.hevc_cozemeyen(), 0);
-        rx.set_hevc(false);
-        bekle(&|| out.hevc_cozemeyen() == 1, "HEVC çözemeyen izleyici sayılmadı");
+        assert_eq!(out.cozemeyen(), 0);
+        out.set_bicim(Bicim::Av1);
+        bekle(&|| out.cozemeyen() == 1, "AV1 çözemeyen izleyici sayılmadı");
+        rx.set_cozer(Cozebilen { hevc: false, av1: true });
+        bekle(&|| out.cozemeyen() == 0, "AV1 çözebilen izleyici sayıldı");
+        out.set_bicim(Bicim::Hevc);
+        assert_eq!(out.cozemeyen(), 1, "HEVC çözemeyen izleyici sayılmadı");
         out.set_bicim(Bicim::H264);
-        assert_eq!(out.hevc_cozemeyen(), 0);
+        assert_eq!(out.cozemeyen(), 0);
         out.onizle(None);
         assert!(out.izleniyor());
         hb.stop();
@@ -318,7 +323,7 @@ mod tests {
         }
         let got = Arc::new(Mutex::new(0u32));
         let g = got.clone();
-        let rx = hc.watch(a.my_id(), false, Box::new(move |_f: EncodedFrame| *g.lock().unwrap() += 1));
+        let rx = hc.watch(a.my_id(), Cozebilen::default(), Box::new(move |_f: EncodedFrame| *g.lock().unwrap() += 1));
         out_c.lock().unwrap().clear();
         let total = 30 * 20u32; // 20 sn
         let start = Instant::now();
@@ -379,7 +384,7 @@ mod tests {
         let a_id = a.my_id();
         let rx = hb.watch(
             a_id,
-            false,
+            Cozebilen::default(),
             Box::new(move |f: EncodedFrame| {
                 let n = u32::from_be_bytes(f.data[..4].try_into().unwrap());
                 let ok = f.data == sahte(n, f.key, f.data.len() - 4).data;
@@ -498,7 +503,7 @@ mod tests {
             let gelen: Arc<Mutex<Vec<f64>>> = Arc::default();
             let start = Instant::now();
             let g = gelen.clone();
-            let _rx = hb.watch(a.my_id(), false, Box::new(move |_: EncodedFrame| g.lock().unwrap().push(start.elapsed().as_secs_f64())));
+            let _rx = hb.watch(a.my_id(), Cozebilen::default(), Box::new(move |_: EncodedFrame| g.lock().unwrap().push(start.elapsed().as_secs_f64())));
             let (mut kodlanan, mut anahtar, mut hedefler, mut key) = (0, 0, vec![], false);
             let ms: u64 = 24_000;
             for k in 0..ms * 60 / 1000 {
@@ -558,7 +563,7 @@ mod tests {
         thread::sleep(Duration::from_millis(1200));
         let got = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let g = got.clone();
-        let _rx = hb.watch(a.my_id(), false, Box::new(move |_f: EncodedFrame| {
+        let _rx = hb.watch(a.my_id(), Cozebilen::default(), Box::new(move |_f: EncodedFrame| {
             g.fetch_add(1, Ordering::Relaxed);
         }));
         let secs = 14u32;

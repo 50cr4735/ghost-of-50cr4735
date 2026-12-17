@@ -63,9 +63,55 @@ function hevcKimlik(d) {
     + kisit.map((b) => b.toString(16).toUpperCase()).join(".");
 }
 
-// Anahtar karedeki SPS'ten çözücü kimliği: avc1.PPCCLL (profil, kısıtlar, seviye) ya da hev1…
+// AV1 dizi başlığı OBU'sundan çözücü kimliği: av01.<profil>.<düzey><kademe>.08 (8 bit kodlanır).
+function av1Kimlik(d) {
+  let i = 0;
+  while (i < d.length) {
+    const h = d[i];
+    let j = i + 1 + ((h >> 2) & 1);
+    let n = d.length - j;
+    if (h & 2) {
+      n = 0;
+      for (let k = 0; k < 8; k++) {
+        const b = d[j++];
+        n += (b & 127) * 2 ** (7 * k);
+        if (!(b & 128)) break;
+      }
+    }
+    if (((h >> 3) & 15) === 1) {
+      const r = d.subarray(j, j + n);
+      let p = 0;
+      const bit = () => { const v = (r[p >> 3] >> (7 - (p & 7))) & 1; p++; return v; };
+      const oku = (k) => { let v = 0; for (let x = 0; x < k; x++) v = v * 2 + bit(); return v; };
+      const profil = oku(3);
+      bit(); // durağan görüntü
+      let duzey, kademe = 0;
+      if (bit()) duzey = oku(5);
+      else {
+        if (bit()) { // zamanlama bilgisi
+          oku(32); oku(32);
+          if (bit()) { let z = 0; while (z < 32 && !bit()) z++; oku(z); }
+          if (bit()) { oku(5); oku(32); oku(10); } // kod çözücü modeli
+        }
+        bit(); // ilk gösterim gecikmesi var mı
+        oku(5); // işlem noktası sayısı - 1
+        oku(12);
+        duzey = oku(5);
+        if (duzey > 7) kademe = bit();
+      }
+      gorunen = null;
+      return `av01.${profil}.${String(duzey).padStart(2, "0")}${kademe ? "H" : "M"}.08`;
+    }
+    i = j + n;
+  }
+  return null;
+}
+
+// Anahtar karedeki dizi başlığından çözücü kimliği: avc1.PPCCLL (profil, kısıtlar, seviye), hev1… ya da av01…
+// AV1 karesi zaman ayırıcı (0x12 0x00) ya da dizi başlığı OBU'suyla başlar; Annex B ise 0 baytla.
 // İlk birim HEVC'de VPS/SPS/AUD'dir (0x40/0x42/0x46); bu değerler H.264'te geçersizdir.
 function codecOf(d) {
+  if ((d[0] === 0x12 && d[1] === 0) || (d[0] & 0xfa) === 0x0a) return av1Kimlik(d);
   let hevc = null;
   for (let i = 0; i + 6 < d.length; i++) {
     if (d[i] === 0 && d[i + 1] === 0 && d[i + 2] === 1) {
@@ -86,51 +132,64 @@ function codecOf(d) {
 /** Çözme nerede yapılıyor: "gpu" (ekran kartı), "cpu" (işlemci) */
 let decodeOn = "";
 
-/** Bu bilgisayar HEVC'yi ekran kartında çözebiliyor mu? (yayıncı biçimi buna göre seçer) */
-async function hevcVar() {
-  try {
-    const cfg = { codec: "hev1.1.6.L153.B0", codedWidth: 3840, codedHeight: 2160, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" };
-    return (await VideoDecoder.isConfigSupported(cfg)).supported === true;
-  } catch {
-    return false;
+// Yayıncının seçebildiği biçimlerden H.264 dışındakiler. HEVC yalnızca ekran kartında çözülür (Windows'un HEVC
+// uzantısıyla); AV1'i ekran kartı çözemiyorsa WebView2 işlemciyle çözer.
+const TURLER = {
+  hevc: { ad: "HEVC", kimlik: "hev1.1.6.L153.B0", donanim: true,
+    yok: "Bu yayın HEVC ile gönderiliyor ama bu bilgisayar HEVC'yi çözemiyor. Microsoft Store'dan \"HEVC Video Uzantıları\" kurulursa ya da yayıncı sıkıştırmayı H.264 yaparsa izlenebilir." },
+  av1: { ad: "AV1", kimlik: "av01.0.13M.08", donanim: false,
+    yok: "Bu yayın AV1 ile gönderiliyor ama bu bilgisayar AV1'i çözemiyor. Microsoft Edge WebView2 güncellenirse ya da yayıncı sıkıştırmayı H.264 yaparsa izlenebilir." },
+};
+const turOf = (c) => (c.startsWith("hev1") ? "hevc" : c.startsWith("av01") ? "av1" : "");
+
+/** Bu bilgisayar `tur` biçimini (4K) çözebiliyor mu? Çözemeyenler yayıncıya gösterilir. */
+async function cozebilir(tur) {
+  const ivme = TURLER[tur].donanim ? ["prefer-hardware"] : ["prefer-hardware", "no-preference"];
+  for (const hardwareAcceleration of ivme) {
+    try {
+      const cfg = { codec: TURLER[tur].kimlik, codedWidth: 3840, codedHeight: 2160, optimizeForLatency: true, hardwareAcceleration };
+      if ((await VideoDecoder.isConfigSupported(cfg)).supported === true) return true;
+    } catch {}
   }
+  return false;
 }
 
-// Destekleniyor göründüğü halde çözülemiyorsa (30 sn'de 4 hata ya da görüntü hiç çıkmaması) bir süre H.264 istenir,
-// sonra HEVC yeniden denenir: tek bir aksama yayının geri kalanını H.264'te bırakmasın. Her seferinde ara uzar.
-const hevcHata = [];
-const HEVC_YOK = "Bu yayın HEVC ile gönderiliyor ama bu bilgisayar HEVC'yi çözemiyor. Microsoft Store'dan \"HEVC Video Uzantıları\" kurulursa izlenebilir; yayıncı 720p seçerse H.264 ile gider.";
+// Destekleniyor göründüğü halde çözülemiyorsa (30 sn'de 4 hata ya da görüntü hiç çıkmaması) bir süre "çözemiyor"
+// bildirilir, sonra yeniden denenir. Her seferinde ara uzar. (1.11.1 ve öncesinin yayıncıları HEVC'de buna göre
+// H.264'e döner; yenileri yalnızca sayar.)
+const cozer = { hevc: false, av1: false }; // yayıncıya bildirilen
+const yokAra = { hevc: 30000, av1: 30000 };
+const hatalar = [];
 let verilen = 0; // çözücü kurulduğundan beri verilen / çıkan kare, ilkinin verildiği an
 let cikan = 0;
 let ilkVerilen = 0;
-let hevc = false; // yayıncıya bildirilen
-let hevcAra = 30000;
-function hevcBildir(v) {
-  hevc = v;
-  invoke("yayin_hevc", { var: v }).catch(() => {});
+function cozerBildir(tur, v) {
+  cozer[tur] = v;
+  invoke("yayin_cozer", { hevc: cozer.hevc, av1: cozer.av1 }).catch(() => {});
   if (v && info && info.ben) invoke("yayin_anahtar").catch(() => {});
 }
-function hevcYok() {
-  hevcHata.length = 0;
-  if (!info.ben) status(HEVC_YOK);
-  hevcBildir(false);
-  setTimeout(() => hevcBildir(true), hevcAra);
-  hevcAra = Math.min(hevcAra * 3, 900000);
+function bicimYok(tur) {
+  hatalar.length = 0;
+  if (!info.ben) status(TURLER[tur].yok);
+  cozerBildir(tur, false);
+  setTimeout(() => cozerBildir(tur, true), yokAra[tur]);
+  yokAra[tur] = Math.min(yokAra[tur] * 3, 900000);
   resync();
 }
 // Pencere yeni açılırken ekran kartı süreci hazır değilse ilk soru yanlışlıkla "yok" dönebilir: birkaç kez daha sor.
-async function hevcYenidenSor() {
+async function yenidenSor(tur) {
   for (const s of [1000, 2000, 4000, 8000]) {
     await sleep(s);
-    if (await hevcVar()) return hevcBildir(true);
+    if (await cozebilir(tur)) return cozerBildir(tur, true);
   }
 }
 function cozucuHata() {
-  if (codec.startsWith("hev1")) {
+  const tur = turOf(codec);
+  if (tur) {
     const now = performance.now();
-    hevcHata.push(now);
-    while (now - hevcHata[0] > 30000) hevcHata.shift();
-    if (hevcHata.length >= 4) return hevcYok();
+    hatalar.push(now);
+    while (now - hatalar[0] > 30000) hatalar.shift();
+    if (hatalar.length >= 4) return bicimYok(tur);
   }
   resync();
 }
@@ -232,21 +291,22 @@ async function loop() {
       stat.bytes += len;
       if (key) {
         const c = codecOf(data);
-        if (info.ben && !hevc && c && c.startsWith("hev1")) {
+        const tur = c ? turOf(c) : "";
+        if (info.ben && tur && !cozer[tur]) {
           waitKey = true;
           codec = "";
-          status("Yayının HEVC ile gidiyor ama bu bilgisayar HEVC'yi çözemiyor. HEVC çözebilen izleyiciler yayını görüyor.", true);
+          status(t("Yayının {0} ile gidiyor ama bu bilgisayar bu biçimi çözemiyor. {0} çözebilen izleyiciler yayını görüyor.", TURLER[tur].ad), true);
           continue;
         }
         if (c && (c !== codec || String(gorunen) !== boyut || dec.state !== "configured")) {
           const cfg = await configFor(c);
           if (!cfg) {
-            if (c.startsWith("hev1")) {
-              // 1080p ve üstü yayınlar HEVC'dir. Eski sürüm yayıncılar bu bildirimle H.264'e döner.
-              if (hevc) hevcYok();
+            if (tur) {
+              // Eski sürüm yayıncılar HEVC'de bu bildirimle H.264'e döner.
+              if (cozer[tur]) bicimYok(tur);
               waitKey = true;
               codec = "";
-              status(HEVC_YOK);
+              status(TURLER[tur].yok);
               continue;
             }
             status(`Bu bilgisayar bu yayını çözemiyor (${c}). Windows ve Microsoft Edge WebView2 güncel mi?`, true);
@@ -281,13 +341,13 @@ async function loop() {
 
 // Ölçüm: gelen kare hızı ve veri hızı
 setInterval(() => {
-  if (codec.startsWith("hev1") && verilen > 30 && cikan === 0 && performance.now() - ilkVerilen > 4000) hevcYok();
+  if (turOf(codec) && verilen > 30 && cikan === 0 && performance.now() - ilkVerilen > 4000) bicimYok(turOf(codec));
   const now = performance.now();
   const s = (now - stat.t) / 1000;
   const fps = Math.round(stat.frames / s);
   const mbps = (stat.bytes * 8) / s / 1e6;
   stat.frames = 0; stat.bytes = 0; stat.t = now;
-  $("olcum").textContent = ended ? "" : `${fps} FPS · ${mbps.toFixed(1)} Mbps` + (decodeOn === "gpu" ? " · ekran kartı" : decodeOn === "cpu" ? " · işlemci" : "") + (codec.startsWith("hev1") ? " · HEVC" : codec ? " · H.264" : "");
+  $("olcum").textContent = ended ? "" : `${fps} FPS · ${mbps.toFixed(1)} Mbps` + (decodeOn === "gpu" ? " · ekran kartı" : decodeOn === "cpu" ? " · işlemci" : "") + (turOf(codec) ? ` · ${TURLER[turOf(codec)].ad}` : codec ? " · H.264" : "");
   $("olcum").title = decodeOn === "cpu"
     ? "Görüntü işlemciyle çözülüyor (ekran kartı bu biçimi çözemiyor). Yüksek çözünürlükte bilgisayarı yorabilir; daha düşük kalite iste."
     : "Gelen kare hızı ve veri hızı. Görüntü ekran kartıyla çözülüyor (Görev Yöneticisi'nde GPU → \"Video Decode\" grafiği).";
@@ -381,9 +441,9 @@ document.addEventListener("keydown", async (e) => {
     return;
   }
   try {
-    hevc = await hevcVar();
-    info = await invoke("yayin_izle", { hevc });
-    if (!hevc) hevcYenidenSor();
+    [cozer.hevc, cozer.av1] = await Promise.all([cozebilir("hevc"), cozebilir("av1")]);
+    info = await invoke("yayin_izle", { hevc: cozer.hevc, av1: cozer.av1 });
+    for (const tur of Object.keys(cozer)) if (!cozer[tur]) yenidenSor(tur);
   } catch (e) {
     status(String(e), true);
     return;

@@ -15,7 +15,7 @@
 
 use crate::engine::Net;
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -41,11 +41,15 @@ const WATCH_TIMEOUT: Duration = Duration::from_millis(3500);
 const HISTORY: usize = 300;
 /// 2K ve üstünde HEVC bu oranda daha az veriyle H.264 kadar iyi: dar hatlar ve aynı hattan giden ses rahatlasın.
 const HEVC_ORAN: f64 = 0.75;
+/// AV1 en az HEVC kadar verimli (donanım kodlayıcılarında ölçülmedi; HEVC ile aynı oran kullanılır).
+const AV1_ORAN: f64 = 0.75;
 pub const MIN_KBPS: u32 = 400;
 /// İZLE paketindeki bayrak: bu izleyici HEVC çözebiliyor (biçimi değiştirmez; yayıncıya çözemeyenler gösterilir)
 const COZER_HEVC: u8 = 1;
 /// Büyük HEVC görüntünün tamamını gösterebiliyor (1.5.0'ın izleme penceresi yalnızca 1280×720'lik köşesini gösterir)
 const COZER_HEVC_BUYUK: u8 = 2;
+/// AV1 çözebiliyor (1.14.0'dan önceki izleyiciler bildirmez: AV1 yayını göremezler)
+const COZER_AV1: u8 = 4;
 /// Gönderme kuyruğu bundan uzunsa (hedef hızla ms) yeni kare kodlanmaz, bekletilir. Kodlanmış veriyi
 /// atmak kare zincirini kırar (izleyici anahtar kare bekler, donar); kodlamadan önce bekletmek yalnızca
 /// kare hızını düşürür. Hızlı değişen oyun görüntüsünde kodlayıcı hedefin birkaç katını üretebiliyor.
@@ -53,37 +57,74 @@ pub const ENCODE_HOLD_MS: f64 = 100.0;
 /// Kuyrukta (yeni kare gelmeden önce) bu kadar birikme varsa artık gecikme demek: kuyruk boşaltılır.
 const FLUSH_MS: f64 = 3000.0;
 
-/// Bu yüksekliğe kadar (720p) H.264, üstünde (1080p, 2K, 4K) HEVC.
-const H264_BOY: u32 = 720;
-
-/// Görüntünün sıkıştırma biçimi: 720p yayınlar H.264, 1080p, 2K ve 4K yayınlar HEVC. Biçim yayının seçilen
-/// kalitesine göre baştan belirlenir; ekran kartının ya da izleyicilerin desteğine göre değişmez.
+/// Görüntünün sıkıştırma biçimi. Yayıncı paylaşım panelinde seçer (ilk açılışta H.264); seçilen biçim her
+/// çözünürlükte kullanılır. Ekran kartı kodlayamıyorsa yayın başlamaz, başka biçime dönülmez; çözemeyen
+/// izleyiciler yayıncıya gösterilir.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Bicim {
     #[default]
     H264,
     Hevc,
+    Av1,
 }
 
 impl Bicim {
-    /// En fazla `max_h` yükseklikteki yayının biçimi.
-    pub fn yayin_icin(max_h: u32) -> Bicim {
-        if max_h <= H264_BOY {
-            Bicim::H264
-        } else {
-            Bicim::Hevc
-        }
-    }
+    pub const HEPSI: [Bicim; 3] = [Bicim::H264, Bicim::Hevc, Bicim::Av1];
 
     pub fn ad(self) -> &'static str {
         match self {
             Bicim::H264 => "H.264",
             Bicim::Hevc => "HEVC",
+            Bicim::Av1 => "AV1",
+        }
+    }
+
+    /// Ayarlarda saklanan kimlik ("h264", "hevc", "av1").
+    pub fn kimlik(self) -> &'static str {
+        match self {
+            Bicim::H264 => "h264",
+            Bicim::Hevc => "hevc",
+            Bicim::Av1 => "av1",
+        }
+    }
+
+    pub fn kimlikten(s: &str) -> Option<Bicim> {
+        Bicim::HEPSI.into_iter().find(|b| b.kimlik() == s)
+    }
+
+    /// Aynı görüntü için H.264'e göre gereken veri: yayının en yüksek hızı bununla çarpılır.
+    pub fn oran(self) -> f64 {
+        match self {
+            Bicim::H264 => 1.0,
+            Bicim::Hevc => HEVC_ORAN,
+            Bicim::Av1 => AV1_ORAN,
+        }
+    }
+
+    /// İzleyicinin bu biçimi gösterebilmek için bildirmesi gereken `COZER_…` bayrakları.
+    fn gerek(self) -> u8 {
+        match self {
+            Bicim::H264 => 0,
+            Bicim::Hevc => COZER_HEVC | COZER_HEVC_BUYUK,
+            Bicim::Av1 => COZER_AV1,
         }
     }
 }
 
-/// Kodlanmış bir kare (H.264 ya da HEVC, Annex B).
+/// İzleyicinin çözebildiği biçimler (H.264'ü herkes çözer).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Cozebilen {
+    pub hevc: bool,
+    pub av1: bool,
+}
+
+impl Cozebilen {
+    fn bayrak(self) -> u8 {
+        (if self.hevc { COZER_HEVC | COZER_HEVC_BUYUK } else { 0 }) | if self.av1 { COZER_AV1 } else { 0 }
+    }
+}
+
+/// Kodlanmış bir kare (H.264 / HEVC: Annex B; AV1: OBU dizisi, "low overhead bitstream format").
 #[derive(Clone, Debug)]
 pub struct EncodedFrame {
     pub data: Vec<u8>,
@@ -413,13 +454,13 @@ impl StreamOut {
         self.inner.anahtar_iste(&mut self.inner.st.lock().unwrap(), Instant::now());
     }
 
-    /// HEVC yayında, HEVC çözemediğini bildiren izleyici sayısı (bunlar görüntüyü göremez).
-    pub fn hevc_cozemeyen(&self) -> usize {
+    /// Yayının biçimini (HEVC, AV1) çözemediğini bildiren izleyici sayısı (bunlar görüntüyü göremez).
+    pub fn cozemeyen(&self) -> usize {
         let st = self.inner.st.lock().unwrap();
-        if st.bicim != Bicim::Hevc {
+        let gerek = st.bicim.gerek();
+        if gerek == 0 {
             return 0;
         }
-        let gerek = COZER_HEVC | COZER_HEVC_BUYUK;
         st.watchers.values().filter(|w| w.cozer & gerek != gerek).count()
     }
 
@@ -704,7 +745,7 @@ impl OutInner {
                     last_ctl = now;
                     let produced_kbps = st.produced as f64 * 8.0 / span / 1000.0;
                     st.produced = 0;
-                    let tavan = if st.bicim == Bicim::Hevc { (st.max_kbps as f64 * HEVC_ORAN) as u32 } else { st.max_kbps };
+                    let tavan = (st.max_kbps as f64 * st.bicim.oran()) as u32;
                     if !st.watchers.is_empty() || !self.onizleniyor.load(Ordering::Relaxed) {
                         if let Some(k) = st.ag_hizi.take() {
                             self.target_kbps.store(k, Ordering::Relaxed);
@@ -864,8 +905,8 @@ pub(crate) struct InInner {
     sink: Mutex<FrameSink>,
     running: AtomicBool,
     start: Instant,
-    /// Bu izleyici HEVC çözebiliyor
-    hevc: AtomicBool,
+    /// Bu izleyicinin çözebildiği biçimler (`COZER_…`)
+    cozer: AtomicU8,
 }
 
 /// İzleyici tarafı taşıma: bir kişinin yayınını alır, kareleri sırayla `sink`'e verir.
@@ -882,7 +923,7 @@ pub struct InStats {
 }
 
 impl StreamIn {
-    pub fn start(net: Net, from: u64, hevc: bool, sink: FrameSink) -> StreamIn {
+    pub fn start(net: Net, from: u64, cozer: Cozebilen, sink: FrameSink) -> StreamIn {
         let inner = Arc::new(InInner {
             net,
             from,
@@ -907,7 +948,7 @@ impl StreamIn {
             sink: Mutex::new(sink),
             running: AtomicBool::new(true),
             start: Instant::now(),
-            hevc: AtomicBool::new(hevc),
+            cozer: AtomicU8::new(cozer.bayrak()),
         });
         let i = inner.clone();
         let t = thread::Builder::new()
@@ -936,9 +977,10 @@ impl StreamIn {
         self.inner.feedback(true);
     }
 
-    /// HEVC çözülebiliyor mu değişti (çözülemedi: yayıncı H.264'e dönsün; yeniden denenebilir: HEVC'ye geçsin).
-    pub fn set_hevc(&self, var: bool) {
-        self.inner.hevc.store(var, Ordering::Relaxed);
+    /// Çözülebilen biçimler değişti (bir biçim çözülemedi ya da yeniden denenebilir). 1.11.1 ve öncesinin yayıncıları
+    /// HEVC çözülemeyince H.264'e döner; yenileri çözemeyenleri yalnızca sayar.
+    pub fn set_cozer(&self, c: Cozebilen) {
+        self.inner.cozer.store(c.bayrak(), Ordering::Relaxed);
         self.inner.izle();
     }
 
@@ -1178,7 +1220,7 @@ impl InInner {
         if let Some(s) = s {
             let mut b = s.to_be_bytes().to_vec();
             b.push(1);
-            b.push(if self.hevc.load(Ordering::Relaxed) { COZER_HEVC | COZER_HEVC_BUYUK } else { 0 });
+            b.push(self.cozer.load(Ordering::Relaxed));
             self.net.send(self.from, KIND_WATCH, &b);
         }
     }

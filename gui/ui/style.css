@@ -559,7 +559,9 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px 
 .stream .btn svg { width: 14px; height: 14px; fill: currentColor; stroke: none; }
 #gorusme.chat-mode #yayin-kart { display: none; }
 
-.share-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.share-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+/* Dar pencerede üç seçim yan yana sığmaz ("1080p (Full HD)" kesilir): Sıkıştırma alt satıra iner. */
+@media (max-width: 560px) { .share-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 .share-row .field { min-width: 0; }
 .share-src { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .share-src .field { min-width: 0; }

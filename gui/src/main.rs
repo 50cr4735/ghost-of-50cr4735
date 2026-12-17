@@ -1417,7 +1417,7 @@ fn main() {
             yayin::yayin_izle,
             yayin::yayin_kare,
             yayin::yayin_anahtar,
-            yayin::yayin_hevc,
+            yayin::yayin_cozer,
             yayin::yayin_bilgi,
             anlik::kisayol_ayarla,
             anlik::kisayol_tus,
