@@ -59,6 +59,24 @@ fn yonetici(app: &AppHandle) -> Result<Arc<Yonetici>, String> {
     app.try_state::<Arc<Yonetici>>().map(|y| y.inner().clone()).ok_or_else(|| "Ekipler açılamadı".into())
 }
 
+/// Doğrudan arama (rehber ve mesajlar için)
+pub struct HatTut(Arc<Yonetici>);
+impl std::ops::Deref for HatTut {
+    type Target = Hat;
+    fn deref(&self) -> &Hat {
+        &self.0.hat
+    }
+}
+impl HatTut {
+    /// Kullanıcının adı
+    pub fn ben(&self) -> String {
+        self.0.tercih.lock().unwrap().ad.clone()
+    }
+}
+pub fn hat_tut(app: &AppHandle) -> Result<HatTut, String> {
+    yonetici(app).map(HatTut)
+}
+
 impl Yonetici {
     fn kaydet(&self) {
         let mut t = self.tercih.lock().unwrap();
@@ -147,6 +165,16 @@ fn olay(app: &AppHandle, y: &Yonetici, o: Olay) {
         Olay::Katildi { ekip, ad } => bildir("katildi", ad, ekip),
         Olay::Ayrildi { ekip, ad } => bildir("ayrildi", ad, ekip),
         Olay::Calan(g) => pencere_ac(app, y, &g),
+        Olay::Yazi { no, ad, metin, z } => {
+            bildir("mesaj", ad.clone(), metin.chars().take(80).collect());
+            crate::dm::gelen(app, no, ad, metin, z);
+            if !ana_gorunur(app) {
+                tepsi_yazisi_mesaj(app);
+            }
+        }
+        Olay::Iletildi { no, .. } => {
+            let _ = app.emit_to("main", "dm", &no);
+        }
         Olay::CalanBitti { cevapsiz: false } => pencere_kapat(app, y),
         Olay::CalanBitti { cevapsiz: true } => {
             if ana_gorunur(app) {
@@ -171,6 +199,18 @@ fn ana_gorunur(app: &AppHandle) -> bool {
 fn haber_ver(app: &AppHandle) {
     if ana_gorunur(app) {
         let _ = app.emit_to("main", "ekip", ());
+    }
+}
+
+fn tepsi_yazisi_mesaj(app: &AppHandle) {
+    if let Some(t) = app.tray_by_id("ana") {
+        let _ = t.set_tooltip(Some(metin([
+            "GOS · Yeni mesajın var",
+            "GOS · You have a new message",
+            "GOS · Du hast eine neue Nachricht",
+            "GOS · Новое сообщение",
+            "GOS · 你有新消息",
+        ])));
     }
 }
 

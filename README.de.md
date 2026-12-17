@@ -58,20 +58,21 @@ Die App ist bewusst einfach gehalten, aber alles, was über die Gesprächsqualit
 | **DeepFilterNet3-Rauschunterdrückung** (CPU, 10 ms Latenz) | Entfernt Hintergrundgeräusche wie Lüfter, Verkehr, Brummen, Tastatur- und Mausklicks, ohne die Sprache anzutasten. Fällt auf RNNoise zurück, wenn es nicht starten kann |
 | **Echounterdrückung** | Du kannst über Lautsprecher sprechen: Was sie abspielen, wird gelernt und aus dem Mikrofon entfernt, sodass andere sich nicht selbst hören. Mit Kopfhörern bleibt der Ton unverändert. Fügt 2,7 ms hinzu |
 | **Automatische Verstärkungsregelung (AGC) + Limiter** | Hebt leise Mikrofone auf einen Standardpegel (~-18 dBFS). Passt sich nur beim Sprechen an, pumpt kein Rauschen hoch und übersteuert nie |
+| **Einstellungen im Gespräch** | Mikrofon, Lautsprecher, Tonqualität, Rauschunterdrückung und automatische Verstärkung lassen sich auch während des Gesprächs ändern; nur das geänderte Gerät wird neu geöffnet, das Gespräch läuft weiter |
 | **Adaptiver Jitter-Puffer** | Sortiert verspätete oder vertauschte Pakete. Die Verzögerung folgt dem Netz auf die Millisekunde: Sie wächst genau so weit, wie Pakete sich verspäten; überflüssige Verzögerung wird durch unmerklich schnelleres Sprechen (gleiche Tonhöhe) abgebaut, statt Ton wegzulassen |
 | **Paketredundanz** | Solange Pakete verloren gehen, trägt jedes Paket zusätzlich eine Kopie des vorherigen Frames, so werden einzelne Verluste in **voller Qualität** wiederhergestellt. Nach 30 s ohne Verlust entfällt die Kopie, das spart Upload. Ghost-Räume senden sie immer, damit die Paketgröße nichts verrät |
 | **Eigene PLC** (Tonhöhenwiederholung) | Bei aufeinanderfolgenden Verlusten wird die letzte Grundperiode wiederholt und sanft ausgeblendet, danach weich in echtes Audio übergeblendet. Kein Klicken oder Knacken |
 | **Taktdrift-Korrektur** | Die Latenz wächst nicht mit der Zeit, wenn zwei Soundkarten mit leicht unterschiedlichem Takt laufen |
 | **Stimmverzerrer** (14 Effekte) | Frau, Roboter, Cyborg, Dämon, Walkie-Talkie, Höhle… Sofort umschaltbar während des Anrufs; die Gegenseite hört die veränderte Stimme |
 | **Räume (bis zu 8 Personen)** | Alle, die denselben Raumnamen und dasselbe Passwort eingeben, landen im selben Anruf. Jeder hört jeden direkt; können sich zwei nicht direkt verbinden, wird ihr Audio automatisch über ein anderes Mitglied weitergeleitet |
-| **Direkte Anrufe** | Jeder hat eine **GOS-ID** (`XXXX-XXXX-XXXX-XXXX`). Gib die ID einer Person ein und ruf sie an wie mit einem Telefon: Bei ihr klingelt es, sie nimmt an oder lehnt ab. Mit *Nicht stören* klingelt nichts, der Anruf erscheint als verpasst |
+| **Direkte Anrufe** | Jeder hat eine **GOS-ID** (`XXXX-XXXX-XXXX-XXXX`). Gib die ID einer Person ein und ruf sie an wie mit einem Telefon: Bei ihr klingelt es, sie nimmt an oder lehnt ab. Mit *Nicht stören* klingelt nichts, der Anruf erscheint als verpasst. Speichere Personen unter einem beliebigen Namen in deinen **Kontakten** und ruf sie mit einem Klick an oder **schreib** ihnen |
 | **Teams** | Einmal mit einem Einladungscode beitreten, dann sehen, wer online ist, und **einander anrufen** wie bei Discord. Es klingelt auch, wenn die App nur als Symbol im Infobereich läuft |
 | **Chat** | Textnachrichten, Bilder (mit Vorschau im Chat) und Dateien bis 8 GB, von Person zu Person, Ende-zu-Ende-verschlüsselt und mit SHA-256 geprüft |
 | **Bildschirmfreigabe** (720p30 bis 4K60) | GPU-Aufnahme + Hardware-H.264 (720p) oder -HEVC (1080p, 2K und 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), Hardware-Dekodierung bei den Zuschauern. Kann Computer-Audio einschließen |
 | **Bildschirmfotos und Bildschirmaufnahme** | Während eines Gesprächs macht F12 ein Bildschirmfoto, F10 startet und beendet eine Bildschirmaufnahme (H.264-MP4 bis 1080p60 mit Computer-Audio; Gesprächsstimmen werden nicht aufgenommen). Ein kleines Fenster unten rechts teilt sie im Chat (sie bleiben im Ordner `Kayıtlar` neben `GOS.exe`, ist er nicht beschreibbar, in Bilder bzw. Videos\Ghost of 50cr4735; im Ghost-Modus werden sie nach dem Gespräch gelöscht) oder löscht sie; ohne Auswahl wird gelöscht. Funktioniert im Hintergrund und in Spielen; die Tasten lassen sich in den Einstellungen ändern |
 | **ChaCha20-Poly1305 + Forward Secrecy** | Das Passwort wird mit Argon2id zu einem Schlüssel. Sprache, Chat, Dateien und Video werden mit anrufbezogenen Schlüsseln verschlüsselt, die regelmäßig erneuert werden. Ein Sicherheitscode zeigt, ob jemand dazwischensitzt |
 | **Deine Daten in einer Datei** | Name, Einstellungen, Teams und Schlüssel liegen in einer einzigen verschlüsselten Datei neben der App. Mit Passwort exportieren, auf einem anderen Computer importieren oder alles auf einmal vernichten |
-| **Chatverlauf (optional)** | Standardmäßig aus. Eingeschaltet bleiben Nachrichten und Dateien verschlüsselt nur auf deinem Computer; im Ghost-Modus nie |
+| **Chatverlauf** | Bei Neuinstallation an. Nachrichten und Dateien bleiben verschlüsselt nur auf deinem Computer; du wählst, welche Gespräche gespeichert werden (Räume, Teams, direkte Anrufe, Verbindungen per Code). Im Ghost-Modus nie |
 | **5 Sprachen** | Die Oberfläche gibt es auf Türkisch, Englisch, Deutsch, Russisch und Chinesisch (Auswahl auf dem Startbildschirm). Standard ist die Windows-Sprache |
 | **Ping/RTT- und Verluststatistik** | Verbindungsstatus alle 5 Sekunden |
 | **Reines Rust** | Kein CMake und kein C-Compiler nötig (für Opus wird `unsafe-libopus` verwendet) |
@@ -272,7 +273,7 @@ Ghost kennt nur Räume (der Verbindungscode ist deaktiviert, weil er deine IP-Ad
 | Erneuerung der anrufbezogenen Schlüssel | Alle 30 Minuten | Alle 2 Minuten |
 | Sicherheitscode | Beim Überfahren einer Person | In der Personenliste angezeigt |
 | Raumname, Lautstärke pro Person | Auf dem Computer gespeichert | Nicht gespeichert |
-| Chatverlauf | Optional, standardmäßig aus | Nie gespeichert |
+| Chatverlauf | Standardmäßig an, abschaltbar | Nie gespeichert |
 | Verbindung | Direkt (UDP), bei Bedarf über ein Raummitglied weitergeleitet | **Tor-Netzwerk** (versteckte .onion-Adresse) |
 | Wer deine IP-Adresse sieht | Raummitglieder, der Treffpunkt-Server | **Niemand** |
 | Treffpunkt-Server (MQTT), STUN | Genutzt | **Nicht genutzt** |
@@ -436,6 +437,15 @@ auf deinem Computer und liegt in deiner [Datendatei](#deine-daten); beim Exporti
    *„Nicht stören“ ist an*. Ist die Person schon in einem anderen Gespräch, sieht er *In einem anderen Anruf*. *Letzte Anrufe* listet die
    letzten 30 Anrufe mit einem **Anrufen**-Knopf.
 
+**Kontakte und Nachrichten:** **+ Kontakt hinzufügen** in der Karte *Kontakte* speichert die ID einer Person unter einem
+beliebigen Namen; das Klingelfenster und *Letzte Anrufe* zeigen dann diesen Namen. Jeder Kontakt hat einen Knopf
+**Nachricht** und **Anrufen**; wer dir schreibt, ohne gespeichert zu sein, erscheint ebenfalls, mit *In Kontakten speichern*.
+Eine Nachricht wird genauso verschlüsselt wie die Klingelnachricht und läuft über dieselben Server; dort wird nichts
+gespeichert. Sie kommt an, wenn beide GOS offen sind: bis dahin wartet sie auf deinem Computer (*nicht zugestellt · wartet*)
+und wird erst alle paar Sekunden, dann alle zwei Minuten erneut gesendet, auch nach einem Neustart von GOS. Ist sie
+angekommen, siehst du *✓ zugestellt*. Nachrichten liegen im Chatverlauf, im selben Gespräch wie der Chat aus euren
+Anrufen; ist der Verlauf für direkte Anrufe aus, bleiben sie nur, bis GOS geschlossen wird.
+
 **Privatsphäre:** Anrufe nutzen dieselben öffentlichen MQTT-Server wie Räume und Teams. Jede ID hat ein eigenes Thema, das
 per SHA-256 aus der ID abgeleitet wird; dort wartet dein öffentlicher Schlüssel (X25519) auf Anrufer. Die Klingelnachricht ist
 mit einem Schlüssel verschlüsselt, den nur ihr beide berechnen könnt (X25519 + XChaCha20-Poly1305), und enthält deinen Namen,
@@ -496,7 +506,7 @@ an die andere Person.
 - Nachrichten werden auf keinem Server gespeichert. Wenn der Anruf endet, verschwinden sie auch vom Bildschirm, sofern du den
   Chatverlauf nicht eingeschaltet hast.
 
-**Chatverlauf (optional):** *⚙ Einstellungen* → *Chatverlauf speichern* auf dem Startbildschirm; standardmäßig aus.
+**Chatverlauf (optional):** *⚙ Einstellungen* → *Chatverlauf speichern* auf dem Startbildschirm; bei Neuinstallation an (eine frühere Wahl bleibt erhalten). Darunter wählst du, welche Gespräche gespeichert werden: *Raum*, *Team*, *Direkter Anruf*, *Verbindung per Code*.
 Eingeschaltet werden Nachrichten und auf Wunsch Kopien von Dateien und Bildern (je bis 200 MB) verschlüsselt im Ordner
 `GOS-history` neben der App aufbewahrt. Bist du wieder im selben Team oder Raum, stehen die früheren Nachrichten über den
 neuen. Unter *Verlauf öffnen* kannst du alle Unterhaltungen lesen, Dateien erneut speichern, eine Unterhaltung, nur die

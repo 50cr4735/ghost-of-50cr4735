@@ -31,7 +31,7 @@ pub fn basla(c: &Chat, tur: &str, ad: &str, gizli: &str) -> Option<Kayitci> {
         .spawn(move || {
             for o in rx {
                 let a = veri::gecmis_ayar_al();
-                if !a.acik {
+                if !a.kaydet(&k.tur) {
                     continue;
                 }
                 let sonuc = match o {

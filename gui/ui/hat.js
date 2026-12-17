@@ -74,6 +74,8 @@ function hatSaat(ms) {
 }
 
 function hatSatir(g) {
+  const kayitli = kisiAdi(g.no);
+  if (kayitli) g = { ...g, ad: kayitli };
   const li = el("li", "person hat-oge" + (g.tur === "cevapsiz" ? " cevapsiz" : ""));
   const av = el("div", "avatar");
   av.setAttribute("translate", "no");
@@ -95,7 +97,14 @@ function hatSatir(g) {
   b.append(el("span", "", "Ara"));
   b.disabled = inCall && !!room && !!room.hat;
   b.addEventListener("click", () => hatAra(g.no));
-  li.append(av, info, b);
+  const dug = el("div", "kisi-dugme");
+  if (!kayitli) {
+    const k = iconBtn("i-user", "Rehbere kaydet", () => kisiPencere({ no: g.no, ad: g.ad }, false));
+    k.dataset.k = `kaydet/${g.no}/${g.z}`;
+    dug.append(k);
+  }
+  dug.append(b);
+  li.append(av, info, dug);
   return li;
 }
 
@@ -103,7 +112,7 @@ function hatCiz(d) {
   if (!d) return;
   hat.d = d;
   if (gorunmuyor()) return;
-  const ozet = JSON.stringify([d, i18n.lang, inCall, room && room.hat, mode]);
+  const ozet = JSON.stringify([d, i18n.lang, inCall, room && room.hat, mode, rh.dm]);
   if (ozet === hat.cizilen) return hatGorusme(d);
   hat.cizilen = ozet;
 
@@ -121,10 +130,12 @@ function hatCiz(d) {
   $("hat-al").checked = !d.kapali;
 
   const yeni = d.gecmis.filter((g) => g.yeni).length;
+  const rozetSay = yeni + dmOkunmamis(d);
   const rozet = $("hat-rozet");
-  put(rozet, String(yeni));
-  setHidden(rozet, !yeni);
+  put(rozet, rozetSay > 99 ? "99+" : String(rozetSay));
+  setHidden(rozet, !rozetSay);
   if (yeni && mode === "kod" && !inCall && !gorunmuyor()) invoke("hat_goruldu").catch(() => {});
+  rehberCiz(d);
 
   const liste = [...d.gecmis].reverse().slice(0, 12);
   setHidden($("hat-gecmis-kart"), !liste.length);
@@ -185,4 +196,5 @@ function hatBasla() {
   $("hat-al").addEventListener("change", (e) => invoke("hat_al", { acik: e.target.checked }).catch(() => {}));
   $("hat-gecmis-sil").addEventListener("click", () => invoke("hat_gecmis_sil").catch(() => {}));
   document.addEventListener("dil", () => { hat.cizilen = ""; hatCiz(hat.d); });
+  rehberBasla();
 }

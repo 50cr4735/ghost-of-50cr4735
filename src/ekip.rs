@@ -356,6 +356,10 @@ pub enum Olay {
     Calan(GelenBilgi),
     /// Çalma bitti (açıldı, reddedildi, vazgeçildi ya da süresi doldu)
     CalanBitti { cevapsiz: bool },
+    /// Doğrudan mesaj geldi (`ad`: kayıtlıysa rehberdeki adı, değilse kendine verdiği ad)
+    Yazi { no: String, ad: String, metin: String, z: u64 },
+    /// Gönderdiğimiz doğrudan mesaj karşıya ulaştı
+    Iletildi { no: String, z: u64 },
 }
 
 pub type OlayFn = Arc<dyn Fn(Olay) + Send + Sync>;

@@ -57,20 +57,21 @@ Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
 | **DeepFilterNet3 gürültü bastırma** (işlemcide, 10 ms gecikme) | Klavye ve fare tıkırtıları dahil fan, trafik, uğultu gibi tüm arka plan seslerini siler; konuşmaya dokunmaz. Açılamazsa RNNoise'a düşer |
 | **Yankı engelleme** | Hoparlörle konuşabilirsiniz: hoparlörün çaldığı ses öğrenilip mikrofondan çıkarılır, karşı taraf kendini duymaz. Kulaklıkta sese dokunulmaz. 2,7 ms gecikme ekler |
 | **Otomatik kazanç (AGC) + sınırlayıcı** | Kısık mikrofonlarda konuşmayı standart seviyeye (~-18 dBFS) yükseltir. Yalnızca konuşurken uyarlanır, gürültüyü şişirmez, asla kırpmaz |
+| **Görüşmede ses ayarları** | Mikrofon, hoparlör, ses kalitesi, gürültü bastırma ve otomatik ses yükseltme görüşme sırasında da değiştirilebilir; yalnızca değişen cihaz yeniden açılır, görüşme sürer |
 | **Uyarlanabilir jitter tamponu** | Sırası karışan/gecikmeli paketleri düzene sokar. Gecikme ağı milisaniye düzeyinde izler: paket ne kadar geciktiyse o kadar artar, fazlası ses atılarak değil konuşma hissettirmeden hızlandırılarak (perde aynı kalır) eritilir |
 | **Paket yedekleme** | Hatta kayıp varken her paket bir önceki karenin kopyasını da taşır: tek paket kayıpları **tam kaliteyle** kurtarılır. 30 sn kayıp olmazsa kopya gönderilmez, yükleme azalır. Ghost odalarında hep gönderilir, paket boyu bir şey ele vermez |
 | **Kendi PLC'miz** (perde tekrarı) | Ardışık kayıplarda son sesin perde periyodu tekrarlanıp yumuşakça kısılır, gerçek sese geçişte yumuşak geçiş (crossfade) yapılır. Tık/patlama olmaz |
 | **Saat kayması düzeltmesi** | İki ses kartının saatleri farklıysa gecikme zamanla birikmez |
 | **Ses değiştirici** (14 efekt) | Kadın, robot, cyborg, iblis, telsiz, mağara… Görüşme sırasında anında değiştirilebilir; değişmiş sesi karşı taraf duyar |
 | **Odalar (8 kişiye kadar)** | Aynı oda adını ve parolayı yazan herkes aynı görüşmede. Herkes herkesi doğrudan duyar; doğrudan bağlanamayan iki kişinin sesi odadaki başka bir üye üzerinden otomatik aktarılır |
-| **Doğrudan arama** | Herkesin bir **GOS kimliği** vardır (`XXXX-XXXX-XXXX-XXXX`). Birinin kimliğini yaz ve telefon gibi ara: karşıda çalar, açar ya da reddeder. *Rahatsız etme* açıkken çalmaz, cevapsız arama olarak görünür |
+| **Doğrudan arama** | Herkesin bir **GOS kimliği** vardır (`XXXX-XXXX-XXXX-XXXX`). Birinin kimliğini yaz ve telefon gibi ara: karşıda çalar, açar ya da reddeder. *Rahatsız etme* açıkken çalmaz, cevapsız arama olarak görünür. Kişileri istediğin adla **rehbere** kaydet; tek tıkla ara ya da **mesaj** at |
 | **Ekipler** | Davet koduyla bir kez katıl; sonra kimin çevrimiçi olduğunu gör ve Discord'daki gibi **birbirinizi çaldırın**. Uygulama yalnızca simge alanında dururken de çalar |
 | **Sohbet** | Yazılı mesajlar, görseller (sohbette önizlemeli) ve 8 GB'a kadar dosyalar; doğrudan kişiden kişiye, uçtan uca şifreli, SHA-256 ile doğrulanarak |
 | **Ekran paylaşımı** (720p30 – 4K60) | Ekran kartında yakalama + donanım H.264 (720p) ya da HEVC (1080p, 2K ve 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
 | **Ekran görüntüsü ve ekran kaydı** | Görüşmedeyken F12 ekran görüntüsü alır, F10 ekran kaydını başlatıp bitirir (bilgisayar sesiyle 1080p60'a kadar H.264 MP4; görüşmedeki sesler kayda girmez). Ekranın sağ altındaki küçük pencereden sohbete paylaşılır (`GOS.exe`'nin yanındaki `Kayıtlar` klasöründe kalır, oraya yazılamazsa Resimler ya da Videolar\Ghost of 50cr4735 klasöründe; Ghost modunda görüşme bitince silinir) ya da silinir; seçim yapılmazsa silinir. Arka planda ve oyundayken de çalışır; tuşlar ayarlardan değiştirilebilir |
 | **ChaCha20-Poly1305 + ileri gizlilik** | Parola Argon2id ile anahtara çevrilir; ses, sohbet, dosya ve görüntü her görüşmeye özel, düzenli yenilenen anahtarlarla şifrelenir; güvenlik koduyla araya giren olup olmadığı görülür |
 | **Bilgilerin tek dosyada** | Ad, ayarlar, ekipler ve anahtarlar uygulamanın yanındaki tek bir şifreli dosyada durur. Parolayla dışa aktar, başka bilgisayarda içe aktar ya da hepsini bir kerede yok et |
-| **Sohbet geçmişi (isteğe bağlı)** | Varsayılan olarak kapalı. Açarsan mesajlar ve dosyalar yalnızca senin bilgisayarında, şifreli saklanır; Ghost modunda asla |
+| **Sohbet geçmişi** | Yeni kurulumda açık. Mesajlar ve dosyalar yalnızca senin bilgisayarında, şifreli saklanır; hangi görüşmelerin kaydedileceğini sen seçersin (oda, ekip, doğrudan arama, kodla bağlantı). Ghost modunda asla |
 | **5 dil** | Arayüz Türkçe, İngilizce, Almanca, Rusça ve Çince kullanılabilir (giriş ekranında seçilir). İlk açılışta Windows'un dilini seçer |
 | **Ping/RTT, kayıp istatistiği** | 5 saniyede bir bağlantı durumu |
 | **Saf Rust** | CMake veya C derleyicisi gerekmez (Opus için `unsafe-libopus` kullanıldı) |
@@ -247,7 +248,7 @@ Ghost'u seçmeli. Ghost'ta yalnızca oda vardır (bağlantı kodu IP adresini i�
 | Görüşmeye özel anahtarların yenilenmesi | 30 dakikada bir | 2 dakikada bir |
 | Güvenlik kodu | Kişinin üzerine gelince | Kişi listesinde görünür |
 | Oda adı, kişi ses ayarları | Bilgisayara kaydedilir | Kaydedilmez |
-| Sohbet geçmişi | İsteğe bağlı, varsayılan kapalı | Asla kaydedilmez |
+| Sohbet geçmişi | Varsayılan açık, kapatılabilir | Asla kaydedilmez |
 | Bağlantı | Doğrudan (UDP), gerekirse odadaki biri aktarır | **Tor ağı** (gizli .onion adresi) |
 | IP adresin kimde görünür | Odadakiler, buluşma sunucusu | **Kimsede** |
 | Buluşma sunucusu (MQTT), STUN | Kullanılır | **Kullanılmaz** |
@@ -394,6 +395,14 @@ bilgisayarında üretilir ve [veri dosyanda](#verilerin) durur; veri dosyasını
 4. **Rahatsız etme** (aynı sekmede): aramalar çalmaz, cevapsız olarak listelenir; arayan *Rahatsız etme açık* görür. Kişi
    zaten başka bir görüşmedeyse arayan *Başka bir çağrıda* görür. *Son aramalar* son 30 aramayı **Ara** düğmesiyle listeler.
 
+**Rehber ve mesajlar:** *Kişiler* kartındaki **+ Kişi ekle** birinin kimliğini istediğin adla kaydeder; çalma penceresi ve
+*Son aramalar* da o adı gösterir. Her kişinin **Mesaj** ve **Ara** düğmesi vardır; kayıtlı olmadan sana yazanlar da
+*Rehbere kaydet* düğmesiyle listede görünür. Mesaj, çalma mesajıyla aynı şekilde şifrelenir ve aynı sunuculardan geçer;
+orada saklanmaz. İki GOS da açıkken ulaşır: o zamana kadar senin bilgisayarında bekler (*ulaşmadı · bekliyor*) ve önce
+birkaç saniyede bir, sonra iki dakikada bir yeniden gönderilir; GOS kapanıp açılsa da. Ulaşınca *✓ iletildi* görünür.
+Mesajlar sohbet geçmişinde, o kişiyle yapılan görüşmelerin sohbetiyle aynı konuşmada saklanır; doğrudan arama geçmişi
+kapalıysa yalnızca GOS kapanana kadar durur.
+
 **Gizlilik:** aramalar odalar ve ekiplerle aynı herkese açık MQTT sunucularını kullanır. Her kimliğin, kimlikten SHA-256 ile
 türetilen kendi konusu vardır; açık anahtarın (X25519) arayanlar için orada bekler. Çalma mesajı yalnızca ikinizin
 hesaplayabildiği bir anahtarla şifrelenir (X25519 + XChaCha20-Poly1305) ve adını, görselini ve görüşme için rastgele 256 bitlik
@@ -447,7 +456,7 @@ Görüşme ekranının üstündeki **Sohbet** sekmesi. Odadaysan herkese, bire b
 - Güvenlik: program dosyaları (`.exe`, `.bat`, `.ps1`, `.msi`…) uygulamadan **açılmaz**, yalnızca klasörde gösterilir.
 - Mesajlar hiçbir sunucuda saklanmaz. Sohbet geçmişini açmadıysan görüşme bitince ekrandan da silinir.
 
-**Sohbet geçmişi (isteğe bağlı):** giriş ekranında *⚙ Ayarlar* → *Sohbet geçmişini kaydet*; varsayılan olarak kapalıdır.
+**Sohbet geçmişi (isteğe bağlı):** giriş ekranında *⚙ Ayarlar* → *Sohbet geçmişini kaydet*; yeni kurulumda açıktır (önceki seçimin korunur). Altında hangi görüşmelerin kaydedileceğini seçersin: *Oda*, *Ekip*, *Doğrudan arama*, *Kodla bağlantı*.
 Açarsan mesajlar ve istersen dosya ve görsellerin kopyaları (her biri en fazla 200 MB) uygulamanın yanındaki `GOS-history`
 klasöründe şifreli saklanır. Aynı ekibe ya da odaya bir daha girdiğinde önceki mesajlar yenilerin üstünde görünür. *Geçmişi
 aç* penceresinde bütün konuşmaları okuyabilir, dosyaları yeniden kaydedebilir, tek bir konuşmayı, yalnızca dosyaları ya da

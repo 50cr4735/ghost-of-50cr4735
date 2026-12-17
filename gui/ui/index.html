@@ -40,6 +40,7 @@
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20.5 12a8 8 0 0 1-11.6 7.1L3.5 20.5l1.4-5A8 8 0 1 1 20.5 12z"/></symbol>
     <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20 11.5-8.2 8.2a5.3 5.3 0 0 1-7.5-7.5l8.5-8.5a3.5 3.5 0 0 1 5 5l-8.5 8.5a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 10.5 13.5M21 3l-6.5 18-4-7.5-7.5-4z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-9 9"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M13.5 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-11z"/><path d="M13.5 2.5v6h6"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3.5v12M7 11l5 5 5-5M4.5 20.5h15"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
@@ -155,8 +156,14 @@
     <p id="tus-not" class="ua-not">Değiştirmek için tıkla ve yeni tuşa bas. Esc vazgeçer, Backspace kısayolu kapatır.</p>
 
     <h3>Sohbet geçmişi</h3>
-    <label class="toggle"><input type="checkbox" id="gecmis-acik"><span class="sw"></span><span class="t">Sohbet geçmişini kaydet<small>Yalnızca bu bilgisayarda, şifreli durur. Ghost sohbetleri hiçbir zaman kaydedilmez</small></span></label>
-    <label class="toggle"><input type="checkbox" id="gecmis-dosya"><span class="sw"></span><span class="t">Dosya ve görselleri de sakla<small>Geçmişe şifreli birer kopyası konur (200 MB'a kadar olanların)</small></span></label>
+    <label class="toggle"><input type="checkbox" id="gecmis-acik" checked><span class="sw"></span><span class="t">Sohbet geçmişini kaydet<small>Yalnızca bu bilgisayarda, şifreli durur. Ghost sohbetleri hiçbir zaman kaydedilmez</small></span></label>
+    <div class="alt-ayar" role="group" aria-label="Kaydedilecek sohbetler">
+      <label class="toggle"><input type="checkbox" id="gecmis-oda" checked><span class="sw"></span><span class="t">Oda</span></label>
+      <label class="toggle"><input type="checkbox" id="gecmis-ekip" checked><span class="sw"></span><span class="t">Ekip</span></label>
+      <label class="toggle"><input type="checkbox" id="gecmis-hat" checked><span class="sw"></span><span class="t">Doğrudan arama</span></label>
+      <label class="toggle"><input type="checkbox" id="gecmis-kod" checked><span class="sw"></span><span class="t">Kodla bağlantı</span></label>
+    </div>
+    <label class="toggle"><input type="checkbox" id="gecmis-dosya" checked><span class="sw"></span><span class="t">Dosya ve görselleri de sakla<small>Geçmişe şifreli birer kopyası konur (200 MB'a kadar olanların)</small></span></label>
     <label class="ua-satir"><span>Saklama süresi</span><select id="gecmis-sure"><option value="0">Süresiz</option><option value="90">90 gün</option><option value="30">30 gün</option><option value="7">7 gün</option></select></label>
     <button id="gecmis-ac" class="btn soft" type="button"><svg><use href="#i-chat"/></svg><span>Geçmişi aç</span></button>
 
@@ -225,6 +232,32 @@
       <div id="gp-mesajlar" class="msgs"></div>
       <button id="gp-sil" class="btn danger" type="button"><span>Bu sohbetin geçmişini sil</span></button>
     </div>
+  </dialog>
+
+  <dialog id="kisi-pencere" class="uyg-ayar koyu" aria-labelledby="kp-baslik">
+    <div class="ua-ust"><h2 id="kp-baslik">Kişi ekle</h2><button class="ua-kapat" type="button" title="Kapat" aria-label="Kapat"><svg><use href="#i-x"/></svg></button></div>
+    <form id="kp-form" class="kp-form">
+      <label class="field"><span>Ad</span><input id="kp-ad" maxlength="40" autocomplete="off" placeholder="Rehberde görünecek ad"></label>
+      <label class="field"><span>GOS kimliği</span><input id="kp-no" class="mono" placeholder="ABCD-EFGH-JKMN-PQRS" autocomplete="off" spellcheck="false"></label>
+      <p id="kp-hata" class="err" hidden></p>
+      <div class="ua-ikili"><button id="kp-sil" class="btn danger" type="button" hidden><span>Rehberden sil</span></button><button id="kp-kaydet" class="btn primary" type="submit"><span>Kaydet</span></button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dm-pencere" class="uyg-ayar dm-pencere koyu" aria-labelledby="dm-ad">
+    <div class="ua-ust dm-ust">
+      <div id="dm-avatar" class="avatar" translate="no"></div>
+      <div class="dm-kim"><h2 id="dm-ad" translate="no"></h2><small id="dm-no" class="mono" translate="no"></small></div>
+      <button id="dm-ara" type="button" title="Ara" aria-label="Ara"><svg><use href="#i-phone"/></svg></button>
+      <button id="dm-kisi" type="button" title="Rehbere kaydet" aria-label="Rehbere kaydet"><svg><use href="#i-user"/></svg></button>
+      <button class="ua-kapat" type="button" title="Kapat" aria-label="Kapat"><svg><use href="#i-x"/></svg></button>
+    </div>
+    <div id="dm-mesajlar" class="msgs dm-mesajlar"></div>
+    <div class="composer dm-yaz">
+      <textarea id="dm-yazi" rows="1" maxlength="2000" placeholder="Mesaj yaz…" spellcheck="true"></textarea>
+      <button id="dm-gonder" class="icon-btn send" type="button" title="Gönder (Enter)"><svg><use href="#i-send"/></svg></button>
+    </div>
+    <div class="dm-alt"><span>Uçtan uca şifreli; sunucuda saklanmaz. Karşındaki GOS'u açınca ulaşır, o zamana kadar seninki açık kalmalı.</span><button id="dm-sil" class="btn link" type="button">Yazışmayı sil</button></div>
   </dialog>
 
   <dialog id="onay" class="uyg-ayar koyu" aria-labelledby="onay-baslik">
@@ -368,6 +401,12 @@
             <span class="ek-satir"><input id="hat-hedef" class="mono" placeholder="ABCD-EFGH-JKMN-PQRS" autocomplete="off" spellcheck="false"><button id="hat-ara" class="btn primary" type="button"><svg><use href="#i-phone"/></svg><span>Ara</span></button></span>
           </label>
           <p id="hat-hata" class="err" hidden></p>
+        </div>
+
+        <div id="rehber-kart" class="card ek-kart">
+          <div class="kisi-ust"><div class="label">Kişiler</div><button id="rehber-ekle" class="btn link" type="button">+ Kişi ekle</button></div>
+          <ul id="rehber-liste" class="people hat-liste"></ul>
+          <p id="rehber-bos" class="ek-not kisi-bos">Kişilerini istediğin adla kaydet; tek tıkla ara ya da mesaj at.</p>
         </div>
 
         <label class="card toggle"><input type="checkbox" id="hat-rahatsiz"><span class="sw"></span><span class="t">Rahatsız etme<small>Arayanlar sende çalmaz; cevapsız arama olarak görünür</small></span></label>
@@ -635,6 +674,7 @@
   <script src="veri.js"></script>
   <script src="ekip.js"></script>
   <script src="hat.js"></script>
+  <script src="rehber.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

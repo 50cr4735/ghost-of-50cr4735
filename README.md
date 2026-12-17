@@ -57,20 +57,21 @@ The app is kept simple, but the parts that decide call quality are all there:
 | **DeepFilterNet3 noise suppression** (CPU, 10 ms latency) | Removes background noise such as fans, traffic, hum, and keyboard and mouse clicks, without touching speech. Falls back to RNNoise if it can't start |
 | **Echo cancellation** | You can talk over speakers: what they play is learned and removed from your microphone, so others don't hear themselves. With headphones the sound passes through untouched. Adds 2.7 ms |
 | **Automatic gain control (AGC) + limiter** | Raises quiet microphones to a standard level (~-18 dBFS). It adapts only while you speak, doesn't pump up noise, and never clips |
+| **Settings during the call** | Microphone, speakers, sound quality, noise suppression and automatic gain can be changed during the call; only the device that changed is reopened, the call keeps going |
 | **Adaptive jitter buffer** | Reorders late or out-of-order packets. The delay follows the network to the millisecond: it grows just as much as packets are late, and extra delay is removed by speeding speech up imperceptibly (pitch unchanged) instead of dropping audio |
 | **Packet redundancy** | While there is packet loss, each packet also carries a copy of the previous frame, so single losses are recovered at **full quality**. After 30 s without loss the copy is no longer sent, which saves upload. Ghost rooms always send it, so packet sizes reveal nothing |
 | **Custom PLC** (pitch repetition) | During consecutive losses, the last pitch period is repeated and gently faded out, then crossfaded back into real audio. No clicks or pops |
 | **Clock drift correction** | Latency doesn't build up over time when two sound cards run at slightly different clock rates |
 | **Voice changer** (14 effects) | Woman, robot, cyborg, demon, walkie-talkie, cave… Switch instantly during a call; the other side hears the changed voice |
 | **Rooms (up to 8 people)** | Everyone who enters the same room name and password ends up in the same call. Everyone hears everyone directly; if two people can't connect directly, their audio is relayed automatically through another member |
-| **Direct calls** | Everyone has a **GOS ID** (`XXXX-XXXX-XXXX-XXXX`). Type someone's ID and call them like a phone: it rings on their side, they answer or decline. With *Do not disturb* it doesn't ring and shows up as a missed call |
+| **Direct calls** | Everyone has a **GOS ID** (`XXXX-XXXX-XXXX-XXXX`). Type someone's ID and call them like a phone: it rings on their side, they answer or decline. With *Do not disturb* it doesn't ring and shows up as a missed call. Save people in your **contacts** under any name, then call or **message** them with one click |
 | **Teams** | Join once with an invite code, then see who is online and **ring each other** like on Discord. It rings even while the app is just an icon in the notification area |
 | **Chat** | Text messages, images (previewed in the chat) and files up to 8 GB, sent person to person, end-to-end encrypted and verified with SHA-256 |
 | **Screen sharing** (720p30 to 4K60) | GPU capture + hardware H.264 (720p) or HEVC (1080p, 2K and 4K) (Intel Quick Sync / NVIDIA NVENC / AMD AMF), hardware decoding for viewers. Can include computer audio |
 | **Screenshots and screen recording** | During a call, F12 takes a screenshot and F10 starts and stops a screen recording (H.264 MP4 up to 1080p60 with computer audio; call voices aren't recorded). A small window in the bottom right shares it to the chat (it's kept in a `Kayıtlar` folder next to `GOS.exe`, or in Pictures or Videos\Ghost of 50cr4735 if that folder isn't writable; in Ghost mode it's deleted after the call) or deletes it; if you don't choose, it's deleted. Works in the background and in games; the keys can be changed in the settings |
 | **ChaCha20-Poly1305 + forward secrecy** | The password is turned into a key with Argon2id. Voice, chat, files and video are encrypted with per-call keys that are renewed regularly. A safety code shows whether anyone is in the middle |
 | **Your data in one file** | Name, settings, teams and keys are kept in a single encrypted file next to the app. Export it with a password, import it on another computer, or destroy everything at once |
-| **Chat history (optional)** | Off by default. When on, messages and files are kept encrypted on your computer only; never in Ghost mode |
+| **Chat history** | On by default in new installs. Messages and files are kept encrypted on your computer only; you choose which calls are saved (rooms, teams, direct calls, code connections). Never in Ghost mode |
 | **5 languages** | The interface is available in Turkish, English, German, Russian and Chinese (chosen on the start screen). Defaults to the Windows language |
 | **Ping/RTT and loss statistics** | Connection status every 5 seconds |
 | **Pure Rust** | No CMake or C compiler needed (`unsafe-libopus` is used for Opus) |
@@ -259,7 +260,7 @@ your IP address).
 | Renewal of per-call keys | Every 30 minutes | Every 2 minutes |
 | Safety code | On hover over a person | Shown in the people list |
 | Room name, per-person volume | Saved on the computer | Not saved |
-| Chat history | Optional, off by default | Never saved |
+| Chat history | On by default, can be turned off | Never saved |
 | Connection | Direct (UDP), relayed by a room member if needed | **Tor network** (hidden .onion address) |
 | Who sees your IP address | Room members, the meeting server | **Nobody** |
 | Meeting server (MQTT), STUN | Used | **Not used** |
@@ -413,6 +414,14 @@ first time you open GOS and kept in your [data file](#your-data); exporting and 
 4. **Do not disturb** (in the same tab): calls don't ring and are listed as missed; the caller sees *Do not disturb is on*.
    If they're already in another call, the caller sees *On another call*. *Recent calls* lists the last 30 calls with a **Call** button.
 
+**Contacts and messages:** **+ Add contact** in the *Contacts* card saves someone's ID under any name you like, and the
+ringing window and *Recent calls* then show that name. Each contact has a **Message** and a **Call** button; people who
+message you without being saved are listed too, with *Save to contacts*. A message is encrypted the same way as the ringing
+message and goes over the same servers; nothing is stored there. It arrives when both GOS apps are open: until then it waits
+on your computer (*not delivered · waiting*) and is sent again every few seconds, then every two minutes, also after GOS
+restarts. Once it arrives you see *✓ delivered*. Messages are kept with your chat history (the same conversation as your
+calls with that person); if direct-call history is off, they stay only until GOS closes.
+
 **Privacy:** calls use the same public MQTT servers as rooms and teams. Each ID has its own topic, derived from the ID with
 SHA-256; your public key (X25519) waits there for callers. The ringing message is encrypted with a key that only the two of
 you can compute (X25519 + XChaCha20-Poly1305) and carries your name, picture and a random 256-bit key for the call. The voice
@@ -468,7 +477,7 @@ other person.
 - Messages aren't stored on any server. When the call ends they disappear from the screen too, unless you turned on chat
   history.
 
-**Chat history (optional):** *⚙ Settings* → *Save chat history* on the start screen; it's off by default. Messages, and if you
+**Chat history (optional):** *⚙ Settings* → *Save chat history* on the start screen; it's on by default in new installs (an earlier choice is kept). Below it you choose which calls are saved: *Room*, *Team*, *Direct call*, *Code connection*. Messages, and if you
 want copies of files and images (up to 200 MB each), are then kept encrypted in the `GOS-history` folder next to the app.
 The next time you're in the same team or room, the earlier messages are shown above the new ones. In *Open history* you
 can read all conversations, save files again, delete one conversation, delete only the files, or clear everything; you can

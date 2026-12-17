@@ -20,6 +20,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 mod aises;
 mod anlik;
 mod destek;
+mod dm;
 mod ekip;
 mod gecmis;
 mod guncelle;
@@ -1052,6 +1053,23 @@ async fn ses_efekti(app: AppHandle, efekt: String, perde: f32, tini: f32) -> Res
     .await
 }
 
+/// Görüşme sürerken ses ayarları: mikrofon, hoparlör, ses kalitesi, gürültü bastırma, otomatik yükseltme.
+/// Yalnızca değişen cihaz yeniden açılır. (Yankı engelleme görüşme başında kurulur.)
+#[tauri::command]
+async fn ses_canli(app: AppHandle, ayarlar: Ayarlar) -> Result<(), String> {
+    blocking(move || {
+        let st = app.state::<AppState>();
+        let g = st.inner.lock().unwrap();
+        if let Some(e) = &g.engine {
+            let bos = |s: Option<String>| s.filter(|s| !s.is_empty());
+            e.set_cihaz(bos(ayarlar.giris), bos(ayarlar.cikis));
+            e.set_ses(mokoko::engine::CanliSes { bitrate_kbps: ayarlar.bitrate, denoise: ayarlar.gurultu, agc: ayarlar.agc });
+        }
+        Ok(())
+    })
+    .await
+}
+
 /// "Sesimi dene": kendi sesini ağ yığınının tamamından (efektiyle birlikte) geçirip geri dinletir.
 #[tauri::command]
 async fn dene(app: AppHandle, baslat: bool, ayarlar: Option<Ayarlar>) -> Result<bool, String> {
@@ -1365,6 +1383,13 @@ fn main() {
             bitir,
             efektler,
             ses_efekti,
+            ses_canli,
+            dm::dm_oku,
+            dm::dm_yaz,
+            dm::dm_okundu,
+            dm::dm_sil,
+            dm::hat_kisi_kaydet,
+            dm::hat_kisi_sil,
             aises::ai_sesler,
             aises::ai_ekle,
             aises::ai_sil,

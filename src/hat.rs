@@ -9,6 +9,10 @@
 //!   şifrelenir (XChaCha20-Poly1305); açık anahtarı mesajda olan gönderenin kimliği böylece kanıtlanmış olur.
 //!   Sunucular çağrının içeriğini, adları ve görüşme anahtarını göremez; hangi konuya yazıldığını görür.
 //!
+//! **Rehber ve mesajlar:** kişiler kimliğiyle ve istenen adla bu bilgisayarda saklanır. Doğrudan mesajlar da aynı yoldan,
+//! aynı şifrelemeyle gider (`Yazi`); alan "aldım" der (`Aldim`). Sunucumuz olmadığı için mesaj ancak iki GOS da açıkken
+//! ulaşır: o zamana kadar gönderenin giden kutusunda bekler ve aralıklarla yeniden gönderilir (GOS kapanıp açılsa da).
+//!
 //! Arayan rastgele bir görüşme anahtarı üretir ve hemen o anahtarın odasına girer (`ekip_keys(..).oda`); açan kişi aynı
 //! odaya gelir. Ses ve görüntü bu sunuculardan geçmez; görüşmenin kendi anahtarları her zamanki gibi ayrıca kurulur.
 
@@ -48,6 +52,18 @@ const GECMIS_EN_COK: usize = 30;
 const GORSEL_KAC: u32 = 3;
 /// Mesajın en büyük boyutu
 const MESAJ_EN_COK: usize = GORSEL_EN_COK + 1024;
+/// Doğrudan mesajın en çok karakteri
+pub const YAZI_EN_COK: usize = 2000;
+/// Rehberde en çok bu kadar kişi
+const KISI_EN_COK: usize = 500;
+/// Giden kutusunda en çok bu kadar mesaj bekler
+const KUTU_EN_COK: usize = 300;
+/// Bekleyen mesaj ilk birkaç kez sık, sonra seyrek yeniden gönderilir
+const YAZI_SIK: Duration = Duration::from_secs(15);
+const YAZI_SEYREK: Duration = Duration::from_secs(120);
+const YAZI_SIK_KAC: u32 = 8;
+/// Aynı mesaj iki kez gösterilmesin: son alınanlar
+const ALINAN_EN_COK: usize = 400;
 
 fn unix_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
@@ -158,6 +174,55 @@ pub struct Kayit {
     pub etkin: bool,
     #[serde(default)]
     pub gecmis: Vec<GecmisOge>,
+    /// Rehber
+    #[serde(default)]
+    pub kisiler: Vec<Kisi>,
+    /// Mesajlaşılan herkes (rehberde olmayanlar da): son mesaj ve okunmamışlar
+    #[serde(default)]
+    pub sohbetler: Vec<SohbetOzet>,
+    /// Henüz ulaşmamış doğrudan mesajlarımız
+    #[serde(default)]
+    kutu: Vec<Taslak>,
+    /// Son alınan mesajlar ("gönderen kimliği:zaman"): yeniden gelirse yalnızca "aldım" denir
+    #[serde(default)]
+    alinan: VecDeque<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Kisi {
+    /// Kimlik (`K7M2-…`)
+    pub no: String,
+    /// Kullanıcının verdiği ad
+    pub ad: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct SohbetOzet {
+    pub no: String,
+    /// Karşının kendine verdiği ad (rehberde değilse gösterilir)
+    pub ad: String,
+    /// Son mesajın zamanı (ms)
+    pub z: u64,
+    pub okunmamis: u32,
+}
+
+/// Giden kutusundaki mesaj. `z` (yazıldığı an, ms) kişi başına kimliğidir.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct Taslak {
+    no: String,
+    z: u64,
+    metin: String,
+    #[serde(skip)]
+    son: Option<Instant>,
+    #[serde(skip)]
+    kac: u32,
+}
+
+/// Arayüzde bekliyor görünen mesaj
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Bekleyen {
+    pub no: String,
+    pub z: u64,
 }
 
 // ── Mesajlar ───────────────────────────────────────────────────────────────
@@ -170,6 +235,10 @@ enum Mesaj {
     Iptal { z: u64, c: String },
     /// `ad`: açanın adı (arayan kimi aradığını görsün)
     Yanit { z: u64, c: String, y: Yanit, #[serde(default)] ad: String },
+    /// Doğrudan mesaj. `c`: yazıldığı an (ms, ondalık); `z` her gönderimde yenilenir.
+    Yazi { z: u64, c: String, ad: String, metin: String },
+    /// Mesaj alındı (`c`: mesajın `c`si)
+    Aldim { z: u64, c: String },
 }
 
 // ── Çalışan durum ──────────────────────────────────────────────────────────
@@ -177,7 +246,6 @@ enum Mesaj {
 /// Bizim aradığımız
 struct Giden {
     no: No,
-    konu: String,
     pk: Option<[u8; 32]>,
     c: String,
     anahtar: [u8; 32],
@@ -221,6 +289,10 @@ struct Durum {
     anahtarlar: HashMap<[u8; 32], [u8; 32]>,
     ozet: Vec<u8>,
     dis_mesgul: Option<MesgulFn>,
+    /// Bildiğimiz açık anahtarlar (giden kutusu için)
+    pkler: HashMap<No, [u8; 32]>,
+    /// Giden kutusunun bağlantısı ve dinlediği konular
+    posta: Option<(Vec<String>, Arc<Signal>)>,
 }
 
 /// Arayüzde gösterilenler
@@ -235,6 +307,9 @@ pub struct HatDurum {
     pub etkin: bool,
     pub gecmis: Vec<GecmisOge>,
     pub arama: Option<AramaBilgi>,
+    pub kisiler: Vec<Kisi>,
+    pub sohbetler: Vec<SohbetOzet>,
+    pub bekleyen: Vec<Bekleyen>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -294,6 +369,8 @@ impl Hat {
             anahtarlar: HashMap::new(),
             ozet: Vec::new(),
             dis_mesgul: None,
+            pkler: HashMap::new(),
+            posta: None,
         };
         let ic = Arc::new(Ic { st: Mutex::new(st), cv: Condvar::new(), sinyal: Mutex::new(None), olay, calisiyor: AtomicBool::new(true) });
         let i = ic.clone();
@@ -407,11 +484,13 @@ impl Hat {
                 }
             }),
         ));
-        let ad = st.k.gecmis.iter().rev().find(|g| no_oku(&g.no) == Some(no)).map(|g| g.ad.clone()).unwrap_or_default();
+        let ad = st
+            .kisi_adi(&no)
+            .or_else(|| st.k.gecmis.iter().rev().find(|g| no_oku(&g.no) == Some(no)).map(|g| g.ad.clone()))
+            .unwrap_or_default();
         let anahtar = random_bytes::<32>();
         let g = Giden {
             no,
-            konu,
             pk: None,
             c: hex(&random_bytes::<8>()),
             anahtar,
@@ -502,6 +581,106 @@ impl Hat {
         (self.ic.olay)(Olay::Liste);
     }
 
+    /// Rehbere ekler ya da adını değiştirir. `eski`: düzenlenen kişinin önceki kimliği. Kaydedilen kimliği verir.
+    pub fn kisi_kaydet(&self, metin: &str, ad: &str, eski: Option<&str>) -> Result<String, String> {
+        let no = no_oku(metin).ok_or("Bu bir GOS kimliği değil. 16 karakterlik kimliğin tamamını yapıştır.")?;
+        let ad = clip_name(ad, 40);
+        if ad.is_empty() {
+            return Err("Kişiye bir ad ver.".into());
+        }
+        let mut st = self.ic.st.lock().unwrap();
+        if no == st.no {
+            return Err("Bu senin kendi kimliğin.".into());
+        }
+        let yaz = no_yaz(&no);
+        let eski = eski.and_then(no_oku).map(|n| no_yaz(&n));
+        if st.k.kisiler.iter().any(|k| k.no == yaz && Some(&k.no) != eski.as_ref()) && eski.is_some() {
+            return Err("Bu kimlik rehberde zaten kayıtlı.".into());
+        }
+        st.k.kisiler.retain(|k| k.no != yaz && Some(&k.no) != eski.as_ref());
+        if st.k.kisiler.len() >= KISI_EN_COK {
+            return Err(format!("Rehberde en çok {KISI_EN_COK} kişi olabilir."));
+        }
+        st.k.kisiler.push(Kisi { no: yaz.clone(), ad });
+        st.k.kisiler.sort_by_key(|k| k.ad.to_lowercase());
+        drop(st);
+        (self.ic.olay)(Olay::Kaydet);
+        (self.ic.olay)(Olay::Liste);
+        Ok(yaz)
+    }
+
+    /// Rehberden siler (mesajları ve son aramaları kalır).
+    pub fn kisi_sil(&self, metin: &str) {
+        let Some(no) = no_oku(metin).map(|n| no_yaz(&n)) else { return };
+        self.ic.st.lock().unwrap().k.kisiler.retain(|k| k.no != no);
+        (self.ic.olay)(Olay::Kaydet);
+        (self.ic.olay)(Olay::Liste);
+    }
+
+    /// Doğrudan mesaj yazar: giden kutusuna girer, karşı taraf çevrimiçi olunca ulaşır. Mesajın kimliği `z`
+    /// (yazıldığı an, ms) ve kimliğin yazılışı döner.
+    pub fn yaz(&self, metin_no: &str, metin: &str) -> Result<(String, u64), String> {
+        let no = no_oku(metin_no).ok_or("Bu bir GOS kimliği değil.")?;
+        let metin: String = metin.trim().chars().filter(|c| !c.is_control() || *c == '\n').take(YAZI_EN_COK).collect();
+        if metin.is_empty() {
+            return Err("Boş mesaj gönderilemez.".into());
+        }
+        let mut st = self.ic.st.lock().unwrap();
+        if !st.normal {
+            return Err("Doğrudan mesajlar Ghost modunda kullanılamaz.".into());
+        }
+        if no == st.no {
+            return Err("Kendine mesaj gönderemezsin.".into());
+        }
+        if st.k.kutu.len() >= KUTU_EN_COK {
+            return Err("Gönderilmeyi bekleyen çok fazla mesaj var. Karşı taraf GOS'u açınca gidecekler.".into());
+        }
+        let yaz = no_yaz(&no);
+        // Aynı milisaniyede iki mesaj olmasın (z kişi başına kimliktir)
+        let mut z = unix_ms();
+        while st.k.kutu.iter().any(|t| t.no == yaz && t.z == z) {
+            z += 1;
+        }
+        st.k.kutu.push(Taslak { no: yaz.clone(), z, metin, son: None, kac: 0 });
+        let ad = st.k.sohbetler.iter().find(|s| s.no == yaz).map(|s| s.ad.clone()).unwrap_or_default();
+        st.sohbete(&yaz, &ad, z, false);
+        // Mesaj attığımız kişi bize de yazabilsin / bizi arayabilsin
+        st.k.etkin = true;
+        drop(st);
+        (self.ic.olay)(Olay::Kaydet);
+        (self.ic.olay)(Olay::Liste);
+        self.ic.cv.notify_all();
+        Ok((yaz, z))
+    }
+
+    /// Kişinin mesajları okundu
+    pub fn okundu(&self, metin_no: &str) {
+        let Some(no) = no_oku(metin_no).map(|n| no_yaz(&n)) else { return };
+        let mut st = self.ic.st.lock().unwrap();
+        let Some(s) = st.k.sohbetler.iter_mut().find(|s| s.no == no && s.okunmamis > 0) else { return };
+        s.okunmamis = 0;
+        drop(st);
+        (self.ic.olay)(Olay::Kaydet);
+        (self.ic.olay)(Olay::Liste);
+    }
+
+    /// Kişiyle mesajlaşmayı listeden kaldırır; ulaşmamış mesajları da gönderilmez.
+    pub fn sohbet_sil(&self, metin_no: &str) {
+        let Some(no) = no_oku(metin_no).map(|n| no_yaz(&n)) else { return };
+        let mut st = self.ic.st.lock().unwrap();
+        st.k.sohbetler.retain(|s| s.no != no);
+        st.k.kutu.retain(|t| t.no != no);
+        drop(st);
+        (self.ic.olay)(Olay::Kaydet);
+        (self.ic.olay)(Olay::Liste);
+    }
+
+    /// Rehberdeki adı (yoksa None)
+    pub fn kisi_adi(&self, metin_no: &str) -> Option<String> {
+        let no = no_oku(metin_no)?;
+        self.ic.st.lock().unwrap().kisi_adi(&no)
+    }
+
     /// "Varlığını Yok Et": sunuculardaki anahtar duyurusunu siler ve her şeyi kapatır.
     pub fn yok_et(&self) {
         let konu = self.ic.st.lock().unwrap().konu.clone();
@@ -528,6 +707,9 @@ impl Hat {
             let (g, s) = (self.ic.st.lock().unwrap().giden.take(), self.ic.sinyal.lock().unwrap().take());
             if let Some(g) = g {
                 self.ic.bitir_giden(g);
+            }
+            if let Some((_, p)) = self.ic.st.lock().unwrap().posta.take() {
+                p.stop();
             }
             if let Some(s) = s {
                 s.stop();
@@ -556,7 +738,35 @@ impl Durum {
             etkin: self.k.etkin,
             gecmis: self.k.gecmis.clone(),
             arama: self.giden.as_ref().map(|g| AramaBilgi { no: no_yaz(&g.no), ad: g.ad.clone(), durum: g.durum }),
+            kisiler: self.k.kisiler.clone(),
+            sohbetler: self.k.sohbetler.clone(),
+            bekleyen: self.k.kutu.iter().map(|t| Bekleyen { no: t.no.clone(), z: t.z }).collect(),
         }
+    }
+
+    fn kisi_adi(&self, no: &No) -> Option<String> {
+        let yaz = no_yaz(no);
+        self.k.kisiler.iter().find(|k| k.no == yaz).map(|k| k.ad.clone())
+    }
+
+    /// Mesajlaşma listesini günceller (`ad` boşsa eskisi kalır)
+    fn sohbete(&mut self, no: &str, ad: &str, z: u64, gelen: bool) {
+        let s = match self.k.sohbetler.iter().position(|s| s.no == no) {
+            Some(i) => &mut self.k.sohbetler[i],
+            None => {
+                self.k.sohbetler.push(SohbetOzet { no: no.into(), ad: String::new(), z, okunmamis: 0 });
+                self.k.sohbetler.last_mut().unwrap()
+            }
+        };
+        if !ad.is_empty() {
+            s.ad = clip_name(ad, 40);
+        }
+        s.z = s.z.max(z);
+        if gelen {
+            s.okunmamis = s.okunmamis.saturating_add(1);
+        }
+        self.k.sohbetler.sort_by(|a, b| b.z.cmp(&a.z));
+        self.k.sohbetler.truncate(KISI_EN_COK);
     }
 
     fn anahtar(&mut self, o: &[u8; 32]) -> [u8; 32] {
@@ -613,7 +823,8 @@ impl Durum {
             None => (&govde[..], None),
         };
         let Ok(m) = serde_json::from_slice::<Mesaj>(json) else { return };
-        let (Mesaj::Cal { z, c, .. } | Mesaj::Iptal { z, c } | Mesaj::Yanit { z, c, .. }) = &m;
+        let (Mesaj::Cal { z, c, .. } | Mesaj::Iptal { z, c } | Mesaj::Yanit { z, c, .. } | Mesaj::Yazi { z, c, .. } | Mesaj::Aldim { z, c }) =
+            &m;
         if unix_ms().abs_diff(*z) > TAZE_MS || c.len() > 32 {
             return;
         }
@@ -621,12 +832,45 @@ impl Durum {
         let now = Instant::now();
         let benim = self.ad.clone();
         match m {
+            Mesaj::Yazi { c, ad, metin, .. } => {
+                let Ok(zm) = c.parse::<u64>() else { return };
+                self.pkler.insert(no, pk);
+                // Her durumda "aldım": önceki yanıtımız kaybolmuş olabilir
+                giden.push(self.muhurle(&pk, &Mesaj::Aldim { z: unix_ms(), c: c.clone() }, None));
+                let anahtar = format!("{}:{c}", no_yaz(&no));
+                if self.k.alinan.contains(&anahtar) {
+                    return;
+                }
+                self.k.alinan.push_back(anahtar);
+                while self.k.alinan.len() > ALINAN_EN_COK {
+                    self.k.alinan.pop_front();
+                }
+                let metin: String = metin.chars().filter(|c| !c.is_control() || *c == '\n').take(YAZI_EN_COK).collect();
+                if metin.trim().is_empty() {
+                    return;
+                }
+                let kendi = clip_name(&ad, 40);
+                let yaz = no_yaz(&no);
+                self.sohbete(&yaz, &kendi, zm, true);
+                let ad = self.kisi_adi(&no).or_else(|| (!kendi.is_empty()).then_some(kendi)).unwrap_or_else(|| yaz.clone());
+                olaylar.extend([Olay::Yazi { no: yaz, ad, metin, z: zm }, Olay::Kaydet]);
+            }
+            Mesaj::Aldim { c, .. } => {
+                let (Ok(zm), yaz) = (c.parse::<u64>(), no_yaz(&no)) else { return };
+                let once = self.k.kutu.len();
+                self.k.kutu.retain(|t| !(t.no == yaz && t.z == zm));
+                if self.k.kutu.len() != once {
+                    olaylar.extend([Olay::Iletildi { no: yaz, z: zm }, Olay::Kaydet]);
+                }
+            }
             Mesaj::Cal { c, ad, k, .. } => {
                 let Some(anahtar) = unhex::<32>(&k) else { return };
                 let ad = match clip_name(&ad, 40) {
                     a if a.is_empty() => "Misafir".to_string(),
                     a => a,
                 };
+                // Rehberdeyse oradaki adıyla çalar
+                let ad = self.kisi_adi(&no).unwrap_or(ad);
                 if let Some(g) = self.gelen.as_mut().filter(|g| g.c == c && g.pk == pk) {
                     // Aynı çağrı üç sunucudan ve 2 sn'de bir gelir: bir kez yanıtla
                     g.son = now;
@@ -683,8 +927,9 @@ impl Durum {
                 }
             }
             Mesaj::Yanit { c, y, ad, .. } => {
+                let rehber = self.kisi_adi(&no);
                 let Some(a) = self.giden.as_mut().filter(|a| a.c == c && a.pk == Some(pk) && a.bitti.is_none()) else { return };
-                let ad = clip_name(&ad, 40);
+                let ad = rehber.unwrap_or_else(|| clip_name(&ad, 40));
                 if !ad.is_empty() {
                     a.ad = ad;
                 }
@@ -765,9 +1010,14 @@ impl Ic {
                     _ => {}
                 }
             } else if sub == "k" {
-                if let Some(a) = st.giden.as_mut().filter(|a| a.konu == konu && a.pk.is_none()) {
-                    if let Some(pk) = veri.get(1..33).and_then(|b| <[u8; 32]>::try_from(b).ok()).filter(|pk| no_of(pk) == a.no) {
-                        a.pk = Some(pk);
+                if let Some(pk) = veri.get(1..33).and_then(|b| <[u8; 32]>::try_from(b).ok()) {
+                    let no = no_of(&pk);
+                    // Konu kimlikten türer: duyurunun kendi konusuna ait olduğu böyle denetlenir
+                    if konu_of(&no) == konu {
+                        st.pkler.insert(no, pk);
+                        if let Some(a) = st.giden.as_mut().filter(|a| a.no == no && a.pk.is_none()) {
+                            a.pk = Some(pk);
+                        }
                     }
                 }
             }
@@ -777,6 +1027,66 @@ impl Ic {
             (self.olay)(o);
         }
         self.cv.notify_all();
+    }
+
+    /// Giden kutusu: bekleyen mesaj varsa alıcıların konularını dinleyen bir bağlantı açar (anahtarları ve
+    /// "aldım" yanıtları için) ve zamanı gelenleri gönderir. `kalici`: kendi konumuzu kalıcı bağlantı dinliyor.
+    /// Bağlantı kuruluyorsa true.
+    fn posta(self: &Arc<Self>, kalici: bool) -> bool {
+        let mut st = self.st.lock().unwrap();
+        let mut konular: Vec<String> =
+            if st.normal { st.k.kutu.iter().filter_map(|t| no_oku(&t.no)).map(|n| konu_of(&n)).collect() } else { Vec::new() };
+        konular.sort();
+        konular.dedup();
+        if !konular.is_empty() && !kalici {
+            konular.push(st.konu.clone()); // "aldım" yanıtları kalıcı bağlantı yoksa buradan gelir
+        }
+        if st.posta.as_ref().map(|p| &p.0) != Some(&konular) {
+            let eski = st.posta.take();
+            if !konular.is_empty() {
+                let w = Arc::downgrade(self);
+                let k2 = konular.clone();
+                let s = Signal::coklu(
+                    konular.clone(),
+                    Arc::new(move |i, sub, p| {
+                        if let Some(ic) = w.upgrade() {
+                            ic.gelen(&k2[i], sub, p);
+                        }
+                    }),
+                );
+                st.posta = Some((konular, Arc::new(s)));
+            }
+            if let Some((_, s)) = eski {
+                drop(st); // durdururken gelen mesajlar kilidi bekliyor olabilir
+                s.stop();
+                st = self.st.lock().unwrap();
+            }
+        }
+        let Some(s) = st.posta.as_ref().map(|p| p.1.clone()) else { return false };
+        if s.connected() == 0 {
+            return true;
+        }
+        let now = Instant::now();
+        let ad = st.ad.clone();
+        let mut gidecek = Vec::new();
+        for i in 0..st.k.kutu.len() {
+            let t = &st.k.kutu[i];
+            let ara = if t.kac < YAZI_SIK_KAC { YAZI_SIK } else { YAZI_SEYREK };
+            if t.son.is_some_and(|s| now - s < ara) {
+                continue;
+            }
+            let Some(pk) = no_oku(&t.no).and_then(|n| st.pkler.get(&n).copied()) else { continue };
+            let m = Mesaj::Yazi { z: unix_ms(), c: t.z.to_string(), ad: ad.clone(), metin: t.metin.clone() };
+            gidecek.push(st.muhurle(&pk, &m, None));
+            let t = &mut st.k.kutu[i];
+            t.son = Some(now);
+            t.kac += 1;
+        }
+        drop(st);
+        for (konu, v) in gidecek {
+            s.yayinla(&konu, &v, false);
+        }
+        false
     }
 
     fn dongu(self: &Arc<Self>) {
@@ -808,6 +1118,7 @@ impl Ic {
                 }
             }
             let bagli = self.bagli();
+            let posta_var = self.posta(iste);
 
             let mut biten = None;
             let mut olaylar = Vec::new();
@@ -878,7 +1189,7 @@ impl Ic {
                     st.ozet = ozet;
                     olaylar.push(Olay::Liste);
                 }
-                hizli = st.giden.is_some() || st.gelen.is_some() || (iste && bagli == 0);
+                hizli = st.giden.is_some() || st.gelen.is_some() || (iste && bagli == 0) || posta_var;
             }
             if let Some(b) = biten {
                 b.sinyal.stop();
@@ -935,6 +1246,56 @@ mod tests {
             thread::sleep(Duration::from_millis(100));
         }
         false
+    }
+
+    /// Rehber: kaydetme, ad değiştirme, kimlik düzeltme, silme; geçersiz girişler. Ağ gerekmez.
+    #[test]
+    fn rehber() {
+        let (o, _) = olaylar();
+        let h = Hat::new(Kayit::default(), o);
+        let kimlik = no_yaz(&random_bytes());
+        let baska = no_yaz(&random_bytes());
+        // Küçük harf, boşluklu yazım da kabul edilir; kimlik düzgün yazılır
+        assert_eq!(h.kisi_kaydet(&kimlik.to_lowercase().replace('-', " "), "  Ayla  ", None).unwrap(), kimlik);
+        assert_eq!(h.kisi_adi(&kimlik).as_deref(), Some("Ayla"));
+        // Aynı kimlik yeniden eklenirse adı değişir, iki kez girmez
+        h.kisi_kaydet(&kimlik, "Ayla (iş)", None).unwrap();
+        assert_eq!(h.durum().kisiler.len(), 1);
+        // Düzenlerken kimlik düzeltilebilir
+        h.kisi_kaydet(&baska, "Ayla", Some(&kimlik)).unwrap();
+        assert_eq!(h.durum().kisiler.iter().map(|k| k.no.as_str()).collect::<Vec<_>>(), [baska.as_str()]);
+        assert!(h.kisi_adi(&kimlik).is_none());
+        // Başka bir kişinin kimliğine düzenlenemez
+        h.kisi_kaydet(&kimlik, "Bora", None).unwrap();
+        assert!(h.kisi_kaydet(&baska, "Bora", Some(&kimlik)).is_err());
+        assert!(h.kisi_kaydet(&h.no(), "Ben", None).is_err());
+        assert!(h.kisi_kaydet("merhaba", "X", None).is_err());
+        assert!(h.kisi_kaydet(&kimlik, "   ", None).is_err());
+        // Ada göre sıralı
+        assert_eq!(h.durum().kisiler.iter().map(|k| k.ad.as_str()).collect::<Vec<_>>(), ["Ayla", "Bora"]);
+        h.kisi_sil(&kimlik);
+        assert_eq!(h.durum().kisiler.len(), 1);
+        // Ghost'ta (Normal değilken) mesaj yazılamaz; boş mesaj da
+        assert!(h.yaz(&baska, "selam").is_err());
+        h.ic.st.lock().unwrap().normal = true;
+        assert!(h.yaz(&baska, "  ").is_err());
+        let (no, z) = h.yaz(&baska, "selam").unwrap();
+        let (_, z2) = h.yaz(&baska, "nasılsın").unwrap();
+        assert_ne!(z, z2, "aynı kişiye iki mesajın kimliği farklı olmalı");
+        let d = h.durum();
+        assert_eq!(d.bekleyen.len(), 2);
+        assert_eq!((d.sohbetler.len(), d.sohbetler[0].no.as_str(), d.sohbetler[0].okunmamis), (1, no.as_str(), 0));
+        // Giden kutusu saklanır, yeniden açılınca bekler
+        let k = h.kayit();
+        h.stop();
+        let k2: Kayit = serde_json::from_str(&serde_json::to_string(&k).unwrap()).unwrap();
+        assert_eq!(k2.kutu.len(), 2);
+        h.ic.st.lock().unwrap().normal = false;
+        let (o, _) = olaylar();
+        let h2 = Hat::new(k2, o);
+        h2.sohbet_sil(&baska);
+        assert!(h2.durum().bekleyen.is_empty() && h2.durum().sohbetler.is_empty());
+        h2.stop();
     }
 
     /// Gerçek sunucularla: A, B'yi arar; B açar, ikisi aynı odanın anahtarlarını alır. Sonra reddetme,

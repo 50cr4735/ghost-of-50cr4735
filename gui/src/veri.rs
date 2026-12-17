@@ -27,11 +27,41 @@ pub struct GecmisAyar {
     pub dosyalar: bool,
     /// Bundan eski mesajlar silinir (0: süresiz)
     pub gun: u32,
+    /// Hangi görüşmeler kaydedilsin (eski dosyalarda yoksa hepsi)
+    #[serde(default = "evet")]
+    pub oda: bool,
+    #[serde(default = "evet")]
+    pub ekip: bool,
+    /// Doğrudan arama
+    #[serde(default = "evet")]
+    pub hat: bool,
+    /// Kodla bire bir bağlantı
+    #[serde(default = "evet")]
+    pub kod: bool,
+}
+
+fn evet() -> bool {
+    true
 }
 
 impl Default for GecmisAyar {
+    /// Yeni kurulumda açık (Ghost sohbetleri hiçbir zaman kaydedilmez)
     fn default() -> Self {
-        GecmisAyar { acik: false, dosyalar: true, gun: 0 }
+        GecmisAyar { acik: true, dosyalar: true, gun: 0, oda: true, ekip: true, hat: true, kod: true }
+    }
+}
+
+impl GecmisAyar {
+    /// Bu türdeki görüşmenin sohbeti kaydedilsin mi (`tur`: oda, ekip, hat, kod)
+    pub fn kaydet(&self, tur: &str) -> bool {
+        self.acik
+            && match tur {
+                "oda" => self.oda,
+                "ekip" => self.ekip,
+                "hat" => self.hat,
+                "kod" => self.kod,
+                _ => true,
+            }
     }
 }
 

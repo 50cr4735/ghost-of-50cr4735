@@ -435,6 +435,23 @@ struct Shared {
     ai: Mutex<Option<AiSes>>,
     ai_dirty: AtomicBool,
     ai_gosterge: Arc<AiGosterge>,
+    /// Görüşme sırasında değiştirilebilen ses ayarları (`Engine::set_ses`)
+    ses: Mutex<CanliSes>,
+    ses_dirty: AtomicBool,
+    /// İstenen yeni mikrofon / hoparlör (`None`: değişmedi; `Some(None)`: Windows varsayılanı)
+    cihaz_iste: Mutex<(Option<Option<String>>, Option<Option<String>>)>,
+    /// Son seçilen mikrofon / hoparlör (`None`: Windows varsayılanı)
+    cihaz_secili: Mutex<(Option<String>, Option<String>)>,
+    /// Şu an açık mikrofon ve hoparlörün adı
+    cihaz_adlari: Mutex<(String, String)>,
+}
+
+/// Görüşme sürerken değiştirilebilen ses işleme ayarları
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanliSes {
+    pub bitrate_kbps: i32,
+    pub denoise: bool,
+    pub agc: bool,
 }
 
 fn header(kind: u8, id: u64) -> Vec<u8> {
@@ -1250,6 +1267,11 @@ impl Engine {
             ai: Mutex::new(cfg.ai.clone()),
             ai_dirty: AtomicBool::new(false),
             ai_gosterge: Default::default(),
+            ses: Mutex::new(CanliSes { bitrate_kbps: cfg.bitrate_kbps, denoise: cfg.denoise, agc: cfg.agc }),
+            ses_dirty: AtomicBool::new(false),
+            cihaz_iste: Mutex::new((None, None)),
+            cihaz_secili: Mutex::new((cfg.input_device.clone(), cfg.output_device.clone())),
+            cihaz_adlari: Mutex::new((String::new(), String::new())),
             handlers: std::sync::RwLock::new(HashMap::new()),
             relay_budget: Mutex::new(HashMap::new()),
             hizlar: [AtomicU32::new(0), AtomicU32::new(0)],
@@ -1294,6 +1316,7 @@ impl Engine {
             }
             Err(_) => return Err("Ses cihazları açılamadı".into()),
         };
+        *shared.cihaz_adlari.lock().unwrap() = (devices.input_name.clone(), devices.output_name.clone());
 
         {
             let s = shared.clone();
@@ -1414,6 +1437,36 @@ impl Engine {
     }
     pub fn volume(&self) -> f32 {
         load_f32(&self.shared.volume)
+    }
+    /// Mikrofonu ve hoparlörü görüşmeyi kesmeden değiştirir (`None`: Windows varsayılanı). Yalnızca öncekinden
+    /// farklı olan yeniden açılır; açılamazsa eskisi kalır ve uyarı gelir.
+    pub fn set_cihaz(&self, giris: Option<String>, cikis: Option<String>) {
+        let mut secili = self.shared.cihaz_secili.lock().unwrap();
+        let mut c = self.shared.cihaz_iste.lock().unwrap();
+        if secili.0 != giris {
+            c.0 = Some(giris.clone());
+        }
+        if secili.1 != cikis {
+            c.1 = Some(cikis.clone());
+        }
+        *secili = (giris, cikis);
+    }
+    /// Açık mikrofon ve hoparlörün adı
+    pub fn cihaz_adlari(&self) -> (String, String) {
+        self.shared.cihaz_adlari.lock().unwrap().clone()
+    }
+    /// Ses kalitesi, gürültü bastırma ve otomatik yükseltme; bir sonraki karede uygulanır.
+    /// Ghost'ta bit hızı değişmez (her paket aynı boyutta kalmalı).
+    pub fn set_ses(&self, mut v: CanliSes) {
+        let mut s = self.shared.ses.lock().unwrap();
+        if self.shared.ghost {
+            v.bitrate_kbps = s.bitrate_kbps;
+        }
+        v.bitrate_kbps = v.bitrate_kbps.clamp(6, 256);
+        if *s != v {
+            *s = v;
+            self.shared.ses_dirty.store(true, Ordering::Release);
+        }
     }
     /// Ses efektini değiştirir; yumuşak geçişle bir sonraki karede uygulanır.
     pub fn set_voice(&self, v: VoiceSettings) {
@@ -1605,6 +1658,7 @@ fn device_loop(
         let (os, or, oname) = cikis(outp.as_deref())?;
         Ok((is, os, DeviceInfo { input_name: iname, input_rate: ir, output_name: oname, output_rate: or }))
     })();
+    let (mut inp, mut outp) = (inp, outp);
     match opened {
         Ok((is, os, info)) => {
             let _ = tx.send(Ok(info));
@@ -1612,6 +1666,37 @@ fn device_loop(
             let mut dene = Instant::now();
             while s.running.load(Ordering::Relaxed) {
                 thread::sleep(Duration::from_millis(100));
+                // Kullanıcı görüşmede başka cihaz seçti: yenisi açılırsa eskisi kapanır, açılamazsa eskisi kalır.
+                let (yeni_g, yeni_c) = std::mem::take(&mut *s.cihaz_iste.lock().unwrap());
+                if let Some(ad) = yeni_g {
+                    let eski = is.take();
+                    drop(eski); // aynı cihaz bazı sürücülerde iki kez açılamaz
+                    match giris(ad.as_deref()) {
+                        Ok((x, _, adi)) => {
+                            is = Some(x);
+                            inp = ad;
+                            s.cihaz_adlari.lock().unwrap().0 = adi;
+                        }
+                        Err(e) => {
+                            (s.events)(Event::Warning(format!("Mikrofon açılamadı: {e}")));
+                            is = giris(inp.as_deref()).or_else(|_| giris(None)).ok().map(|x| x.0);
+                        }
+                    }
+                }
+                if let Some(ad) = yeni_c {
+                    drop(os.take());
+                    match cikis(ad.as_deref()) {
+                        Ok((x, _, adi)) => {
+                            os = Some(x);
+                            outp = ad;
+                            s.cihaz_adlari.lock().unwrap().1 = adi;
+                        }
+                        Err(e) => {
+                            (s.events)(Event::Warning(format!("Hoparlör açılamadı: {e}")));
+                            os = cikis(outp.as_deref()).or_else(|_| cikis(None)).ok().map(|x| x.0);
+                        }
+                    }
+                }
                 // Cihaz koptu (kulaklık çıkarıldı, sürücü yeniden başladı, Bluetooth kesildi): görüşme susup kalmasın.
                 // Aynı cihaz dönmediyse Windows'un varsayılanı açılır.
                 if koptu.iter().any(|k| k.load(Ordering::Relaxed)) && dene.elapsed() > Duration::from_millis(700) {
@@ -1693,7 +1778,7 @@ fn capture_loop(
     mut cons: ringbuf::HeapCons<f32>,
     in_rate: u32,
     mut enc: Encoder,
-    denoise: bool,
+    mut denoise: bool,
     use_agc: bool,
     mut es: Option<yanki::Esitleyici>,
 ) {
@@ -1774,6 +1859,26 @@ fn capture_loop(
             }
             if s.voice_dirty.swap(false, Ordering::Acquire) {
                 voice.set(*s.voice.lock().unwrap());
+            }
+            if s.ses_dirty.swap(false, Ordering::Acquire) {
+                let v = *s.ses.lock().unwrap();
+                if !s.ghost {
+                    enc.set_bitrate(v.bitrate_kbps);
+                }
+                if v.agc != agc.is_some() {
+                    agc = v.agc.then(Agc::new);
+                }
+                if v.denoise && dfn.is_none() {
+                    // Model iş parçacıkları arasında taşınamaz: burada kurulur (görüşme başında olduğu gibi).
+                    // Bu sürede gelen ses tamponda bekler, kaybolmaz.
+                    match crate::denoise::Uyuyan::new(NOISE_ATTEN_DB) {
+                        Ok(d) => dfn = Some(d),
+                        Err(e) => (s.events)(Event::Warning(format!("{e}; daha basit gürültü bastırma kullanılıyor"))),
+                    }
+                } else if !v.denoise {
+                    dfn = None;
+                }
+                denoise = v.denoise;
             }
 
             if s.muted.load(Ordering::Relaxed) {

@@ -56,13 +56,17 @@ function saklananDosya(m, urls) {
     try { if (await invoke("gecmis_dosya_kaydet", { kopya: m.kopya, ad: f.ad })) toast("Dosya kaydedildi."); } catch (e) { toast(String(e), "warn"); }
   }));
   if (f.gorsel) {
+    // Yeri baştan ayrılır: geç yüklenen görsel okunan yeri kaydırmasın
+    const cerceve = el("div", "fimg");
+    cerceve.innerHTML = `<svg><use href="#i-image"/></svg>`;
+    card.prepend(cerceve);
     invoke("gecmis_dosya_bayt", { kopya: m.kopya }).then((b) => {
       const url = URL.createObjectURL(new Blob([b], { type: f.mime }));
       urls.push(url);
       const img = new Image();
       img.alt = "";
+      img.onload = () => cerceve.replaceChildren(img);
       img.src = url;
-      card.prepend(img);
     }).catch(() => {});
   }
   return card;
@@ -183,6 +187,9 @@ async function gecmisAc(o) {
   m.scrollTop = m.scrollHeight;
 }
 
+/** Sohbet geçmişinin ayrı ayrı açılıp kapanan görüşme türleri */
+const GECMIS_TURLER = ["oda", "ekip", "hat", "kod"];
+
 async function gecmisBoyutYaz() {
   try {
     const d = await invoke("veri_durum");
@@ -190,7 +197,8 @@ async function gecmisBoyutYaz() {
     $("gecmis-acik").checked = d.gecmis.acik;
     $("gecmis-dosya").checked = d.gecmis.dosyalar;
     $("gecmis-sure").value = String(d.gecmis.gun);
-    for (const x of ["gecmis-dosya", "gecmis-sure"]) $(x).disabled = !d.gecmis.acik;
+    for (const k of GECMIS_TURLER) $("gecmis-" + k).checked = d.gecmis[k];
+    for (const x of ["gecmis-dosya", "gecmis-sure", ...GECMIS_TURLER.map((k) => "gecmis-" + k)]) $(x).disabled = !d.gecmis.acik;
     put($("gecmis-ac").lastElementChild, d.gecmis_boyut ? t("Geçmişi aç ({0})", fmtSize(d.gecmis_boyut)) : t("Geçmişi aç"));
     $("gecmis-ac").disabled = !d.gecmis_boyut;
     gz.boyut = d.gecmis_boyut;
@@ -201,11 +209,12 @@ async function gecmisBoyutYaz() {
 
 async function gecmisAyarla() {
   const yeni = { acik: $("gecmis-acik").checked, dosyalar: $("gecmis-dosya").checked, gun: Number($("gecmis-sure").value) };
+  for (const k of GECMIS_TURLER) yeni[k] = $("gecmis-" + k).checked;
   const eski = gz.ayar.gun;
   if (gz.boyut && yeni.gun && (!eski || yeni.gun < eski)
     && !(await onayla("Eski mesajlar silinsin mi?", t("{0} günden eski kayıtlı mesajlar ve dosyaları şimdi silinir. Geri alınamaz.", yeni.gun), "Sil"))) yeni.gun = eski;
   try { await invoke("gecmis_ayar", { ayar: yeni }); } catch (e) { toast(String(e), "warn"); }
-  gecmisBoyutYaz();
+  await gecmisBoyutYaz();
 }
 
 // ── Dışa / içe aktarma ───────────────────────────────────────
@@ -287,7 +296,7 @@ async function yokEt() {
 async function veriBasla() {
   for (const d of document.querySelectorAll("dialog")) pencereKur(d);
   $("g-ayar").addEventListener("click", () => { gecmisBoyutYaz(); $("uyg-ayar").showModal(); });
-  for (const x of ["gecmis-acik", "gecmis-dosya", "gecmis-sure"]) $(x).addEventListener("change", gecmisAyarla);
+  for (const x of ["gecmis-acik", "gecmis-dosya", "gecmis-sure", ...GECMIS_TURLER.map((k) => "gecmis-" + k)]) $(x).addEventListener("change", gecmisAyarla);
   $("gecmis-ac").addEventListener("click", () => { gecmisListe(); $("gecmis").showModal(); });
   $("gecmis").addEventListener("close", () => { gz.jeton++; gecmisUrlBirak(); $("gp-mesajlar").replaceChildren(); gecmisBoyutYaz(); });
   $("gp-geri").addEventListener("click", gecmisListe);

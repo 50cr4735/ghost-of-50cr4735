@@ -326,7 +326,8 @@ async function joinRoom(kur) {
 
 // Adın baş harfleri ve addan türetilen sabit bir renk.
 function initials(name) {
-  const w = name.trim().split(/\s+/).filter(Boolean);
+  // Harfle başlamayan parçalar ("(iş)", "-") baş harf olmasın
+  const w = name.trim().split(/\s+/).map((x) => x.replace(/^[^\p{L}\p{N}]+/u, "")).filter(Boolean);
   const s = w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || "?").slice(0, 2);
   return s.toLocaleUpperCase("tr");
 }
@@ -602,8 +603,15 @@ function fileCard(f) {
   const fill = el("i");
   bar.append(fill);
   bar.hidden = true;
+  // Görsel: yeri baştan ayrılır, inince çerçeveye sığdırılır (sohbet kaymaz)
+  let cerceve = null;
+  if (f.gorsel) {
+    cerceve = el("div", "fimg");
+    cerceve.innerHTML = `<svg><use href="#i-image"/></svg>`;
+    card.append(cerceve);
+  }
   card.append(row, bar);
-  chat.files.set(f.id, { f, card, sub, btns, bar, fill, durum: null, img: false });
+  chat.files.set(f.id, { f, card, cerceve, sub, btns, bar, fill, durum: null, img: false });
   return card;
 }
 
@@ -655,11 +663,9 @@ async function loadImage(x, id) {
     const img = new Image();
     img.alt = "";
     img.title = t("Büyük aç");
-    const stick = nearBottom();
-    img.onload = () => scrollChat(stick);
+    img.onload = () => x.cerceve.replaceChildren(img);
     img.src = url;
     img.addEventListener("click", () => invoke("dosya_ac", { id, klasor: false }).catch(() => {}));
-    x.card.prepend(img);
   } catch {
     x.img = false;
   }
@@ -995,11 +1001,26 @@ function nextFx(dir) {
   toast(t("Ses efekti: {0}", fxAdi()));
 }
 
-// Efekt kartı tek bir öğedir: kurulumda formun altında, görüşmede kontrollerin altında durur.
+// Efekt ve ses ayarları kartları tek birer öğedir: kurulumda formun altında, görüşmede kontrollerin altında durur.
+// Görüşmede yankı engelleme değişmez (görüşme başında kurulur); Ghost'ta ses kalitesi de (paketler hep aynı boyutta).
+const ayarYeri = document.createComment("ses ayarları");
 function placeFx(call) {
-  if (call) ui.gorusme.querySelector(".controls").after(ui.sesKart);
-  else ui.ayarlar.before(ui.sesKart);
+  if (call) {
+    if (!ayarYeri.parentNode) ui.ayarlar.before(ayarYeri);
+    ui.gorusme.querySelector(".controls").after(ui.sesKart, ui.ayarlar);
+    ui.ayarlar.open = false;
+  } else {
+    ayarYeri.replaceWith(ui.sesKart, ui.ayarlar);
+  }
   ui.deneSatir.hidden = call;
+  ui.yanki.disabled = call;
+  ui.yanki.closest("label").title = call ? t("Yankı engelleme görüşmeden önce ayarlanır.") : "";
+  ui.bitrate.disabled = call && ghost;
+}
+
+/** Görüşme sürerken seçilen cihazı ve ses ayarlarını hemen uygular. */
+function sesCanli() {
+  if (inCall) invoke("ses_canli", { ayarlar: settings() }).catch((e) => toast(String(e), "warn"));
 }
 
 async function setTesting(on) {
@@ -1663,6 +1684,7 @@ for (const el of [ui.giris, ui.cikis, ui.gurultu, ui.agc]) {
 }
 ui.hedef.addEventListener("input", () => { ui.hedef.removeAttribute("aria-invalid"); showError(""); });
 for (const el of [ui.giris, ui.cikis, ui.bitrate, ui.gurultu, ui.agc, ui.yanki]) el.addEventListener("change", saveSettings);
+for (const el of [ui.giris, ui.cikis, ui.bitrate, ui.gurultu, ui.agc]) el.addEventListener("change", sesCanli);
 
 // Kaydırıcı: her harekette değil, kare başına en fazla bir komut gönder.
 let volRaf = 0;

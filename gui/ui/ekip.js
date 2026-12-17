@@ -29,6 +29,7 @@ async function ekipYenile() {
   for (const b of d.bildirimler) {
     if (b.tur === "katildi") toast(t("{0}, {1} ekibine katıldı", b.ad, b.ekip));
     else if (b.tur === "ayrildi") toast(t("{0}, {1} ekibinden ayrıldı", b.ad, b.ekip));
+    else if (b.tur === "mesaj" && !(rh.dm && $("dm-ad").textContent === b.ad)) dmBildir(b);
   }
   ekipCiz();
   hatCiz(d.hat);
