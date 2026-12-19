@@ -10,12 +10,6 @@
 <body>
   <!-- Tek bir SVG simge sayfası: her simge bir kez tanımlanır, <use> ile çağrılır -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <defs>
-      <linearGradient id="g-accent" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#00f0ff"/><stop offset="1" stop-color="#00d2b4"/>
-      </linearGradient>
-    </defs>
-    <symbol id="i-logo" viewBox="0 0 24 24"><g fill="url(#g-accent)"><rect x="1.9" y="9" width="2.6" height="6" rx="1.3"/><rect x="6.3" y="6.5" width="2.6" height="11" rx="1.3"/><rect x="10.7" y="3.5" width="2.6" height="17" rx="1.3"/><rect x="15.1" y="6.5" width="2.6" height="11" rx="1.3"/><rect x="19.5" y="9" width="2.6" height="6" rx="1.3"/></g></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
@@ -147,13 +141,15 @@
     <label class="toggle"><input type="checkbox" id="muzik" checked><span class="sw"></span><span class="t">Fon müziği<small>Görüşme başlayana kadar çalar; her modun kendi müziği var</small></span></label>
     <label class="toggle"><input type="checkbox" id="oto-guncel" checked><span class="sw"></span><span class="t">Açılışta güncelleme denetimi<small>Uygulama açılınca GitHub'a yeni sürüm sorulur (Tor'dan geçmez)</small></span></label>
     <label class="toggle"><input type="checkbox" id="hat-al" checked><span class="sw"></span><span class="t">Doğrudan aramaları al<small>Kapalıyken GOS buluşma sunucularına yalnızca sen ararken bağlanır; seni kimse arayamaz</small></span></label>
-    <label class="toggle"><input type="checkbox" id="oto-baslat" checked><span class="sw"></span><span class="t">Windows ile başla<small id="oto-baslat-not">Bilgisayar açılınca GOS pencere açmadan, saatin yanındaki simgede başlar</small></span></label>
+    <label class="toggle"><input type="checkbox" id="oto-baslat" checked><span class="sw"></span><span class="t"><span class="yalniz-win">Windows ile başla</span><span class="yalniz-linux">Oturum açılınca başla</span><small id="oto-baslat-not">Bilgisayar açılınca GOS pencere açmadan, saatin yanındaki simgede başlar</small></span></label>
 
-    <h3>Kısayollar</h3>
-    <p class="ua-not">Görüşmedeyken çalışır; GOS arka planda ya da oyun açıkken de. Görüntü ve kayıt, ekranın sağ altında çıkan pencereden sohbete paylaşılır; seçim yapmazsan silinir.</p>
-    <div class="ua-satir"><span>Ekran görüntüsü</span><button id="tus-goruntu" class="tus" type="button" translate="no"></button></div>
-    <div class="ua-satir"><span>Video kaydı (başlat / bitir)</span><button id="tus-kayit" class="tus" type="button" translate="no"></button></div>
-    <p id="tus-not" class="ua-not">Değiştirmek için tıkla ve yeni tuşa bas. Esc vazgeçer, Backspace kısayolu kapatır.</p>
+    <div class="yalniz-win">
+      <h3>Kısayollar</h3>
+      <p class="ua-not">Görüşmedeyken çalışır; GOS arka planda ya da oyun açıkken de. Görüntü ve kayıt, ekranın sağ altında çıkan pencereden sohbete paylaşılır; seçim yapmazsan silinir.</p>
+      <div class="ua-satir"><span>Ekran görüntüsü</span><button id="tus-goruntu" class="tus" type="button" translate="no"></button></div>
+      <div class="ua-satir"><span>Video kaydı (başlat / bitir)</span><button id="tus-kayit" class="tus" type="button" translate="no"></button></div>
+      <p id="tus-not" class="ua-not">Değiştirmek için tıkla ve yeni tuşa bas. Esc vazgeçer, Backspace kısayolu kapatır.</p>
+    </div>
 
     <h3>Sohbet geçmişi</h3>
     <label class="toggle"><input type="checkbox" id="gecmis-acik" checked><span class="sw"></span><span class="t">Sohbet geçmişini kaydet<small>Yalnızca bu bilgisayarda, şifreli durur. Ghost sohbetleri hiçbir zaman kaydedilmez</small></span></label>
@@ -168,7 +164,8 @@
     <button id="gecmis-ac" class="btn soft" type="button"><svg><use href="#i-chat"/></svg><span>Geçmişi aç</span></button>
 
     <h3>Verilerin</h3>
-    <p class="ua-not">Adın, görselin, ayarların, ekiplerin ve anahtarların bu şifreli dosyada durur. Uygulamayı taşırsan dosyayı da yanında taşı:</p>
+    <p class="ua-not yalniz-win">Adın, görselin, ayarların, ekiplerin ve anahtarların bu şifreli dosyada durur. Uygulamayı taşırsan dosyayı da yanında taşı:</p>
+    <p class="ua-not yalniz-linux">Adın, görselin, ayarların, ekiplerin ve anahtarların bu şifreli dosyada durur:</p>
     <code id="veri-yol" class="ua-yol" translate="no"></code>
     <div class="ua-ikili">
       <button id="veri-disa" class="btn soft" type="button"><svg><use href="#i-open"/></svg><span>Dışa aktar</span></button>
@@ -208,12 +205,14 @@
       <li>Adın, görselin, ayarların, kimliğin ve bütün anahtarların</li>
       <li>Sohbet geçmişi ve saklanan dosyalar</li>
       <li>Ekiplerin: hepsinden ayrılırsın, geri dönmek için yeni davet gerekir</li>
-      <li>Windows ile başlama kaydı, geçici dosyalar ve önbellek</li>
+      <li class="yalniz-win">Windows ile başlama kaydı, geçici dosyalar ve önbellek</li>
+      <li class="yalniz-linux">Oturum açılınca başlama kaydı, geçici dosyalar ve önbellek</li>
     </ul>
     <p id="yo-ghost" class="ua-not uyari" hidden>Ghost modundasın, sunuculara bağlanılmaz: ekiptekiler seni listede çevrimdışı görmeyi sürdürür. Ayrıldığını görmeleri için önce Normal moda geç.</p>
     <label class="toggle"><input type="checkbox" id="yo-model" checked><span class="sw"></span><span class="t">Eklediğim AI seslerini ve RVC paketini de sil</span></label>
     <label class="toggle"><input type="checkbox" id="yo-inen"><span class="sw"></span><span class="t">Sohbetten inen dosyaları da sil<small>İndirilenler'deki "Ghost of 50cr4735" klasörü</small></span></label>
-    <p class="ua-not">Dışa aktardığın yedekler, Windows'un kendi yedekleri ve arkadaşlarının bilgisayarındakiler silinmez.</p>
+    <p class="ua-not yalniz-win">Dışa aktardığın yedekler, Windows'un kendi yedekleri ve arkadaşlarının bilgisayarındakiler silinmez.</p>
+    <p class="ua-not yalniz-linux">Dışa aktardığın yedekler, sistem yedeklerin ve arkadaşlarının bilgisayarındakiler silinmez.</p>
     <label class="field"><span id="yo-soz-ad" translate="no"></span><input id="yo-soz" autocomplete="off" spellcheck="false"></label>
     <p id="yo-hata" class="err" hidden></p>
     <button id="yo-et" class="btn danger" type="button" disabled><svg><use href="#i-x"/></svg><span>Varlığımı yok et</span></button>
@@ -277,7 +276,7 @@
       <span class="simge"><img src="img/logo.png" alt=""></span>
       <b>Normal</b>
       <span class="alt">Performans ve kalite</span>
-      <span class="ozet"><span>En düşük gecikme</span><span>Akıcı ekran paylaşımı</span><span>Oda, ekip ve doğrudan arama</span></span>
+      <span class="ozet"><span>En düşük gecikme</span><span class="yalniz-win">Akıcı ekran paylaşımı</span><span>Oda, ekip ve doğrudan arama</span></span>
       <span class="sec">Seç</span>
     </button>
     <button id="sc-ghost" class="yan yan-ghost" type="button">
@@ -461,7 +460,7 @@
               <div class="ai-baslik" translate="no">Beatrice 2</div>
               <div id="ai-sesler" class="fx-grid ai-grid" role="radiogroup" aria-label="Beatrice 2"></div>
             </div>
-            <div>
+            <div class="yalniz-win">
               <div class="ai-baslik" translate="no">RVC</div>
               <div id="rvc-sesler" class="fx-grid ai-grid" role="radiogroup" aria-label="RVC"></div>
             </div>
@@ -474,7 +473,7 @@
               <button id="ai-sec" class="btn soft" type="button">2. İndirdiğim dosyayı seç</button>
             </div>
           </div>
-          <div id="rvc-kutu" class="ai-kutu" hidden>
+          <div id="rvc-kutu" class="ai-kutu yalniz-win" hidden>
             <b translate="no">RVC</b>
             <p>RVC sesleri ekran kartında çalışır ve sesine ~150 ms gecikme ekler. Güçlü bir ekran kartı ister.</p>
             <p id="rvc-yazi"></p>
@@ -594,12 +593,12 @@
         <ul id="ipuclari" class="tips" hidden>
           <li>İkiniz de birbirinin kodunu girmelisiniz.</li>
           <li>Program kapanıp açıldıysa kodlar değişir; yeni kodları paylaşın.</li>
-          <li data-i18n>Windows Güvenlik Duvarı sorduysa <b>İzin ver</b> deyin.</li>
+          <li data-i18n class="yalniz-win">Windows Güvenlik Duvarı sorduysa <b>İzin ver</b> deyin.</li>
           <li>Mobil veri (hotspot) yerine ev Wi-Fi'ı deneyin.</li>
         </ul>
       </div>
 
-      <div id="yayin-kart" class="card share in-call">
+      <div id="yayin-kart" class="card share in-call yalniz-win">
         <div class="share-head"><svg><use href="#i-screen"/></svg><span>Ekran paylaşımı</span></div>
         <ul id="yayinlar" class="streams" aria-label="Ekranını paylaşanlar" hidden></ul>
         <button id="paylas" class="btn soft" type="button"><svg><use href="#i-screen"/></svg><span>Ekranını paylaş</span></button>

@@ -7,7 +7,7 @@
 <img src="docs/img/banner-tr.webp" alt="GOS: verilerin sende kalsın. Reklam yok, ücret yok, hesap yok." width="100%">
 
 ### [⬇ GOS.exe'yi indir](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
-Windows 10/11 · ücretsiz ve açık kaynak (MIT)
+Windows 10/11 · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · ücretsiz ve açık kaynak (MIT)
 
 <table><tr>
 <td valign="top" width="33%"><h3 align="center">VERİLERİN SENDE KALSIN</h3><p align="center">Hesap yok, kendi sunucumuz yok. Ses, yazışma ve dosyalar uçtan uca şifreli olarak doğrudan bilgisayardan bilgisayara gider.</p></td>
@@ -38,8 +38,15 @@ kendi klasörlerinden birine koy (ör. `Belgeler\GOS`).
 - **Güvenlik duvarı:** Windows sorarsa **İzin ver**'i seç; yoksa görüşme bağlanamaz.
 - **Güncelleme:** yeni sürüm çıkınca uygulama açılışta haber verir; istersen *Güncelle*'ye basarsın.
 - Her sürüm bu deponun kaynak kodundan GitHub Actions ile derlenir (bkz. `.github/workflows/release.yml`); sürüm
-  notlarında exe'nin SHA-256 özeti yazar. Şimdilik yalnızca Windows destekleniyor; diğer platformların indirmeleri
-  ileride buraya eklenecek.
+  notlarında her dosyanın SHA-256 özeti yazar.
+
+**Linux (64 bit):** **[GOS-x86_64.AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)** dosyasını indir, çalıştırılabilir yap (`chmod +x GOS-x86_64.AppImage`
+ya da *Özellikler → Program olarak çalıştırmaya izin ver*) ve çalıştır. Windows sürümü gibi kendini günceller. Ubuntu,
+Debian ya da Linux Mint'te bunun yerine [sürüm sayfasındaki](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest) `.deb` paketini kurabilirsin
+(`sudo apt install ./GOS_<sürüm>_amd64.deb`); o, yeni `.deb` kurularak güncellenir. Görüşme, Ghost modu, sohbet, dosya,
+ekip, doğrudan arama ve Beatrice 2 AI sesleri çalışır; ekran paylaşımı, F12/F10 kısayolları ve RVC sesleri şimdilik
+yalnızca Windows'ta var. Tepsi simgesi için AppIndicator desteği gerekir (GNOME'da "AppIndicator and KStatusNotifierItem
+Support" eklentisi).
 
 ## Nedir?
 
@@ -135,7 +142,7 @@ aynı sürümle bir etiket gönder (`git tag v0.2.0`, `git push origin v0.2.0`).
 ve `GOS.exe` ekli sürümü (Release) oluşturur (~20–30 dakika). Etiket `gui/Cargo.toml`'daki sürümle
 uyuşmazsa iş akışı reddeder.
 
-Sürüm oluşunca exe'yi indirip imzala: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`.
+Sürüm oluşunca exe'yi indirip imzala: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`; AppImage'ı da: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS-x86_64.AppImage linux` (`imzalar/v1.2.0-linux.sig` yazılır).
 Oluşan `imzalar/v1.2.0.sig` dosyasını `main` dalına gönder; gönderilene kadar uygulama "henüz imzalanmadı" der.
 Anahtar `%USERPROFILE%\.ghost50-imza` klasöründedir: yedekle, depoya koyma. Çatallıyorsan (fork) `-- anahtar` ile kendininkini üret.
 
@@ -425,7 +432,9 @@ GOS'un senin hakkında bildiği her şey (kullanıcı adın, görselin, ayarlar�
 sürümü ilk açışında buraya taşınır. AI ses modelleri ve RVC paketi büyük olduğu için o LocalAppData klasöründe kalır.
 
 Dosya rastgele bir anahtarla, o anahtar da Windows hesabınla (DPAPI) şifrelenir: dosyayı doğrudan başka bir bilgisayara
-kopyalamak işe yaramaz. Taşımak için:
+kopyalamak işe yaramaz. Linux'ta dosya `~/.local/share/com.mokoko.app` klasöründedir; anahtarı, yalnızca senin kullanıcının
+okuyabildiği ayrı bir anahtar dosyasıyla (`~/.config/com.mokoko.app/hesap.anahtar`) sarılır, yani veri klasörünü tek başına
+kopyalamak da işe yaramaz. Taşımak için:
 
 - **Dışa aktar:** bilgilerini ve istersen sohbet geçmişini, seçtiğin bir parolayla şifrelenmiş tek bir dosyaya koyar (Argon2id,
   256 MB + XChaCha20-Poly1305). Bu dosya **senin kimliğindir**: dosyayı ve parolasını bilen biri ekiplerinde senin yerine

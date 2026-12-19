@@ -18,6 +18,10 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 mod aises;
+#[cfg(windows)]
+mod anlik;
+#[cfg(not(windows))]
+#[path = "anlik_yok.rs"]
 mod anlik;
 mod destek;
 mod dm;
@@ -32,6 +36,10 @@ mod sponsor_liste;
 #[cfg(windows)]
 mod uyku;
 mod veri;
+#[cfg(windows)]
+mod yayin;
+#[cfg(not(windows))]
+#[path = "yayin_yok.rs"]
 mod yayin;
 
 /// Arayüzün seçili dili (0 Türkçe, 1 English, 2 Deutsch, 3 Русский, 4 中文): pencere ve dosya seçme başlıkları için.
@@ -1010,6 +1018,8 @@ fn tehlikeli(p: &std::path::Path) -> bool {
     [
         "exe", "msi", "bat", "cmd", "com", "scr", "pif", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta",
         "lnk", "reg", "jar", "cpl", "msc", "dll", "sys", "appx", "msix", "url", "iso", "img", "vhd", "vhdx",
+        // Linux
+        "sh", "bash", "zsh", "desktop", "appimage", "run", "bin", "deb", "rpm", "py", "pl", "so", "elf", "flatpakref",
     ]
     .contains(&ext.as_str())
 }
@@ -1019,14 +1029,88 @@ fn tehlikeli(p: &std::path::Path) -> bool {
 async fn dosya_ac(state: State<'_, AppState>, id: String, klasor: bool) -> Result<(), String> {
     let c = chat_of(&state)?;
     let p = c.file_path(parse_id(&id)?).ok_or("Dosya henüz inmedi")?;
-    let mut cmd = std::process::Command::new("explorer");
     if klasor || tehlikeli(&p) {
-        cmd.arg(format!("/select,{}", p.display()));
-    } else {
-        cmd.arg(&p);
+        return klasorde_goster(&p);
     }
-    cmd.spawn().map_err(|e| e.to_string())?;
+    sistemde_ac(&p)
+}
+
+/// Dosyayı dosya yöneticisinde seçili gösterir.
+#[cfg(windows)]
+fn klasorde_goster(p: &std::path::Path) -> Result<(), String> {
+    let c = std::process::Command::new("explorer").arg(format!("/select,{}", p.display())).spawn().map_err(|e| e.to_string())?;
+    bekle_arkada(c);
     Ok(())
+}
+
+/// Dosyayı dosya yöneticisinde seçili gösterir (freedesktop FileManager1); olmazsa klasörünü açar.
+#[cfg(not(windows))]
+fn klasorde_goster(p: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut uri = String::from("file://");
+    for &b in p.as_os_str().as_bytes() {
+        // Virgül dbus-send'de dizi ayırıcısıdır: o da kodlanır.
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            uri.push(b as char);
+        } else {
+            uri.push_str(&format!("%{b:02X}"));
+        }
+    }
+    let gosterdi = sistem_komutu("dbus-send")
+        .args(["--session", "--print-reply", "--reply-timeout=3000", "--dest=org.freedesktop.FileManager1", "--type=method_call"])
+        .args(["/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems"])
+        .arg(format!("array:string:{uri}"))
+        .arg("string:")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if gosterdi {
+        return Ok(());
+    }
+    sistemde_ac(p.parent().unwrap_or(p))
+}
+
+/// Adresi ya da dosyayı sistemin varsayılan programıyla açar.
+pub(crate) fn sistemde_ac(hedef: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
+    #[cfg(windows)]
+    let mut c = std::process::Command::new("explorer");
+    #[cfg(not(windows))]
+    let mut c = sistem_komutu("xdg-open");
+    bekle_arkada(c.arg(hedef).spawn().map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+/// Başlatılan programın bitişini arkada bekler (Linux'ta beklenmeyen süreç "zombi" olarak kalır).
+fn bekle_arkada(mut c: std::process::Child) {
+    std::thread::spawn(move || {
+        let _ = c.wait();
+    });
+}
+
+/// Sistemin bir programı. AppImage içinden çalışırken paketin kendi klasörleri (kütüphaneler, GTK modülleri)
+/// o programa geçmesin: yoksa tarayıcı, curl ya da dosya yöneticisi yanlış kütüphaneyle açılıp çökebilir.
+/// Windows'ta düz bir `Command::new`'dur.
+pub(crate) fn sistem_komutu(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut c = std::process::Command::new(program);
+    #[cfg(target_os = "linux")]
+    if let Some(kok) = std::env::var_os("APPDIR").filter(|_| std::env::var_os("APPIMAGE").is_some()) {
+        let kok = kok.to_string_lossy().into_owned();
+        for (ad, deger) in std::env::vars_os() {
+            let deger = deger.to_string_lossy();
+            if kok.len() < 2 || !deger.contains(&kok) {
+                continue;
+            }
+            let kalan: Vec<&str> = deger.split(':').filter(|p| !p.is_empty() && !p.starts_with(&kok)).collect();
+            if kalan.is_empty() {
+                c.env_remove(&ad);
+            } else {
+                c.env(&ad, kalan.join(":"));
+            }
+        }
+    }
+    c
 }
 
 #[tauri::command]
@@ -1131,7 +1215,22 @@ fn panoya_kopyala(metin: String) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let _ = metin;
+        use std::io::Write;
+        use std::process::Stdio;
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let adaylar: [(&str, &[&str]); 3] = [("wl-copy", &[]), ("xclip", &["-selection", "clipboard"]), ("xsel", &["--clipboard", "--input"])];
+        for (p, a) in adaylar {
+            if p == "wl-copy" && !wayland {
+                continue;
+            }
+            let Ok(mut child) = sistem_komutu(p).args(a).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { continue };
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(metin.as_bytes());
+            }
+            if child.wait().is_ok_and(|s| s.success()) {
+                return true;
+            }
+        }
         false
     }
 }
@@ -1158,6 +1257,22 @@ const T_CIKIS: [&str; 5] = ["Çıkış", "Quit", "Beenden", "Выход", "退�
 /// Tepsi simgesi kurulduysa true: ancak o zaman pencereyi kapatmak gizlemek olur
 /// (simge yoksa pencere gizlenirse uygulamaya geri dönülemezdi).
 static TEPSI_VAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Simge gerçekten görünebilir mi? Linux'ta simge, masaüstünde tepsi alanı olmasa da (ör. eklentisiz GNOME)
+/// hatasız kurulur; alanın olup olmadığını StatusNotifierWatcher adı söyler.
+fn tepsi_var() -> bool {
+    if !TEPSI_VAR.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    #[cfg(windows)]
+    return true;
+    #[cfg(not(windows))]
+    sistem_komutu("dbus-send")
+        .args(["--session", "--print-reply", "--reply-timeout=1000", "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus"])
+        .args(["org.freedesktop.DBus.NameHasOwner", "string:org.kde.StatusNotifierWatcher"])
+        .output()
+        .map_or(true, |o| !o.status.success() || String::from_utf8_lossy(&o.stdout).contains("boolean true"))
+}
+
 /// "Çıkış" seçildi: artık kapatma isteği engellenmez.
 static CIKILIYOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1217,7 +1332,7 @@ fn tepsi_kur(app: &AppHandle) -> tauri::Result<()> {
 /// Giriş ekranındaki GitHub bağlantısı: projenin sayfasını varsayılan tarayıcıda açar (adres sabittir).
 #[tauri::command]
 fn github_ac() -> Result<(), String> {
-    std::process::Command::new("explorer").arg(GITHUB).spawn().map(|_| ()).map_err(|e| e.to_string())
+    sistemde_ac(GITHUB)
 }
 
 /// Sponsor parşömenindeki bağlantılar. Adresler burada sabittir: arayüz yalnızca hangisini açacağını söyler.
@@ -1242,7 +1357,7 @@ fn sponsor_ac(hedef: String) -> Result<(), String> {
     if sponsor::site(&adres).is_none() {
         return Err("Bilinmeyen bağlantı".into());
     }
-    std::process::Command::new("explorer").arg(adres).spawn().map(|_| ()).map_err(|e| e.to_string())
+    sistemde_ac(adres)
 }
 
 /// Tek kopya: aynı anda yalnızca bir uygulama çalışır. İkinci kez açılınca ilkine
@@ -1298,6 +1413,89 @@ mod tek {
     }
 }
 
+/// Tek kopya (Linux): kullanıcıya özel bir Unix soketi. İlk kopya dinler; ikinci kopya bağlanıp "goster" der.
+#[cfg(not(windows))]
+mod tek {
+    use std::io::{Read, Write};
+    use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+    use std::time::Duration;
+
+    pub struct Olay(UnixListener);
+
+    pub enum Durum {
+        Ilk(Olay),
+        Ikinci,
+    }
+
+    /// `$XDG_RUNTIME_DIR` yalnızca kullanıcının kendisine açıktır; yoksa kullanıcı numarasıyla adlandırılmış soyut soket.
+    fn adres() -> std::io::Result<(SocketAddr, Option<std::path::PathBuf>)> {
+        if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).filter(|d| d.is_dir()) {
+            let yol = d.join("ghost50cr4735.sock");
+            return Ok((SocketAddr::from_pathname(&yol)?, Some(yol)));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::linux::net::SocketAddrExt;
+            use std::os::unix::fs::MetadataExt;
+            let uid = std::fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0);
+            Ok((SocketAddr::from_abstract_name(format!("Ghost50cr4735-goster-{uid}"))?, None))
+        }
+        #[cfg(not(target_os = "linux"))]
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    /// Güncellemeden sonra: eski sürüm kapanana kadar (en fazla 15 sn) bekler.
+    pub fn surec_bitsin(pid: u32) {
+        let p = std::path::PathBuf::from(format!("/proc/{pid}"));
+        for _ in 0..150 {
+            if !p.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn haber_ver(a: &SocketAddr, goster: bool) -> bool {
+        let Ok(mut s) = UnixStream::connect_addr(a) else { return false };
+        if goster {
+            let _ = s.write_all(b"goster");
+        }
+        true
+    }
+
+    pub fn baslat(goster: bool) -> Option<Durum> {
+        let (a, yol) = adres().ok()?;
+        for _ in 0..2 {
+            match UnixListener::bind_addr(&a) {
+                Ok(l) => return Some(Durum::Ilk(Olay(l))),
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                    if haber_ver(&a, goster) {
+                        return Some(Durum::Ikinci);
+                    }
+                    // Önceki kopya çöktü, soket dosyası kaldı: silip yeniden dene.
+                    std::fs::remove_file(yol.as_ref()?).ok()?;
+                }
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+
+    impl Olay {
+        /// Biri uygulamayı yeniden açana kadar bekler.
+        pub fn bekle(&self) -> bool {
+            loop {
+                let Ok((mut s, _)) = self.0.accept() else { return false };
+                let mut b = [0u8; 6];
+                let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
+                if s.read_exact(&mut b).is_ok() && &b == b"goster" {
+                    return true;
+                }
+            }
+        }
+    }
+}
+
 fn main() {
     let baglam = tauri::generate_context!();
     let kimlik = baglam.config().identifier.clone();
@@ -1308,7 +1506,6 @@ fn main() {
         }
     }
     // Güncelleme sonrası açılış: önce eski sürümün kapanmasını bekle.
-    #[cfg(windows)]
     {
         let args: Vec<String> = std::env::args().collect();
         if let Some(pid) = args.iter().position(|a| a == "--bekle").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()) {
@@ -1317,9 +1514,7 @@ fn main() {
     }
     // Windows ile birlikte başladı: pencere açılmaz, uygulama tepside bekler.
     let arka = std::env::args().any(|a| a == "--arka");
-    #[cfg(windows)]
     let tek = if std::env::args().any(|a| a == "--coklu") { None } else { tek::baslat(!arka) };
-    #[cfg(windows)]
     let tek = match tek {
         Some(tek::Durum::Ikinci) => return, // zaten açık: o pencere öne geldi
         Some(tek::Durum::Ilk(o)) => Some(o),
@@ -1330,6 +1525,11 @@ fn main() {
     let mut bas = veri::baslat(&kimlik);
     if arka {
         bas += "window.GOS_ARKA=true;";
+    }
+    // Linux'ta olmayan özellikler (ekran paylaşımı, kısayollar, RVC) arayüzde gizlenir.
+    #[cfg(not(windows))]
+    {
+        bas += "window.GOS_LINUX=true;";
     }
     tauri::Builder::default()
         .append_invoke_initialization_script(bas)
@@ -1345,10 +1545,23 @@ fn main() {
             if arka && TEPSI_VAR.load(std::sync::atomic::Ordering::SeqCst) {
                 #[cfg(windows)]
                 uyku::arkada_basladi(app.handle());
+                // Oturum açılırken tepsi alanı GOS'tan sonra hazır olabilir: bir süre bekle, hiç gelmezse pencereyi göster.
+                #[cfg(not(windows))]
+                {
+                    let h = app.handle().clone();
+                    std::thread::spawn(move || {
+                        for _ in 0..20 {
+                            if tepsi_var() {
+                                return;
+                            }
+                            std::thread::sleep(std::time::Duration::from_secs(1));
+                        }
+                        pencereyi_goster(&h);
+                    });
+                }
             } else {
                 pencereyi_goster(app.handle());
             }
-            #[cfg(windows)]
             if let Some(o) = tek {
                 let h = app.handle().clone();
                 std::thread::spawn(move || {
@@ -1432,7 +1645,6 @@ fn main() {
             sponsor::sponsorlar,
             ekip::hat_rahatsiz,
             ekip::hat_al,
-            ekip::hat_vazgec,
             ekip::hat_paylasildi,
             ekip::hat_goruldu,
             ekip::hat_gecmis_sil,
@@ -1469,10 +1681,7 @@ fn main() {
         .on_window_event(|w, e| {
             // Ana pencere kapatılınca gizlenir; görüşme ve uygulama tepside sürer ("Çıkış" ile kapanır).
             if let tauri::WindowEvent::CloseRequested { api, .. } = e {
-                if w.label() == "main"
-                    && TEPSI_VAR.load(std::sync::atomic::Ordering::SeqCst)
-                    && !CIKILIYOR.load(std::sync::atomic::Ordering::SeqCst)
-                {
+                if w.label() == "main" && !CIKILIYOR.load(std::sync::atomic::Ordering::SeqCst) && tepsi_var() {
                     api.prevent_close();
                     let _ = w.hide();
                     let _ = w.emit("pencere-gorunur", false);

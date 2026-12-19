@@ -7,7 +7,7 @@
 <img src="docs/img/banner-de.webp" alt="GOS: Deine Daten bleiben bei dir. Keine Werbung, keine Kosten, kein Konto." width="100%">
 
 ### [⬇ GOS.exe herunterladen](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
-Windows 10/11 · kostenlos und Open Source (MIT)
+Windows 10/11 · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · kostenlos und Open Source (MIT)
 
 <table><tr>
 <td valign="top" width="33%"><h3 align="center">DEINE DATEN BLEIBEN BEI DIR</h3><p align="center">Kein Konto und kein eigener Server. Stimme, Chat und Dateien gehen Ende-zu-Ende-verschlüsselt direkt von Computer zu Computer.</p></td>
@@ -39,8 +39,15 @@ Nötige steckt darin, und WebView2 ist in Windows 10/11 bereits enthalten. Lege 
 - **Firewall:** Wenn Windows fragt, wähle **Zulassen**; sonst können Anrufe keine Verbindung aufbauen.
 - **Updates:** Die App meldet beim Start, wenn es eine neue Version gibt; wenn du willst, drückst du *Aktualisieren*.
 - Jede Version wird von GitHub Actions aus dem Quellcode dieses Repositorys gebaut (siehe
-  `.github/workflows/release.yml`), und die Versionshinweise nennen die SHA-256-Prüfsumme der exe. Vorerst wird nur
-  Windows unterstützt; andere Plattformen bekommen später hier ihre eigenen Downloads.
+  `.github/workflows/release.yml`), und die Versionshinweise nennen die SHA-256-Prüfsumme jeder Datei.
+
+**Linux (64 Bit):** Lade **[GOS-x86_64.AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)** herunter, mach sie ausführbar (`chmod +x GOS-x86_64.AppImage`
+oder *Eigenschaften → Als Programm ausführen erlauben*) und starte sie. Sie aktualisiert sich selbst wie die
+Windows-Version. Unter Ubuntu, Debian oder Linux Mint kannst du stattdessen das `.deb` von der [Versionsseite](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest)
+installieren (`sudo apt install ./GOS_<Version>_amd64.deb`); es wird durch Installieren des neuen `.deb` aktualisiert.
+Gespräche, Ghost-Modus, Chat, Dateien, Teams, Direktanrufe und Beatrice-2-KI-Stimmen funktionieren; Bildschirmfreigabe,
+die F12/F10-Tastenkürzel und RVC-Stimmen gibt es vorerst nur unter Windows. Das Tray-Symbol braucht AppIndicator-Unterstützung
+(unter GNOME die Erweiterung „AppIndicator and KStatusNotifierItem Support“).
 
 ## Was ist das?
 
@@ -145,7 +152,7 @@ ein Tag mit derselben Version pushen (`git tag v0.2.0`, `git push origin v0.2.0`
 Windows und erstellt das Release mit angehängter `GOS.exe` (~20–30 Minuten). Der Workflow lehnt ein Tag
 ab, das nicht zur Version in `gui/Cargo.toml` passt.
 
-Sobald das Release existiert, die exe herunterladen und signieren: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`.
+Sobald das Release existiert, die exe herunterladen und signieren: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`; ebenso die AppImage: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS-x86_64.AppImage linux` (schreibt `imzalar/v1.2.0-linux.sig`).
 Die erzeugte `imzalar/v1.2.0.sig` nach `main` pushen; bis dahin meldet die App, dass die Version noch nicht signiert ist.
 Der Schlüssel liegt in `%USERPROFILE%\.ghost50-imza`: sichern und nicht ins Repository legen. Für einen Fork mit
 `-- anahtar` einen eigenen erzeugen.
@@ -470,7 +477,9 @@ beim ersten Öffnen der neuen Version dorthin übernommen. KI-Stimmmodelle und d
 LocalAppData-Ordner.
 
 Die Datei ist mit einem zufälligen Schlüssel verschlüsselt, dieser wiederum mit deinem Windows-Konto (DPAPI): Die Datei einfach
-auf einen anderen Computer zu kopieren, funktioniert nicht. Zum Umziehen dienen:
+auf einen anderen Computer zu kopieren, funktioniert nicht. Unter Linux liegt die Datei in `~/.local/share/com.mokoko.app`, und ihr
+Schlüssel ist mit einer eigenen Schlüsseldatei verpackt, die nur dein Benutzer lesen kann (`~/.config/com.mokoko.app/hesap.anahtar`);
+den Datenordner allein zu kopieren, funktioniert also ebenfalls nicht. Zum Umziehen dienen:
 
 - **Exportieren:** legt deine Daten und auf Wunsch den Chatverlauf in eine Datei, verschlüsselt mit einem Passwort deiner Wahl
   (Argon2id, 256 MB + XChaCha20-Poly1305). Diese Datei **ist deine Identität**: Wer sie und das Passwort hat, kann sich in deinen

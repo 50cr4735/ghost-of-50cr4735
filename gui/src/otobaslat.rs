@@ -1,4 +1,5 @@
 //! Windows ile başlama: kullanıcının "Run" kayıt anahtarı. Uygulama `--arka` ile, pencere göstermeden tepside açılır.
+//! Linux'ta oturum açılınca başlama: `~/.config/autostart` klasöründeki masaüstü dosyası (freedesktop).
 
 use serde::Serialize;
 
@@ -7,7 +8,7 @@ use serde::Serialize;
 pub enum Hal {
     Acik,
     Kapali,
-    /// Kullanıcı Görev Yöneticisi'nden ya da Windows ayarlarından kapatmış
+    /// Kullanıcı Görev Yöneticisi'nden ya da Windows ayarlarından kapatmış (Linux'ta: masaüstünün başlangıç ayarlarından)
     Windows,
     /// Bu kopya için kullanılamaz (deneme kopyası, geçici klasörden çalışma)
     Yok,
@@ -20,16 +21,110 @@ pub fn otomatik_baslat(acik: bool, kullanici: bool) -> Result<Hal, String> {
     #[cfg(windows)]
     return win::uygula(acik, kullanici);
     #[cfg(not(windows))]
-    {
-        let _ = (acik, kullanici);
-        Ok(Hal::Yok)
-    }
+    lin::uygula(acik, kullanici)
 }
 
-/// Kayıt defterindeki her iki değeri de siler ("Varlığını Yok Et").
+/// Kayıt defterindeki her iki değeri de siler ("Varlığını Yok Et"). Linux'ta başlangıç dosyasını.
 pub fn kaldir() {
     #[cfg(windows)]
     win::kaldir();
+    #[cfg(not(windows))]
+    lin::kaldir();
+}
+
+#[cfg(not(windows))]
+mod lin {
+    use super::Hal;
+    use std::path::{Path, PathBuf};
+
+    fn dosya() -> Option<PathBuf> {
+        let kok = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        Some(kok.join("autostart").join("ghost-of-50cr4735.desktop"))
+    }
+
+    /// Masaüstü dosyasının `Exec` satırı için tek argüman (freedesktop Desktop Entry kuralları).
+    fn arguman(s: &str) -> String {
+        let mut o = String::from("\"");
+        for c in s.chars() {
+            match c {
+                '"' | '`' | '$' => {
+                    o.push('\\');
+                    o.push(c);
+                }
+                // Tırnak içinde \\ ve dosya düzeyinde yine kaçış: dört ters bölü
+                '\\' => o.push_str("\\\\\\\\"),
+                '%' => o.push_str("%%"),
+                c => o.push(c),
+            }
+        }
+        o.push('"');
+        o
+    }
+
+    pub fn icerik(exe: &Path) -> String {
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Ghost of 50cr4735\nComment=GOS\nExec={} --arka\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+            arguman(&exe.to_string_lossy())
+        )
+    }
+
+    /// Kullanıcı masaüstünün başlangıç uygulamaları ayarından kapatmış
+    fn kapatilmis(metin: &str) -> bool {
+        metin.lines().any(|l| matches!(l.trim(), "Hidden=true" | "X-GNOME-Autostart-enabled=false"))
+    }
+
+    pub fn kaldir() {
+        if !std::env::args().any(|a| a == "--coklu") {
+            if let Some(d) = dosya() {
+                let _ = std::fs::remove_file(d);
+            }
+        }
+    }
+
+    pub fn uygula(acik: bool, kullanici: bool) -> Result<Hal, String> {
+        const HATA: &str = "Oturum açılınca başlama ayarı yazılamadı";
+        if std::env::args().any(|a| a == "--coklu") {
+            return Ok(Hal::Yok);
+        }
+        let exe = crate::guncelle::kendi_yolum().map_err(|e| e.to_string())?;
+        // AppImage'ın geçici bağlama noktası ya da geçici klasör kalıcı değildir.
+        if exe.starts_with(std::env::temp_dir()) {
+            return Ok(Hal::Yok);
+        }
+        let yol = dosya().ok_or(HATA)?;
+        if !acik {
+            return match std::fs::remove_file(&yol) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(HATA.into()),
+                _ => Ok(Hal::Kapali),
+            };
+        }
+        let simdiki = std::fs::read_to_string(&yol).ok();
+        if !kullanici && simdiki.as_deref().is_some_and(kapatilmis) {
+            return Ok(Hal::Windows);
+        }
+        let yeni = icerik(&exe);
+        if simdiki.as_deref() != Some(&yeni) {
+            std::fs::create_dir_all(yol.parent().ok_or(HATA)?).map_err(|_| HATA)?;
+            std::fs::write(&yol, yeni).map_err(|_| HATA)?;
+        }
+        Ok(Hal::Acik)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn exec_satiri() {
+            let m = icerik(Path::new("/home/a b/GOS \"x\" $1 %u.AppImage"));
+            assert!(m.contains("Exec=\"/home/a b/GOS \\\"x\\\" \\$1 %%u.AppImage\" --arka\n"), "{m}");
+            assert!(kapatilmis("[Desktop Entry]\nHidden=true\n"));
+            assert!(!kapatilmis(&m));
+        }
+    }
 }
 
 #[cfg(windows)]

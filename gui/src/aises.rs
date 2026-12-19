@@ -87,7 +87,16 @@ pub async fn ai_ekle(app: AppHandle) -> Result<Vec<Ses>, String> {
             d = d.set_directory(i);
         }
         match d.pick_file() {
-            Some(p) => Ok(sesler(aimodel::kur(&p, &kok(&app)?)?)),
+            Some(p) => {
+                let m = aimodel::kur(&p, &kok(&app)?)?;
+                // RVC ekran kartında DirectML ile çalışır: Windows dışında henüz yok.
+                #[cfg(not(windows))]
+                if m.rvc {
+                    let _ = aimodel::sil(&kok(&app)?, &m.id);
+                    return Err("RVC sesleri bu sistemde henüz yok; Beatrice 2 modelleri çalışır".into());
+                }
+                Ok(sesler(m))
+            }
             None => Ok(vec![]),
         }
     })
@@ -121,7 +130,7 @@ pub async fn ai_resim(app: AppHandle, id: String) -> Result<tauri::ipc::Response
 /// Tsukuyomi-chan'ın resmî modelinin koşullar ve indirme sayfası (adres sabittir)
 #[tauri::command]
 pub fn ai_sayfa(rvc: bool) -> Result<(), String> {
-    std::process::Command::new("explorer").arg(if rvc { RVC_SAYFASI } else { RESMI_SAYFA }).spawn().map(|_| ()).map_err(|e| e.to_string())
+    crate::sistemde_ac(if rvc { RVC_SAYFASI } else { RESMI_SAYFA })
 }
 
 #[cfg(test)]

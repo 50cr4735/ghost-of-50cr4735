@@ -1,7 +1,8 @@
-# Publishing a release: when a tag like "v0.2.0" is pushed, the Windows exe is built on GitHub's own servers
-# from this repository's source code and attached to a GitHub release of the same name.
-# The in-app updater looks for a file named exactly "GOS.exe". Versions up to 1.5.1 look for "Ghost50cr4735.exe",
-# so the same file is attached under that name too (one signature covers both: it signs the contents, not the name).
+# Publishing a release: when a tag like "v0.2.0" is pushed, the Windows exe and the Linux AppImage and .deb are built
+# on GitHub's own servers from this repository's source code and attached to a GitHub release of the same name.
+# The in-app updater looks for a file named exactly "GOS.exe" (Linux: "GOS-x86_64.AppImage"). Versions up to 1.5.1
+# look for "Ghost50cr4735.exe", so the same file is attached under that name too (one signature covers both: it signs
+# the contents, not the name). The AppImage has its own signature, imzalar/v<version>-linux.sig.
 name: Release
 
 on:
@@ -44,24 +45,109 @@ jobs:
       - name: Build
         run: cargo build --release --locked -p mokoko-gui
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: target/release/GOS.exe
+          if-no-files-found: error
+
+  linux:
+    # The oldest supported Ubuntu runner: the AppImage then also runs on distributions with an older glibc.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Get the source code
+        run: |
+          git clone --depth 1 --branch "${GITHUB_REF_NAME}" "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git log -1 --format='%H %s'
+
+      - name: Install the build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config file patchelf libssl-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio xvfb dbus-x11
+
+      - name: Install Rust and the Tauri bundler
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal
+          rustup default 1.98.1
+          rustc --version
+          cargo install tauri-cli --version "~2" --locked
+
+      - name: Build the AppImage and .deb
+        working-directory: gui
+        run: cargo tauri build --bundles appimage,deb -- --locked
+
+      - name: Name the files
+        run: |
+          version=$(grep -m1 '^version' gui/Cargo.toml | cut -d'"' -f2)
+          mkdir out
+          cp target/release/bundle/appimage/*.AppImage out/GOS-x86_64.AppImage
+          cp target/release/bundle/deb/*.deb "out/GOS_${version}_amd64.deb"
+          ls -l out
+
+      # The AppImage carries its own WebKit and GStreamer. If one of their parts is missing, the window opens but stays
+      # empty because the page's process crashes, so start the app once and see that this process stays alive.
+      - name: Check that the AppImage starts
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          chmod +x out/GOS-x86_64.AppImage
+          xvfb-run -a dbus-run-session -- out/GOS-x86_64.AppImage --coklu > app.log 2>&1 &
+          sleep 30
+          cat app.log
+          if grep -q "GStreamer element .* not found" app.log; then exit 1; fi
+          pgrep -f WebKitWebProcess
+          pkill -f -- --coklu || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+
       - name: Create the release
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          exe=target/release/GOS.exe
-          old=target/release/Ghost50cr4735.exe
+          cd files
+          version="${GITHUB_REF_NAME#v}"
+          exe=GOS.exe
+          old=Ghost50cr4735.exe
+          app=GOS-x86_64.AppImage
+          deb="GOS_${version}_amd64.deb"
           cp "$exe" "$old"
-          sha=$(sha256sum "$exe" | cut -d' ' -f1)
-          size=$(( $(stat -c %s "$exe") / 1024 / 1024 ))
-          cat > notes.md <<NOTES
+          sha() { sha256sum "$1" | cut -d' ' -f1; }
+          mb() { echo $(( $(stat -c %s "$1") / 1024 / 1024 )); }
+          cat > ../notes.md <<NOTES
           **Windows 10/11 (64-bit):** download \`GOS.exe\` below and double-click it. No installation needed.
 
           - If Windows SmartScreen warns: **More info → Run anyway** (the exe isn't signed with a paid certificate).
           - Already using an older version? Start screen → **Check for updates** → **Update**.
           - \`Ghost50cr4735.exe\` is the same file under its old name, for the updater of versions up to 1.5.1.
 
-          Built by GitHub Actions from commit ${GITHUB_SHA} (~${size} MB).
-          SHA-256: \`${sha}\`
+          **Linux (64-bit):** download \`${app}\`, make it executable (\`chmod +x ${app}\`) and run it. No installation needed; it updates itself like the Windows version.
+          On Ubuntu, Debian or Linux Mint you can install \`${deb}\` instead (updates: download the new .deb from this page).
+          Screen sharing, the screenshot/recording shortcuts and RVC voices are Windows-only for now.
+
+          Built by GitHub Actions from commit ${GITHUB_SHA}.
+
+          | File | Size | SHA-256 |
+          |---|---|---|
+          | \`${exe}\` | ~$(mb "$exe") MB | \`$(sha "$exe")\` |
+          | \`${app}\` | ~$(mb "$app") MB | \`$(sha "$app")\` |
+          | \`${deb}\` | ~$(mb "$deb") MB | \`$(sha "$deb")\` |
           NOTES
-          gh release create "${GITHUB_REF_NAME}" "$exe" "$old" --title "Ghost of 50cr4735 ${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag
+          cat ../notes.md
+          gh release create "${GITHUB_REF_NAME}" "$exe" "$old" "$app" "$deb" --repo "${GITHUB_REPOSITORY}" \
+            --title "Ghost of 50cr4735 ${GITHUB_REF_NAME}" --notes-file ../notes.md --verify-tag

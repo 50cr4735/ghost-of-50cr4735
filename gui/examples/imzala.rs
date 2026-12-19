@@ -208,7 +208,9 @@ fn calis() -> Result<(), String> {
             println!("Özel anahtar: {} (YEDEKLE, paylaşma)\nAçık anahtar: {acik}", yol.display());
         }
         ["sponsor"] => sponsor()?,
-        [surum, exe] => {
+        // Linux AppImage'ının imzası ayrı dosyaya: v<sürüm>-linux.sig
+        [surum, exe] | [surum, exe, "linux"] => {
+            let ek = if a.len() == 3 { "-linux" } else { "" };
             let surum = surum.trim_start_matches('v');
             let k = ozel_anahtar()?;
             let ozet = imza::dosya_ozeti(Path::new(exe)).map_err(|e| format!("{exe}: {e}"))?;
@@ -216,11 +218,11 @@ fn calis() -> Result<(), String> {
             assert!(imza::dogrula(imza::ACIK_ANAHTAR, &s, surum, &ozet));
             let d = std::env::var_os("GHOST50_IMZA_KLASORU").map(PathBuf::from).unwrap_or_else(|| kok.join("../imzalar"));
             std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-            let c = d.join(format!("v{surum}.sig"));
+            let c = d.join(format!("v{surum}{ek}.sig"));
             std::fs::write(&c, format!("{s}\n")).map_err(|e| e.to_string())?;
             println!("SHA-256: {}\nİmza yazıldı: {}", imza::hex(&ozet), c.display());
         }
-        _ => return Err("kullanım: imzala anahtar | imzala <sürüm> <exe> | imzala sponsor".into()),
+        _ => return Err("kullanım: imzala anahtar | imzala <sürüm> <exe> | imzala <sürüm> <AppImage> linux | imzala sponsor".into()),
     }
     Ok(())
 }

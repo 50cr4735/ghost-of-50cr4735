@@ -11,7 +11,7 @@ pub mod anlik;
 pub mod capture;
 #[cfg(windows)]
 pub mod encoder;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod kalite;
 #[cfg(windows)]
 pub mod gpu;

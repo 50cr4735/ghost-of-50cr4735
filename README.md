@@ -7,7 +7,7 @@
 <img src="docs/img/banner-en.webp" alt="GOS: your data stays with you. No ads, no fees, no accounts." width="100%">
 
 ### [⬇ Download GOS.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
-Windows 10/11 · free and open source (MIT)
+Windows 10/11 · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · free and open source (MIT)
 
 <table><tr>
 <td valign="top" width="33%"><h3 align="center">YOUR DATA STAYS WITH YOU</h3><p align="center">No accounts and no servers of our own. Voice, chat and files go straight from computer to computer, end-to-end encrypted.</p></td>
@@ -38,8 +38,14 @@ inside, and WebView2 already comes with Windows 10/11. Put it in a folder of you
 - **Firewall:** if Windows asks, choose **Allow**; calls can't connect otherwise.
 - **Updates:** the app tells you at startup when a new version is out; press *Update* if you want it.
 - Every release is built from this repository's source code by GitHub Actions (see `.github/workflows/release.yml`),
-  and the release notes list the exe's SHA-256 checksum. Only Windows is supported for now; other platforms will
-  get their own downloads here later.
+  and the release notes list the SHA-256 checksum of every file.
+
+**Linux (64-bit):** download **[GOS-x86_64.AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)**, make it executable (`chmod +x GOS-x86_64.AppImage`, or
+*Properties → Allow executing as a program*) and run it. It updates itself like the Windows version. On Ubuntu, Debian or
+Linux Mint you can install the `.deb` from the [release page](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest) instead (`sudo apt install ./GOS_<version>_amd64.deb`);
+that one is updated by installing the new `.deb`. Calls, Ghost mode, chat, files, teams, direct calls and Beatrice 2 AI
+voices work; screen sharing, the F12/F10 shortcuts and RVC voices are Windows-only for now. The tray icon needs
+AppIndicator support (on GNOME, the "AppIndicator and KStatusNotifierItem Support" extension).
 
 ## What is it?
 
@@ -139,7 +145,7 @@ with the same version (`git tag v0.2.0`, `git push origin v0.2.0`). GitHub Actio
 creates the release with `GOS.exe` attached (~20–30 minutes). The workflow refuses a tag that doesn't
 match the version in `gui/Cargo.toml`.
 
-Once the release exists, download the exe and sign it: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`.
+Once the release exists, download the exe and sign it: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`; the AppImage too: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS-x86_64.AppImage linux` (writes `imzalar/v1.2.0-linux.sig`).
 Push the resulting `imzalar/v1.2.0.sig` to `main`; until then the app says the version hasn't been signed yet. The key
 is in `%USERPROFILE%\.ghost50-imza`: back it up and keep it out of the repository. If you fork the project, create your
 own with `-- anahtar`.
@@ -444,7 +450,9 @@ Everything GOS knows about you (username, picture, settings, teams, identity and
 time you open the new version. AI voice models and the RVC pack are large and stay in that LocalAppData folder.
 
 The file is encrypted with a random key, and that key with your Windows account (DPAPI): copying the file itself to another
-computer doesn't work. To move, use:
+computer doesn't work. On Linux the file is in `~/.local/share/com.mokoko.app`, and its key is wrapped with a separate key
+file that only your user can read (`~/.config/com.mokoko.app/hesap.anahtar`), so copying the data folder alone doesn't work
+either. To move, use:
 
 - **Export:** puts your data, and your chat history if you want, into one file encrypted with a password of your choice
   (Argon2id, 256 MB + XChaCha20-Poly1305). This file **is your identity**: anyone who has it and the password can act as you in

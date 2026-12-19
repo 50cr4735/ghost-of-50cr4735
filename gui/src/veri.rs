@@ -3,6 +3,9 @@
 //!
 //! Uygulamanın klasörüne yazılamıyorsa (ör. Program Files) ya da uygulama zip'in içinden çalıştırıldıysa
 //! `%LOCALAPPDATA%\<kimlik>` kullanılır. 1.9.0 ve öncesinin bilgileri ilk açılışta buraya taşınır.
+//!
+//! Linux'ta uygulamanın yanı kullanılmaz (AppImage salt okunurdur, paketle kurulan sistem klasöründedir):
+//! bilgiler her zaman `~/.local/share/<kimlik>` klasöründedir.
 
 use crate::{blocking, ekip, guncelle, metin, AppState};
 use mokoko::gecmis::Gecmis;
@@ -136,9 +139,54 @@ pub fn dpapi(veri: &[u8], sifrele: bool) -> Option<Vec<u8>> {
     }
 }
 
+/// Linux'ta DPAPI yok. Dosyanın anahtarı, yalnızca bu kullanıcının okuyabildiği ayrı bir dosyadaki hesap anahtarıyla
+/// sarılır: `~/.config/<kimlik>/hesap.anahtar` (izinler 0600). Veri klasörü tek başına kopyalanırsa açılmaz.
 #[cfg(not(windows))]
-pub fn dpapi(_: &[u8], _: bool) -> Option<Vec<u8>> {
-    None
+pub fn dpapi(veri: &[u8], sifrele: bool) -> Option<Vec<u8>> {
+    const BAG: &[u8] = b"GOS-hesap-anahtari";
+    let mut k = hesap_anahtari(sifrele)?;
+    let r = if sifrele { Some(kasa::kapat(&k, BAG, veri)) } else { kasa::ac(&k, BAG, veri) };
+    k.fill(0);
+    r
+}
+
+#[cfg(not(windows))]
+static KIMLIK: OnceLock<String> = OnceLock::new();
+
+#[cfg(not(windows))]
+fn hesap_anahtari_yolu() -> PathBuf {
+    let kimlik = KIMLIK.get().map_or("com.mokoko.app", String::as_str);
+    xdg("XDG_CONFIG_HOME", ".config").join(kimlik).join("hesap.anahtar")
+}
+
+/// `olustur`: yoksa yenisi yazılır (yalnızca yeni veri dosyası kurulurken).
+#[cfg(not(windows))]
+fn hesap_anahtari(olustur: bool) -> Option<[u8; 32]> {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let yol = hesap_anahtari_yolu();
+    let mut k = [0u8; 32];
+    if let Ok(mut f) = std::fs::File::open(&yol) {
+        return f.read_exact(&mut k).ok().map(|_| k);
+    }
+    if !olustur {
+        return None;
+    }
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(yol.parent()?).ok()?;
+    k.copy_from_slice(&mokoko::keyring::random_bytes::<32>());
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&yol).ok()?;
+    f.write_all(&k).and_then(|_| f.sync_all()).ok()?;
+    Some(k)
+}
+
+/// XDG klasörü: değişken verilmemişse `~/<yedek>`
+#[cfg(not(windows))]
+fn xdg(degisken: &str, yedek: &str) -> PathBuf {
+    std::env::var_os(degisken)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(yedek)))
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 // ── Açılış ───────────────────────────────────────────────────────────────────
@@ -178,7 +226,11 @@ fn ac_ya_da_kur(dir: &Path) -> Result<Acilan, Hata> {
         let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         std::fs::rename(&yol, dir.join(format!("GOS-data.acilamadi-{t}.gos")))?;
         let _ = std::fs::rename(dir.join(GECMIS), dir.join(format!("{GECMIS}.acilamadi-{t}")));
-        uyari = Some("GOS-data.gos bu Windows hesabında açılamadı ve kenara alındı; GOS boş bir dosyayla başladı. Başka bir bilgisayardan taşımak için orada \"Dışa aktar\"ı kullan.");
+        #[cfg(windows)]
+        let u = "GOS-data.gos bu Windows hesabında açılamadı ve kenara alındı; GOS boş bir dosyayla başladı. Başka bir bilgisayardan taşımak için orada \"Dışa aktar\"ı kullan.";
+        #[cfg(not(windows))]
+        let u = "GOS-data.gos bu kullanıcı hesabında açılamadı ve kenara alındı; GOS boş bir dosyayla başladı. Başka bir bilgisayardan taşımak için orada \"Dışa aktar\"ı kullan.";
+        uyari = Some(u);
     }
     Ok(Acilan { dosya: Dosya::olustur(&yol, dpapi)?, icerik: Icerik::default(), yeni: true, uyari })
 }
@@ -205,13 +257,21 @@ fn tasi(nereden: &Path, nereye: &Path) -> std::io::Result<()> {
 }
 
 pub fn yerel_klasor(kimlik: &str) -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join(kimlik)
+    #[cfg(windows)]
+    return std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join(kimlik);
+    #[cfg(not(windows))]
+    xdg("XDG_DATA_HOME", ".local/share").join(kimlik)
 }
 
 /// Pencereler açılmadan önce bir kez çağrılır. Sayfaya verilecek başlangıç kodunu döner.
 pub fn baslat(kimlik: &str) -> String {
+    #[cfg(not(windows))]
+    let _ = KIMLIK.set(kimlik.to_string());
     let yerel = yerel_klasor(kimlik);
+    #[cfg(windows)]
     let yaninda = guncelle::kendi_yolum().ok().filter(|e| !e.starts_with(std::env::temp_dir())).and_then(|e| Some(e.parent()?.to_path_buf()));
+    #[cfg(not(windows))]
+    let yaninda: Option<PathBuf> = None;
     let mut dir = yerel.clone();
     let mut acilan = None;
     if let Some(d) = yaninda {
@@ -313,6 +373,7 @@ pub fn ekip_yaz(d: ekip::Dosya) -> Result<(), String> {
 }
 
 /// Sayı olarak saklanan bir ayar
+#[cfg(windows)]
 pub fn ayar_sayi(ad: &str) -> Option<f64> {
     ic().icerik.ayarlar.get(ad)?.as_f64()
 }
@@ -503,7 +564,7 @@ fn ice_aktar(yol: &Path, parola: &str) -> Result<(), String> {
 
 fn yeniden_baslat(app: &AppHandle) {
     if let Ok(exe) = guncelle::kendi_yolum() {
-        let mut c = std::process::Command::new(exe);
+        let mut c = crate::sistem_komutu(exe);
         c.args(["--bekle", &std::process::id().to_string()]);
         if std::env::args().any(|a| a == "--coklu") {
             c.arg("--coklu");
@@ -529,7 +590,7 @@ pub async fn veri_yok_et(app: AppHandle, modeller: bool, inenler: bool) -> Resul
         // Kalan: WebView2'nin önbelleği. Uygulama açıkken silinemez; kapanınca kısa süre çalışan ikinci bir süreç siler.
         if let Ok(exe) = guncelle::kendi_yolum() {
             let dil = crate::DIL.load(std::sync::atomic::Ordering::Relaxed);
-            let _ = std::process::Command::new(exe).args(["--temizle", &std::process::id().to_string(), &dil.to_string(), &kalan.to_string()]).spawn();
+            let _ = crate::sistem_komutu(exe).args(["--temizle", &std::process::id().to_string(), &dil.to_string(), &kalan.to_string()]).spawn();
         }
         crate::cik(&app);
         Ok(())
@@ -561,6 +622,17 @@ fn yok_et(modeller: bool) -> usize {
             }
         }
     }
+    // Veri dosyası gidince hesap anahtarının sardığı bir şey kalmaz; o da silinir.
+    #[cfg(not(windows))]
+    {
+        let k = hesap_anahtari_yolu();
+        if k.exists() {
+            kalan += kasa::karala_sil(&k, u64::MAX).is_err() as usize;
+        }
+        if let Some(d) = k.parent() {
+            let _ = std::fs::remove_dir(d);
+        }
+    }
     if modeller {
         for d in ["ai-modeller", "rvc-destek"] {
             let d = v.yerel.join(d);
@@ -578,13 +650,17 @@ pub fn temizle_sonra(kimlik: &str, args: &[String]) {
     let sayi = |i: usize| args.get(i).and_then(|a| a.parse::<u32>().ok());
     let (Some(pid), Some(dil)) = (sayi(0), sayi(1)) else { return };
     crate::DIL.store(dil as u8, std::sync::atomic::Ordering::Relaxed);
-    #[cfg(windows)]
     crate::tek::surec_bitsin(pid);
     let yerel = yerel_klasor(kimlik);
-    let klasorler = [yerel.join("EBWebView"), yerel.join("izleyici")];
+    let klasorler = tarayici_klasorleri(kimlik, &yerel);
     for _ in 0..40 {
         for k in &klasorler {
-            kasa::klasoru_karala(k, 16 << 20);
+            // WebKitGTK'nin yazdıklarının bir kısmı klasör değil, tek dosyadır.
+            if k.is_file() {
+                let _ = kasa::karala_sil(k, u64::MAX);
+            } else {
+                kasa::klasoru_karala(k, 16 << 20);
+            }
         }
         if klasorler.iter().all(|k| !k.exists()) {
             break;
@@ -597,14 +673,14 @@ pub fn temizle_sonra(kimlik: &str, args: &[String]) {
         .set_title("GOS")
         .set_level(if tamam { rfd::MessageLevel::Info } else { rfd::MessageLevel::Warning })
         .set_description(if tamam {
-            metin([
+            let m = metin([
                 "Bu bilgisayardaki GOS bilgilerin yok edildi. İstersen GOS.exe'yi de silebilirsin; yeniden açarsan boş başlar.",
                 "Your GOS data on this computer has been destroyed. You can delete GOS.exe too; if you open it again, it starts empty.",
                 "Deine GOS-Daten auf diesem Computer wurden vernichtet. Du kannst auch GOS.exe löschen; öffnest du sie erneut, startet sie leer.",
                 "Ваши данные GOS на этом компьютере уничтожены. Можно удалить и GOS.exe; при новом запуске он начнёт с нуля.",
                 "此电脑上的 GOS 数据已销毁。你也可以删除 GOS.exe；再次打开时将从零开始。",
-            ])
-            .to_string()
+            ]);
+            if cfg!(windows) { m.to_string() } else { m.replace("GOS.exe'yi", "GOS'u").replace("GOS.exe", "GOS") }
         } else {
             format!(
                 "{}\n{}",
@@ -621,7 +697,29 @@ pub fn temizle_sonra(kimlik: &str, args: &[String]) {
         .show();
 }
 
-#[cfg(all(test, windows))]
+/// Gömülü tarayıcının (Windows'ta WebView2, Linux'ta WebKitGTK) önbellek ve depolama klasörleri.
+#[cfg(windows)]
+fn tarayici_klasorleri(_: &str, yerel: &Path) -> Vec<PathBuf> {
+    vec![yerel.join("EBWebView"), yerel.join("izleyici")]
+}
+
+#[cfg(not(windows))]
+fn tarayici_klasorleri(kimlik: &str, yerel: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(yerel)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                // GOS'un kendi dosyaları değil, WebKitGTK'nin yazdıkları
+                .filter(|p| !p.file_name().is_some_and(|n| ["ai-modeller", "rvc-destek", "sponsorlar"].iter().any(|k| n == *k)))
+                .filter(|p| p.is_dir() || p.extension().is_some_and(|e| e == "sqlite" || e == "sqlite-journal" || e == "sqlite-wal"))
+                .collect()
+        })
+        .unwrap_or_default();
+    v.push(xdg("XDG_CACHE_HOME", ".cache").join(kimlik));
+    v
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -630,6 +728,10 @@ mod tests {
     fn bastan_sona() {
         let kok = std::env::temp_dir().join(format!("gos-veri-{}", hex(&mokoko::keyring::random_bytes::<6>())));
         std::env::set_var("LOCALAPPDATA", &kok);
+        std::env::set_var("XDG_DATA_HOME", &kok);
+        std::env::set_var("XDG_CONFIG_HOME", kok.join("ayar"));
+        #[cfg(not(windows))]
+        let _ = KIMLIK.set("com.gostest.birim".into()); // uygulamada `baslat` her şeyden önce koyar
         let yerel = kok.join("com.gostest.birim");
         std::fs::create_dir_all(yerel.join("ai-modeller/x")).unwrap();
         // 1.9.0'ın ekip dosyası

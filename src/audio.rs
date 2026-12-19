@@ -56,13 +56,38 @@ pub fn list_devices() {
     }
 }
 
-/// Cihaz adları ve varsayılan cihazın adı.
+/// Cihazın kullanıcıya gösterilen (ve ayarlarda saklanan) adı; listede yeri yoksa `None`.
+#[cfg(not(target_os = "linux"))]
+fn gorunen_ad(d: &Device) -> Option<String> {
+    d.name().ok()
+}
+
+/// ALSA her ses kartını birçok adla sayar (`hw:`, `dmix:`, `surround51:`…). Listeye kart başına tek satır konur;
+/// PulseAudio ve PipeWire zaten varsayılan cihazdır.
+#[cfg(target_os = "linux")]
+fn gorunen_ad(d: &Device) -> Option<String> {
+    kart_adi(&d.name().ok()?, &std::fs::read_to_string("/proc/asound/cards").unwrap_or_default())
+}
+
+/// `sysdefault:CARD=PCH` → `HDA Intel PCH` (`/proc/asound/cards` içindeki adıyla)
+#[cfg(any(target_os = "linux", test))]
+fn kart_adi(alsa: &str, kartlar: &str) -> Option<String> {
+    let kart = alsa.strip_prefix("sysdefault:CARD=")?;
+    // " 0 [PCH            ]: HDA-Intel - HDA Intel PCH"
+    let uzun = kartlar.lines().find_map(|l| {
+        let (kimlik, kalan) = l.split_once('[')?.1.split_once("]:")?;
+        (kimlik.trim() == kart).then(|| kalan.split_once(" - ").map_or(kalan, |x| x.1).trim())
+    });
+    Some(uzun.filter(|u| !u.is_empty()).unwrap_or(kart).to_string())
+}
+
+/// Cihaz adları ve varsayılan cihazın adı (Linux'ta varsayılanı sistem yönetir, adı yoktur).
 pub fn device_names(input: bool) -> (Vec<String>, Option<String>) {
     let host = cpal::default_host();
     let def = if input { host.default_input_device() } else { host.default_output_device() }
-        .and_then(|d| d.name().ok());
+        .and_then(|d| gorunen_ad(&d));
     let names = if input { host.input_devices() } else { host.output_devices() }
-        .map(|it| it.filter_map(|d| d.name().ok()).collect())
+        .map(|it| it.filter_map(|d| gorunen_ad(&d)).collect())
         .unwrap_or_default();
     (names, def)
 }
@@ -77,7 +102,7 @@ fn pick(input: bool, name: Option<&str>) -> Result<Device, String> {
             // Önce tam ad eşleşmesi, sonra adın bir parçası.
             if let Some(d) = list()
                 .map_err(|e| e.to_string())?
-                .find(|d| d.name().map(|n| n == want).unwrap_or(false))
+                .find(|d| gorunen_ad(d).is_some_and(|n| n == want))
             {
                 return Ok(d);
             }
@@ -116,6 +141,13 @@ fn choose_config(
     Ok((cfg, fmt))
 }
 
+/// Linux: cpal'ın varsayılan ALSA tamponu 100 ms'dir ve görüşmeye o kadar gecikme ekler. Önce ~43 ms (dört parça)
+/// denenir; cihaz kabul etmezse varsayılana dönülür. Windows'ta WASAPI'nin kendi tamponu kullanılır.
+fn tamponlar(rate: u32) -> impl Iterator<Item = cpal::BufferSize> {
+    let kucuk = cfg!(target_os = "linux").then(|| cpal::BufferSize::Fixed(if rate > 50_000 { 4096 } else { 2048 }));
+    kucuk.into_iter().chain([cpal::BufferSize::Default])
+}
+
 /// Mikrofonu açar; mono örnekleri `prod`'a yazar. (akış, örnekleme hızı, cihaz adı) döner.
 pub fn start_input(
     name: Option<&str>,
@@ -127,14 +159,22 @@ pub fn start_input(
     let dname = dev.name().unwrap_or_default();
     let (cfg, fmt) = choose_config(&dev, true)?;
     let rate = cfg.sample_rate.0;
-    let stream = match fmt {
-        SampleFormat::F32 => build_in::<f32>(&dev, &cfg, prod, damga, koptu),
-        SampleFormat::I16 => build_in::<i16>(&dev, &cfg, prod, damga, koptu),
-        SampleFormat::U16 => build_in::<u16>(&dev, &cfg, prod, damga, koptu),
-        SampleFormat::I32 => build_in::<i32>(&dev, &cfg, prod, damga, koptu),
-        f => return Err(format!("Desteklenmeyen mikrofon örnek biçimi: {f:?}")),
-    }?;
-    Ok((stream, rate, dname))
+    let mut sonuc = Err(String::new());
+    for tampon in tamponlar(rate) {
+        let cfg = StreamConfig { buffer_size: tampon, ..cfg.clone() };
+        let (prod, damga, koptu) = (prod.clone(), damga.clone(), koptu.clone());
+        sonuc = match fmt {
+            SampleFormat::F32 => build_in::<f32>(&dev, &cfg, prod, damga, koptu),
+            SampleFormat::I16 => build_in::<i16>(&dev, &cfg, prod, damga, koptu),
+            SampleFormat::U16 => build_in::<u16>(&dev, &cfg, prod, damga, koptu),
+            SampleFormat::I32 => build_in::<i32>(&dev, &cfg, prod, damga, koptu),
+            f => return Err(format!("Desteklenmeyen mikrofon örnek biçimi: {f:?}")),
+        };
+        if sonuc.is_ok() {
+            break;
+        }
+    }
+    Ok((sonuc?, rate, dname))
 }
 
 fn build_in<T>(
@@ -184,14 +224,22 @@ pub fn start_output(
     let dname = dev.name().unwrap_or_default();
     let (cfg, fmt) = choose_config(&dev, false)?;
     let rate = cfg.sample_rate.0;
-    let stream = match fmt {
-        SampleFormat::F32 => build_out::<f32>(&dev, &cfg, cons, dinleme, koptu),
-        SampleFormat::I16 => build_out::<i16>(&dev, &cfg, cons, dinleme, koptu),
-        SampleFormat::U16 => build_out::<u16>(&dev, &cfg, cons, dinleme, koptu),
-        SampleFormat::I32 => build_out::<i32>(&dev, &cfg, cons, dinleme, koptu),
-        f => return Err(format!("Desteklenmeyen hoparlör örnek biçimi: {f:?}")),
-    }?;
-    Ok((stream, rate, dname))
+    let mut sonuc = Err(String::new());
+    for tampon in tamponlar(rate) {
+        let cfg = StreamConfig { buffer_size: tampon, ..cfg.clone() };
+        let (cons, dinleme, koptu) = (cons.clone(), dinleme.clone(), koptu.clone());
+        sonuc = match fmt {
+            SampleFormat::F32 => build_out::<f32>(&dev, &cfg, cons, dinleme, koptu),
+            SampleFormat::I16 => build_out::<i16>(&dev, &cfg, cons, dinleme, koptu),
+            SampleFormat::U16 => build_out::<u16>(&dev, &cfg, cons, dinleme, koptu),
+            SampleFormat::I32 => build_out::<i32>(&dev, &cfg, cons, dinleme, koptu),
+            f => return Err(format!("Desteklenmeyen hoparlör örnek biçimi: {f:?}")),
+        };
+        if sonuc.is_ok() {
+            break;
+        }
+    }
+    Ok((sonuc?, rate, dname))
 }
 
 fn build_out<T>(
@@ -252,4 +300,20 @@ where
         None,
     )
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kart_adi;
+
+    #[test]
+    fn alsa_kart_adlari() {
+        let k = " 0 [PCH            ]: HDA-Intel - HDA Intel PCH\n                      HDA Intel PCH at 0x1 irq 1\n 1 [Yeti           ]: USB-Audio - Yeti Stereo Microphone\n";
+        assert_eq!(kart_adi("sysdefault:CARD=PCH", k).as_deref(), Some("HDA Intel PCH"));
+        assert_eq!(kart_adi("sysdefault:CARD=Yeti", k).as_deref(), Some("Yeti Stereo Microphone"));
+        assert_eq!(kart_adi("sysdefault:CARD=Yok", k).as_deref(), Some("Yok"));
+        for a in ["default", "pulse", "pipewire", "hw:CARD=PCH,DEV=0", "surround51:CARD=PCH,DEV=0"] {
+            assert_eq!(kart_adi(a, k), None, "{a}");
+        }
+    }
 }

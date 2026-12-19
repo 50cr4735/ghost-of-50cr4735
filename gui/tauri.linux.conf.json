@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "mainBinaryName": "gos",
+  "bundle": {
+    "active": true,
+    "targets": ["appimage", "deb"],
+    "icon": ["icons/icon.png"],
+    "category": "SocialNetworking",
+    "shortDescription": "End-to-end encrypted P2P voice chat",
+    "longDescription": "Ghost of 50cr4735 (GOS): simple, high-quality, end-to-end encrypted peer-to-peer voice chat with text chat, file sharing, teams, direct calls, AI voices and an optional Tor mode.",
+    "linux": {
+      "deb": {
+        "depends": ["libayatana-appindicator3-1", "libssl3t64 | libssl3", "libasound2t64 | libasound2", "pipewire-alsa | libasound2-plugins", "curl", "xdg-utils"],
+        "recommends": ["fonts-noto-color-emoji", "dbus-bin"],
+        "section": "net"
+      },
+      "appimage": {
+        "bundleMediaFramework": true
+      }
+    }
+  }
+}

@@ -283,7 +283,31 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
 /// Varsayılan indirme klasörü: `İndirilenler\Ghost of 50cr4735`.
 pub fn default_dir() -> PathBuf {
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
+    #[cfg(not(windows))]
+    if let Some(d) = home.as_deref().and_then(xdg_indirilenler) {
+        return d.join("Ghost of 50cr4735");
+    }
     home.map(|h| h.join("Downloads")).unwrap_or_else(std::env::temp_dir).join("Ghost of 50cr4735")
+}
+
+/// Linux'ta İndirilenler klasörünün asıl adı sistemin diline göre değişir (ör. `~/İndirilenler`):
+/// `~/.config/user-dirs.dirs` içindeki `XDG_DOWNLOAD_DIR`.
+#[cfg(not(windows))]
+fn xdg_indirilenler(home: &Path) -> Option<PathBuf> {
+    let ayar = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".config"));
+    let metin = std::fs::read_to_string(ayar.join("user-dirs.dirs")).ok()?;
+    xdg_satiri(&metin, home)
+}
+
+#[cfg(not(windows))]
+fn xdg_satiri(metin: &str, home: &Path) -> Option<PathBuf> {
+    let deger = metin.lines().find_map(|l| l.trim().strip_prefix("XDG_DOWNLOAD_DIR="))?.trim().strip_prefix('"')?.strip_suffix('"')?;
+    let yol = match deger.strip_prefix("$HOME") {
+        Some(kalan) => home.join(kalan.trim_start_matches('/')),
+        None => PathBuf::from(deger),
+    };
+    // "$HOME/" tek başına: klasör ayrılmamış demektir
+    (yol.is_absolute() && yol != home).then_some(yol)
 }
 
 fn sha256_file(path: &Path) -> std::io::Result<String> {
@@ -1046,6 +1070,17 @@ mod tests {
     use super::*;
     use crate::engine::{self, Config, Engine, Security, Session, VirtualIo};
     use std::net::SocketAddr;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn xdg_indirilenler_satiri() {
+        let h = Path::new("/home/ayla");
+        let m = "# yorum\nXDG_DESKTOP_DIR=\"$HOME/Masaüstü\"\nXDG_DOWNLOAD_DIR=\"$HOME/İndirilenler\"\n";
+        assert_eq!(xdg_satiri(m, h), Some(PathBuf::from("/home/ayla/İndirilenler")));
+        assert_eq!(xdg_satiri("XDG_DOWNLOAD_DIR=\"/veri/inen\"", h), Some(PathBuf::from("/veri/inen")));
+        assert_eq!(xdg_satiri("XDG_DOWNLOAD_DIR=\"$HOME/\"", h), None);
+        assert_eq!(xdg_satiri("XDG_MUSIC_DIR=\"$HOME/Müzik\"", h), None);
+    }
 
     fn kisi(ad: &str, key: [u8; 32], targets: Vec<SocketAddr>, kayip: u8) -> (Engine, u16) {
         let sock = engine::bind_socket(Some(0), false).unwrap();

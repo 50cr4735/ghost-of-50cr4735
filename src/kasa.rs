@@ -146,6 +146,13 @@ fn ac_secenek(yeni: bool) -> OpenOptions {
     o
 }
 
+/// Windows'ta paylaşım kipi zaten engeller; başka sistemlerde iki kopya aynı dosyaya yazmasın diye kilit.
+fn kilitle(_f: &File) -> io::Result<()> {
+    #[cfg(not(windows))]
+    _f.try_lock().map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "dosya başka bir kopyada açık"))?;
+    Ok(())
+}
+
 impl Dosya {
     pub fn olustur(yol: &Path, sar: Sarma) -> Result<Dosya, Hata> {
         let anahtar = Zeroizing::new(random_bytes::<32>());
@@ -159,6 +166,7 @@ impl Dosya {
         b.truncate(BASLIK as usize);
         b.resize(GOVDE as usize, 0);
         let mut f = ac_secenek(true).open(yol)?;
+        kilitle(&f)?;
         f.write_all(&b)?;
         f.sync_all()?;
         Ok(Dosya { f, yol: yol.to_path_buf(), anahtar, sira: 0, yer: (GOVDE, 0) })
@@ -167,6 +175,7 @@ impl Dosya {
     /// Dosyayı ve son kaydedilen içeriği açar (hiç kaydedilmediyse içerik boştur).
     pub fn ac(yol: &Path, sar: Sarma) -> Result<(Dosya, Vec<u8>), Hata> {
         let mut f = ac_secenek(false).open(yol)?;
+        kilitle(&f)?;
         let mut b = vec![0u8; GOVDE as usize];
         f.read_exact(&mut b).map_err(|_| Hata::Acilmadi)?;
         let n = u32::from_le_bytes(b[8..12].try_into().unwrap()) as usize;
@@ -493,7 +502,6 @@ pub(crate) mod tests {
         d.yaz(b"gizli-metin-1").unwrap();
         d.yaz(b"gizli-metin-2").unwrap();
         // Aynı dosya ikinci kez yazmaya açılamaz
-        #[cfg(windows)]
         assert!(matches!(Dosya::ac(&yol, sar), Err(Hata::Io(_))));
         drop(d);
         assert!(!std::fs::read(&yol).unwrap().windows(11).any(|w| w == b"gizli-metin"));

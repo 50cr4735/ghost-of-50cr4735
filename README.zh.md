@@ -7,7 +7,7 @@
 <img src="docs/img/banner-zh.webp" alt="GOS：你的数据只属于你。无广告、免费、无需账号。" width="100%">
 
 ### [⬇ 下载 GOS.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
-Windows 10/11 · 免费开源（MIT）
+Windows 10/11 · Linux（[AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)）· 免费开源（MIT）
 
 <table><tr>
 <td valign="top" width="33%"><h3 align="center">你的数据只属于你</h3><p align="center">没有账号，也没有我们自己的服务器。语音、聊天和文件端到端加密，在电脑之间直接传输。</p></td>
@@ -37,7 +37,13 @@ Windows 10/11 · 免费开源（MIT）
 - **防火墙：** 如果 Windows 询问，请选择 **允许**，否则通话无法连接。
 - **更新：** 有新版本时，应用会在启动时告诉你；如果想更新，按 *更新* 即可。
 - 每个版本都由 GitHub Actions 从本仓库的源代码构建（见 `.github/workflows/release.yml`），版本说明中列出了 exe 的
-  SHA-256 校验值。目前只支持 Windows，其他平台以后会在这里提供下载。
+  每个文件的 SHA-256 校验值。
+
+**Linux（64 位）：** 下载 **[GOS-x86_64.AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)**，将其设为可执行（`chmod +x GOS-x86_64.AppImage`，或
+*属性 → 允许作为程序执行*）然后运行。它会像 Windows 版一样自动更新。在 Ubuntu、Debian 或 Linux Mint 上，也可以安装
+[版本页面](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest)上的 `.deb`（`sudo apt install ./GOS_<版本>_amd64.deb`）；该版本通过安装新的 `.deb` 来更新。通话、Ghost
+模式、聊天、文件、团队、直接呼叫和 Beatrice 2 AI 语音都可用；屏幕共享、F12/F10 快捷键和 RVC 语音目前仅限 Windows。
+托盘图标需要 AppIndicator 支持（GNOME 上需安装“AppIndicator and KStatusNotifierItem Support”扩展）。
 
 ## 这是什么？
 
@@ -127,7 +133,7 @@ cargo build --release -p mokoko-gui
 （`git tag v0.2.0`，`git push origin v0.2.0`）。GitHub Actions 会在 Windows 上构建 exe，并创建附带 `GOS.exe` 的发布
 （约 20–30 分钟）。如果标签与 `gui/Cargo.toml` 中的版本不一致，工作流会拒绝。
 
-发布创建后，下载 exe 并签名：`cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`。
+发布创建后，下载 exe 并签名：`cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`；AppImage 也一样：`cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS-x86_64.AppImage linux`（生成 `imzalar/v1.2.0-linux.sig`）。
 把生成的 `imzalar/v1.2.0.sig` 推送到 `main`；在此之前，应用会提示该版本尚未签名。密钥位于 `%USERPROFILE%\.ghost50-imza`：
 请备份，并且不要放进仓库。如果你 fork 了本项目，用 `-- anahtar` 创建你自己的密钥。
 
@@ -375,7 +381,7 @@ GOS 所知道的关于你的一切（用户名、头像、设置、团队、身�
 如果该文件夹不可写（例如 Program Files），文件会保存在 `%LOCALAPPDATA%\com.mokoko.app`；*⚙ 设置* → *你的数据* 会显示它的位置。
 1.9.0 及更早版本的数据会在你第一次打开新版本时迁移到那里。AI 声音模型和 RVC 支持包较大，仍保留在那个 LocalAppData 文件夹中。
 
-该文件用一个随机密钥加密，而这个密钥又用你的 Windows 账户（DPAPI）加密：直接把文件复制到另一台电脑是行不通的。要迁移，请使用：
+该文件用一个随机密钥加密，而这个密钥又用你的 Windows 账户（DPAPI）加密：直接把文件复制到另一台电脑是行不通的。在 Linux 上，该文件位于 `~/.local/share/com.mokoko.app`，其密钥用一个只有你的用户能读取的单独密钥文件（`~/.config/com.mokoko.app/hesap.anahtar`）加密，所以单独复制数据文件夹也行不通。要迁移，请使用：
 
 - **导出：** 把你的数据（如果你愿意，还有聊天记录）放进一个用你选择的密码加密的文件
   （Argon2id，256 MB + XChaCha20-Poly1305）。这个文件 **就是你的身份**：任何拥有它和密码的人都能在你的团队中冒充你。

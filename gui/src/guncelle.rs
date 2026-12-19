@@ -16,10 +16,17 @@ const SAYFA: &str = "https://github.com/50cr4735/ghost-of-50cr4735/releases";
 const API: &str = "https://api.github.com/repos/50cr4735/ghost-of-50cr4735/releases/latest";
 /// İndirmeye yalnızca bu deponun sürüm dosyalarından izin verilir.
 const INDIRME_ONEK: &str = "https://github.com/50cr4735/ghost-of-50cr4735/releases/download/";
-/// Sürüm imzaları: `<önek>v<sürüm>.sig` (sürüm yayımlandıktan sonra depoya eklenir).
+/// Sürüm imzaları: `<önek>v<sürüm>.sig`, Linux'unki `<önek>v<sürüm>-linux.sig` (sürüm yayımlandıktan sonra depoya eklenir).
 const IMZA_ONEK: &str = "https://raw.githubusercontent.com/50cr4735/ghost-of-50cr4735/main/imzalar/";
+#[cfg(windows)]
+const IMZA_EK: &str = "";
+#[cfg(not(windows))]
+const IMZA_EK: &str = "-linux";
 /// Sürüme eklenmiş olması gereken dosyanın adı.
+#[cfg(windows)]
 const VARLIK: &str = "GOS.exe";
+#[cfg(not(windows))]
+const VARLIK: &str = "GOS-x86_64.AppImage";
 /// 1.5.1 ve öncesindeki ad. O sürümler güncellemeyi bu adla arar ve eski adla kurar; ilk açılışta düzeltilir.
 const ESKI_VARLIK: &str = "Ghost50cr4735.exe";
 pub const SURUM: &str = env!("CARGO_PKG_VERSION");
@@ -83,13 +90,16 @@ pub fn yerel_deneme(dosya: &str) -> Option<String> {
 }
 
 pub fn curl() -> Command {
-    let kok = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    let mut c = Command::new(kok.join("System32").join("curl.exe"));
     #[cfg(windows)]
-    {
+    let mut c = {
         use std::os::windows::process::CommandExt;
+        let kok = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let mut c = Command::new(kok.join("System32").join("curl.exe"));
         c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+        c
+    };
+    #[cfg(not(windows))]
+    let mut c = crate::sistem_komutu("curl");
     c.args(["-sS", "-L", "--proto", kaynak().protokol, "-H", "User-Agent: Ghost50cr4735"]);
     c
 }
@@ -144,7 +154,7 @@ fn denetle() -> Result<Denetim, String> {
             })
         })
     });
-    let indirilebilir = yeni && varlik.is_some();
+    let indirilebilir = yeni && varlik.is_some() && kurulabilir();
     *BEKLEYEN.lock().unwrap() = if yeni { varlik } else { None };
     let imzali = indirilebilir && imza_al(&son).is_ok();
     Ok(Denetim {
@@ -170,14 +180,31 @@ pub async fn guncelleme_denetle() -> Result<Denetim, String> {
 /// Yeni sürüm indirilemiyorsa sürümler sayfasını tarayıcıda açar.
 #[tauri::command]
 pub fn guncelleme_sayfasi() -> Result<(), String> {
-    Command::new("explorer").arg(SAYFA).spawn().map(|_| ()).map_err(|e| e.to_string())
+    crate::sistemde_ac(SAYFA)
 }
 
 /// Uygulamanın kendi dosyası. Windows, dosyanın adı çalışırken değişirse `current_exe`'de eski adı söylemeyi sürdürür.
 static KENDI: OnceLock<PathBuf> = OnceLock::new();
 
+/// Linux'ta AppImage çalışırken `current_exe` paketin geçici bağlama noktasını söyler; asıl dosya `$APPIMAGE`'dır.
 pub(crate) fn kendi_yolum() -> std::io::Result<PathBuf> {
-    KENDI.get().cloned().map_or_else(std::env::current_exe, Ok)
+    if let Some(p) = KENDI.get() {
+        return Ok(p.clone());
+    }
+    #[cfg(not(windows))]
+    if let Some(p) = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file()) {
+        return Ok(p);
+    }
+    std::env::current_exe()
+}
+
+/// Uygulama kendini güncelleyebilir mi? Linux'ta yalnızca AppImage: paket yöneticisiyle (.deb) kurulan
+/// sürüm, sistem klasöründe olduğu için sürümler sayfasından güncellenir.
+fn kurulabilir() -> bool {
+    #[cfg(windows)]
+    return true;
+    #[cfg(not(windows))]
+    std::env::var_os("APPIMAGE").is_some()
 }
 
 #[cfg(test)]
@@ -200,11 +227,17 @@ pub fn eski_adi_duzelt() {
     }
 }
 
+/// `GOS.exe` → `GOS.exe.yeni` (AppImage'da `GOS-x86_64.AppImage.yeni`)
+fn ekle(exe: &Path, ek: &str) -> PathBuf {
+    let mut s = exe.as_os_str().to_os_string();
+    s.push(ek);
+    PathBuf::from(s)
+}
 fn yeni_yol(exe: &Path) -> PathBuf {
-    exe.with_extension("exe.yeni")
+    ekle(exe, ".yeni")
 }
 fn eski_yol(exe: &Path) -> PathBuf {
-    exe.with_extension("exe.eski")
+    ekle(exe, ".eski")
 }
 
 #[tauri::command]
@@ -243,7 +276,8 @@ pub fn guncelle(app: AppHandle) -> Result<(), String> {
             ilerleme("bitti", b.boyut, None);
             std::thread::sleep(std::time::Duration::from_millis(700));
             // Yeni exe, bu süreç kapanana kadar bekleyip açılır (tek kopya kuralı yüzünden).
-            let mut c = Command::new(&exe);
+            // Temiz ortamla: yoksa yeni AppImage, eskisinin kitaplık yollarını devralır.
+            let mut c = crate::sistem_komutu(&exe);
             c.args(["--bekle", &std::process::id().to_string()]);
             if std::env::args().any(|a| a == "--coklu") {
                 c.arg("--coklu");
@@ -266,7 +300,7 @@ fn imza_al(surum: &str) -> Result<String, String> {
     }
     let out = curl()
         .args(["--max-time", "20", "--max-filesize", "4096", "-w", "\n%{http_code}"])
-        .arg(format!("{}v{surum}.sig", kaynak().imza))
+        .arg(format!("{}v{surum}{IMZA_EK}.sig", kaynak().imza))
         .output()
         .ok()
         .filter(|o| o.status.success())
@@ -297,11 +331,15 @@ fn indir_ve_kur(b: &Bekleyen) -> Result<PathBuf, String> {
         let _ = std::fs::remove_file(&yeni);
         return Err("Güncelleme indirilemedi".into());
     }
-    // Basit doğrulama: boyut GitHub'ın söylediğiyle aynı ve dosya bir Windows programı (MZ).
+    // Basit doğrulama: boyut GitHub'ın söylediğiyle aynı ve dosya bir program (Windows'ta MZ, Linux'ta ELF).
+    #[cfg(windows)]
+    const BAS: &[u8] = b"MZ";
+    #[cfg(not(windows))]
+    const BAS: &[u8] = b"\x7fELF";
     let boyut = std::fs::metadata(&yeni).map(|m| m.len()).unwrap_or(0);
-    let mut bas = [0u8; 2];
-    let mz = std::fs::File::open(&yeni).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut bas)).is_ok() && &bas == b"MZ";
-    if !mz || boyut < 1 << 20 || (b.boyut > 0 && boyut != b.boyut) {
+    let mut bas = [0u8; BAS.len()];
+    let program = std::fs::File::open(&yeni).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut bas)).is_ok() && bas == BAS;
+    if !program || boyut < 1 << 20 || (b.boyut > 0 && boyut != b.boyut) {
         let _ = std::fs::remove_file(&yeni);
         return Err("İndirilen dosya bozuk".into());
     }
@@ -310,6 +348,14 @@ fn indir_ve_kur(b: &Bekleyen) -> Result<PathBuf, String> {
     if !gecerli {
         let _ = std::fs::remove_file(&yeni);
         return Err("Güncellemenin imzası geçersiz, kurulmadı".into());
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if std::fs::set_permissions(&yeni, std::fs::Permissions::from_mode(0o755)).is_err() {
+            let _ = std::fs::remove_file(&yeni);
+            return Err("Uygulama dosyası değiştirilemedi (bu klasöre yazma izni yok)".into());
+        }
     }
     // Çalışan exe silinemez ama adı değiştirilebilir: eskisi kenara, yenisi yerine.
     let _ = std::fs::remove_file(&eski);

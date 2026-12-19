@@ -4,6 +4,13 @@
 
 const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
+/** Linux sürümü: ekran paylaşımı, kısayollar ve RVC yok (style.css'te .yalniz-win / .yalniz-linux) */
+const LINUX = !!window.GOS_LINUX;
+if (LINUX) {
+  document.documentElement.classList.add("linux");
+  $("mik-uyari").innerHTML = "Mikrofonun çok kısık. Sistemin ses ayarlarında <b>giriş</b> seviyesini artır.";
+  $("oto-baslat-not").textContent = "Oturum açılınca GOS pencere açmadan, sistem tepsisindeki simgede başlar";
+}
 
 const ui = {
   chip: $("chip"), kurulum: $("kurulum"), gorusme: $("gorusme"),
@@ -2495,7 +2502,8 @@ async function otoBaslatUygula(acik, kullanici) {
   try { hal = await invoke("otomatik_baslat", { acik, kullanici }); } catch (e) { otoBaslat.checked = false; return toast(String(e), "warn"); }
   otoBaslat.checked = hal === "acik";
   otoBaslat.disabled = hal === "yok";
-  put($("oto-baslat-not"), hal === "windows" ? "Windows'un başlangıç uygulamaları ayarından kapatılmış; buradan yeniden açabilirsin" : otoBaslatNot);
+  const kapatilmis = LINUX ? "Masaüstünün başlangıç uygulamaları ayarından kapatılmış; buradan yeniden açabilirsin" : "Windows'un başlangıç uygulamaları ayarından kapatılmış; buradan yeniden açabilirsin";
+  put($("oto-baslat-not"), hal === "windows" ? kapatilmis : otoBaslatNot);
   if (hal === "acik" && !kullanici && store.get("otoBaslat", null) === null) {
     store.set("otoBaslat", true);
     toast("GOS artık bilgisayar açılınca başlar. Giriş ekranındaki ayarlardan kapatabilirsin.");
@@ -2531,7 +2539,7 @@ if (!pencereGizli) {
   prepare();
 }
 otoBaslatUygula(store.get("otoBaslat", true), false);
-kisayollariUygula();
+if (!LINUX) kisayollariUygula();
 ekipBasla();
 veriBasla();
 loadDevices().then(sesAyar);
