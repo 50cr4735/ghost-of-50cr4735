@@ -23,6 +23,8 @@ pub struct Concealer {
     pos: usize,
     cycle: Vec<f32>,
     voiced: bool,
+    /// Kayıptan önceki ses çok düzenliyse (uzayan bir ünlü gibi) geri dönen sesin tepe sınırı, değilse sonsuz
+    sinir: f32,
     offset: f32,
     offset_len: usize,
 }
@@ -36,6 +38,7 @@ impl Concealer {
             pos: 0,
             cycle: Vec::new(),
             voiced: false,
+            sinir: f32::INFINITY,
             offset: 0.0,
             offset_len: 0,
         }
@@ -71,6 +74,12 @@ impl Concealer {
             self.start();
             self.lost_samples = 1;
         }
+    }
+
+    /// Kayıptan sonraki ilk karenin tepesi en çok ne olabilir (sınır yoksa sonsuz). Çok düzenli bir sesin düzeyi
+    /// bir karede katlanmaz; değişken seste ise yeni bir hece başlıyor olabilir, ona karışılmaz.
+    pub fn sinir(&self) -> f32 {
+        if self.lost_samples > 0 { self.sinir } else { f32::INFINITY }
     }
 
     /// Sessizlik (oynatma başlamadı / bağlantı yok).
@@ -119,6 +128,7 @@ impl Concealer {
         }
         self.period = best_p;
         self.voiced = best_c > 0.5;
+        self.sinir = if best_c > 0.95 { h[n - FRAME..].iter().fold(0f32, |m, x| m.max(x.abs())) * 1.3 + 0.01 } else { f32::INFINITY };
 
         // Tekrarlanacak döngü = son periyot: h[n-p..n].
         // Döngü sonu -> başı dikişi: cycle[0] = h[n-p] gerçekte h[n-p-1]'den sonra gelir.

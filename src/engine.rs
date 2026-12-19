@@ -2115,7 +2115,10 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, mut out_rate: 
                     let (n, ayar) = match &frame {
                         Frame::Silence => (BLOK, 0.0),
                         Frame::Lost(ms) => (((ms * SAMPLE_RATE as f64 / 1000.0) as usize).clamp(1, FRAME), 0.0),
-                        Frame::Packet { data, ayar, .. } => {
+                        Frame::Packet { data, ayar, eksik, .. } => {
+                            if *eksik {
+                                c.dec.kayip(c.plc[0].sinir());
+                            }
                             c.dec.decode(data, &mut pcm);
                             (FRAME, *ayar)
                         }

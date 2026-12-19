@@ -30,7 +30,8 @@ pub enum Frame {
     Silence,
     /// Çözülecek Opus verisi. `jump`: araya kare atlandı (sesi yumuşak birleştir).
     /// `ayar`: gecikme şu kadar ms fazla (+, sesi kısalt) ya da eksik (−, sesi uzat).
-    Packet { data: Vec<u8>, jump: bool, ayar: f64 },
+    /// `eksik`: bundan önceki kare hiç gelmedi, çözücü onu görmedi (yalnızca geciken paket eksik sayılmaz).
+    Packet { data: Vec<u8>, jump: bool, ayar: f64, eksik: bool },
     /// Bu kadar ms ses yok (kayıp ya da gecikmiş); tahmin et (PLC).
     Lost(f64),
 }
@@ -201,6 +202,7 @@ impl JitterBuffer {
     pub fn pop(&mut self, now: f64, uygulanan: f64) -> Frame {
         self.kaydir(-uygulanan);
         self.son_cekim = now;
+        let beklenen = self.next_seq;
         if !self.playing {
             if self.packets.len() < self.baslangic {
                 return Frame::Silence;
@@ -263,6 +265,7 @@ impl JitterBuffer {
         }
 
         let e = self.packets.remove(&self.next_seq).expect("sıradaki paket var");
+        let eksik = self.next_seq != beklenen;
         self.next_seq = self.next_seq.wrapping_add(1);
         self.calinan_ms += KARE_MS;
         let mut bekleme = now - e.an;
@@ -283,7 +286,7 @@ impl JitterBuffer {
         // Uzatırken (acele) son saniye de sayılır, kısaltırken en kötü saniye atlanır.
         let fark = if olgun { iki } else { enk } - self.gereken(now);
         let ayar = if fark < -5.0 || (olgun && fark > 3.0) { fark } else { 0.0 };
-        Frame::Packet { data: e.data, jump, ayar }
+        Frame::Packet { data: e.data, jump, ayar, eksik }
     }
 
     /// Sıradaki paket henüz gelmedi: 10 ms tahminle doldur, sırayı ilerletme.

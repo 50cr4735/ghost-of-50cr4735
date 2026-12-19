@@ -1,6 +1,6 @@
 //! libopus (saf Rust çevirisi) için küçük, güvenli sarmalayıcılar.
 
-use unsafe_libopus as opus;
+use unsafe_libopus::{self as opus, opus_decoder_ctl};
 
 pub const SAMPLE_RATE: u32 = 48_000;
 /// 20 ms'lik kare (48 kHz mono).
@@ -99,9 +99,25 @@ impl Drop for Encoder {
     }
 }
 
+/// Kayıptan sonra eski çözücünün de çalıştırılıp karşılaştırıldığı kare sayısı
+const DENETIM: usize = 3;
+
+/// Opus, sesi öncekine bakarak çözer. Araya hiç gelmeyen bir kare girince bu öngörü tutmaz ve ses bir anda
+/// birkaç katına fırlayabilir (kısa bir patlama). Bu yüzden konuşmada kayıptan sonra sıfırlanmış bir çözücüyle
+/// devam edilir; eskisi birkaç kare daha denetçi olarak çalışır. İkisi de yüksekse ses gerçekten yüksektir;
+/// yalnızca biri fırladıysa kısık olanın düzeyine indirilir. (Ölçüldü: patlama bitiyor, ses de aslına daha yakın oluyor.)
+/// Yayının müziğinde (stereo) patlama olmuyor, sıfırlamak ise sesi bozuyor: orada eskisi gibi sürer.
 pub struct Decoder {
     st: *mut opus::OpusDecoder,
+    /// Kayıptan sonra yer değiştirilecek ikinci çözücü (stereoda yok: null)
+    yedek: *mut opus::OpusDecoder,
     ch: usize,
+    /// Kayıp olduysa sıradaki karenin en yüksek tepesi (bkz. `Concealer::sinir`)
+    kayip: Option<f32>,
+    /// Kalan denetim karesi
+    denetim: usize,
+    /// Son karenin sonundaki kısma çarpanı
+    kazanc: f32,
 }
 
 unsafe impl Send for Decoder {}
@@ -122,16 +138,56 @@ impl Decoder {
         if st.is_null() || err != opus::OPUS_OK {
             return Err(format!("Opus çözücü oluşturulamadı (hata {err})"));
         }
-        Ok(Decoder { st, ch })
+        // Açılamazsa (null) yalnızca kayıptan sonraki toparlanma olmaz.
+        let yedek = if ch == 1 { unsafe { opus::opus_decoder_create(SAMPLE_RATE as i32, 1, &mut err) } } else { std::ptr::null_mut() };
+        Ok(Decoder { st, yedek, ch, kayip: None, denetim: 0, kazanc: 1.0 })
+    }
+
+    /// Sıradaki paketten önce en az bir kare hiç gelmedi. `sinir`: o paketin sesinin en yüksek tepesi
+    /// (`Concealer::sinir`).
+    pub fn kayip(&mut self, sinir: f32) {
+        self.kayip = Some(sinir);
     }
 
     /// Normal çözme. `out` kanal başına en az FRAME örnek olmalı. Kanal başına çözülen örneği döner.
-    /// Kayıp kareler için bu çözücüyü ÇAĞIRMAYIN (bkz. plc.rs): sadece gelen paketleri verin.
+    /// Kayıp kareler için bu çözücüyü ÇAĞIRMAYIN (bkz. plc.rs): sadece gelen paketleri verin,
+    /// kayıptan sonraki ilk paketten önce `kayip` çağırın.
     pub fn decode(&mut self, packet: &[u8], out: &mut [f32]) -> usize {
+        let ilk = self.kayip.take().filter(|_| !self.yedek.is_null());
+        if ilk.is_some() {
+            std::mem::swap(&mut self.st, &mut self.yedek);
+            unsafe { opus_decoder_ctl!(self.st, opus::OPUS_RESET_STATE) };
+            self.denetim = DENETIM;
+        }
+        let n = self.coz(self.st, packet, out);
+        if self.denetim == 0 && self.kazanc == 1.0 {
+            return n;
+        }
+        let mut hedef = 1.0;
+        if self.denetim > 0 {
+            self.denetim -= 1;
+            let mut eski = [0f32; FRAME];
+            self.coz(self.yedek, packet, &mut eski);
+            let tepe = |s: &[f32]| s.iter().fold(0f32, |m, x| m.max(x.abs()));
+            let (t, sinir) = (tepe(&out[..FRAME]), (tepe(&eski) + 0.01).min(ilk.unwrap_or(f32::INFINITY)));
+            if t > sinir {
+                hedef = sinir / t;
+            }
+        }
+        // Kısma 5 ms'de değişir; kayıptan sonraki ilk karede zaten gizlenen sesten yumuşak geçilir.
+        let bas = if ilk.is_some() { hedef } else { self.kazanc };
+        for (i, x) in out[..FRAME].iter_mut().enumerate() {
+            *x *= bas + (hedef - bas) * (i as f32 / 240.0).min(1.0);
+        }
+        self.kazanc = hedef;
+        n
+    }
+
+    fn coz(&self, st: *mut opus::OpusDecoder, packet: &[u8], out: &mut [f32]) -> usize {
         assert!(out.len() >= FRAME * self.ch);
         let n = unsafe {
             opus::opus_decode_float(
-                self.st,
+                st,
                 packet.as_ptr(),
                 packet.len() as i32,
                 out.as_mut_ptr(),
@@ -150,7 +206,12 @@ impl Decoder {
 
 impl Drop for Decoder {
     fn drop(&mut self) {
-        unsafe { opus::opus_decoder_destroy(self.st) }
+        unsafe {
+            opus::opus_decoder_destroy(self.st);
+            if !self.yedek.is_null() {
+                opus::opus_decoder_destroy(self.yedek);
+            }
+        }
     }
 }
 
@@ -159,8 +220,7 @@ mod tests {
     use super::*;
 
     /// Konuşmaya benzer sinyal: perdesi değişen harmonikli ses + hafif gürültü.
-    fn voice(n: usize) -> Vec<f32> {
-        let mut seed = 1u32;
+    fn voice(n: usize, mut seed: u32) -> Vec<f32> {
         let mut ph = 0f32;
         (0..n)
             .map(|i| {
@@ -180,8 +240,8 @@ mod tests {
     }
 
     /// Kayıplı akış: kayıp karede Opus'a hiçbir şey verilmez, PLC doldurur.
-    fn run(loss: impl Fn(usize) -> bool) -> (Vec<f32>, Vec<f32>) {
-        let src = voice(48000 * 4);
+    fn run(seed: u32, loss: impl Fn(usize) -> bool) -> (Vec<f32>, Vec<f32>) {
+        let src = voice(48000 * 4, seed);
         let mut enc = Encoder::new(40).unwrap();
         let mut dec = Decoder::new().unwrap();
         let mut plc = crate::plc::Concealer::new();
@@ -192,6 +252,7 @@ mod tests {
             let n = enc.encode(fr, &mut buf).unwrap();
             if loss(i) {
                 plc.conceal(&mut f);
+                dec.kayip(plc.sinir());
             } else {
                 assert_eq!(dec.decode(&buf[..n], &mut f), FRAME);
                 plc.good(&mut f);
@@ -203,7 +264,7 @@ mod tests {
 
     #[test]
     fn kayipsiz_temiz() {
-        let (src, out) = run(|_| false);
+        let (src, out) = run(1, |_| false);
         let peak = out.iter().fold(0f32, |m, x| m.max(x.abs()));
         assert!(peak < 0.6, "tepe {peak}");
         assert!(max_jump(&out) < max_jump(&src) * 2.5 + 0.02);
@@ -254,13 +315,16 @@ mod tests {
 
     #[test]
     fn plc_patlama_yok() {
-        // %15 kayıp + ara ara 3'lü ardışık kayıp
-        let (src, out) = run(|i| i % 7 == 3 || (i % 50 >= 20 && i % 50 < 23));
-        let peak = out.iter().fold(0f32, |m, x| m.max(x.abs()));
-        let src_jump = max_jump(&src);
-        let out_jump = max_jump(&out);
-        assert!(peak < 0.6, "tepe {peak} (kırpılma/patlama)");
-        assert!(out_jump < src_jump * 2.5 + 0.02, "sıçrama {out_jump} > kaynak {src_jump}");
+        // %15 kayıp + ara ara 3'lü ardışık kayıp. Patlama, sesteki duyulmayacak kadar küçük farklarla bile bir
+        // görünüp bir kaybolur: bu yüzden farklı gürültülerle ve farklı yerlerdeki kayıplarla sınanır.
+        for seed in 1..=40 {
+            let (src, out) = run(seed, |i| i % 7 == 3 + seed as usize % 4 || (i % 50 >= 20 && i % 50 < 23));
+            let peak = out.iter().fold(0f32, |m, x| m.max(x.abs()));
+            let src_jump = max_jump(&src);
+            let out_jump = max_jump(&out);
+            assert!(peak < 0.6, "{seed}: tepe {peak} (kırpılma/patlama)");
+            assert!(out_jump < src_jump * 2.5 + 0.02, "{seed}: sıçrama {out_jump} > kaynak {src_jump}");
+        }
     }
 
     #[test]
@@ -278,7 +342,7 @@ mod tests {
         let mut peak = 0f32;
         for (i, fr) in src.chunks_exact(FRAME).enumerate() {
             let n = enc.encode(fr, &mut buf).unwrap();
-            if i % 7 == 3 { plc.conceal(&mut f) } else { dec.decode(&buf[..n], &mut f); plc.good(&mut f) }
+            if i % 7 == 3 { plc.conceal(&mut f); dec.kayip(plc.sinir()) } else { dec.decode(&buf[..n], &mut f); plc.good(&mut f) }
             peak = peak.max(f.iter().fold(0f32, |m, x| m.max(x.abs())));
         }
         assert!(peak < in_peak * 2.0 + 0.02, "çıkış tepe {peak}, giriş tepe {in_peak}");
@@ -307,7 +371,7 @@ mod tests {
         let mut kinds = |j: &mut JitterBuffer| {
             now += 20.0;
             match j.pop(now, 0.0) {
-                Frame::Packet { data, .. } => format!("P{}", data[0]),
+                Frame::Packet { data, eksik, .. } => format!("{}{}", if eksik { "K" } else { "P" }, data[0]),
                 Frame::Lost(ms) => format!("L{ms}"),
                 Frame::Silence => "S".into(),
             }
@@ -324,6 +388,10 @@ mod tests {
         j.insert(7, vec![7], 150.0);
         j.insert(8, vec![8], 150.0);
         let rest: Vec<String> = (0..3).map(|_| kinds(&mut j)).collect();
-        assert_eq!(rest, ["L20", "P7", "P8"]);
+        assert_eq!(rest, ["L20", "K7", "P8"]);
+        // 9 gecikti (tahminle beklendi) ama sonunda geldi: çözücü hiçbir kareyi kaçırmadı
+        assert_eq!(kinds(&mut j), "L10");
+        j.insert(9, vec![9], 260.0);
+        assert_eq!(kinds(&mut j), "P9");
     }
 }
