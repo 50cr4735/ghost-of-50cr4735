@@ -18,10 +18,6 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 mod aises;
-#[cfg(windows)]
-mod anlik;
-#[cfg(not(windows))]
-#[path = "anlik_yok.rs"]
 mod anlik;
 mod destek;
 mod dm;
@@ -36,10 +32,6 @@ mod sponsor_liste;
 #[cfg(windows)]
 mod uyku;
 mod veri;
-#[cfg(windows)]
-mod yayin;
-#[cfg(not(windows))]
-#[path = "yayin_yok.rs"]
 mod yayin;
 
 /// Arayüzün seçili dili (0 Türkçe, 1 English, 2 Deutsch, 3 Русский, 4 中文): pencere ve dosya seçme başlıkları için.
@@ -1514,6 +1506,14 @@ fn main() {
     }
     // Windows ile birlikte başladı: pencere açılmaz, uygulama tepside bekler.
     let arka = std::env::args().any(|a| a == "--arka");
+    // İzleme penceresinin (WebKitGTK) GStreamer çözücüleri: NVIDIA'nınki kareleri biriktiriyor (ölçülen: 220 ms yerine
+    // 3 ms), NONE olanlar ise WebKitGTK'nın verdiği düzeni kabul etmiyor. Kullanıcının kendi ayarı sonda: o geçerlidir.
+    #[cfg(target_os = "linux")]
+    {
+        let s = "nvh264dec:32,nvh264sldec:32,nvh265dec:32,nvh265sldec:32,nvav1dec:NONE,av1dec:NONE,libde265dec:NONE";
+        let ek = std::env::var("GST_PLUGIN_FEATURE_RANK").map(|e| format!(",{e}")).unwrap_or_default();
+        std::env::set_var("GST_PLUGIN_FEATURE_RANK", format!("{s}{ek}"));
+    }
     let tek = if std::env::args().any(|a| a == "--coklu") { None } else { tek::baslat(!arka) };
     let tek = match tek {
         Some(tek::Durum::Ikinci) => return, // zaten açık: o pencere öne geldi
@@ -1526,7 +1526,7 @@ fn main() {
     if arka {
         bas += "window.GOS_ARKA=true;";
     }
-    // Linux'ta olmayan özellikler (ekran paylaşımı, kısayollar, RVC) arayüzde gizlenir.
+    // Linux'ta olmayan özellikler (RVC) arayüzde gizlenir.
     #[cfg(not(windows))]
     {
         bas += "window.GOS_LINUX=true;";
@@ -1631,6 +1631,7 @@ fn main() {
             yayin::yayin_kare,
             yayin::yayin_anahtar,
             yayin::yayin_cozer,
+            yayin::yayin_cozulebilen,
             yayin::yayin_bilgi,
             anlik::kisayol_ayarla,
             anlik::kisayol_tus,

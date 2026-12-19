@@ -15,6 +15,32 @@ pub fn uc<T>(x: T) -> Uc<T> {
     Arc::new(Mutex::new(x))
 }
 
+/// Açık ses akışı; bırakılınca kapanır.
+pub enum Akis {
+    Cpal(Stream),
+    /// Zaten başlamış açılır
+    #[cfg(target_os = "linux")]
+    Pulse(#[allow(dead_code)] crate::pulse::Pulse),
+}
+
+impl Akis {
+    pub fn play(&self) -> Result<(), String> {
+        match self {
+            Akis::Cpal(s) => cpal::traits::StreamTrait::play(s).map_err(hata),
+            #[cfg(target_os = "linux")]
+            Akis::Pulse(_) => Ok(()),
+        }
+    }
+}
+
+fn hata(e: impl std::fmt::Display) -> String {
+    let e = e.to_string();
+    if e.contains("no longer available") {
+        return "Ses cihazı kullanılamıyor: çıkarılmış ya da başka bir programda açık olabilir".into();
+    }
+    e
+}
+
 /// Yankı engelleme için hoparlöre gerçekten verilen ses (sol, sağ…) ve geri çağırma zamanları.
 pub struct Dinleme {
     pub ses: HeapProd<f32>,
@@ -81,8 +107,14 @@ fn kart_adi(alsa: &str, kartlar: &str) -> Option<String> {
     Some(uzun.filter(|u| !u.is_empty()).unwrap_or(kart).to_string())
 }
 
-/// Cihaz adları ve varsayılan cihazın adı (Linux'ta varsayılanı sistem yönetir, adı yoktur).
+/// Cihaz adları ve varsayılan cihazın adı (ALSA'da varsayılanın adı yoktur).
 pub fn device_names(input: bool) -> (Vec<String>, Option<String>) {
+    #[cfg(target_os = "linux")]
+    if let Some(p) = crate::pulse::Pulse::baglan() {
+        let v = p.cihazlar(input);
+        let def = p.varsayilan(input, &v);
+        return (v.into_iter().map(|c| c.ad).collect(), def);
+    }
     let host = cpal::default_host();
     let def = if input { host.default_input_device() } else { host.default_output_device() }
         .and_then(|d| gorunen_ad(&d));
@@ -121,7 +153,7 @@ fn choose_config(
     input: bool,
 ) -> Result<(StreamConfig, SampleFormat), String> {
     let default = if input { dev.default_input_config() } else { dev.default_output_config() }
-        .map_err(|e| e.to_string())?;
+        .map_err(hata)?;
     let mut cfg: StreamConfig = default.config();
     let fmt = default.sample_format();
     let ranges: Vec<_> = if input {
@@ -154,7 +186,12 @@ pub fn start_input(
     prod: Uc<HeapProd<f32>>,
     damga: Uc<Option<HeapProd<crate::yanki::Damga>>>,
     koptu: Arc<AtomicBool>,
-) -> Result<(Stream, u32, String), String> {
+) -> Result<(Akis, u32, String), String> {
+    #[cfg(target_os = "linux")]
+    if let Some(p) = crate::pulse::Pulse::baglan() {
+        let (a, ad) = p.ac(name, crate::pulse::Isleyici::Mikrofon(Box::new(mikrofon_isle(1, prod, damga))), koptu)?;
+        return Ok((Akis::Pulse(a), crate::pulse::HIZ, ad));
+    }
     let dev = pick(true, name)?;
     let dname = dev.name().unwrap_or_default();
     let (cfg, fmt) = choose_config(&dev, true)?;
@@ -174,7 +211,32 @@ pub fn start_input(
             break;
         }
     }
-    Ok((sonuc?, rate, dname))
+    Ok((Akis::Cpal(sonuc?), rate, dname))
+}
+
+/// Cihazdan gelen ses parçasını işleyen geri çağırma
+fn mikrofon_isle<T>(
+    ch: usize,
+    prod: Uc<HeapProd<f32>>,
+    damga: Uc<Option<HeapProd<crate::yanki::Damga>>>,
+) -> impl FnMut(&[T]) + Send + 'static
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    move |data: &[T]| {
+        let simdi = std::time::Instant::now();
+        let (Ok(mut prod), Ok(mut damga)) = (prod.lock(), damga.lock()) else { return };
+        let mut n = 0;
+        for frame in data.chunks(ch) {
+            // Kanalları tek kanala (mono) indir.
+            let s: f32 = frame.iter().map(|&x| f32::from_sample(x)).sum::<f32>() / ch as f32;
+            n += prod.try_push(s).is_ok() as u32;
+        }
+        if let Some(d) = damga.as_mut() {
+            let _ = d.try_push((simdi, n));
+        }
+    }
 }
 
 fn build_in<T>(
@@ -188,29 +250,17 @@ where
     T: SizedSample,
     f32: FromSample<T>,
 {
-    let ch = cfg.channels as usize;
+    let mut isle = mikrofon_isle::<T>(cfg.channels as usize, prod, damga);
     dev.build_input_stream(
         cfg,
-        move |data: &[T], _| {
-            let simdi = std::time::Instant::now();
-            let (Ok(mut prod), Ok(mut damga)) = (prod.lock(), damga.lock()) else { return };
-            let mut n = 0;
-            for frame in data.chunks(ch) {
-                // Kanalları tek kanala (mono) indir.
-                let s: f32 = frame.iter().map(|&x| f32::from_sample(x)).sum::<f32>() / ch as f32;
-                n += prod.try_push(s).is_ok() as u32;
-            }
-            if let Some(d) = damga.as_mut() {
-                let _ = d.try_push((simdi, n));
-            }
-        },
+        move |data: &[T], _| isle(data),
         move |e| {
             eprintln!("Mikrofon hatası: {e}");
             koptu.store(true, Ordering::Relaxed);
         },
         None,
     )
-    .map_err(|e| e.to_string())
+    .map_err(hata)
 }
 
 /// Hoparlörü açar; stereo örnekleri (sol, sağ, sol, sağ…) `cons`'tan okur. (akış, örnekleme hızı, cihaz adı) döner.
@@ -219,7 +269,12 @@ pub fn start_output(
     cons: Uc<HeapCons<f32>>,
     dinleme: Uc<Option<Dinleme>>,
     koptu: Arc<AtomicBool>,
-) -> Result<(Stream, u32, String), String> {
+) -> Result<(Akis, u32, String), String> {
+    #[cfg(target_os = "linux")]
+    if let Some(p) = crate::pulse::Pulse::baglan() {
+        let (a, ad) = p.ac(name, crate::pulse::Isleyici::Hoparlor(Box::new(hoparlor_isle(2, cons, dinleme))), koptu)?;
+        return Ok((Akis::Pulse(a), crate::pulse::HIZ, ad));
+    }
     let dev = pick(false, name)?;
     let dname = dev.name().unwrap_or_default();
     let (cfg, fmt) = choose_config(&dev, false)?;
@@ -239,7 +294,56 @@ pub fn start_output(
             break;
         }
     }
-    Ok((sonuc?, rate, dname))
+    Ok((Akis::Cpal(sonuc?), rate, dname))
+}
+
+/// Hoparlörün istediği ses parçasını dolduran geri çağırma
+fn hoparlor_isle<T>(
+    ch: usize,
+    cons: Uc<HeapCons<f32>>,
+    dinleme: Uc<Option<Dinleme>>,
+) -> impl FnMut(&mut [T]) + Send + 'static
+where
+    T: SizedSample + FromSample<f32>,
+{
+    let mut calinan: Vec<f32> = Vec::with_capacity(9600);
+    move |data: &mut [T]| {
+        let (Ok(mut cons), Ok(mut dinleme)) = (cons.lock(), dinleme.lock()) else { return };
+        let mut short = false;
+        calinan.clear();
+        for frame in data.chunks_mut(ch) {
+            // Üretici hep çift sayıda örnek yazar: ya ikisi de vardır ya hiçbiri (kanallar yer değiştirmez).
+            let mut s = [0f32; 2];
+            if cons.occupied_len() >= 2 {
+                cons.pop_slice(&mut s);
+            } else {
+                short = true;
+            }
+            let [l, r] = s.map(|v| v.clamp(-1.0, 1.0));
+            if dinleme.is_some() {
+                calinan.extend([l, r]);
+            }
+            let orta = (l + r) * 0.5;
+            if let [x] = frame {
+                *x = T::from_sample(orta);
+                continue;
+            }
+            for (i, x) in frame.iter_mut().enumerate() {
+                // Çok kanallı düzen: sol, sağ, orta, bas, arka sol, arka sağ…
+                *x = T::from_sample(match i {
+                    2 | 3 => orta,
+                    i if i % 2 == 0 => l,
+                    _ => r,
+                });
+            }
+        }
+        if let Some(d) = dinleme.as_mut() {
+            d.ekle(&calinan);
+        }
+        if short {
+            UNDERRUNS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 fn build_out<T>(
@@ -252,54 +356,17 @@ fn build_out<T>(
 where
     T: SizedSample + FromSample<f32>,
 {
-    let ch = cfg.channels as usize;
-    let mut calinan: Vec<f32> = Vec::with_capacity(9600);
+    let mut isle = hoparlor_isle::<T>(cfg.channels as usize, cons, dinleme);
     dev.build_output_stream(
         cfg,
-        move |data: &mut [T], _| {
-            let (Ok(mut cons), Ok(mut dinleme)) = (cons.lock(), dinleme.lock()) else { return };
-            let mut short = false;
-            calinan.clear();
-            for frame in data.chunks_mut(ch) {
-                // Üretici hep çift sayıda örnek yazar: ya ikisi de vardır ya hiçbiri (kanallar yer değiştirmez).
-                let mut s = [0f32; 2];
-                if cons.occupied_len() >= 2 {
-                    cons.pop_slice(&mut s);
-                } else {
-                    short = true;
-                }
-                let [l, r] = s.map(|v| v.clamp(-1.0, 1.0));
-                if dinleme.is_some() {
-                    calinan.extend([l, r]);
-                }
-                let orta = (l + r) * 0.5;
-                if let [x] = frame {
-                    *x = T::from_sample(orta);
-                    continue;
-                }
-                for (i, x) in frame.iter_mut().enumerate() {
-                    // Çok kanallı düzen: sol, sağ, orta, bas, arka sol, arka sağ…
-                    *x = T::from_sample(match i {
-                        2 | 3 => orta,
-                        i if i % 2 == 0 => l,
-                        _ => r,
-                    });
-                }
-            }
-            if let Some(d) = dinleme.as_mut() {
-                d.ekle(&calinan);
-            }
-            if short {
-                UNDERRUNS.fetch_add(1, Ordering::Relaxed);
-            }
-        },
+        move |data: &mut [T], _| isle(data),
         move |e| {
             eprintln!("Hoparlör hatası: {e}");
             koptu.store(true, Ordering::Relaxed);
         },
         None,
     )
-    .map_err(|e| e.to_string())
+    .map_err(hata)
 }
 
 #[cfg(test)]

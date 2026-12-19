@@ -848,7 +848,6 @@ mod tests {
     #[test]
     #[ignore]
     fn gercek_cihaz_saati() {
-        use cpal::traits::StreamTrait;
         use ringbuf::traits::{Consumer, Producer, Split};
         let (ip, mut ic) = ringbuf::HeapRb::<f32>::new(192_000).split();
         let (mut op, oc) = ringbuf::HeapRb::<f32>::new(384_000).split();

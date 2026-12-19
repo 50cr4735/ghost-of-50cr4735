@@ -25,6 +25,8 @@ pub mod kasa;
 pub mod keyring;
 pub mod oncelik;
 pub mod plc;
+#[cfg(target_os = "linux")]
+pub mod pulse;
 pub mod portre;
 pub mod resample;
 pub mod room;

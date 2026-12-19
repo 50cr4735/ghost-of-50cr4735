@@ -1,29 +1,48 @@
-//! Ekran yayını: yakalama (Windows Graphics Capture) → GPU'da NV12'ye dönüştürme → donanım H.264 / HEVC
-//! kodlayıcı (Media Foundation: Intel Quick Sync / NVIDIA NVENC / AMD AMF) → `transport` ile izleyicilere.
-//! İzleyici tarafında kareler arayüze (WebView2 içindeki donanım çözücüsüne) verilir.
+//! Ekran yayını: yakalama → NV12'ye dönüştürme → H.264 / HEVC / AV1 kodlayıcı → `transport` ile izleyicilere.
+//! Windows: Windows Graphics Capture, Direct3D 11 ve Media Foundation (donanım kodlayıcı; Intel Quick Sync, NVIDIA
+//! NVENC, AMD AMF). Linux (`linux/`): X11 ya da masaüstü portalı (Wayland) ve GStreamer. İzleyici tarafında kareler
+//! arayüze (WebView2 ya da WebKitGTK'nın WebCodecs çözücüsüne) verilir.
 
 pub mod transport;
 
-/// Anlık ekran görüntüsü (JPEG)
-#[cfg(windows)]
-pub mod anlik;
-#[cfg(windows)]
-pub mod capture;
-#[cfg(windows)]
-pub mod encoder;
+#[cfg(any(windows, target_os = "linux"))]
+mod boyut;
+#[cfg(target_os = "linux")]
+#[path = "linux/gst.rs"]
+pub mod gst;
 #[cfg(all(test, windows))]
 mod kalite;
-#[cfg(windows)]
-pub mod gpu;
-/// Ekran kaydı (MP4)
-#[cfg(windows)]
-pub mod kayit;
-#[cfg(windows)]
+#[cfg(target_os = "linux")]
+#[path = "linux/portal.rs"]
+pub mod portal;
+#[cfg(target_os = "linux")]
+#[path = "linux/x11.rs"]
+pub mod x11;
+
+/// Aynı arayüzün iki sistemdeki karşılığı: Windows'ta `<ad>.rs`, Linux'ta `linux/<ad>.rs`
+macro_rules! sisteme_ozgu {
+    ($($(#[$m:meta])* $v:vis mod $ad:ident = $win:literal, $linux:literal;)*) => {$(
+        $(#[$m])*
+        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg_attr(windows, path = $win)]
+        #[cfg_attr(target_os = "linux", path = $linux)]
+        $v mod $ad;
+    )*};
+}
+sisteme_ozgu! {
+    /// Anlık ekran görüntüsü (JPEG)
+    pub mod anlik = "anlik.rs", "linux/anlik.rs";
+    pub mod capture = "capture.rs", "linux/capture.rs";
+    pub mod encoder = "encoder.rs", "linux/encoder.rs";
+    pub mod gpu = "gpu.rs", "linux/gpu.rs";
+    /// Ekran kaydı (MP4)
+    pub mod kayit = "kayit.rs", "linux/kayit.rs";
+    pub mod pencere = "pencere.rs", "linux/pencere.rs";
+    pub mod pipeline = "pipeline.rs", "linux/pipeline.rs";
+    mod ses = "ses_win.rs", "linux/ses.rs";
+}
+#[cfg(any(windows, target_os = "linux"))]
 pub mod loopback;
-#[cfg(windows)]
-pub mod pencere;
-#[cfg(windows)]
-pub mod pipeline;
 
 use crate::engine::Net;
 use std::collections::HashMap;

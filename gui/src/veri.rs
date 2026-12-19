@@ -373,7 +373,6 @@ pub fn ekip_yaz(d: ekip::Dosya) -> Result<(), String> {
 }
 
 /// Sayı olarak saklanan bir ayar
-#[cfg(windows)]
 pub fn ayar_sayi(ad: &str) -> Option<f64> {
     ic().icerik.ayarlar.get(ad)?.as_f64()
 }

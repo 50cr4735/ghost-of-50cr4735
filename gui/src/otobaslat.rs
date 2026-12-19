@@ -32,6 +32,13 @@ pub fn kaldir() {
     lin::kaldir();
 }
 
+/// Wayland: masaüstü genel kısayolları yalnızca tanıdığı uygulamaya verir. Bunun için `<kimlik>.desktop` dosyası gerekir
+/// (menüde görünmez).
+#[cfg(target_os = "linux")]
+pub fn kimlik_dosyasi(kimlik: &str) -> std::io::Result<()> {
+    lin::kimlik_dosyasi(kimlik)
+}
+
 #[cfg(not(windows))]
 mod lin {
     use super::Hal;
@@ -43,6 +50,26 @@ mod lin {
             .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
         Some(kok.join("autostart").join("ghost-of-50cr4735.desktop"))
+    }
+
+    fn uygulamalar() -> Option<PathBuf> {
+        let kok = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
+        Some(kok.join("applications"))
+    }
+
+    pub fn kimlik_dosyasi(kimlik: &str) -> std::io::Result<()> {
+        let dir = uygulamalar().ok_or(std::io::ErrorKind::NotFound)?;
+        let exe = crate::guncelle::kendi_yolum()?;
+        let metin = format!("[Desktop Entry]\nType=Application\nName=Ghost of 50cr4735\nExec={}\nTerminal=false\nNoDisplay=true\n", arguman(&exe.to_string_lossy()));
+        let yol = dir.join(format!("{kimlik}.desktop"));
+        if std::fs::read_to_string(&yol).ok().as_deref() == Some(&metin) {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(yol, metin)
     }
 
     /// Masaüstü dosyasının `Exec` satırı için tek argüman (freedesktop Desktop Entry kuralları).
@@ -78,7 +105,8 @@ mod lin {
 
     pub fn kaldir() {
         if !std::env::args().any(|a| a == "--coklu") {
-            if let Some(d) = dosya() {
+            let kimlik = uygulamalar().map(|d| d.join("com.mokoko.app.desktop"));
+            for d in [dosya(), kimlik].into_iter().flatten() {
                 let _ = std::fs::remove_file(d);
             }
         }

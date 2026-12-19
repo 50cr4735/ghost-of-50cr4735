@@ -5,12 +5,15 @@
 const invoke = window.__TAURI__.core.invoke;
 const win = window.__TAURI__.window.getCurrentWindow();
 const $ = (id) => document.getElementById(id);
+/** WebKitGTK: kareler webkit.js ile MP4 düzenine çevrilir; neyin çözülebildiğini GStreamer bilir (yayin_cozulebilen) */
+const LINUX = !!window.GOS_LINUX;
 const canvas = $("ekran");
 const g = canvas.getContext("2d", { alpha: false, desynchronized: true });
 
 let dec = null;
 let codec = "";
 let boyut = ""; // çözücünün ayarlandığı HEVC boyutu
+let baslik; // Linux: çözücünün ayarlandığı dizi başlıkları
 let waitKey = true;
 let pending = null;
 let drawing = false;
@@ -140,10 +143,18 @@ const TURLER = {
   av1: { ad: "AV1", kimlik: "av01.0.13M.08", donanim: false,
     yok: "Bu yayın AV1 ile gönderiliyor ama bu bilgisayar AV1'i çözemiyor. Microsoft Edge WebView2 güncellenirse ya da yayıncı sıkıştırmayı H.264 yaparsa izlenebilir." },
 };
+if (LINUX) {
+  TURLER.hevc.yok = "Bu yayın HEVC ile gönderiliyor ama bu bilgisayar HEVC'yi çözemiyor. GStreamer'ın libav eklentisi (gstreamer1.0-libav) kurulursa ya da yayıncı sıkıştırmayı H.264 yaparsa izlenebilir.";
+  TURLER.av1.yok = "Bu yayın AV1 ile gönderiliyor ama bu bilgisayar AV1'i çözemiyor. Yayıncı sıkıştırmayı H.264 yaparsa izlenebilir.";
+}
 const turOf = (c) => (c.startsWith("hev1") ? "hevc" : c.startsWith("av01") ? "av1" : "");
+
+// WebKitGTK `isConfigSupported`a her biçim için "evet" diyor.
+const linuxCozer = LINUX && invoke("yayin_cozulebilen").then(([h264, hevc, av1]) => ({ h264, hevc, av1 })).catch(() => ({ h264: true, hevc: false, av1: false }));
 
 /** Bu bilgisayar `tur` biçimini (4K) çözebiliyor mu? Çözemeyenler yayıncıya gösterilir. */
 async function cozebilir(tur) {
+  if (LINUX) return (await linuxCozer)[tur];
   const ivme = TURLER[tur].donanim ? ["prefer-hardware"] : ["prefer-hardware", "no-preference"];
   for (const hardwareAcceleration of ivme) {
     try {
@@ -197,6 +208,12 @@ function cozucuHata() {
 // Chromium HEVC'nin boyutunu akıştan okumuyor: söylenmezse 1280×720 varsayıp büyük görüntünün yalnızca o köşesini
 // gösteriyor. Bu yüzden boyut ayarda verilir, değişince çözücü yeniden ayarlanır.
 async function configFor(c) {
+  if (LINUX) {
+    if (!(await linuxCozer)[turOf(c) || "h264"]) return null;
+    const cfg = { codec: c, optimizeForLatency: true, description: baslik };
+    if (gorunen) [cfg.codedWidth, cfg.codedHeight] = gorunen;
+    return cfg;
+  }
   for (const hardwareAcceleration of ["prefer-hardware", "no-preference"]) {
     const cfg = { codec: c, optimizeForLatency: true, hardwareAcceleration };
     if (gorunen) [cfg.codedWidth, cfg.codedHeight] = gorunen;
@@ -298,7 +315,14 @@ async function loop() {
           status(t("Yayının {0} ile gidiyor ama bu bilgisayar bu biçimi çözemiyor. {0} çözebilen izleyiciler yayını görüyor.", TURLER[tur].ad), true);
           continue;
         }
-        if (c && (c !== codec || String(gorunen) !== boyut || dec.state !== "configured")) {
+        let ayni = true;
+        if (LINUX && c) {
+          let y;
+          try { y = webkitKare.baslik(data, c); } catch { continue; }
+          ayni = String(y) === String(baslik);
+          baslik = y;
+        }
+        if (c && (!ayni || c !== codec || String(gorunen) !== boyut || dec.state !== "configured")) {
           const cfg = await configFor(c);
           if (!cfg) {
             if (tur) {
@@ -309,14 +333,15 @@ async function loop() {
               status(TURLER[tur].yok);
               continue;
             }
-            status(`Bu bilgisayar bu yayını çözemiyor (${c}). Windows ve Microsoft Edge WebView2 güncel mi?`, true);
+            status(LINUX ? "Bu bilgisayarda H.264 çözücü yok. GStreamer'ın libav eklentisini (gstreamer1.0-libav) kurup GOS'u yeniden aç."
+              : `Bu bilgisayar bu yayını çözemiyor (${c}). Windows ve Microsoft Edge WebView2 güncel mi?`, true);
             continue;
           }
           if (dec.state === "closed") newDecoder();
           dec.configure(cfg);
           codec = c;
           boyut = String(gorunen);
-          decodeOn = cfg.hardwareAcceleration === "prefer-hardware" ? "gpu" : "cpu";
+          decodeOn = LINUX ? "" : cfg.hardwareAcceleration === "prefer-hardware" ? "gpu" : "cpu"; // WebKitGTK nerede çözdüğünü söylemez
         }
         if (codec) waitKey = false;
       }
@@ -330,7 +355,7 @@ async function loop() {
         continue;
       }
       try {
-        dec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: ts * 1000, data }));
+        dec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: ts * 1000, data: LINUX ? webkitKare.kare(data, codec) : data }));
         if (!verilen++) ilkVerilen = performance.now();
       } catch {
         cozucuHata();
@@ -350,7 +375,7 @@ setInterval(() => {
   $("olcum").textContent = ended ? "" : `${fps} FPS · ${mbps.toFixed(1)} Mbps` + (decodeOn === "gpu" ? " · ekran kartı" : decodeOn === "cpu" ? " · işlemci" : "") + (turOf(codec) ? ` · ${TURLER[turOf(codec)].ad}` : codec ? " · H.264" : "");
   $("olcum").title = decodeOn === "cpu"
     ? "Görüntü işlemciyle çözülüyor (ekran kartı bu biçimi çözemiyor). Yüksek çözünürlükte bilgisayarı yorabilir; daha düşük kalite iste."
-    : "Gelen kare hızı ve veri hızı. Görüntü ekran kartıyla çözülüyor (Görev Yöneticisi'nde GPU → \"Video Decode\" grafiği).";
+    : LINUX ? "Gelen kare hızı ve veri hızı" : "Gelen kare hızı ve veri hızı. Görüntü ekran kartıyla çözülüyor (Görev Yöneticisi'nde GPU → \"Video Decode\" grafiği).";
   if (canvas.width > 2) $("bicim").textContent = `${canvas.width}×${canvas.height}` + (info && info.fps ? ` · en fazla ${info.fps} FPS` : "");
   bilgiTazele();
 }, 1000);
@@ -413,8 +438,8 @@ $("ses").addEventListener("input", () => {
 });
 $("sustur").addEventListener("click", () => { muted = !muted; applyVol(); });
 
-// Ekran görüntüsü / kayıt kısayolu: GOS penceresi öndeyken Windows'un klavye kancası çağrılmaz, tuşu pencere bildirir
-// (gui/src/anlik.rs). Liste yalnızca kancayla dinlenen tuşları içerir; pencere odak aldıkça tazelenir.
+// Ekran görüntüsü / kayıt kısayolu: GOS penceresi öndeyken sistemden gelmeyen tuşları pencere bildirir
+// (gui/src/anlik.rs). Liste yalnızca bu tuşları içerir; pencere odak aldıkça tazelenir.
 let kisayollar = [];
 const kisayolTazele = () => invoke("kisayollar").then((k) => { kisayollar = k.filter(Boolean); }).catch(() => {});
 kisayolTazele();
@@ -437,7 +462,8 @@ document.addEventListener("keydown", async (e) => {
 
 (async () => {
   if (typeof VideoDecoder === "undefined") {
-    status("Bu bilgisayardaki WebView2 sürümü video çözmeyi desteklemiyor. Microsoft Edge WebView2'yi güncelle.", true);
+    status(LINUX ? "Bu bilgisayardaki WebKitGTK sürümü video çözmeyi desteklemiyor. Sistemini güncelle ya da GOS'un AppImage sürümünü kullan."
+      : "Bu bilgisayardaki WebView2 sürümü video çözmeyi desteklemiyor. Microsoft Edge WebView2'yi güncelle.", true);
     return;
   }
   try {

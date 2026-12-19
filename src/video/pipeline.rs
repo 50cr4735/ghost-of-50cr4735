@@ -3,7 +3,8 @@
 
 use super::capture::{init_thread, Capture, Frame};
 use super::encoder::{kodlanabilen, HwEncoder};
-use super::gpu::{monitors, target_size, window_size, Converter, Gpu, Monitor};
+use super::boyut::hedef;
+use super::gpu::{monitors, Converter, Gpu, Monitor};
 use super::pencere::{self, Kaynak};
 use super::transport::{Bicim, StreamOut, ENCODE_HOLD_MS};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -62,10 +63,6 @@ struct Parts {
     cap: Option<Capture>,
     conv: Converter,
     enc: HwEncoder,
-}
-
-fn hedef(win: bool, w: u32, h: u32, max_h: u32) -> (u32, u32) {
-    if win { window_size(w, h, max_h) } else { target_size(w, h, max_h) }
 }
 
 fn build(mon: &Monitor, win: Option<(isize, u32)>, luid: Option<(u32, i32)>, max_h: u32, fps: u32, kbps: u32, bicim: Bicim) -> Result<Parts, String> {

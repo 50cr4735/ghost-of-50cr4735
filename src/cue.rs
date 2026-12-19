@@ -145,7 +145,6 @@ pub fn mix_into(sol: &mut [f32], sag: &mut [f32], gain: f32) {
 /// Görüşme yokken sesi kısa ömürlü bir hoparlör akışıyla çalar (bitene kadar bekler).
 /// `device` seçili çıkış cihazının adı; bulunamazsa varsayılan cihaz kullanılır.
 pub fn play_standalone(pcm: &[f32], device: Option<&str>) -> Result<(), String> {
-    use cpal::traits::StreamTrait;
     use ringbuf::traits::{Producer, Split};
     // Cihaz hızı akış açılınca belli olur: 192 kHz'e kadar yetecek yer ayır.
     let (mut prod, cons) = ringbuf::HeapRb::<f32>::new(pcm.len() * 8 + 8192).split();
@@ -164,7 +163,7 @@ pub fn play_standalone(pcm: &[f32], device: Option<&str>) -> Result<(), String> 
     // Hoparlör stereo bekler: iki kulağa da aynı ses
     let iki: Vec<f32> = out.iter().flat_map(|v| [*v, *v]).collect();
     prod.push_slice(&iki);
-    stream.play().map_err(|e| e.to_string())?;
+    stream.play()?;
     std::thread::sleep(std::time::Duration::from_millis(out.len() as u64 * 1000 / rate.max(1) as u64 + 150));
     drop(stream);
     Ok(())

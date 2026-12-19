@@ -1635,21 +1635,20 @@ fn device_loop(
     dinleme: Option<audio::Dinleme>,
     tx: mpsc::SyncSender<Result<DeviceInfo, String>>,
 ) {
-    use cpal::traits::StreamTrait;
     let (in_prod, damga) = (audio::uc(in_prod), audio::uc(damga));
     let (out_cons, dinleme) = (audio::uc(out_cons), audio::uc(dinleme));
     let koptu: [Arc<AtomicBool>; 2] = Default::default();
     let giris = |ad: Option<&str>| {
         koptu[0].store(false, Ordering::Relaxed);
         let (is, r, ad) = audio::start_input(ad, in_prod.clone(), damga.clone(), koptu[0].clone())?;
-        is.play().map_err(|e| e.to_string())?;
+        is.play()?;
         s.hizlar[0].store(r, Ordering::Relaxed);
         Ok::<_, String>((is, r, ad))
     };
     let cikis = |ad: Option<&str>| {
         koptu[1].store(false, Ordering::Relaxed);
         let (os, r, ad) = audio::start_output(ad, out_cons.clone(), dinleme.clone(), koptu[1].clone())?;
-        os.play().map_err(|e| e.to_string())?;
+        os.play()?;
         s.hizlar[1].store(r, Ordering::Relaxed);
         Ok::<_, String>((os, r, ad))
     };

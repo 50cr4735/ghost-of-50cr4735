@@ -172,6 +172,8 @@ pub struct Ekranlar {
     kaliteler: Vec<Kalite>,
     kodlayicilar: Vec<String>,
     bicimler: Vec<BicimSecenek>,
+    /// Neyin paylaşılacağını masaüstü soracak (Linux, Wayland)
+    sorar: bool,
 }
 
 #[tauri::command]
@@ -198,7 +200,11 @@ pub async fn ekranlar() -> Result<Ekranlar, String> {
         let kodlayicilar = mokoko::video::encoder::list_encoders().into_iter().map(|e| e.0).collect();
         let var = mokoko::video::encoder::kodlanabilen();
         let bicimler = Bicim::HEPSI.into_iter().map(|b| BicimSecenek { id: b.kimlik(), ad: b.ad(), var: var.contains(&b), oran: b.oran() }).collect();
-        Ok(Ekranlar { ekranlar, pencereler, kaliteler, kodlayicilar, bicimler })
+        #[cfg(target_os = "linux")]
+        let sorar = mokoko::video::portal::wayland();
+        #[cfg(not(target_os = "linux"))]
+        let sorar = false;
+        Ok(Ekranlar { ekranlar, pencereler, kaliteler, kodlayicilar, bicimler, sorar })
     })
     .await
 }
@@ -457,8 +463,7 @@ pub async fn yayin_ac(app: AppHandle, id: Option<String>) -> Result<(), String> 
     };
     // Ana pencere ekran kartını kullanmaz (bellek/işlemci tasarrufu). İzleme penceresi ise donanım
     // çözücüsü için ekran kartı ister; farklı tarayıcı ayarları ayrı bir WebView2 veri klasörü gerektirir.
-    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("izleyici");
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("izle.html".into()))
+    let pencere = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("izle.html".into()))
         .title(format!(
             "{ad} — {} · Ghost of 50cr4735",
             crate::metin(["ekran paylaşımı", "screen share", "Bildschirmfreigabe", "показ экрана", "屏幕共享"])
@@ -467,23 +472,34 @@ pub async fn yayin_ac(app: AppHandle, id: Option<String>) -> Result<(), String> 
         .min_inner_size(480.0, 300.0)
         .background_color(tauri::window::Color(0, 0, 0, 255))
         .theme(Some(tauri::Theme::Dark))
-        .data_directory(dir)
         // Veri klasörü ayrı olduğundan seçili dili bilmez: söylenmezse Windows'un dilini alır, uygulamanınkini de değiştirirdi.
         .initialization_script(format!(
             "window.GOS_DIL='{}';window.GOS_YAYIN_SES={};",
             crate::dil_kodu(),
             crate::veri::ayar_sayi("yayin-ses").unwrap_or(100.0)
-        ))
+        ));
+    #[cfg(windows)]
+    let pencere = pencere
+        .data_directory(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("izleyici"))
         // Tüm ekran paylaşılırken kendi yayınını gösteren pencere yayına girmez: yoksa iç içe sonsuz görüntü oluşurdu.
         .content_protected(kendi == Some(false))
         .additional_browser_args(
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication \
              --disable-background-networking --disable-component-update --disable-sync --disable-extensions --no-pings \
              --disable-background-timer-throttling --disable-renderer-backgrounding",
-        )
-        .build()
-        .map_err(|e| e.to_string())?;
+        );
+    pencere.build().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Linux'ta WebKitGTK her biçimi çözebildiğini söylüyor: gerçek yanıt kurulu GStreamer çözücülerindedir.
+/// Diğer sistemlerde tarayıcının kendi yanıtı doğrudur (`None`).
+#[tauri::command]
+pub async fn yayin_cozulebilen() -> Result<Option<[bool; 3]>, String> {
+    #[cfg(target_os = "linux")]
+    return blocking(|| Ok(Some([Bicim::H264, Bicim::Hevc, Bicim::Av1].map(mokoko::video::encoder::cozulebilir)))).await;
+    #[cfg(not(target_os = "linux"))]
+    Ok(None)
 }
 
 #[derive(Serialize)]

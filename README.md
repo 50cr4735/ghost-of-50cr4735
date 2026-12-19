@@ -43,8 +43,8 @@ inside, and WebView2 already comes with Windows 10/11. Put it in a folder of you
 **Linux (64-bit):** download **[GOS-x86_64.AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)**, make it executable (`chmod +x GOS-x86_64.AppImage`, or
 *Properties → Allow executing as a program*) and run it. It updates itself like the Windows version. On Ubuntu, Debian or
 Linux Mint you can install the `.deb` from the [release page](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest) instead (`sudo apt install ./GOS_<version>_amd64.deb`);
-that one is updated by installing the new `.deb`. Calls, Ghost mode, chat, files, teams, direct calls and Beatrice 2 AI
-voices work; screen sharing, the F12/F10 shortcuts and RVC voices are Windows-only for now. The tray icon needs
+that one is updated by installing the new `.deb`. Everything works except RVC voices, which are Windows-only for now; see
+[Screen sharing on Linux](#screen-sharing-on-linux) for the few differences. The tray icon needs
 AppIndicator support (on GNOME, the "AppIndicator and KStatusNotifierItem Support" extension).
 
 ## What is it?
@@ -582,6 +582,28 @@ encoded in stereo with Opus (128 kbps; 96 kbps in Ghost rooms) and sent only to 
 the screen isn't captured or encoded at all. There are no periodic keyframes; they are sent only when a viewer needs
 one, so the picture doesn't blur every few seconds.
 
+### Screen sharing on Linux
+
+Sharing, watching, computer audio, screenshots and recordings work like on Windows, and Windows and Linux users can watch
+each other. The differences:
+
+- **X11:** you pick a screen or a window in GOS. A window is shared without whatever covers it.
+- **Wayland:** apps can't see screens or windows, so your desktop asks in its own window what to share. This needs
+  `xdg-desktop-portal` with PipeWire (GNOME, KDE Plasma and wlroots desktops have it).
+- **Encoding:** VA-API (Intel, AMD) or NVENC (NVIDIA) if GStreamer offers it, otherwise H.264 on the processor (x264 or
+  OpenH264; 1080p60 takes a few CPU cores, so choose a lower quality on weak computers). HEVC and AV1 can only be chosen
+  if the graphics card encodes them. The AppImage carries an older GStreamer that can't use NVENC with recent NVIDIA drivers,
+  so it encodes on the processor there; with the `.deb` on a current distribution NVENC works.
+- **Watching:** H.264 always works with the AppImage. The `.deb` uses your system's GStreamer; if there is no picture,
+  install `gstreamer1.0-libav`. HEVC needs the same package or a card that decodes it. AV1 needs the `vaav1dec` or
+  `dav1ddec` decoder.
+- **Computer audio** needs PulseAudio or PipeWire (every common desktop has one of them). Each playing program is captured
+  separately, except GOS itself.
+- **Shortcuts (F12/F10):** on X11 they work everywhere. On Wayland the desktop has to support global shortcuts (KDE
+  Plasma, GNOME 48 or later, Hyprland); otherwise they work only while a GOS window is focused, and GOS says so.
+- Linux can't hide a window from captures. If you view your own stream while sharing the whole screen, you get a
+  picture-in-picture, and the recording mark is shown only on a screen that isn't being recorded.
+
 Measured on this computer: Intel Iris Xe (Quick Sync) encoding 1920×1080 at 60 and 120 FPS (355/355 frames
 delivered at 120 FPS), ~0.6 s to start a stream; Quick Sync also accepts 2560×1440 and 3840×2160 at 120 FPS.
 
@@ -712,11 +734,12 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/video/`: screen sharing: `transport.rs` (chunking, paced sending, NACK, bit rate control, in-order delivery),
   `gpu.rs` (screens, Direct3D 11, NV12 conversion), `capture.rs` (Windows Graphics Capture), `encoder.rs`
   (Media Foundation hardware H.264 / HEVC / AV1), `pipeline.rs` (capture → convert → encode → send), `loopback.rs` (computer audio), `anlik.rs` (screenshots), `kayit.rs` (screen recording to MP4),
-  `pencere.rs` (windows that can be shared),
+  `pencere.rs` (windows that can be shared), `linux/` the same modules for Linux: `gst.rs` (GStreamer, loaded at run time),
+  `x11.rs` (X11 capture and shortcuts), `portal.rs` (Wayland: xdg-desktop-portal and PipeWire), `ses.rs` (computer audio),
   `mod.rs` (`VideoHub`: who is streaming, who is watching)
 - `src/main.rs`: the command-line version
-- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/sponsor.rs` signed sponsor list, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` ringing window, `src/veri.rs` the user's data file, `src/gecmis.rs` recording chat history, `src/otobaslat.rs` starting with Windows, `src/yayin.rs` screen sharing commands, `src/anlik.rs` screenshot and recording shortcuts, `ui/` HTML/CSS/JS;
-  `ui/izle.*` the stream viewer window, `ui/i18n.js` translations)
+- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/sponsor.rs` signed sponsor list, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` ringing window, `src/veri.rs` the user's data file, `src/gecmis.rs` recording chat history, `src/otobaslat.rs` starting with Windows, `src/yayin.rs` screen sharing commands, `src/anlik.rs` screenshot and recording shortcuts (`kisayol_win.rs` and `kisayol_linux.rs` for each system), `ui/` HTML/CSS/JS;
+  `ui/izle.*` the stream viewer window (`ui/webkit.js` converts frames for WebKitGTK), `ui/i18n.js` translations)
 - `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono microphone, stereo output
 - `src/codec.rs`: Opus encoder/decoder settings
 - `src/jitter.rs`: adaptive jitter buffer, recovery from redundancy
@@ -749,11 +772,11 @@ Audio callbacks use lock-free ring buffers, so the audio doesn't stutter even if
 - A room holds at most 8 people. Because everyone sends to everyone separately (mesh), upload grows with the number
   of people (up to ~0.8 Mbps with 8 people, fine for home internet).
 - In screen sharing the streamer also sends to each viewer separately: several viewers at high quality need a fast
-  upload (see the table above). Screen sharing works only on Windows and on graphics cards with a hardware H.264
-  encoder (Intel/NVIDIA/AMD cards from roughly the last 10 years). HEVC compression needs a hardware HEVC encoder, and
+  upload (see the table above). On Windows, sharing needs a graphics card with a hardware H.264
+  encoder (Intel/NVIDIA/AMD cards from roughly the last 10 years); Linux can also encode on the processor. HEVC compression needs a hardware HEVC encoder, and
   viewers need HEVC decoding (the free "HEVC Video Extensions" from the Microsoft Store if Windows lacks it). AV1
   compression needs a newer card that encodes AV1 (NVIDIA RTX 40, AMD RX 7000, Intel Arc or Core Ultra); viewers whose
-  card can't decode AV1 decode it on the processor. The whole screen is shared, not a single window.
+  card can't decode AV1 decode it on the processor (Linux: see [above](#screen-sharing-on-linux)).
 - Meeting in a room needs outgoing TCP 1883 (MQTT). Some corporate/school networks block it; the *Serverless connection
   (with IP code)* works then. The meeting servers are free public services; if they shut down, only room mode is affected.
 - Teams also need TCP 1883. You can only be rung while GOS is running (the notification area icon is enough). Anyone who has

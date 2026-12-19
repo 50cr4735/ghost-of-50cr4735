@@ -4,7 +4,7 @@
 
 const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
-/** Linux sürümü: ekran paylaşımı, kısayollar ve RVC yok (style.css'te .yalniz-win / .yalniz-linux) */
+/** Linux sürümü: RVC yok, bazı yazılar başka (style.css'te .yalniz-win / .yalniz-linux) */
 const LINUX = !!window.GOS_LINUX;
 if (LINUX) {
   document.documentElement.classList.add("linux");
@@ -1326,7 +1326,7 @@ async function openShareForm() {
   }
   yui.paylas.disabled = false;
   if (!share.list.ekranlar.length && !share.list.pencereler.length) return toast("Paylaşılacak ekran bulunamadı.", "warn");
-  if (!share.list.kodlayicilar.length) toast("Donanım H.264 kodlayıcı bulunamadı; ekran kartı sürücünü güncellemeyi dene.", "warn");
+  if (!share.list.kodlayicilar.length) toast(LINUX ? "H.264 kodlayıcı bulunamadı (paket adı: gstreamer1.0-plugins-bad)" : "Donanım H.264 kodlayıcı bulunamadı; ekran kartı sürücünü güncellemeyi dene.", "warn");
   fillSources("e" + store.get("yayin-ekran", 0));
   yui.ses.checked = store.get("yayin-sesi", true);
   fillBicim(store.get("yayin-bicim", "h264"));
@@ -1446,7 +1446,8 @@ function qualityNote() {
   if (b && b.id === "av1") parts.push(t("AV1 yayınını yalnızca bu sürümü ya da daha yenisini kullanan izleyiciler görebilir. Ekran kartı AV1 çözemeyen izleyicide görüntüyü işlemci çözer; yüksek çözünürlükte bilgisayarı yorabilir."));
   if (q.fps >= 120) parts.push(t("120 FPS'nin farkını yalnızca 120 Hz ve üstü ekranı olan izleyiciler görür."));
   if (q.fps >= 120 && q.yukseklik >= 2160) parts.push(t("4K 120 FPS'yi her ekran kartı çözemez; izleyicide takılırsa 60 FPS seç."));
-  if (windowChosen()) parts.push(t("Yalnızca bu pencere görünür; masaüstün ve diğer pencerelerin görünmez. Pencereyi simge durumuna küçültürsen görüntü donar."));
+  if (share.list.sorar) parts.push(t("Neyin paylaşılacağını masaüstün kendi penceresinde sorar; orada tek bir pencere seçersen yalnızca o görünür."));
+  else if (windowChosen()) parts.push(t("Yalnızca bu pencere görünür; masaüstün ve diğer pencerelerin görünmez. Pencereyi simge durumuna küçültürsen görüntü donar."));
   else if (e.yukseklik < 2160) parts.push(t("Bu ekran {0}×{1}; 4K için 4K bir ekran gerekir.", e.genislik, e.yukseklik));
   yui.not.textContent = parts.join(" ");
 }
@@ -2429,6 +2430,7 @@ $("oto-guncel").addEventListener("change", (e) => store.set("otoGuncelleme", e.t
 const TUS_VARSAYILAN = { goruntu: { vk: 123, mod: 0, ad: "F12" }, kayit: { vk: 121, mod: 0, ad: "F10" } };
 const tuslar = { goruntu: store.get("kisayol-goruntu", TUS_VARSAYILAN.goruntu), kayit: store.get("kisayol-kayit", TUS_VARSAYILAN.kayit) };
 const tusNot = $("tus-not").textContent;
+const tusOdakNot = "Masaüstün genel kısayolları desteklemiyor: kısayollar yalnızca GOS'un bir penceresi öndeyken çalışır.";
 let tusBekleyen = null; // yeni tuşu bekleyen düğmenin adı
 function tusCiz(alinan = {}) {
   for (const k of ["goruntu", "kayit"]) {
@@ -2445,7 +2447,7 @@ async function kisayollariUygula() {
     const d = await invoke("kisayol_ayarla", { goruntu: tus(tuslar.goruntu), kayit: tus(tuslar.kayit) });
     tusCiz(d);
     const sorun = [!d.goruntu && "Ekran görüntüsü", !d.kayit && "Video kaydı"].filter(Boolean);
-    put($("tus-not"), sorun.length ? t("Bu tuşu başka bir program kullanıyor; başka bir tuş seç.") : tusNot);
+    put($("tus-not"), sorun.length ? t("Bu tuşu başka bir program kullanıyor; başka bir tuş seç.") : d.genel ? tusNot : tusOdakNot);
     $("tus-not").classList.toggle("uyari", sorun.length > 0);
   } catch (e) {
     tusCiz();
@@ -2458,7 +2460,7 @@ function tusAdi(e) {
   const ad = /^F\d{1,2}$/.test(e.key) ? e.key : e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5)
     : e.code.startsWith("Numpad") ? "Num " + e.code.slice(6) : { PrintScreen: "PrtSc", ScrollLock: "ScrLk", Pause: "Pause", Insert: "Ins", Home: "Home", End: "End",
       PageUp: "PgUp", PageDown: "PgDn", Delete: "Del" }[e.code] || (e.key.length === 1 ? e.key.toLocaleUpperCase() : e.code);
-  return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win", ad].filter(Boolean).join("+");
+  return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && (LINUX ? "Super" : "Win"), ad].filter(Boolean).join("+");
 }
 for (const k of ["goruntu", "kayit"]) {
   $("tus-" + k).addEventListener("click", () => { tusBekleyen = tusBekleyen === k ? null : k; tusCiz(); });
@@ -2466,8 +2468,8 @@ for (const k of ["goruntu", "kayit"]) {
 }
 document.addEventListener("keydown", (e) => {
   if (!tusBekleyen) {
-    // GOS penceresi öndeyken Windows'un klavye kancası çağrılmaz: kısayolu pencere bildirir (gui/src/anlik.rs).
-    // Rust yalnızca kancayla dinlenen tuşu işler; RegisterHotKey ile alınan tuş buraya zaten gelmez.
+    // GOS penceresi öndeyken sistemden gelmeyen kısayolu pencere bildirir (gui/src/anlik.rs). Rust yalnızca böyle
+    // dinlenen tuşu işler; sistemden doğrudan alınan tuş buraya zaten gelmez.
     if (!inCall || e.repeat) return;
     const mod = (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0);
     if (Object.values(tuslar).some((v) => v && v.vk === e.keyCode && v.mod === mod)) {
@@ -2539,7 +2541,7 @@ if (!pencereGizli) {
   prepare();
 }
 otoBaslatUygula(store.get("otoBaslat", true), false);
-if (!LINUX) kisayollariUygula();
+kisayollariUygula();
 ekipBasla();
 veriBasla();
 loadDevices().then(sesAyar);

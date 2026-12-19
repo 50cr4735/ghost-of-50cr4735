@@ -35,3 +35,4 @@ webview2-com = "0.39"
 # Linux'ta dosya seçme penceresi GTK ile açılır (Tauri'nin zaten kullandığı kitaplık)
 [target.'cfg(target_os = "linux")'.dependencies]
 rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
+libc = "0.2"

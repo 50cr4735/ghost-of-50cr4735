@@ -64,6 +64,14 @@ tar = "0.4"
 half = "2"
 serde_json = "1"
 
+# Linux: ses (libpulse) ve görüntü (GStreamer) kitaplıkları çalışma anında yüklenir; X11 ve masaüstü portalı (D-Bus)
+# kitaplıkları Tauri'nin zaten kullandıklarıdır.
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.8"
+libc = "0.2"
+x11-dl = "2.21"
+gio = "0.22"
+
 # Ekran yayını: Windows Graphics Capture, Direct3D 11, Media Foundation (donanım H.264), WASAPI (bilgisayar sesi)
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

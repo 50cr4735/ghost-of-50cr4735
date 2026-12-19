@@ -68,6 +68,19 @@ jobs:
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio xvfb dbus-x11
 
+      # Screen sharing needs a few more GStreamer plugins. The bundler packs every plugin it finds, so only the needed
+      # ones are kept from these packages: encoders (NVENC, VA-API, x264, OpenH264), parsers, decoders (libav) and
+      # PipeWire for Wayland.
+      - name: Add the GStreamer plugins for screen sharing
+        run: |
+          dir=/usr/lib/x86_64-linux-gnu/gstreamer-1.0
+          ls "$dir" > before.txt
+          sudo apt-get install -y --no-install-recommends gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
+            gstreamer1.0-libav gstreamer1.0-vaapi gstreamer1.0-pipewire
+          printf 'libgst%s.so\n' nvcodec va videoparsersbad openh264 x264 libav vaapi pipewire > keep.txt
+          ls "$dir" | grep -vxF -f before.txt -f keep.txt | while read -r f; do sudo rm "$dir/$f"; done
+          ls "$dir"
+
       - name: Install Rust and the Tauri bundler
         run: |
           rustup toolchain install 1.98.1 --profile minimal
@@ -77,6 +90,10 @@ jobs:
 
       - name: Build the AppImage and .deb
         working-directory: gui
+        env:
+          # These must come from the user's system: VA-API loads the drivers installed there, and an older libGLESv2 next to the
+          # system's libEGL leaves the window empty.
+          LINUXDEPLOY_EXCLUDED_LIBRARIES: "libva.so*;libva-drm.so*;libva-x11.so*;libva-wayland.so*;libGLESv2.so*"
         run: cargo tauri build --bundles appimage,deb -- --locked
 
       - name: Name the files
@@ -97,7 +114,7 @@ jobs:
           xvfb-run -a dbus-run-session -- out/GOS-x86_64.AppImage --coklu > app.log 2>&1 &
           sleep 30
           cat app.log
-          if grep -q "GStreamer element .* not found" app.log; then exit 1; fi
+          if grep -qE "GStreamer element .* not found|No provider of gl" app.log; then exit 1; fi
           pgrep -f WebKitWebProcess
           pkill -f -- --coklu || true
 
@@ -138,7 +155,7 @@ jobs:
 
           **Linux (64-bit):** download \`${app}\`, make it executable (\`chmod +x ${app}\`) and run it. No installation needed; it updates itself like the Windows version.
           On Ubuntu, Debian or Linux Mint you can install \`${deb}\` instead (updates: download the new .deb from this page).
-          Screen sharing, the screenshot/recording shortcuts and RVC voices are Windows-only for now.
+          RVC voices are Windows-only for now.
 
           Built by GitHub Actions from commit ${GITHUB_SHA}.
 

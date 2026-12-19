@@ -4,7 +4,8 @@
 
 use super::anlik::{dokuyu_yaz, on_ekran};
 use super::capture::{init_thread, Capture};
-use super::gpu::{err, target_size, Converter, Gpu, Monitor};
+use super::boyut::target_size;
+use super::gpu::{err, Converter, Gpu, Monitor};
 use super::loopback;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
