@@ -778,10 +778,6 @@ impl OutInner {
                         } else if next > cur {
                             st.last_inc = now;
                         }
-                        if std::env::var("MOKOKO_IZ").is_ok() {
-                            let local_ms = self.queue_ms(st.queued_bytes);
-                            eprintln!("[iz] qd {qd:.0} ms, kayıp {:.3}, ulaşan {rr:.0} kbps, üretilen {produced_kbps:.0} kbps, hedef {cur:.0} → {next:.0}, kuyruk {} B ({local_ms:.0} ms)", loss, st.queued_bytes);
-                        }
                         // Önce ses: hat darken sesimiz birine bozuk gidiyorsa yayın yarı hıza kadar yer açar.
                         let t = tavan as f64;
                         if st.hiz.dar_hat(now) && self.net.sesim_bozuk() {

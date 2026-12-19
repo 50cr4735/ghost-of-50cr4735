@@ -559,15 +559,6 @@ pub async fn hat_paylasildi(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn hat_vazgec(app: AppHandle) -> Result<(), String> {
-    blocking(move || {
-        hat_iptal(&app);
-        Ok(())
-    })
-    .await
-}
-
-#[tauri::command]
 pub fn hat_goruldu(app: AppHandle) -> Result<(), String> {
     yonetici(&app)?.hat.goruldu();
     Ok(())

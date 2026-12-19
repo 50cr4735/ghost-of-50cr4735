@@ -1529,11 +1529,6 @@ impl Stream48 {
             *v = if i < pad { 0.0 } else { self.q.pop_front().unwrap_or(0.0) };
         }
     }
-    /// Algoritmik gecikme (ms): 12,5 ms ileri bakış + 2 çerçeve ön ağ + 5 ms son süzgeç + 10 ms çerçeve
-    /// tamponu ≈ 27,5 ms; yeniden örnekleme süzgeçleri ≈ 1,6 ms.
-    pub fn latency_ms() -> f32 {
-        441.0 / 16.0 + (47.5 + 31.5) / 48.0
-    }
 }
 
 #[cfg(test)]

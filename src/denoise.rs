@@ -57,11 +57,6 @@ impl Denoiser {
         Ok(Denoiser { df, out: vec![0.0; HOP], lsnr: 0.0 })
     }
 
-    /// Algoritmik gecikme (örnek): STFT penceresi + ileriye bakma.
-    pub fn latency(&self) -> usize {
-        self.df.fft_size - self.df.hop_size + self.df.lookahead * self.df.hop_size
-    }
-
     /// `x` uzunluğu HOP'un katı olmalı; yerinde işler.
     pub fn process(&mut self, x: &mut [f32]) {
         for chunk in x.chunks_exact_mut(HOP) {
