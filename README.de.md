@@ -7,7 +7,7 @@
 <img src="docs/img/banner-de.webp" alt="GOS: Deine Daten bleiben bei dir. Keine Werbung, keine Kosten, kein Konto." width="100%">
 
 ### [⬇ GOS.exe herunterladen](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
-Windows 10/11 · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · kostenlos und Open Source (MIT)
+Windows 10/11 ([Setup](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)) · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · kostenlos und Open Source (MIT)
 
 <table><tr>
 <td valign="top" width="33%"><h3 align="center">DEINE DATEN BLEIBEN BEI DIR</h3><p align="center">Kein Konto und kein eigener Server. Stimme, Chat und Dateien gehen Ende-zu-Ende-verschlüsselt direkt von Computer zu Computer.</p></td>
@@ -33,6 +33,11 @@ Keine Installation, kein Kompilieren: exe herunterladen, doppelklicken, fertig. 
 Nötige steckt darin, und WebView2 ist in Windows 10/11 bereits enthalten. Lege sie in einen eigenen Ordner (z. B.
 `Dokumente\GOS`) statt nach „Programme“, damit die eingebaute Aktualisierung sie ersetzen kann.
 
+**Lieber eine normale Installation?** [GOS-Setup.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe) installiert dieselbe App für dein Windows-Konto (nach
+`%LOCALAPPDATA%\Programs\GOS`, ohne Administratorrechte), mit Eintrag im Startmenü, auf Wunsch einer Desktop-Verknüpfung und einem
+Eintrag unter *Installierte Apps* zum Deinstallieren. Findet es ein portables GOS (neben der Setup-Datei oder die mit Windows startende
+Kopie), bietet es an, dessen Daten zu kopieren; fehlt WebView2, installiert es das. Beide Varianten aktualisieren sich gleich. Beim Deinstallieren bleiben deine Daten erhalten, wenn du nichts anderes wählst.
+
 - **„Der Computer wurde durch Windows geschützt“ (SmartScreen):** Die exe ist nicht mit einem kostenpflichtigen
   Zertifikat signiert, daher warnt Windows beim ersten Start eventuell. Klicke auf **Weitere Informationen →
   Trotzdem ausführen**.
@@ -45,8 +50,8 @@ Nötige steckt darin, und WebView2 ist in Windows 10/11 bereits enthalten. Lege 
 oder *Eigenschaften → Als Programm ausführen erlauben*) und starte sie. Sie aktualisiert sich selbst wie die
 Windows-Version. Unter Ubuntu, Debian oder Linux Mint kannst du stattdessen das `.deb` von der [Versionsseite](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest)
 installieren (`sudo apt install ./GOS_<Version>_amd64.deb`); es wird durch Installieren des neuen `.deb` aktualisiert.
-Gespräche, Ghost-Modus, Chat, Dateien, Teams, Direktanrufe und Beatrice-2-KI-Stimmen funktionieren; Bildschirmfreigabe,
-die F12/F10-Tastenkürzel und RVC-Stimmen gibt es vorerst nur unter Windows. Das Tray-Symbol braucht AppIndicator-Unterstützung
+Alles aus der Windows-Version funktioniert; die wenigen Unterschiede bei der Bildschirmfreigabe stehen im englischen README
+([Screen sharing on Linux](README.md#screen-sharing-on-linux)). Das Tray-Symbol braucht AppIndicator-Unterstützung
 (unter GNOME die Erweiterung „AppIndicator and KStatusNotifierItem Support“).
 
 ## Was ist das?
@@ -258,9 +263,10 @@ Deine Worte und Betonung bleiben, die Stimme wird die des Modells. **Die App ent
 - **Eigene Modelle:** **+ Modell hinzufügen** nimmt eine `.zip` oder die `.toml` eines entpackten Modellordners an, erstellt mit
   Beatrice 2 **2.0.0-rc** (andere Versionen werden abgelehnt). Jedes Modell hat eigene Nutzungsbedingungen; du bist dafür verantwortlich, sie einzuhalten.
 - **RVC-Stimmen:** **AI LAB Türkiye** unter der Überschrift RVC führt zur [Modellseite](https://huggingface.co/ailabturkiye/models) dieser Community. **+ Modell hinzufügen** nimmt auch RVC-**v2**-Modelle mit Tonhöhe an (`.pth` oder eine `.zip` mit einer solchen Datei). Sie laufen auf der
-  Grafikkarte (DirectML) und fügen etwa 150 ms Verzögerung hinzu; nimm daher möglichst Beatrice 2. Gemessen auf einem Laptop mit RTX 3050 Ti: 25–50 %
+  Grafikkarte (unter Windows mit DirectML, unter Linux mit Vulkan) und fügen etwa 150 ms Verzögerung hinzu (bis etwa 300 ms, wenn die Karte längere Blöcke braucht, was unter Linux üblich ist); nimm daher möglichst Beatrice 2. Gemessen auf einem Laptop mit RTX 3050 Ti: 25–50 %
   GPU-Last beim Sprechen, fast keine bei Stille; schwächere Karten kommen eventuell nicht mit. Die nötigen Zusatzdateien liegen der App nicht bei:
-  **RVC-Unterstützung installieren** lädt sie einmalig (281 MB) aus den Releases dieses Repositorys und prüft sie mit einer eingebauten SHA-256-Summe. Die App liest aus der
+  **RVC-Unterstützung installieren** lädt sie einmalig (281 MB; unter Linux 302 MB) aus den Releases dieses Repositorys und prüft sie mit einer eingebauten SHA-256-Summe. Unter Linux kommen
+  ONNX Runtime und das WebGPU-Plugin aus Microsofts eigenen Veröffentlichungen (GitHub und PyPI); die App schaltet die Nutzungsdaten ab, die sie sonst an Microsoft senden würden. Außerdem ist ein Vulkan-Treiber nötig (im NVIDIA-Treiber enthalten, für AMD und Intel `mesa-vulkan-drivers`). Die App liest aus der
   Datei, welche Tonhöhen das Modell gelernt hat, und begrenzt den Regler darauf; bei Modellen, die nicht auf der offiziellen 40k-/48k-Basis von RVC beruhen, geht das nicht, stelle ihn dort nach Gehör ein.
 - Beatrice 2 läuft nur auf der CPU, mit etwa 30 ms zusätzlicher Verzögerung. Während eine Stimme lädt oder falls sie sich nicht öffnen lässt, wird
   **Stille** gesendet, damit deine echte Stimme nicht durchrutscht.
@@ -488,7 +494,7 @@ den Datenordner allein zu kopieren, funktioniert also ebenfalls nicht. Zum Umzie
   falsches Passwort ändert nichts. Verwende dieselbe Identität nicht gleichzeitig auf zwei Computern.
 - **Deine Existenz auslöschen:** Nach Eingabe eines Bestätigungsworts verlässt GOS deine Teams, überschreibt und löscht
   Datendatei, Schlüssel und Chatverlauf, entfernt den Autostart-Eintrag, temporäre Dateien und den Browser-Cache und beendet
-  sich. Auf Wunsch verschwinden auch die hinzugefügten KI-Stimmen und aus Chats geladene Dateien. Übrig bleibt nur `GOS.exe`.
+  sich. Auf Wunsch verschwinden auch die hinzugefügten KI-Stimmen und aus Chats geladene Dateien. Übrig bleibt nur `GOS.exe`; nach einer Installation mit GOS-Setup.exe bietet GOS an, sich auch selbst zu deinstallieren.
 
 Unwiderruflich wird das durch den vernichteten Schlüssel: Ohne ihn sind verschlüsselte Reste auf der Festplatte nicht lesbar. Die
 Grenzen: GOS erreicht weder exportierte Sicherungen noch Kopien von Windows oder Cloud-Diensten (Dateiversionsverlauf,
@@ -866,4 +872,4 @@ weitergeben, auch kommerziell, solange der Urheberrechtshinweis und der Lizenzte
 Komponenten Dritter haben ihre eigenen Lizenzen; die Lizenzen der eingebetteten DeepFilterNet3-Rauschunterdrückung
 liegen im Ordner `lisanslar/`. Die KI-Stimmen-Engine ist eine eigene Umsetzung der Netze aus dem MIT-lizenzierten
 Trainer von Project Beatrice (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`). Das RVC-Netz ist eine Neufassung des Netzes aus dem MIT-lizenzierten RVC-Projekt; die
-optionale RVC-Unterstützung enthält ONNX Runtime und ContentVec (MIT), RMVPE (Apache-2.0) sowie Microsoft DirectML (Lizenzen in `lisanslar/` und im Download).
+optionale RVC-Unterstützung enthält ONNX Runtime und ContentVec (MIT), RMVPE (Apache-2.0) sowie Microsoft DirectML, unter Linux stattdessen das WebGPU-Plugin von ONNX Runtime (MIT) (Lizenzen in `lisanslar/` und im Download).

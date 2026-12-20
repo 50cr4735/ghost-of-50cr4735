@@ -269,24 +269,47 @@ pub fn sha256(b: &[u8]) -> String {
     Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// RVC desteği paketini açar. Aynı olan dosyaya dokunulmaz (kullanımdaki kitaplık değiştirilemez).
-pub fn destek_ac(b: &[u8], k: &Path) -> Result<(), String> {
+/// Aynı olan dosyaya dokunulmaz (kullanımdaki kitaplık değiştirilemez).
+fn destek_yaz(k: &Path, ad: &str, v: &[u8]) -> Result<(), String> {
+    let (p, y) = (k.join(ad), k.join(format!("{ad}.yarim")));
+    if std::fs::read(&p).is_ok_and(|e| e == v) {
+        return Ok(());
+    }
+    std::fs::write(&y, v).and_then(|_| std::fs::rename(&y, &p)).map_err(|e| format!("Dosya kaydedilemedi: {e}"))
+}
+
+/// ONNX Runtime'ın Linux paketinden (`.tgz`) yalnızca kitaplığı alır.
+#[cfg(not(windows))]
+pub fn ort_ac(b: &[u8], k: &Path) -> Result<(), String> {
+    use std::io::Read;
+    let bozuk = |_| "İndirilen dosya bozuk".to_string();
+    let mut t = tar::Archive::new(flate2::read::GzDecoder::new(b));
+    for e in t.entries().map_err(bozuk)? {
+        let e = e.map_err(bozuk)?;
+        let ad = e.path().map_err(bozuk)?.file_name().map(|a| a.to_string_lossy().into_owned()).unwrap_or_default();
+        // `libonnxruntime.so` ve `.so.1` bağlantıdır; asıl dosyanın adında sürüm vardır.
+        if e.header().entry_type().is_file() && ad.starts_with("libonnxruntime.so") {
+            let mut v = Vec::new();
+            e.take(256 << 20).read_to_end(&mut v).map_err(bozuk)?;
+            return destek_yaz(k, "libonnxruntime.so", &v);
+        }
+    }
+    Err("İndirilen dosya bozuk".into())
+}
+
+/// RVC desteğinin bir `.zip` paketini açar (`onek`: dosyaların paketteki klasörü).
+pub fn destek_ac(b: &[u8], onek: &str, k: &Path) -> Result<(), String> {
     let z = zip::icindekiler(b).ok_or("İndirilen dosya bozuk")?;
-    let yazilamadi = |e: std::io::Error| format!("Dosya kaydedilemedi: {e}");
-    std::fs::create_dir_all(k).map_err(yazilamadi)?;
+    std::fs::create_dir_all(k).map_err(|e| format!("Dosya kaydedilemedi: {e}"))?;
     for g in &z {
         let ad = son_ad(&g.ad);
-        let dosya = crate::rvc::DESTEK.iter().find(|(d, _)| *d == g.ad).map(|(d, _)| d.to_string());
+        let dosya = crate::rvc::DESTEK.iter().find(|(d, _)| g.ad.strip_prefix(onek) == Some(*d)).map(|(d, _)| d.to_string());
         let lisans = (g.ad.starts_with("lisanslar/") && ad.ends_with(".txt") && ad.bytes().all(|c| c.is_ascii_alphanumeric() || b"-.".contains(&c))).then(|| ad.to_string());
         let Some(ad) = dosya.or(lisans) else { continue };
         let v = zip::coz(b, g, 256 << 20).ok_or("İndirilen dosya bozuk")?;
-        let (p, y) = (k.join(&ad), k.join(format!("{ad}.yarim")));
-        if std::fs::read(&p).is_ok_and(|e| e == v) {
-            continue;
-        }
-        std::fs::write(&y, &v).and_then(|_| std::fs::rename(&y, &p)).map_err(yazilamadi)?;
+        destek_yaz(k, &ad, &v)?;
     }
-    crate::rvc::kurulu(k).then_some(()).ok_or_else(|| "İndirilen dosya bozuk".into())
+    Ok(())
 }
 
 fn ozet(parcalar: &[&[u8]]) -> String {
@@ -520,11 +543,15 @@ mod tests {
     #[test]
     fn destek_paketi_disari_yazmaz() {
         let k = klasor("destek");
-        let b = zip_yap(&[("../kotu.txt", b"x"), ("lisanslar/../kotu.txt", b"x"), ("lisanslar/A.txt", b"a"), ("kotu.dll", b"x"), ("DirectML.dll", b"x")]);
-        assert!(destek_ac(&b, &k).is_err());
+        let b = zip_yap(&[("../kotu.txt", b"x"), ("lisanslar/../kotu.txt", b"x"), ("lisanslar/A.txt", b"a"), ("kotu.dll", b"x"), ("p/rmvpe.onnx", b"y"), ("rmvpe.onnx", b"x")]);
+        destek_ac(&b, "", &k).unwrap();
+        assert!(!crate::rvc::kurulu(&k), "boyutları tutmayan dosyalar");
         let mut v: Vec<_> = std::fs::read_dir(&k).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         v.sort();
-        assert_eq!(v, ["A.txt", "DirectML.dll", "kotu.txt"]);
+        assert_eq!(v, ["A.txt", "kotu.txt", "rmvpe.onnx"]);
+        assert_eq!(std::fs::read(k.join("rmvpe.onnx")).unwrap(), b"x");
+        destek_ac(&b, "p/", &k).unwrap();
+        assert_eq!(std::fs::read(k.join("rmvpe.onnx")).unwrap(), b"y");
         assert!(!k.parent().unwrap().join("kotu.txt").exists());
         std::fs::remove_dir_all(&k).unwrap();
     }

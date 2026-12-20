@@ -1,4 +1,4 @@
-//! RVC v2 ile gerçek zamanlı ses dönüştürme (ekran kartında, DirectML).
+//! RVC v2 ile gerçek zamanlı ses dönüştürme (ekran kartında: Windows'ta DirectML, Linux'ta Vulkan üzerinden WebGPU).
 //!
 //! Beatrice'ten farkı: hazır model çok, ama gecikmesi yüksek ve ekran kartı ister. Ayrı bir iş parçacığında
 //! 60 ms'lik bloklarla çalışır:
@@ -13,7 +13,7 @@
 //! Bütün uzunluklar sabittir: ekran kartı çizgeyi bir kez hazırlar, her blok çok daha hızlı biter. Üretecin
 //! çizgesi (`rvc*.onnx`) ağırlıksızdır; ağırlıklar kullanıcının `.pth` dosyasından (`pth`) okunup eklenir.
 //!
-//! `onnxruntime.dll`, `DirectML.dll`, `hubert_fp16.onnx` ve `rmvpe.onnx` uygulamayla gelmez: isteyen "RVC desteği"ni kurar (`DESTEK`).
+//! ONNX Runtime, ekran kartı kitaplığı, `hubert_fp16.onnx` ve `rmvpe.onnx` uygulamayla gelmez: isteyen "RVC desteği"ni kurar (`DESTEK`).
 
 pub(crate) mod perde;
 pub(crate) mod pth;
@@ -30,6 +30,9 @@ const SR: usize = 48_000;
 /// 10 ms: üretecin adımı
 const FRAME: usize = SR / 100;
 const BLOK: usize = 6 * FRAME;
+/// Bir bloğun maliyeti uzunluğuna neredeyse bağlı değildir: 60 ms'ye yetişemeyen kartta blok buna kadar uzar
+/// (gecikme artar, ses kesilmez). Üretecin sol bağlamı `T` içinden gider; daha uzunu sesi bozar.
+const EN_COK_BLOK: usize = 12 * FRAME;
 /// HuBERT penceresi
 const GECMIS: usize = 100 * FRAME;
 /// HuBERT'in bu pencereden verdiği 10 ms'lik kare sayısı (sonda 20 ms sağ pay kalır); kodlayıcı hepsini görür.
@@ -47,12 +50,27 @@ const EN_COK_PAY: usize = 12 * FRAME;
 const SESSIZ: f32 = 1e-4;
 
 /// RVC desteğinin dosyaları ve boyutları
+#[cfg(windows)]
 pub const DESTEK: [(&str, u64); 4] =
     [("DirectML.dll", 18_527_776), ("onnxruntime.dll", 17_328_152), ("hubert_fp16.onnx", 189_002_832), ("rmvpe.onnx", 95_182_144)];
+#[cfg(not(windows))]
+pub const DESTEK: [(&str, u64); 4] =
+    [("libonnxruntime_providers_webgpu.so", 17_387_560), ("libonnxruntime.so", 34_824_680), ("hubert_fp16.onnx", 189_002_832), ("rmvpe.onnx", 95_182_144)];
+
+const ORT: &str = if cfg!(windows) { "onnxruntime.dll" } else { "libonnxruntime.so" };
 
 /// Destek dosyaları eksiksiz mi?
 pub fn kurulu(klasor: &Path) -> bool {
     DESTEK.iter().all(|(ad, n)| std::fs::metadata(klasor.join(ad)).is_ok_and(|m| m.len() == *n))
+}
+
+const TELEMETRI: &str = "ORT_DISABLE_TELEMETRY";
+
+/// ONNX Runtime'ın Linux derlemesi ve WebGPU eklentisi açılışta Microsoft'a kullanım verisi gönderir ve kalıcı bir cihaz
+/// kimliği yazar; `with_telemetry(false)` bunun yalnızca bir bölümünü kapatır. Hepsini kapatan bu değişken kitaplıklar
+/// yüklenmeden konmalıdır. Başka iş parçacığı yokken, programın en başında çağrılır; çağrılmadıysa Linux'ta RVC açılmaz.
+pub fn telemetri_kapat() {
+    std::env::set_var(TELEMETRI, "1");
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -70,6 +88,43 @@ struct Ortam {
 /// Kitaplıklar süreç boyunca yüklü kalır; ağlar yalnızca bir RVC sesi açıkken ekran kartında yer tutar.
 static ORTAM: Mutex<(Option<ort::environment::Environment>, Weak<Ortam>)> = Mutex::new((None, Weak::new()));
 
+/// Linux'ta ekran kartı WebGPU eklentisiyle (Vulkan; NVIDIA, AMD ve Intel) kullanılır. Windows'ta yalnızca ölçüm için:
+/// destek klasöründe eklenti varsa testler onu dener.
+#[cfg(any(not(windows), test))]
+mod webgpu {
+    use super::*;
+    use ort::environment::Environment;
+    use ort::memory::DeviceType;
+
+    pub const EKLENTI: &str = if cfg!(windows) { "onnxruntime_providers_webgpu.dll" } else { "libonnxruntime_providers_webgpu.so" };
+    const AD: &str = "WebGpuExecutionProvider";
+
+    pub fn yukle(env: &Environment, klasor: &Path) -> Result<(), String> {
+        env.register_ep_library("gos-webgpu", klasor.join(EKLENTI)).map_err(err)?;
+        #[cfg(test)]
+        for d in env.devices() {
+            let h = d.hardware_device();
+            println!("aygıt: {:?} {:?} {:?} {}", d.ep(), h.ty(), h.vendor(), h.id());
+        }
+        Ok(())
+    }
+
+    /// Eklenti yüklendi mi (yüklendiyse DirectML yerine o kullanılır)
+    #[cfg(windows)]
+    pub fn var(env: &Environment) -> bool {
+        env.devices().any(|d| d.ep().is_ok_and(|e| e == AD))
+    }
+
+    pub fn oturum(env: &Environment, b: ort::session::builder::SessionBuilder) -> Result<ort::session::builder::SessionBuilder, String> {
+        // Kart verilmezse ONNX Runtime sessizce işlemciye düşer; orada bu ağlar gerçek zamana yetişmez.
+        let kart = env.devices().find(|d| d.ep().is_ok_and(|e| e == AD) && d.hardware_device().ty() == DeviceType::GPU);
+        // Fiziksel kartı bu aygıt değil, eklentinin kendisi seçer: iki kartlı dizüstünde güçlü olanı istenir.
+        // Windows'taki ölçüm de Linux'un yolundan (Vulkan) yapılır.
+        let secenek = [("powerPreference", "high-performance"), ("dawnBackendType", "Vulkan")].map(|(a, d)| (format!("{AD}.{a}"), d.to_string()));
+        b.with_devices([kart.ok_or("Vulkan destekleyen bir ekran kartı bulunamadı")?], Some(&secenek)).map_err(err)
+    }
+}
+
 /// DirectML.dll'yi tam yoluyla önceden yükler; yoksa Windows'un eski sürümü bulunabilir.
 #[cfg(windows)]
 fn directml_yukle(p: &Path) -> Result<(), String> {
@@ -82,12 +137,18 @@ fn directml_yukle(p: &Path) -> Result<(), String> {
     // Bilerek bırakılır: süreç boyunca yüklü kalır.
     (!unsafe { LoadLibraryW(w.as_ptr()) }.is_null()).then_some(()).ok_or_else(|| "DirectML.dll yüklenemedi".into())
 }
+
 #[cfg(not(windows))]
-fn directml_yukle(_: &Path) -> Result<(), String> {
-    Err("RVC yalnızca Windows'ta çalışır".into())
+fn oturum(env: &ort::environment::Environment) -> Result<ort::session::builder::SessionBuilder, String> {
+    webgpu::oturum(env, Session::builder(env).map_err(err)?.with_optimization_level(GraphOptimizationLevel::All).map_err(err)?)
 }
 
+#[cfg(windows)]
 fn oturum(env: &ort::environment::Environment) -> Result<ort::session::builder::SessionBuilder, String> {
+    #[cfg(test)]
+    if webgpu::var(env) {
+        return webgpu::oturum(env, Session::builder(env).map_err(err)?.with_optimization_level(GraphOptimizationLevel::All).map_err(err)?);
+    }
     let ep = ort::ep::DirectML::default().with_performance_preference(ort::ep::directml::PerformancePreference::HighPerformance);
     Session::builder(env)
         .map_err(err)?
@@ -102,8 +163,13 @@ fn oturum(env: &ort::environment::Environment) -> Result<ort::session::builder::
 }
 
 fn ortam(klasor: &Path) -> Result<Arc<Ortam>, String> {
-    if !kurulu(klasor) {
+    // Windows'taki WebGPU ölçümü başka bir ONNX Runtime sürümü ister (1.32.0; eklenti 1.24.4'te çöküyor).
+    let olcum = cfg!(all(test, windows)) && klasor.join("onnxruntime_providers_webgpu.dll").is_file();
+    if !olcum && !kurulu(klasor) {
         return Err("RVC desteği kurulu değil".into());
+    }
+    if (olcum || cfg!(not(windows))) && std::env::var_os(TELEMETRI).is_none_or(|v| v != "1") {
+        return Err("ONNX Runtime'ın veri göndermesi kapatılmamış".into());
     }
     let mut g = ORTAM.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(o) = g.1.upgrade() {
@@ -112,8 +178,13 @@ fn ortam(klasor: &Path) -> Result<Arc<Ortam>, String> {
     let env = match &g.0 {
         Some(e) => e.clone(),
         None => {
+            #[cfg(windows)]
             directml_yukle(&klasor.join("DirectML.dll"))?;
-            let e = ort::init_from(klasor.join("onnxruntime.dll")).map_err(err)?.with_name("gos").with_telemetry(false).build().map_err(err)?;
+            let e = ort::init_from(klasor.join(ORT)).map_err(err)?.with_name("gos").with_telemetry(false).build().map_err(err)?;
+            #[cfg(any(not(windows), test))]
+            if klasor.join(webgpu::EKLENTI).is_file() {
+                webgpu::yukle(&e, klasor)?;
+            }
             g.0 = Some(e.clone());
             e
         }
@@ -199,6 +270,16 @@ fn model_yap(sablon: &[u8], p: &pth::Pth) -> Vec<u8> {
     m
 }
 
+/// Olağan blok süresinin yürüyen ortalaması (sn). Üst sınır, tek bir takılmanın bloğu kalıcı olarak uzatmasını önler.
+fn olagan_yeni(olagan: f32, sure: f32) -> f32 {
+    olagan + 0.1 * (sure.min(EN_COK_BLOK as f32 / SR as f32) - olagan)
+}
+
+/// `sure` sn'de işlenen bir blok için gereken uzunluk: beşte bir pay kalır. 20 ms'nin katıdır (HuBERT'in adımı).
+fn blok_sec(sure: f32) -> usize {
+    ((sure * SR as f32 / 0.8 / (2 * FRAME) as f32).ceil() as usize * 2 * FRAME).clamp(BLOK, EN_COK_BLOK)
+}
+
 struct Uretec {
     s: Session,
     hiz: usize,
@@ -225,15 +306,15 @@ impl Uretec {
         let mut g = |n: usize| (0..n).map(|_| rng.normal()).collect::<Vec<f32>>();
         let (rnd, gur) = (g(192 * KARE), g(T * hiz / 100));
         let mut u = Uretec { s, hiz, rng, rnd, gur };
-        u.uret(&[0.0; KARE * 768], &[0.0; KARE])?;
+        u.uret(&[0.0; KARE * 768], &[0.0; KARE], BLOK)?;
         Ok(u)
     }
 
     /// İçerik ve perde (Hz, 0 = ötümsüz) → son `T` karenin sesi, modelin örnekleme hızında
-    fn uret(&mut self, icerik: &[f32], perde: &[f32; KARE]) -> Result<Vec<f32>, String> {
+    fn uret(&mut self, icerik: &[f32], perde: &[f32; KARE], blok: usize) -> Result<Vec<f32>, String> {
         let n = T * self.hiz / 100;
         for k in self.rnd.chunks_mut(KARE).chain([&mut self.gur[..]]) {
-            let yeni = k.len() - if k.len() == KARE { BLOK / FRAME } else { BLOK / FRAME * self.hiz / 100 };
+            let yeni = k.len() - if k.len() == KARE { blok / FRAME } else { blok / FRAME * self.hiz / 100 };
             k.copy_within(k.len() - yeni.., 0);
             k[yeni..].iter_mut().for_each(|v| *v = self.rng.normal());
         }
@@ -423,6 +504,8 @@ struct Ortak {
     perde: AtomicU32,
     /// Son bloğun süresi (µs)
     sure: AtomicU32,
+    /// Blok uzunluğu (örnek)
+    blok: AtomicU32,
 }
 
 /// Mikrofon iş parçacığındaki uç. Model hazır değilken ya da yetişemezken sessizlik verir: gerçek ses sızmaz.
@@ -449,6 +532,7 @@ impl Akis {
             dur: AtomicBool::new(false),
             durum: Mutex::new(Durum::Yukleniyor),
             sure: AtomicU32::new(0),
+            blok: AtomicU32::new(BLOK as u32),
             perde: AtomicU32::new(v.perde.to_bits()),
         });
         let o2 = o.clone();
@@ -485,10 +569,11 @@ impl Akis {
         }
         self.o.var.notify_one();
         let mut c = self.o.cikis.lock().unwrap();
-        if !self.dolu && c.len() >= BLOK {
+        let blok = self.o.blok.load(Ordering::Relaxed) as usize;
+        if !self.dolu && c.len() >= blok {
             self.dolu = true;
             // Takılmadan sonra birikeni at: gecikme büyümesin.
-            let fazla = c.len() - BLOK;
+            let fazla = c.len() - blok;
             c.drain(..fazla);
             self.bekle = self.pay;
         }
@@ -554,39 +639,48 @@ fn isci(o: &Ortak, v: &Ses) -> Result<(), String> {
     let mut kuyruk = [0f32; GECIS];
     let mut sessiz = usize::MAX;
     // Bir bloğun olağan süresi (sn)
-    let mut olagan = {
+    let mut olagan = f32::MAX;
+    for _ in 0..4 {
         let t = Instant::now();
         ort.icerik(asagi.run(&h))?;
         ort.perde(&asagi.run(&h))?;
-        uretec.uret(&[0.0; KARE * 768], &[0.0; KARE])?;
-        t.elapsed().as_secs_f32().min(0.06)
-    };
+        uretec.uret(&[0.0; KARE * 768], &[0.0; KARE], BLOK)?;
+        olagan = olagan.min(t.elapsed().as_secs_f32());
+    }
+    olagan = olagan.min(EN_COK_BLOK as f32 / SR as f32);
+    let mut blok = blok_sec(olagan);
+    o.blok.store(blok as u32, Ordering::Relaxed);
     let gec: Vec<f32> = (0..GECIS).map(|i| 0.5 - 0.5 * (std::f32::consts::PI * (i as f32 + 0.5) / GECIS as f32).cos()).collect();
     let bas = KARE - T;
     *o.durum.lock().unwrap() = Durum::Hazir;
     loop {
+        // Kart konuşurken açılıştakinden yavaş çıktıysa
+        if blok_sec(olagan) > blok {
+            blok = blok_sec(olagan);
+            o.blok.store(blok as u32, Ordering::Relaxed);
+        }
         {
             let mut q = o.giris.lock().unwrap();
-            while q.len() < BLOK {
+            while q.len() < blok {
                 if o.dur.load(Ordering::Relaxed) {
                     return Ok(());
                 }
                 q = o.var.wait_timeout(q, Duration::from_millis(100)).unwrap().0;
             }
-            h.copy_within(BLOK.., 0);
-            h[GECMIS - BLOK..].iter_mut().zip(q.drain(..BLOK)).for_each(|(a, b)| *a = b);
+            h.copy_within(blok.., 0);
+            h[GECMIS - blok..].iter_mut().zip(q.drain(..blok)).for_each(|(a, b)| *a = b);
         }
         let t0 = Instant::now();
-        f0.copy_within(BLOK / FRAME.., 0);
-        f0[(GECMIS - BLOK) / FRAME..].fill(0.0);
+        f0.copy_within(blok / FRAME.., 0);
+        f0[(GECMIS - blok) / FRAME..].fill(0.0);
         // Üretecin gördüğü bölüm bütünüyle sessizse ekran kartını çalıştırma.
-        let yeni_sessiz = h[GECMIS - BLOK..].iter().all(|v| v.abs() < SESSIZ);
-        sessiz = if yeni_sessiz { sessiz.saturating_add(BLOK) } else { 0 };
+        let yeni_sessiz = h[GECMIS - blok..].iter().all(|v| v.abs() < SESSIZ);
+        sessiz = if yeni_sessiz { sessiz.saturating_add(blok) } else { 0 };
         if sessiz >= (T + 2) * FRAME {
             kuyruk.fill(0.0);
             // Sessizlik de işlenmiş ses kadar geç verilir; yoksa konuşma başlayınca ilk blok geç kalırdı.
-            std::thread::sleep(Duration::from_secs_f32(olagan));
-            o.cikis.lock().unwrap().extend([0f32; BLOK]);
+            std::thread::sleep(Duration::from_secs_f32(olagan.min(blok as f32 / SR as f32)));
+            o.cikis.lock().unwrap().extend(std::iter::repeat_n(0f32, blok));
             continue;
         }
         let x16 = asagi.run(&h);
@@ -594,7 +688,7 @@ fn isci(o: &Ortak, v: &Ses) -> Result<(), String> {
         // f[i], karenin başındaki perdedir; sonuncusu pencerenin bitimine denk gelir.
         f0[GECMIS / FRAME + 1 - PERDE + PERDE_SOL..].copy_from_slice(&f[PERDE_SOL..PERDE - 1]);
         let icerik = ort.icerik(x16)?;
-        for k in (GECMIS - 2 * BLOK) / FRAME..(GECMIS - BLOK) / FRAME {
+        for k in (GECMIS - 2 * blok) / FRAME..(GECMIS - blok) / FRAME {
             // Sessiz mırıltı ve nefes ortalamayı kaydırmasın.
             let guc = h[k * FRAME..(k + 1) * FRAME].iter().map(|v| v * v).sum::<f32>();
             if f0[k] > 0.0 && guc > FRAME as f32 * 1e-4 {
@@ -613,8 +707,8 @@ fn isci(o: &Ortak, v: &Ses) -> Result<(), String> {
                 *p = (f * kaydirma).clamp(50.0, 1100.0);
             }
         }
-        let mut y = yukari.run(&uretec.uret(&phone, &perde)?);
-        let y_bas = y.len() - BLOK - GECIS - ARAMA;
+        let mut y = yukari.run(&uretec.uret(&phone, &perde, blok)?);
+        let y_bas = y.len() - blok - GECIS - ARAMA;
         duzey_esitle(&h, bas * FRAME, &mut y, y_bas);
         let yy = &y[y_bas..];
 
@@ -629,14 +723,14 @@ fn isci(o: &Ortak, v: &Ses) -> Result<(), String> {
                 (yer, iyi) = (k, u);
             }
         }
-        let mut blok = yy[yer..yer + BLOK].to_vec();
+        let mut ses = yy[yer..yer + blok].to_vec();
         for i in 0..GECIS {
-            blok[i] = kuyruk[i] * (1.0 - gec[i]) + blok[i] * gec[i];
+            ses[i] = kuyruk[i] * (1.0 - gec[i]) + ses[i] * gec[i];
         }
-        kuyruk.copy_from_slice(&yy[yer + BLOK..yer + BLOK + GECIS]);
+        kuyruk.copy_from_slice(&yy[yer + blok..yer + blok + GECIS]);
 
-        o.cikis.lock().unwrap().extend(blok);
-        olagan += 0.1 * (t0.elapsed().as_secs_f32().min(0.06) - olagan);
+        o.cikis.lock().unwrap().extend(ses);
+        olagan = olagan_yeni(olagan, t0.elapsed().as_secs_f32());
         o.sure.store(t0.elapsed().as_micros() as u32, Ordering::Relaxed);
     }
 }
@@ -661,6 +755,14 @@ mod tests {
         let once = k.log;
         (0..600).for_each(|_| k.ekle(240.0));
         assert!(12.0 * (k.log - once) < 1.0, "{} yarım ses", 12.0 * (k.log - once));
+    }
+
+    #[test]
+    fn blok_karta_gore_uzar() {
+        assert_eq!([0.0, 0.036, 0.047, 0.066, 0.09, 1.0].map(|s| blok_sec(s) / FRAME), [6, 6, 6, 10, 12, 12]);
+        // Tek bir takılma bloğu uzatmaz, süren yavaşlık uzatır.
+        assert_eq!(blok_sec(olagan_yeni(0.036, 5.0)), BLOK);
+        assert_eq!(blok_sec((0..60).fold(0.036, |o, _| olagan_yeni(o, 0.2))), EN_COK_BLOK);
     }
 
     #[test]
@@ -718,11 +820,13 @@ mod tests {
 
     /// Kaydı gerçek zamanlı hızda dönüştürür, gecikmeyi ve süreyi ölçer:
     /// GOS_RVC=dosya_klasörü GOS_MODEL=m.pth GOS_GIRIS=48k_mono.wav GOS_CIKIS=y.wav [GOS_PERDE=230] [GOS_GURULTU=60]
-    /// (GOS_GURULTU: önce uygulamadaki gürültü bastırma, en fazla bu kadar dB)
+    /// (GOS_GURULTU: önce uygulamadaki gürültü bastırma, en fazla bu kadar dB.
+    ///  GOS_YAVAS=1: ekran kartı yetişmese de hiçbir blok atlanmaz; hız için değil, sesin doğruluğu için)
     ///   cargo test --release --lib rvc_kayit -- --ignored --nocapture
     #[test]
     #[ignore]
     fn rvc_kayit() {
+        telemetri_kapat();
         let e = |k: &str| std::env::var(k).ok();
         let b = std::fs::read(e("GOS_GIRIS").unwrap()).unwrap();
         let i = b.windows(4).position(|w| w == b"data").unwrap() + 8;
@@ -744,6 +848,29 @@ mod tests {
         }
         assert_eq!(a.durum(), Durum::Hazir);
         println!("yükleme {:.1} sn", t0.elapsed().as_secs_f32());
+        let yaz = |y: &[f32]| {
+            if let Some(p) = e("GOS_CIKIS") {
+                let mut f = b[..i - 4].to_vec();
+                f.extend(((y.len() * 2) as u32).to_le_bytes());
+                y.iter().for_each(|v| f.extend(((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()));
+                std::fs::write(p, f).unwrap();
+            }
+        };
+        if e("GOS_YAVAS").is_some() {
+            let mut y = vec![];
+            let blok = a.o.blok.load(Ordering::Relaxed) as usize;
+            for c in x.chunks_exact(blok) {
+                a.o.giris.lock().unwrap().extend(c);
+                a.o.var.notify_one();
+                while a.o.cikis.lock().unwrap().len() < blok {
+                    assert_eq!(a.durum(), Durum::Hazir);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                y.extend(a.o.cikis.lock().unwrap().drain(..));
+            }
+            println!("{} blok işlendi", y.len() / blok);
+            return yaz(&y);
+        }
         let (t0, mut y, mut sure) = (Instant::now(), x.clone(), vec![]);
         for (k, c) in y.chunks_mut(960).enumerate() {
             let bitis = t0 + Duration::from_millis(20 * k as u64);
@@ -758,18 +885,14 @@ mod tests {
         let (ex, ey) = (zarf(&x), zarf(&y));
         let gec = (0..500).map(|l| (l, ex.iter().zip(&ey[l..]).map(|(a, b)| a * b).sum::<f32>())).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0;
         println!(
-            "gecikme {gec} ms, blok süresi ortanca {:.0} ms / %95 {:.0} / en çok {:.0} (sınır 60), kesinti {}, son durum {:?}",
+            "gecikme {gec} ms, blok süresi ortanca {:.0} ms / %95 {:.0} / en çok {:.0} (sınır {}), kesinti {}, son durum {:?}",
             sure[sure.len() / 2],
             sure[sure.len() * 95 / 100],
             sure[sure.len() - 1],
+            a.o.blok.load(Ordering::Relaxed) as usize * 1000 / SR,
             a.kesinti,
             a.durum()
         );
-        if let Some(p) = e("GOS_CIKIS") {
-            let mut f = b[..i - 4].to_vec();
-            f.extend(((y.len() * 2) as u32).to_le_bytes());
-            y.iter().for_each(|v| f.extend(((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()));
-            std::fs::write(p, f).unwrap();
-        }
+        yaz(&y);
     }
 }

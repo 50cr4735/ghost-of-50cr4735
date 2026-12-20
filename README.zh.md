@@ -7,7 +7,7 @@
 <img src="docs/img/banner-zh.webp" alt="GOS：你的数据只属于你。无广告、免费、无需账号。" width="100%">
 
 ### [⬇ 下载 GOS.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
-Windows 10/11 · Linux（[AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)）· 免费开源（MIT）
+Windows 10/11（[安装程序](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)）· Linux（[AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)）· 免费开源（MIT）
 
 <table><tr>
 <td valign="top" width="33%"><h3 align="center">你的数据只属于你</h3><p align="center">没有账号，也没有我们自己的服务器。语音、聊天和文件端到端加密，在电脑之间直接传输。</p></td>
@@ -32,6 +32,10 @@ Windows 10/11 · Linux（[AppImage](https://github.com/50cr4735/ghost-of-50cr473
 无需安装，无需编译：下载 exe，双击即可。它只是一个文件，所需的一切都在里面，而 WebView2 已随 Windows 10/11 自带。
 请把它放在你自己的文件夹里（例如 `文档\GOS`），不要放在 Program Files 中，这样内置的更新程序才能替换它。
 
+**想要正常安装？** [GOS-Setup.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe) 会把同一个应用安装到你的 Windows 账户（`%LOCALAPPDATA%\Programs\GOS`，无需管理员权限）：
+添加开始菜单项，可选桌面快捷方式，并可在“已安装的应用”中卸载。如果找到便携版 GOS（在安装文件旁边，或随 Windows 启动的那一份），会询问是否复制其数据；
+缺少 WebView2 时会安装它。两个版本的更新方式相同。卸载时默认保留你的数据。
+
 - **“Windows 已保护你的电脑”（SmartScreen）：** exe 没有使用付费证书签名，所以第一次运行时 Windows 可能会警告。
   点击 **更多信息 → 仍要运行**。
 - **防火墙：** 如果 Windows 询问，请选择 **允许**，否则通话无法连接。
@@ -41,8 +45,8 @@ Windows 10/11 · Linux（[AppImage](https://github.com/50cr4735/ghost-of-50cr473
 
 **Linux（64 位）：** 下载 **[GOS-x86_64.AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)**，将其设为可执行（`chmod +x GOS-x86_64.AppImage`，或
 *属性 → 允许作为程序执行*）然后运行。它会像 Windows 版一样自动更新。在 Ubuntu、Debian 或 Linux Mint 上，也可以安装
-[版本页面](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest)上的 `.deb`（`sudo apt install ./GOS_<版本>_amd64.deb`）；该版本通过安装新的 `.deb` 来更新。通话、Ghost
-模式、聊天、文件、团队、直接呼叫和 Beatrice 2 AI 语音都可用；屏幕共享、F12/F10 快捷键和 RVC 语音目前仅限 Windows。
+[版本页面](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest)上的 `.deb`（`sudo apt install ./GOS_<版本>_amd64.deb`）；该版本通过安装新的 `.deb` 来更新。Windows 版的
+所有功能都可用；屏幕共享的少量差异见英文 README（[Screen sharing on Linux](README.md#screen-sharing-on-linux)）。
 托盘图标需要 AppIndicator 支持（GNOME 上需安装“AppIndicator and KStatusNotifierItem Support”扩展）。
 
 ## 这是什么？
@@ -219,9 +223,10 @@ cargo build --release -p mokoko-gui
 - **你自己的模型：** **+ 添加模型** 接受用 Beatrice 2 **2.0.0-rc** 制作的 `.zip`，或解压后模型文件夹中的 `.toml`
   （其他版本会被拒绝）。每个模型都有自己的使用条款，遵守条款是你的责任。
 - **RVC 声音：** RVC 栏下的 **AI LAB Türkiye** 链接到该社区的[模型页面](https://huggingface.co/ailabturkiye/models)。
-  **+ 添加模型** 也接受带音高的 RVC **v2** 模型（`.pth`，或包含它的 `.zip`）。它们在显卡上运行（DirectML），增加约 150 ms
-  延迟，所以能用 Beatrice 2 时请优先使用。在 RTX 3050 Ti 笔记本上实测：说话时 GPU 负载 25–50%，静音时几乎为零；较弱的显卡
-  可能跟不上。RVC 需要应用未附带的额外文件：**安装 RVC 支持** 会从本仓库的发布中下载一次（281 MB），并用内置的 SHA-256 校验。
+  **+ 添加模型** 也接受带音高的 RVC **v2** 模型（`.pth`，或包含它的 `.zip`）。它们在显卡上运行（Windows 上用 DirectML，Linux 上用 Vulkan），增加约 150 ms 延迟
+  （显卡需要更长的音频块时最多约 300 ms，Linux 上通常如此），所以能用 Beatrice 2 时请优先使用。在 RTX 3050 Ti 笔记本上实测：说话时 GPU 负载 25–50%，静音时几乎为零；较弱的显卡
+  可能跟不上。RVC 需要应用未附带的额外文件：**安装 RVC 支持** 会从本仓库的发布中下载一次（281 MB；Linux 上为 302 MB），并用内置的 SHA-256 校验。
+  在 Linux 上，ONNX Runtime 及其 WebGPU 插件来自微软自己的发布（GitHub 和 PyPI），应用会关闭它们原本向微软发送使用数据的功能；还需要显卡的 Vulkan 驱动（NVIDIA 驱动自带，AMD 和 Intel 为 `mesa-vulkan-drivers`）。
   应用会从文件中读取模型学过哪些音高，并把音高滑块限制在这些范围内；对于不是基于 RVC 官方 40k/48k 底模的模型无法做到，请凭耳朵调整。
 - Beatrice 2 只在 CPU 上运行，额外延迟约 30 ms。声音加载期间或无法打开时，会发送 **静音**，所以你的真实声音不会泄露出去。
 - 模型保存在应用的数据文件夹中，可以在同一张卡片中删除。它们只被当作数据处理；其中的任何代码都不会运行。
@@ -388,7 +393,7 @@ GOS 所知道的关于你的一切（用户名、头像、设置、团队、身�
   如果你忘了密码，没有人能打开它。
 - **导入：** 询问密码，用文件内容替换这台电脑上的数据，然后重启。密码错误不会改变任何东西。不要在两台电脑上同时使用同一个身份。
 - **销毁你的存在：** 输入确认词后，GOS 会离开你的团队，覆写并删除数据文件、密钥和聊天记录，移除随 Windows 启动的条目、临时文件
-  和浏览器缓存，然后关闭。如果你愿意，添加的 AI 声音和从聊天中下载的文件也会一并删除。只留下 `GOS.exe`。
+  和浏览器缓存，然后关闭。如果你愿意，添加的 AI 声音和从聊天中下载的文件也会一并删除。只留下 `GOS.exe`；如果是用 GOS-Setup.exe 安装的，GOS 还会询问是否卸载自身。
 
 使之不可逆的是被销毁的密钥：没有它，磁盘上残留的加密内容无法读取。局限：GOS 无法触及你导出的备份、Windows 或云服务制作的副本
 （文件历史记录、还原点、OneDrive）、Windows 自己记录的应用运行信息，以及朋友电脑上的消息。从未加密的文件（例如“下载”中的文件）
@@ -689,4 +694,4 @@ GOS 没有广告、不收费、不需要账号。这些赞助者帮助它保持�
 
 第三方组件有各自的许可证；内嵌的 DeepFilterNet3 降噪的许可证在 `lisanslar/` 文件夹中。AI 声音引擎是对 Project Beatrice 的
 MIT 许可训练器中网络的从零实现（`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`）。RVC 网络是对 MIT 许可的 RVC 项目中网络的重写；
-可选的 RVC 支持包含 ONNX Runtime 和 ContentVec（MIT）、RMVPE（Apache-2.0）以及 Microsoft DirectML（许可证在 `lisanslar/` 和下载内容中）。
+可选的 RVC 支持包含 ONNX Runtime 和 ContentVec（MIT）、RMVPE（Apache-2.0）以及 Microsoft DirectML，Linux 上则改用 ONNX Runtime 的 WebGPU 插件（MIT）（许可证在 `lisanslar/` 和下载内容中）。

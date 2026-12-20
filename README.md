@@ -7,7 +7,7 @@
 <img src="docs/img/banner-en.webp" alt="GOS: your data stays with you. No ads, no fees, no accounts." width="100%">
 
 ### [⬇ Download GOS.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
-Windows 10/11 · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · free and open source (MIT)
+Windows 10/11 ([setup](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)) · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · free and open source (MIT)
 
 <table><tr>
 <td valign="top" width="33%"><h3 align="center">YOUR DATA STAYS WITH YOU</h3><p align="center">No accounts and no servers of our own. Voice, chat and files go straight from computer to computer, end-to-end encrypted.</p></td>
@@ -33,6 +33,11 @@ No installation, no building: download the exe, double-click it, done. It's a si
 inside, and WebView2 already comes with Windows 10/11. Put it in a folder of your own (for example
 `Documents\GOS`) rather than Program Files, so the built-in updater can replace it.
 
+**Prefer a normal installation?** [GOS-Setup.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe) installs the same app for your Windows account (into
+`%LOCALAPPDATA%\Programs\GOS`, no administrator rights needed), with a Start menu entry, an optional desktop shortcut and an entry
+under *Installed apps* to uninstall it. It offers to copy the data of a portable GOS it finds (next to the setup file, or the copy that
+starts with Windows), and installs WebView2 if it's missing. Both versions update themselves in the same way. Uninstalling keeps your data unless you say otherwise.
+
 - **"Windows protected your PC" (SmartScreen):** the exe isn't signed with a paid certificate, so Windows may warn
   the first time. Click **More info → Run anyway**.
 - **Firewall:** if Windows asks, choose **Allow**; calls can't connect otherwise.
@@ -43,7 +48,7 @@ inside, and WebView2 already comes with Windows 10/11. Put it in a folder of you
 **Linux (64-bit):** download **[GOS-x86_64.AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)**, make it executable (`chmod +x GOS-x86_64.AppImage`, or
 *Properties → Allow executing as a program*) and run it. It updates itself like the Windows version. On Ubuntu, Debian or
 Linux Mint you can install the `.deb` from the [release page](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest) instead (`sudo apt install ./GOS_<version>_amd64.deb`);
-that one is updated by installing the new `.deb`. Everything works except RVC voices, which are Windows-only for now; see
+that one is updated by installing the new `.deb`. Everything in the Windows version works; see
 [Screen sharing on Linux](#screen-sharing-on-linux) for the few differences. The tray icon needs
 AppIndicator support (on GNOME, the "AppIndicator and KStatusNotifierItem Support" extension).
 
@@ -142,7 +147,7 @@ new version. (This check doesn't cover the first download, or updates made by 1.
 
 To publish a new version: raise `version` in `gui/Cargo.toml` and `gui/tauri.conf.json`, commit, then push a tag
 with the same version (`git tag v0.2.0`, `git push origin v0.2.0`). GitHub Actions builds the exe on Windows and
-creates the release with `GOS.exe` attached (~20–30 minutes). The workflow refuses a tag that doesn't
+creates the release with `GOS.exe` and `GOS-Setup.exe` (built from `kurulum/gos.nsi` with NSIS) attached (~20–30 minutes). The workflow refuses a tag that doesn't
 match the version in `gui/Cargo.toml`.
 
 Once the release exists, download the exe and sign it: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`; the AppImage too: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS-x86_64.AppImage linux` (writes `imzalar/v1.2.0-linux.sig`).
@@ -245,9 +250,10 @@ your words and intonation stay, the voice becomes the model's. **The app ships w
 - **Your own models:** **+ Add model** accepts a `.zip`, or the `.toml` of an unpacked model folder, made with Beatrice 2
   **2.0.0-rc** (other versions are refused). Each model has its own terms of use; following them is up to you.
 - **RVC voices:** **AI LAB Türkiye** under the RVC heading links to that community's [model page](https://huggingface.co/ailabturkiye/models). **+ Add model** also accepts RVC **v2** models with pitch (`.pth`, or a `.zip` containing one). They run on the graphics card
-  (DirectML) and add about 150 ms of latency, so prefer Beatrice 2 where you can. Measured on an RTX 3050 Ti laptop: 25–50% GPU load while
+  (DirectML on Windows, Vulkan on Linux) and add about 150 ms of latency (up to about 300 ms on a card that needs longer blocks, which is usual on Linux), so prefer Beatrice 2 where you can. Measured on an RTX 3050 Ti laptop: 25–50% GPU load while
   talking, almost none in silence; weaker cards may not keep up. RVC needs extra files that don't ship with the app: **Install RVC support**
-  downloads them once (281 MB) from this repository's releases and checks them against a built-in SHA-256. The app reads from the
+  downloads them once (281 MB; 302 MB on Linux) and checks them against a built-in SHA-256. They come from this repository's releases; on Linux, ONNX Runtime and its WebGPU
+  plugin come from Microsoft's own releases on GitHub and PyPI, and the app turns off the usage data they would otherwise send to Microsoft. Linux needs a Vulkan driver for your card (the NVIDIA driver includes one; for AMD and Intel it's `mesa-vulkan-drivers`). The app reads from the
   file which pitches the model has learned and limits the pitch slider to them; for models not based on RVC's official 40k/48k base this isn't possible, so set it by ear.
 - Beatrice 2 runs on the CPU only, with about 30 ms of extra latency. While a voice is loading, or if it can't be opened, **silence** is sent,
   so your real voice doesn't slip out.
@@ -461,7 +467,7 @@ either. To move, use:
   password changes nothing. Don't use the same identity on two computers at the same time.
 - **Destroy Your Existence:** after you type a confirmation word, GOS leaves your teams, overwrites and deletes the data file,
   the key and the chat history, removes the start-with-Windows entry, temporary files and its browser cache, and closes. If
-  you want, the added AI voices and the files downloaded from chats go too. Only `GOS.exe` is left.
+  you want, the added AI voices and the files downloaded from chats go too. Only `GOS.exe` is left; if you used the setup, GOS offers to uninstall itself too.
 
 What makes this irreversible is the destroyed key: without it, encrypted remains on the disk can't be read. The limits: GOS
 can't reach backups you exported, copies made by Windows or a cloud service (File History, restore points, OneDrive), what
@@ -738,7 +744,7 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
   `x11.rs` (X11 capture and shortcuts), `portal.rs` (Wayland: xdg-desktop-portal and PipeWire), `ses.rs` (computer audio),
   `mod.rs` (`VideoHub`: who is streaming, who is watching)
 - `src/main.rs`: the command-line version
-- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/sponsor.rs` signed sponsor list, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` ringing window, `src/veri.rs` the user's data file, `src/gecmis.rs` recording chat history, `src/otobaslat.rs` starting with Windows, `src/yayin.rs` screen sharing commands, `src/anlik.rs` screenshot and recording shortcuts (`kisayol_win.rs` and `kisayol_linux.rs` for each system), `ui/` HTML/CSS/JS;
+- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/sponsor.rs` signed sponsor list, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` ringing window, `src/veri.rs` the user's data file, `src/gecmis.rs` recording chat history, `src/otobaslat.rs` starting with Windows, `src/kurulum.rs` the copy installed by GOS-Setup.exe, `src/yayin.rs` screen sharing commands, `src/anlik.rs` screenshot and recording shortcuts (`kisayol_win.rs` and `kisayol_linux.rs` for each system), `ui/` HTML/CSS/JS;
   `ui/izle.*` the stream viewer window (`ui/webkit.js` converts frames for WebKitGTK), `ui/i18n.js` translations)
 - `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono microphone, stereo output
 - `src/codec.rs`: Opus encoder/decoder settings
@@ -755,6 +761,7 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
   `src/yarim.rs` embed the model with 16-bit weights, which halves its size (output differs by −81 dB).
   The model sleeps while there is no sound above the room noise
 - `paketle.ps1`: builds and prepares the folder to send
+- `kurulum/gos.nsi`: the installer, GOS-Setup.exe (NSIS)
 - `src/resample.rs`: windowed-sinc sample rate converter (distortion below −70 dB)
 - `src/crypto.rs`: password → key, room name + password → audio/meeting keys and topic, ChaCha20-Poly1305
 - `src/keyring.rs`: per-call keys (X25519 + HKDF, sender keys, renewal), safety code
@@ -843,4 +850,4 @@ code, including commercially, as long as the copyright notice and license text a
 Third-party components have their own licenses; the licenses of the embedded DeepFilterNet3 noise suppression are
 in the `lisanslar/` folder. The AI voice engine is a from-scratch implementation of the networks in Project Beatrice's
 MIT-licensed trainer (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`). The RVC network is a rewrite of the one in the MIT-licensed RVC project; the
-optional RVC support contains ONNX Runtime and ContentVec (MIT), RMVPE (Apache-2.0) and Microsoft DirectML (licenses in `lisanslar/` and in the download).
+optional RVC support contains ONNX Runtime and ContentVec (MIT), RMVPE (Apache-2.0) and Microsoft DirectML, on Linux the ONNX Runtime WebGPU plugin (MIT) instead (licenses in `lisanslar/` and in the download).

@@ -608,7 +608,26 @@ fn yok_et(modeller: bool) -> usize {
     }
     drop(i);
     kalan += v.gecmis.temizle(false).is_err() as usize;
-    for d in [&v.dir, &v.yerel] {
+    kalan + dosyalari_sil(&v.dir, &v.yerel, modeller)
+}
+
+/// Kaldırıcının isteği: uygulama açılmadan, kurulu kopyanın bütün bilgilerini siler. Silinemeyen dosya sayısını döner.
+#[cfg(windows)]
+pub fn bilgileri_sil(kimlik: &str) -> usize {
+    let yerel = yerel_klasor(kimlik);
+    let Some(dir) = guncelle::kendi_yolum().ok().and_then(|e| Some(e.parent()?.to_path_buf())) else { return 1 };
+    let mut kalan = dosyalari_sil(&dir, &yerel, true);
+    for k in tarayici_klasorleri(kimlik, &yerel) {
+        kalan += kasa::klasoru_karala(&k, 16 << 20);
+    }
+    let _ = std::fs::remove_dir_all(yerel.join("sponsorlar"));
+    let _ = std::fs::remove_dir(&yerel);
+    kalan
+}
+
+fn dosyalari_sil(dir: &Path, yerel: &Path, modeller: bool) -> usize {
+    let mut kalan = 0;
+    for d in [dir, yerel] {
         let Ok(rd) = std::fs::read_dir(d) else { continue };
         for e in rd.flatten() {
             let ad = e.file_name().to_string_lossy().into_owned();
@@ -616,7 +635,7 @@ fn yok_et(modeller: bool) -> usize {
             // Yalnızca GOS'un kendi adlandırdıkları: uygulamanın yanında kullanıcının başka dosyaları olabilir.
             if ad.starts_with(GECMIS) && p.is_dir() {
                 kalan += kasa::klasoru_karala(&p, 4096);
-            } else if ad == DOSYA || ad.starts_with("GOS-data.") || (*d == v.yerel && ad.starts_with("ekipler.")) {
+            } else if ad == DOSYA || ad.starts_with("GOS-data.") || (d == yerel && ad.starts_with("ekipler.")) {
                 kalan += (kasa::karala_sil(&p, u64::MAX).is_err() && p.exists()) as usize;
             }
         }
@@ -634,12 +653,12 @@ fn yok_et(modeller: bool) -> usize {
     }
     if modeller {
         for d in ["ai-modeller", "rvc-destek"] {
-            let d = v.yerel.join(d);
+            let d = yerel.join(d);
             if d.exists() && std::fs::remove_dir_all(&d).is_err() {
                 kalan += 1;
             }
         }
-        let _ = std::fs::remove_file(v.yerel.join("rvc-destek.zip.yarim"));
+        let _ = std::fs::remove_file(yerel.join("rvc-destek.zip.yarim"));
     }
     kalan
 }
@@ -668,6 +687,25 @@ pub fn temizle_sonra(kimlik: &str, args: &[String]) {
     }
     let _ = std::fs::remove_dir(&yerel); // boşsa (modeller duruyorsa kalır)
     let tamam = sayi(2) == Some(0) && klasorler.iter().all(|k| !k.exists());
+    #[cfg(windows)]
+    if let Some(k) = crate::kurulum::kaldirici().filter(|_| tamam) {
+        let evet = rfd::MessageDialog::new()
+            .set_title("GOS")
+            .set_level(rfd::MessageLevel::Info)
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .set_description(metin([
+                "Bu bilgisayardaki GOS bilgilerin yok edildi. GOS da kaldırılsın mı? Hayır dersen yeniden açtığında boş başlar.",
+                "Your GOS data on this computer has been destroyed. Uninstall GOS too? If you choose No, it starts empty the next time you open it.",
+                "Deine GOS-Daten auf diesem Computer wurden vernichtet. GOS auch deinstallieren? Bei Nein startet es beim nächsten Öffnen leer.",
+                "Ваши данные GOS на этом компьютере уничтожены. Удалить и само приложение GOS? Если нет, при новом запуске оно начнёт с нуля.",
+                "此电脑上的 GOS 数据已销毁。是否同时卸载 GOS？选择“否”，下次打开时将从零开始。",
+            ]))
+            .show();
+        if evet == rfd::MessageDialogResult::Yes {
+            let _ = std::process::Command::new(k).arg("/S").spawn();
+        }
+        return;
+    }
     rfd::MessageDialog::new()
         .set_title("GOS")
         .set_level(if tamam { rfd::MessageLevel::Info } else { rfd::MessageLevel::Warning })

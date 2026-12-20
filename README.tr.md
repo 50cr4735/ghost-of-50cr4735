@@ -7,7 +7,7 @@
 <img src="docs/img/banner-tr.webp" alt="GOS: verilerin sende kalsın. Reklam yok, ücret yok, hesap yok." width="100%">
 
 ### [⬇ GOS.exe'yi indir](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
-Windows 10/11 · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · ücretsiz ve açık kaynak (MIT)
+Windows 10/11 ([kurulum](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)) · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · ücretsiz ve açık kaynak (MIT)
 
 <table><tr>
 <td valign="top" width="33%"><h3 align="center">VERİLERİN SENDE KALSIN</h3><p align="center">Hesap yok, kendi sunucumuz yok. Ses, yazışma ve dosyalar uçtan uca şifreli olarak doğrudan bilgisayardan bilgisayara gider.</p></td>
@@ -33,6 +33,11 @@ Kurulum ya da derleme gerekmez: exe'yi indir, çift tıkla, bu kadar. Tek bir do
 WebView2 de Windows 10/11 ile zaten gelir. Yerleşik güncellemenin dosyayı değiştirebilmesi için Program Files yerine
 kendi klasörlerinden birine koy (ör. `Belgeler\GOS`).
 
+**Normal kurulum mu istersin?** [GOS-Setup.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe) aynı uygulamayı Windows hesabına kurar (`%LOCALAPPDATA%\Programs\GOS`
+klasörüne, yönetici izni istemeden): Başlat menüsüne eklenir, istersen masaüstüne kısayol koyar, *Yüklü uygulamalar*'dan kaldırılır.
+Taşınabilir bir GOS bulursa (kurulum dosyasının yanında ya da Windows ile başlayan kopya) bilgilerini kopyalamayı önerir; WebView2 eksikse kurar.
+İki sürüm de kendini aynı biçimde günceller. Kaldırırken sen istemedikçe bilgilerin silinmez.
+
 - **"Windows bilgisayarınızı korudu" (SmartScreen):** exe ücretli bir sertifikayla imzalı olmadığı için Windows ilk
   açılışta uyarabilir. **Ek bilgi → Yine de çalıştır**'a tıkla.
 - **Güvenlik duvarı:** Windows sorarsa **İzin ver**'i seç; yoksa görüşme bağlanamaz.
@@ -43,9 +48,8 @@ kendi klasörlerinden birine koy (ör. `Belgeler\GOS`).
 **Linux (64 bit):** **[GOS-x86_64.AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)** dosyasını indir, çalıştırılabilir yap (`chmod +x GOS-x86_64.AppImage`
 ya da *Özellikler → Program olarak çalıştırmaya izin ver*) ve çalıştır. Windows sürümü gibi kendini günceller. Ubuntu,
 Debian ya da Linux Mint'te bunun yerine [sürüm sayfasındaki](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest) `.deb` paketini kurabilirsin
-(`sudo apt install ./GOS_<sürüm>_amd64.deb`); o, yeni `.deb` kurularak güncellenir. Görüşme, Ghost modu, sohbet, dosya,
-ekip, doğrudan arama ve Beatrice 2 AI sesleri çalışır; ekran paylaşımı, F12/F10 kısayolları ve RVC sesleri şimdilik
-yalnızca Windows'ta var. Tepsi simgesi için AppIndicator desteği gerekir (GNOME'da "AppIndicator and KStatusNotifierItem
+(`sudo apt install ./GOS_<sürüm>_amd64.deb`); o, yeni `.deb` kurularak güncellenir. Windows sürümündeki
+her şey çalışır; ekran paylaşımındaki birkaç fark İngilizce README'de ([Screen sharing on Linux](README.md#screen-sharing-on-linux)). Tepsi simgesi için AppIndicator desteği gerekir (GNOME'da "AppIndicator and KStatusNotifierItem
 Support" eklentisi).
 
 ## Nedir?
@@ -235,10 +239,11 @@ sözlerin ve tonlaman kalır, ses modelin sesi olur. **Uygulama hiçbir modelle 
   o dosyayı seç. Koşulları modelin dağıtılmasına izin vermediği için uygulamaya konamaz ve buradan indirtilemez.
 - **Kendi modellerin:** **+ Model ekle**, Beatrice 2 **2.0.0-rc** ile yapılmış bir `.zip` dosyasını ya da açılmış model klasöründeki
   `.toml` dosyasını kabul eder (başka sürümler reddedilir). Her modelin kendi kullanım koşulları vardır; bunlara uymak sana aittir.
-- **RVC sesleri:** RVC başlığındaki **AI LAB Türkiye**, bu topluluğun [model sayfasına](https://huggingface.co/ailabturkiye/models) götürür. **+ Model ekle**, perdeli RVC **v2** modellerini de kabul eder (`.pth` ya da içinde `.pth` olan `.zip`). Ekran kartında (DirectML) çalışır ve
-  yaklaşık 150 ms gecikme ekler; bu yüzden mümkünse Beatrice 2'yi seç. RTX 3050 Ti'li bir dizüstünde ölçülen yük: konuşurken %25–50, sessizlikte
+- **RVC sesleri:** RVC başlığındaki **AI LAB Türkiye**, bu topluluğun [model sayfasına](https://huggingface.co/ailabturkiye/models) götürür. **+ Model ekle**, perdeli RVC **v2** modellerini de kabul eder (`.pth` ya da içinde `.pth` olan `.zip`). Ekran kartında (Windows'ta DirectML, Linux'ta Vulkan) çalışır ve
+  yaklaşık 150 ms gecikme ekler (kart daha uzun blok isterse 300 ms'ye kadar; Linux'ta genelde böyledir); bu yüzden mümkünse Beatrice 2'yi seç. RTX 3050 Ti'li bir dizüstünde ölçülen yük: konuşurken %25–50, sessizlikte
   neredeyse sıfır; daha zayıf kartlar yetişemeyebilir. RVC'nin ek dosyaları uygulamayla gelmez: **RVC desteğini kur** bunları bu deponun sürümlerinden bir kez
-  indirir (281 MB) ve uygulamaya gömülü SHA-256 özetiyle doğrular. Uygulama modelin hangi perdeleri
+  indirir (281 MB; Linux'ta 302 MB) ve uygulamaya gömülü SHA-256 özetiyle doğrular. Linux'ta ONNX Runtime ve WebGPU eklentisi Microsoft'un kendi
+  yayınlarından (GitHub ve PyPI) gelir; uygulama, bunların Microsoft'a kullanım verisi göndermesini kapatır. Kartının Vulkan sürücüsü de gerekir (NVIDIA sürücüsünde vardır, AMD ve Intel'de paketin adı `mesa-vulkan-drivers`). Uygulama modelin hangi perdeleri
   öğrendiğini dosyasından okur ve perde sürgüsünü bununla sınırlar; RVC'nin resmî 40k/48k tabanından eğitilmemiş modellerde bu olmaz, perdeyi kulağınla ayarla.
 - Beatrice 2 yalnızca işlemcide çalışır, yaklaşık 30 ms gecikme ekler. Ses yüklenirken ya da açılamazsa **sessizlik** gönderilir; gerçek sesin gitmez.
 - Modeller uygulamanın veri klasöründe durur, aynı karttan silinebilir. Yalnızca veri olarak okunurlar; içlerinden kod çalıştırılmaz.
@@ -443,7 +448,7 @@ kopyalamak da işe yaramaz. Taşımak için:
   şeyi değiştirmez. Aynı kimliği iki bilgisayarda aynı anda kullanma.
 - **Varlığını Yok Et:** onay sözcüğünü yazdıktan sonra GOS ekiplerinden ayrılır; veri dosyasının, anahtarın ve sohbet geçmişinin
   üstüne yazıp siler; Windows ile başlama kaydını, geçici dosyaları ve tarayıcı önbelleğini kaldırır ve kapanır. İstersen
-  eklediğin AI sesleri ve sohbetten inen dosyalar da silinir. Geriye yalnızca `GOS.exe` kalır.
+  eklediğin AI sesleri ve sohbetten inen dosyalar da silinir. Geriye yalnızca `GOS.exe` kalır; GOS-Setup.exe ile kurduysan onu da kaldırmayı önerir.
 
 Geri döndürülemez olmasını sağlayan, anahtarın yok edilmesidir: anahtar olmadan diskte kalan şifreli parçalar okunamaz.
 Sınırları: GOS dışa aktardığın yedeklere, Windows'un ya da bulut hizmetlerinin aldığı kopyalara (Dosya Geçmişi, geri yükleme
@@ -788,4 +793,4 @@ verilir, hiçbir garanti yoktur.
 Kullanılan üçüncü taraf bileşenlerin kendi lisansları vardır; gürültü bastırma için gömülü DeepFilterNet3'ün
 lisansları `lisanslar/` klasöründedir. AI ses motoru, Project Beatrice'in MIT lisanslı eğitim aracındaki ağların sıfırdan
 yazılmış hâlidir (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`). RVC ağı, MIT lisanslı RVC projesindekinin yeniden yazımıdır; isteğe bağlı RVC desteğinde
-ONNX Runtime ve ContentVec (MIT), RMVPE (Apache-2.0) ile Microsoft DirectML bulunur (lisansları `lisanslar/` klasöründe ve indirilen pakettedir).
+ONNX Runtime ve ContentVec (MIT), RMVPE (Apache-2.0) ile Microsoft DirectML, Linux'ta onun yerine ONNX Runtime'ın WebGPU eklentisi (MIT) bulunur (lisansları `lisanslar/` klasöründe ve indirilen pakettedir).

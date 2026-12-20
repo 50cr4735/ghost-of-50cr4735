@@ -25,6 +25,8 @@ mod ekip;
 mod gecmis;
 mod guncelle;
 mod imza;
+#[cfg(windows)]
+mod kurulum;
 mod otobaslat;
 mod sesler;
 mod sponsor;
@@ -1238,6 +1240,8 @@ fn eski_izleri_sil() {
     }
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join("Ghost50cr4735").join("gonderilen"));
     guncelle::artiklari_sil();
+    #[cfg(windows)]
+    kurulum::surumu_yaz();
 }
 
 // ── Sistem tepsisi: pencere kapatılınca uygulama arka planda çalışmaya devam eder ──
@@ -1489,12 +1493,19 @@ mod tek {
 }
 
 fn main() {
+    // Her şeyden önce: RVC kitaplıkları veri göndermesin (henüz başka iş parçacığı yok).
+    mokoko::rvc::telemetri_kapat();
     let baglam = tauri::generate_context!();
     let kimlik = baglam.config().identifier.clone();
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if args.first().is_some_and(|a| a == "--temizle") {
             return veri::temizle_sonra(&kimlik, &args[1..]);
+        }
+        // Kaldırıcı, kullanıcı "bilgilerim de silinsin" derse çağırır.
+        #[cfg(windows)]
+        if args.first().is_some_and(|a| a == "--bilgileri-sil") {
+            std::process::exit(veri::bilgileri_sil(&kimlik).min(1) as i32);
         }
     }
     // Güncelleme sonrası açılış: önce eski sürümün kapanmasını bekle.
@@ -1526,7 +1537,7 @@ fn main() {
     if arka {
         bas += "window.GOS_ARKA=true;";
     }
-    // Linux'ta olmayan özellikler (RVC) arayüzde gizlenir.
+    // Linux'ta bazı yazılar ve ayarlar başkadır.
     #[cfg(not(windows))]
     {
         bas += "window.GOS_LINUX=true;";

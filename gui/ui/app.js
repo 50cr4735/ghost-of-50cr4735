@@ -4,7 +4,7 @@
 
 const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
-/** Linux sürümü: RVC yok, bazı yazılar başka (style.css'te .yalniz-win / .yalniz-linux) */
+/** Linux sürümü: bazı yazılar başka (style.css'te .yalniz-win / .yalniz-linux) */
 const LINUX = !!window.GOS_LINUX;
 if (LINUX) {
   document.documentElement.classList.add("linux");
@@ -779,7 +779,8 @@ const AI_DURUM = {
   yavas: "Bilgisayarın bu sese yetişemiyor; sesin kesilebilir.",
 };
 const RVC_DURUM = {
-  hata: "Bu ses açılamadı ve karşı taraf seni duymuyor. Ekran kartın desteklenmiyor olabilir; başka bir ses seç.",
+  hata: LINUX ? "Bu ses açılamadı ve karşı taraf seni duymuyor. Ekran kartının Vulkan sürücüsü eksik olabilir; başka bir ses seç."
+    : "Bu ses açılamadı ve karşı taraf seni duymuyor. Ekran kartın desteklenmiyor olabilir; başka bir ses seç.",
   yavas: "Ekran kartın bu sese yetişemiyor; sesin kesilebilir.",
 };
 const aiDurumYazi = (d, s) => (s?.rvc && RVC_DURUM[d]) || AI_DURUM[d];
@@ -873,6 +874,7 @@ function renderRvcKutu(cur) {
   rvcUi.cubuk.hidden = !suruyor;
   meter(rvcUi.cubuk.firstElementChild, rvc.durum === "kuruluyor" ? 1 : oran);
   rvcUi.kur.hidden = rvc.kurulu || suruyor;
+  if (rvc.toplam) rvcUi.kur.textContent = `RVC desteğini kur (${Math.round(rvc.toplam / 1e6)} MB)`;
 }
 
 function renderRvc(cur) {

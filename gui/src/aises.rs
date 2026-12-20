@@ -89,12 +89,6 @@ pub async fn ai_ekle(app: AppHandle) -> Result<Vec<Ses>, String> {
         match d.pick_file() {
             Some(p) => {
                 let m = aimodel::kur(&p, &kok(&app)?)?;
-                // RVC ekran kartında DirectML ile çalışır: Windows dışında henüz yok.
-                #[cfg(not(windows))]
-                if m.rvc {
-                    let _ = aimodel::sil(&kok(&app)?, &m.id);
-                    return Err("RVC sesleri bu sistemde henüz yok; Beatrice 2 modelleri çalışır".into());
-                }
                 Ok(sesler(m))
             }
             None => Ok(vec![]),
