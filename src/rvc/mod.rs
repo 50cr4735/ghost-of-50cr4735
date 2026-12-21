@@ -552,7 +552,9 @@ impl Akis {
     pub fn set_perde(&self, hz: f32) {
         self.o.perde.store(hz.to_bits(), Ordering::Relaxed);
     }
-    pub fn blok_ms(&self) -> f32 {
+    /// Son bloğun çevrilme süresi
+    #[cfg(test)]
+    fn blok_ms(&self) -> f32 {
         self.o.sure.load(Ordering::Relaxed) as f32 / 1e3
     }
 
@@ -834,8 +836,10 @@ mod tests {
         x.extend(vec![0.0; SR / 2]);
         x.truncate(x.len() / 960 * 960);
         if let Some(db) = e("GOS_GURULTU").and_then(|s| s.parse().ok()) {
-            let mut d = crate::denoise::Uyuyan::new(db).unwrap();
-            x.chunks_exact_mut(480).for_each(|c| d.process(c));
+            let mut d = crate::denoise::Uyuyan::new(db);
+            x.chunks_exact_mut(960).for_each(|c| {
+                d.process(c.try_into().unwrap());
+            });
         }
         let t0 = Instant::now();
         let mut a = Akis::start(Ses {

@@ -1,7 +1,7 @@
 //! Wayland: ekran görüntüsü masaüstünün portalından (xdg-desktop-portal, D-Bus) istenir. Neyin paylaşılacağını
 //! masaüstünün kendi penceresi sorar; görüntü PipeWire ile gelir. Genel kısayollar da aynı yoldan istenir.
 
-use super::gst::{self, Boru};
+use super::gst::{self, Boru, Kare};
 use gio::glib::{self, variant::ObjectPath, MainContext, Variant, VariantDict};
 use gio::{prelude::*, BusType, Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusSignalFlags};
 use std::cell::RefCell;
@@ -153,12 +153,17 @@ impl Drop for Oturum {
 /// Kayıtta ve ekran görüntüsünde masaüstü her seferinde sormasın: izin, uygulama açık kaldıkça geçerlidir.
 static IZIN: Mutex<Option<String>> = Mutex::new(None);
 
+/// Eksik görünen kare, bu süre içinde daha iyisi gelmezse kullanılır (durağan ekranda başka kare gelmez).
+const DUZELME: Duration = Duration::from_millis(600);
+
 pub struct Yakalama {
-    boru: Boru,
-    son: Vec<u8>,
-    boyut: (u32, u32),
-    _fd: OwnedFd,
-    _oturum: Oturum,
+    /// Masaüstünün akışına bağlantı ve kurulduğu an (izleyici yokken kapalı)
+    hat: Option<(Boru, OwnedFd, Instant)>,
+    dugum: u32,
+    son: Option<Kare>,
+    /// Eksik görünen kare ve beklemenin başladığı an
+    yarim: Option<(Kare, Instant)>,
+    oturum: Oturum,
 }
 
 impl Yakalama {
@@ -192,14 +197,29 @@ impl Yakalama {
         }
         let akislar = y.lookup_value("streams", None).filter(|v| v.n_children() > 0).ok_or("Masaüstü görüntü akışı vermedi")?;
         let dugum = akislar.child_value(0).child_value(0).get::<u32>().ok_or("Masaüstü görüntü akışı vermedi")?;
-        let (v, liste) = o
+        let mut y = Yakalama { hat: None, dugum, son: None, yarim: None, oturum: o };
+        y.baglan()?;
+        let basla = Instant::now();
+        while !y.al()? {
+            if basla.elapsed() > Duration::from_secs(8) {
+                return Err("Masaüstünden görüntü gelmedi".into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(y)
+    }
+
+    /// Masaüstünün akışına yeni bir bağlantı açar (izin yeniden sorulmaz).
+    fn baglan(&mut self) -> Result<(), String> {
+        let (v, liste) = self
+            .oturum
             .bag
             .call_with_unix_fd_list_sync(
                 Some(AD),
                 YOL,
                 EKRAN,
                 "OpenPipeWireRemote",
-                Some(&demet([yol(&o.oturum)?.to_variant(), VariantDict::new(None).end()])),
+                Some(&demet([yol(&self.oturum.oturum)?.to_variant(), VariantDict::new(None).end()])),
                 None,
                 DBusCallFlags::NONE,
                 10_000,
@@ -212,50 +232,68 @@ impl Yakalama {
         let ayar = gst::ayarlar("pipewiresrc", &[("keepalive-time", "500".into()), ("always-copy", "true".into())]);
         let boru = Boru::kur(
             &format!(
-                "pipewiresrc fd={} path={dugum} do-timestamp=true{ayar} ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream \
+                "pipewiresrc fd={} path={}{ayar} ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream \
                  ! videoconvert ! video/x-raw,format=BGRx ! appsink name=cikis max-buffers=1 drop=true sync=false",
-                fd.as_raw_fd()
+                fd.as_raw_fd(),
+                self.dugum
             ),
             &["cikis"],
         )?;
+        // Masaüstünün kare zamanları pipewiresrc'ün saatiyle uyuşmayabiliyor: kaynak zamanı gelsin diye dakikalarca
+        // bekliyor, görüntü ilk karede donuyordu.
+        boru.saatsiz();
         boru.oynat()?;
-        let mut y = Yakalama { boru, son: Vec::new(), boyut: (0, 0), _fd: fd, _oturum: o };
-        let son = Instant::now() + Duration::from_secs(8);
-        while y.al()?.is_none() {
-            if Instant::now() > son {
-                return Err("Masaüstünden görüntü gelmedi".into());
+        (self.hat, self.yarim) = (Some((boru, fd, Instant::now())), None);
+        Ok(())
+    }
+
+    /// Yeni görüntü varsa alır. Görüntü değişmediyse `false`.
+    pub fn al(&mut self) -> Result<bool, String> {
+        let Some((boru, _, kuruldu)) = &self.hat else { return Ok(false) };
+        let siyah = |k: &Kare| k.piksel().chunks_exact(4).all(|p| p[..3] == [0; 3]);
+        let k = match boru.al_kare("cikis") {
+            // wlroots'un portalı bağlanınca ilk kareyi bozuk işaretliyor (içeriği çoğunlukla doğru), ardından bazen
+            // simsiyah bir kare gönderiyor.
+            Some((k, bozuk)) if bozuk || (kuruldu.elapsed() < DUZELME && siyah(&k)) => {
+                let basla = self.yarim.as_ref().map_or_else(Instant::now, |y| y.1);
+                if self.yarim.is_none() || !siyah(&k) {
+                    self.yarim = Some((k, basla));
+                }
+                return Ok(false);
             }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        Ok(y)
-    }
-
-    pub fn al(&mut self) -> Result<Option<(u32, u32)>, String> {
-        let Some(p) = self.boru.al("cikis", Duration::ZERO) else {
-            return match self.boru.hata() {
-                Some(e) => Err(format!("Masaüstü ekran paylaşımını kesti: {e}")),
-                None => Ok(None),
-            };
+            Some((k, _)) => k,
+            None => {
+                if let Some(e) = boru.hata() {
+                    return Err(format!("Masaüstü ekran paylaşımını kesti: {e}"));
+                }
+                match self.yarim.take_if(|y| y.1.elapsed() > DUZELME) {
+                    Some((k, _)) => k,
+                    None => return Ok(false),
+                }
+            }
         };
-        if p.veri.len() != p.en as usize * p.boy as usize * 4 || p.veri.is_empty() || (self.boyut == (p.en, p.boy) && self.son == p.veri) {
-            return Ok(None);
+        self.yarim = None;
+        if self.son.as_ref().is_some_and(|s| (s.en, s.boy) == (k.en, k.boy) && s.piksel() == k.piksel()) {
+            return Ok(false);
         }
-        self.son = p.veri;
-        self.boyut = (p.en, p.boy);
-        Ok(Some(self.boyut))
+        self.son = Some(k);
+        Ok(true)
     }
 
-    pub fn boyut(&self) -> (u32, u32) {
-        self.boyut
+    /// Son görüntü
+    pub fn kare(&self) -> Option<&Kare> {
+        self.son.as_ref()
     }
 
-    pub fn piksel(&self) -> &[u8] {
-        &self.son
-    }
-
-    /// İzleyici yokken masaüstü boşuna kare üretmesin. (Oturum kapatılsa yeniden açarken yine sorardı.)
-    pub fn duraklat(&self, dur: bool) -> Result<(), String> {
-        if dur { self.boru.duraklat() } else { self.boru.oynat() }
+    /// İzleyici yokken masaüstü boşuna kare üretmesin. Oturum açık kaldığından sürdürünce izin yeniden sorulmaz.
+    /// (Akışı duraklatıp sürdürmek PipeWire 1.6'da görüntüyü geri getirmiyordu: bağlantı yeniden kurulur.)
+    pub fn duraklat(&mut self, dur: bool) -> Result<(), String> {
+        if dur {
+            self.hat = None;
+        } else if self.hat.is_none() {
+            self.baglan()?;
+        }
+        Ok(())
     }
 }
 
@@ -322,6 +360,43 @@ impl Tuslar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ekran paylaşım portalı ister (Wayland). İlk kare siyah olmamalı; izleyici yokken durdurulan yakalama sürdürülünce
+    /// görüntü yeniden akmalı: `cargo test --release portal_yakalama -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn portal_yakalama() {
+        fn ortalama(y: &Yakalama) -> usize {
+            y.kare().map_or(0, |k| k.piksel().iter().step_by(4001).map(|&b| b as usize).sum::<usize>() / (k.piksel().len() / 4001).max(1))
+        }
+        fn say(y: &mut Yakalama, ad: &str, sn: f32) -> u32 {
+            let (mut n, t) = (0, Instant::now());
+            while t.elapsed().as_secs_f32() < sn {
+                if y.al().unwrap() {
+                    n += 1;
+                }
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            println!("{ad}: {sn} sn'de {n} yeni kare, son karenin ortalaması {}", ortalama(y));
+            n
+        }
+        for i in 0..8 {
+            let t = Instant::now();
+            let y = Yakalama::yeni(true).unwrap();
+            println!("{i}. açılış: {} ms, ilk karenin ortalaması {}", t.elapsed().as_millis(), ortalama(&y));
+            assert!(ortalama(&y) > 0, "ilk kare siyah");
+        }
+        let mut y = Yakalama::yeni(true).unwrap();
+        for tur in ["başta", "sürdürünce", "yeniden sürdürünce"] {
+            if tur != "başta" {
+                y.duraklat(true).unwrap();
+                std::thread::sleep(Duration::from_millis(700));
+                y.duraklat(false).unwrap();
+            }
+            // Deneme ekranı sürekli değişmeli
+            assert!(say(&mut y, tur, 2.0) >= 15, "{tur} görüntü akmıyor");
+        }
+    }
 
     /// Genel kısayolları destekleyen bir portal ister; 10 sn içinde basılanları yazar:
     /// `cargo test --release portal_kisayol -- --ignored --nocapture`

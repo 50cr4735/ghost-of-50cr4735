@@ -101,13 +101,20 @@ fn uygun(w: HWND) -> bool {
         if gizli != 0 {
             return false;
         }
-        if IsIconic(w).as_bool() {
-            return true;
-        }
-        let mut r = RECT::default();
-        let _ = DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32);
-        r.right - r.left >= 64 && r.bottom - r.top >= 64
     }
+    boyut(w.0 as isize).is_none_or(|(en, boy)| en >= 64 && boy >= 64)
+}
+
+/// Pencerenin ekrandaki boyutu (gölgesi hariç); simge durumundaysa yok.
+pub fn boyut(hwnd: isize) -> Option<(i32, i32)> {
+    let mut r = RECT::default();
+    unsafe {
+        if IsIconic(h(hwnd)).as_bool() {
+            return None;
+        }
+        let _ = DwmGetWindowAttribute(h(hwnd), DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32);
+    }
+    Some((r.right - r.left, r.bottom - r.top))
 }
 
 /// Açık pencereler (en üstteki önce). Kendi pencerelerimiz listeye girmez.

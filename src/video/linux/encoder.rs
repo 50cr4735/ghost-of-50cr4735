@@ -1,6 +1,7 @@
 //! Görüntü kodlayıcı (GStreamer): önce ekran kartı (VA-API, NVENC), H.264'te ekran kartı kodlayamıyorsa işlemci.
 
-use super::gst::{self, Boru};
+use super::gst::{self, Boru, Kare};
+use super::renk::Nv12;
 use super::transport::{Bicim, EncodedFrame};
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
@@ -16,9 +17,11 @@ struct Tanim {
     /// Bit hızı ayarının adı; bit/sn ise `bit` (yoksa kbit/sn)
     hiz: &'static str,
     bit: bool,
-    /// Anahtar kare aralığı ayarı
+    /// Anahtar kare aralığı ayarı ve en çok değeri
     aralik: &'static str,
-    yazilim: bool,
+    aralik_en_cok: u32,
+    /// İşlemciyle kodlayanlarda iş parçacığı sayısı ayarının adı
+    parcacik: Option<&'static str>,
     ayar: &'static [(&'static str, &'static str)],
 }
 
@@ -28,13 +31,13 @@ const VAAPI: &[(&str, &str)] = &[("rate-control", "cbr"), ("max-bframes", "0"), 
 const NV: &[(&str, &str)] = &[("preset", "low-latency-hq"), ("rc-mode", "cbr-ld-hq"), ("zerolatency", "true"), ("bframes", "0")];
 
 const fn va(oge: &'static str, bicim: Bicim) -> Tanim {
-    Tanim { oge, ad: "VA-API", bicim, piksel: "NV12", hiz: "bitrate", bit: false, aralik: "key-int-max", yazilim: false, ayar: VA }
+    Tanim { oge, ad: "VA-API", bicim, piksel: "NV12", hiz: "bitrate", bit: false, aralik: "key-int-max", aralik_en_cok: 1024, parcacik: None, ayar: VA }
 }
 const fn vaapi(oge: &'static str, bicim: Bicim) -> Tanim {
-    Tanim { oge, ad: "VA-API", bicim, piksel: "NV12", hiz: "bitrate", bit: false, aralik: "keyframe-period", yazilim: false, ayar: VAAPI }
+    Tanim { oge, ad: "VA-API", bicim, piksel: "NV12", hiz: "bitrate", bit: false, aralik: "keyframe-period", aralik_en_cok: 1024, parcacik: None, ayar: VAAPI }
 }
 const fn nv(oge: &'static str, bicim: Bicim) -> Tanim {
-    Tanim { oge, ad: "NVIDIA NVENC", bicim, piksel: "NV12", hiz: "bitrate", bit: false, aralik: "gop-size", yazilim: false, ayar: NV }
+    Tanim { oge, ad: "NVIDIA NVENC", bicim, piksel: "NV12", hiz: "bitrate", bit: false, aralik: "gop-size", aralik_en_cok: i32::MAX as u32, parcacik: None, ayar: NV }
 }
 
 /// Tercih sırasıyla
@@ -47,11 +50,12 @@ const KODLAYICILAR: &[Tanim] = &[
         oge: "x264enc",
         ad: "x264",
         bicim: Bicim::H264,
-        piksel: "I420",
+        piksel: "NV12",
         hiz: "bitrate",
         bit: false,
         aralik: "key-int-max",
-        yazilim: true,
+        aralik_en_cok: i32::MAX as u32,
+        parcacik: Some("threads"),
         ayar: &[("tune", "zerolatency"), ("speed-preset", "superfast"), ("vbv-buf-capacity", "300")],
     },
     Tanim {
@@ -62,9 +66,10 @@ const KODLAYICILAR: &[Tanim] = &[
         hiz: "bitrate",
         bit: true,
         aralik: "gop-size",
-        yazilim: true,
+        aralik_en_cok: i32::MAX as u32,
+        parcacik: Some("multi-thread"),
         // "screen": masaüstü görüntüsünde "camera"dan ~%40 az veri (ölçüldü)
-        ayar: &[("usage-type", "screen"), ("rate-control", "bitrate"), ("complexity", "low"), ("enable-frame-skip", "false"), ("multi-thread", "4"), ("slice-mode", "auto")],
+        ayar: &[("usage-type", "screen"), ("rate-control", "bitrate"), ("complexity", "low"), ("enable-frame-skip", "false"), ("slice-mode", "auto")],
     },
     va("vah265enc", Bicim::Hevc),
     va("vah265lpenc", Bicim::Hevc),
@@ -75,19 +80,39 @@ const KODLAYICILAR: &[Tanim] = &[
     nv("nvav1enc", Bicim::Av1),
 ];
 
+/// İşlemciyle kodlarken kullanılacak iş parçacığı sayısı. Kendi haline bırakılınca x264 sanal çekirdekleri de doldurup
+/// iki kat güç harcıyor, üstelik kareyi daha geç bitiriyordu (4 çekirdek, 8 sanal: 1080p60'ta 3 iş parçacığı bir
+/// çekirdeğin %173'ü yerine %85'i, 9,4 ms yerine 6,3 ms; görüntü de daha az bölündüğü için biraz daha iyi).
+fn is_parcacigi(w: u32, h: u32, fps: u32) -> usize {
+    static CEKIRDEK: OnceLock<usize> = OnceLock::new();
+    // Aynı çekirdeği paylaşan sanal işlemcilerin listesi aynıdır.
+    let cekirdek = *CEKIRDEK.get_or_init(|| {
+        let sanal = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let ayri: HashSet<_> = (0..sanal).filter_map(|i| std::fs::read(format!("/sys/devices/system/cpu/cpu{i}/topology/thread_siblings_list")).ok()).collect();
+        if ayri.is_empty() { sanal } else { ayri.len() }
+    });
+    let oran = w as f64 * h as f64 * fps as f64 / (1920.0 * 1080.0 * 60.0);
+    let gereken = if oran <= 0.5 { 2 } else if oran <= 2.0 { 3 } else { 8 };
+    gereken.min(cekirdek.max(2))
+}
+
 impl Tanim {
-    /// Ham görüntüden (`appsrc` çıktısı) kodlanmış akışa giden bölüm. Kodlayıcının adı `kod` olur.
-    fn tarif(&self, w: u32, h: u32, kbps: u32, anahtar_arasi: u32) -> String {
+    /// `kaynak`tan kodlanmış akışa giden bölüm. Kodlayıcının adı `kod` olur.
+    fn tarif(&self, w: u32, h: u32, fps: u32, kbps: u32, anahtar_arasi: u32) -> String {
         let mut a: Vec<(&str, String)> = self.ayar.iter().map(|(k, v)| (*k, v.to_string())).collect();
+        if let Some(p) = self.parcacik {
+            a.push((p, is_parcacigi(w, h, fps).to_string()));
+        }
         a.push((self.hiz, self.hiz_degeri(kbps)));
-        a.push((self.aralik, anahtar_arasi.to_string()));
+        // Sınırın dışındaki değer yok sayılırdı: kodlayıcı kendi kısa aralığını kullanırdı.
+        a.push((self.aralik, anahtar_arasi.min(self.aralik_en_cok).to_string()));
         let coz = match self.bicim {
             Bicim::H264 => "h264parse config-interval=-1",
             Bicim::Hevc => "h265parse config-interval=-1",
             Bicim::Av1 => "av1parse",
         };
         format!(
-            "videoscale add-borders=true n-threads=4 ! videoconvert n-threads=4 ! video/x-raw,format={},width={w},height={h},pixel-aspect-ratio=1/1,colorimetry=bt709 \
+            "videoscale add-borders=true n-threads=2 ! videoconvert n-threads=2 ! video/x-raw,format={},width={w},height={h},pixel-aspect-ratio=1/1,colorimetry=bt709 \
              ! {} name=kod{} ! {coz}",
             self.piksel,
             self.oge,
@@ -100,10 +125,10 @@ impl Tanim {
     }
 }
 
-/// `appsrc` tarifi: `en`×`boy` BGRx. Arkası yetişemezse eski kare atılır (bellek dolmasın).
+/// `appsrc` tarifi: `en`×`boy` NV12 (bkz. `renk`). Arkası yetişemezse eski kare atılır (bellek dolmasın).
 pub(super) fn kaynak(en: u32, boy: u32, fps: u32) -> String {
     let ayar = gst::ayarlar("appsrc", &[("max-buffers", "6".into()), ("max-bytes", "0".into()), ("max-time", "0".into()), ("leaky-type", "downstream".into())]);
-    format!("appsrc name=giris is-live=true format=time{ayar} caps=video/x-raw,format=BGRx,width={en},height={boy},framerate={fps}/1")
+    format!("appsrc name=giris is-live=true format=time{ayar} caps=video/x-raw,format=NV12,width={en},height={boy},framerate={fps}/1,colorimetry=bt709")
 }
 
 /// Bu bilgisayarda çalışmadığı görülen öğeler
@@ -134,21 +159,10 @@ pub fn kodlanabilen() -> Vec<Bicim> {
     calisan().iter().map(|(_, b)| *b).collect()
 }
 
-/// WebKitGTK'nın bu biçimi çözebilmesi için gereken GStreamer çözücüsü kurulu mu? (İzleme penceresi bunlarla çözer.)
-pub fn cozulebilir(b: Bicim) -> bool {
-    let l: &[&str] = match b {
-        Bicim::H264 => &["vah264dec", "avdec_h264", "openh264dec", "nvh264dec", "nvh264sldec", "vaapih264dec", "v4l2slh264dec"],
-        Bicim::Hevc => &["vah265dec", "avdec_h265", "nvh265dec", "nvh265sldec", "vaapih265dec", "v4l2slh265dec"],
-        // nvav1dec ve av1dec, WebKitGTK'nın verdiği düzeni (alignment=frame) kabul etmiyor
-        Bicim::Av1 => &["vaav1dec", "dav1ddec"],
-    };
-    l.iter().any(|o| gst::sirasi(o) > 0)
-}
-
 /// Kayıt için H.264 bölümü (`kaynak`tan sonra gelir)
 pub(super) fn h264_tarifi(w: u32, h: u32, fps: u32, kbps: u32) -> Result<String, String> {
     let (t, _) = calisan().iter().find(|(_, b)| *b == Bicim::H264).ok_or(H264_YOK)?;
-    Ok(t.tarif(w, h, kbps, fps * 2))
+    Ok(t.tarif(w, h, fps, kbps, fps * 2))
 }
 
 const H264_YOK: &str = "H.264 kodlayıcı bulunamadı (paket adı: gstreamer1.0-plugins-bad)";
@@ -156,6 +170,7 @@ const H264_YOK: &str = "H.264 kodlayıcı bulunamadı (paket adı: gstreamer1.0-
 pub struct HwEncoder {
     tanim: &'static Tanim,
     boru: Boru,
+    renk: Nv12,
     pub name: String,
     pub bicim: Bicim,
     pub width: u32,
@@ -197,13 +212,14 @@ impl HwEncoder {
             Bicim::Av1 => "video/x-av1,stream-format=obu-stream,alignment=tu",
         };
         // Anahtar kareler istendikçe üretilir; düzenli olanlar seyrektir.
-        let tarif = format!("{} ! {} ! {cikti} ! appsink name=cikis sync=false", kaynak(giris.0, giris.1, fps), t.tarif(w, h, kbps, fps * 300));
+        let tarif = format!("{} ! {} ! {cikti} ! appsink name=cikis sync=false", kaynak(giris.0, giris.1, fps), t.tarif(w, h, fps, kbps, fps * 300));
         let boru = Boru::kur(&tarif, &["giris", "kod", "cikis"])?;
         boru.oynat()?;
         let mut e = HwEncoder {
             tanim: t,
             boru,
-            name: t.ad.to_string() + if t.yazilim { " (işlemci)" } else { "" },
+            renk: Nv12::default(),
+            name: t.ad.to_string() + if t.parcacik.is_some() { " (işlemci)" } else { "" },
             bicim: t.bicim,
             width: w,
             height: h,
@@ -217,7 +233,7 @@ impl HwEncoder {
         // Sürücü kurulu görünüp çalışmayabilir: siyah karelerden çıktı gelmeden kodlayıcı seçilmez.
         let siyah = vec![0u8; giris.0 as usize * giris.1 as usize * 4];
         for i in 0..4 {
-            e.encode(&siyah, i, false)?;
+            e.ham(&siyah, i, false)?;
             if e.bekle(Duration::from_millis(if i < 3 { 60 } else { 3000 }))? {
                 while e.alinan < e.verilen && e.bekle(Duration::from_millis(60))? {}
                 return Ok(e);
@@ -249,7 +265,7 @@ impl HwEncoder {
 
     /// Kodlayıcının içinde bekleyen kare az mı? (İşlemciyle kodlarken yetişilemiyorsa kare atlanır, gecikme birikmez.)
     pub fn wants_input(&self) -> bool {
-        self.verilen.saturating_sub(self.alinan) < if self.tanim.yazilim { 2 } else { 4 }
+        self.verilen.saturating_sub(self.alinan) < if self.tanim.parcacik.is_some() { 2 } else { 4 }
     }
 
     /// Kare verildiği hâlde uzun süredir çıkmıyor mu?
@@ -261,9 +277,10 @@ impl HwEncoder {
         self.alinan < self.verilen
     }
 
-    pub fn poll(&mut self) -> Result<Vec<EncodedFrame>, String> {
+    /// Çıkan kareler. Kodlayıcıda kare varsa ilkinin çıkması en çok `bekle` süresince beklenir.
+    pub fn poll(&mut self, bekle: Duration) -> Result<Vec<EncodedFrame>, String> {
         let mut v = Vec::new();
-        while let Some(p) = self.boru.al("cikis", Duration::ZERO) {
+        while let Some(p) = self.boru.al("cikis", if v.is_empty() && self.bekleyen_var() { bekle } else { Duration::ZERO }) {
             self.cikti();
             v.push(EncodedFrame { data: p.veri, key: p.anahtar, ts_ms: (p.zaman.unwrap_or(0) / 1_000_000) as u32 });
         }
@@ -273,12 +290,17 @@ impl HwEncoder {
         }
     }
 
-    /// `giris` boyutunda bir BGRx kare verir.
-    pub fn encode(&mut self, piksel: &[u8], ts_ms: u64, anahtar: bool) -> Result<(), String> {
+    /// `giris` boyutunda bir kare verir.
+    pub fn encode(&mut self, kare: &Kare, ts_ms: u64, anahtar: bool) -> Result<(), String> {
+        self.ham(kare.piksel(), ts_ms, anahtar)
+    }
+
+    pub(super) fn ham(&mut self, bgrx: &[u8], ts_ms: u64, anahtar: bool) -> Result<(), String> {
+        let kare = self.renk.cevir(bgrx, self.giris.0, self.giris.1)?;
         if anahtar {
             self.boru.anahtar_iste("cikis");
         }
-        self.boru.ver("giris", piksel, ts_ms * 1_000_000, 1_000_000_000 / self.fps as u64)?;
+        self.boru.ver_kare("giris", &kare, ts_ms * 1_000_000, 1_000_000_000 / self.fps as u64)?;
         self.verilen += 1;
         self.ilk.get_or_insert_with(Instant::now);
         Ok(())
@@ -341,9 +363,9 @@ mod tests {
                     e.set_bitrate(2000);
                 }
                 let a = Instant::now();
-                e.encode(&kare, 100 + i * 16, i == 0 || i == 100).unwrap();
+                e.ham(&kare, 100 + i * 16, i == 0 || i == 100).unwrap();
                 while !e.wants_input() || (i + 1 == n && e.bekleyen_var() && a.elapsed() < Duration::from_millis(500)) || a.elapsed() < Duration::from_millis(2) {
-                    for f in e.poll().unwrap() {
+                    for f in e.poll(Duration::ZERO).unwrap() {
                         if f.key {
                             anahtarlar.push(k);
                         }

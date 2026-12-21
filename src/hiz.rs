@@ -64,15 +64,13 @@ fn mikrofon_zinciri() {
     }
     println!("yankı engelleme, karşı taraf konuşuyor: %{:.2}", yuzde(t, sn));
 
-    let mut d = crate::denoise::Uyuyan::new(60.0).unwrap();
+    let mut d = crate::denoise::Uyuyan::new(60.0);
     let mut y = x.clone();
     let t = Instant::now();
-    let mut uyku = 0;
-    for c in y.chunks_exact_mut(crate::denoise::HOP) {
-        d.process(c);
-        uyku += d.uyuyor() as usize;
+    for c in y.chunks_exact_mut(FRAME) {
+        d.process(c.try_into().unwrap());
     }
-    println!("DeepFilterNet3 (uyuyan):           %{:.2}  (zamanın %{:.0}'inde uyudu)", yuzde(t, sn), uyku as f64 * 100.0 / (x.len() / crate::denoise::HOP) as f64);
+    println!("gürültü bastırma:                  %{:.2}", yuzde(t, sn));
 
     let mut r = nnnoiseless::DenoiseState::new();
     let (mut i, mut o) = ([0f32; 480], [0f32; 480]);
@@ -83,13 +81,13 @@ fn mikrofon_zinciri() {
         }
         r.process_frame(&mut o, &i);
     }
-    println!("RNNoise (konuşma algılama):        %{:.2}", yuzde(t, sn));
+    println!("RNNoise (bastırma kapalıyken):     %{:.2}", yuzde(t, sn));
 
     let mut g = crate::agc::Agc::new();
     let mut y = x.clone();
     let t = Instant::now();
     for c in y.chunks_exact_mut(480) {
-        g.process(c, 0.9);
+        g.process(c, true);
     }
     println!("otomatik kazanç:                   %{:.2}", yuzde(t, sn));
 

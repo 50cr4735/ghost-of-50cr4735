@@ -6,10 +6,24 @@ pub const SAMPLE_RATE: u32 = 48_000;
 /// 20 ms'lik kare (48 kHz mono).
 pub const FRAME: usize = 960;
 
+/// 16 bitlik sesin en küçük basamağından (-90 dB) alçak ses sessizlik sayılır.
+pub fn sessiz(x: &[f32]) -> bool {
+    x.iter().all(|v| v.abs() < 3e-5)
+}
+
+/// Bu kadar sessiz kareden (200 ms) sonra kodlayıcı dinlenir
+const DINLEN: u32 = 10;
+
+/// Opus sessizliği de konuşma kadar uğraşarak kodlar; oysa görüşmede çoğu zaman susulur. Sessizlik yerleşince
+/// kodlayıcı durur, son paketi yinelenir: gönderilen paketlerin sayısı ve (Ghost'ta) boyutu değişmez.
 pub struct Encoder {
     st: *mut opus::OpusEncoder,
     /// Kanal sayısı (stereoda örnekler sol, sağ, sol, sağ…)
     ch: usize,
+    /// Art arda gelen sessiz kare sayısı (`DINLEN`e kadar)
+    sessiz: u32,
+    /// Son kodlanan paket
+    son: Vec<u8>,
 }
 
 // Kodlayıcı yalnızca tek bir iş parçacığında kullanılıyor.
@@ -26,7 +40,7 @@ impl Encoder {
         if st.is_null() || err != opus::OPUS_OK {
             return Err(format!("Opus kodlayıcı oluşturulamadı (hata {err})"));
         }
-        let enc = Encoder { st, ch };
+        let enc = Encoder { st, ch, sessiz: 0, son: Vec::new() };
         unsafe {
             opus::opus_encoder_ctl!(st, opus::OPUS_SET_BITRATE_REQUEST, bitrate_kbps * 1000);
             opus::opus_encoder_ctl!(st, opus::OPUS_SET_VBR_REQUEST, 1);
@@ -59,6 +73,7 @@ impl Encoder {
     }
 
     pub fn set_bitrate(&mut self, kbps: i32) {
+        self.sessiz = 0;
         unsafe {
             opus::opus_encoder_ctl!(self.st, opus::OPUS_SET_BITRATE_REQUEST, kbps * 1000);
         }
@@ -76,6 +91,14 @@ impl Encoder {
     /// Paket `out`tan büyük olmaz (gerekirse kalitesi düşürülür).
     pub fn encode(&mut self, pcm: &[f32], out: &mut [u8]) -> Result<usize, String> {
         assert_eq!(pcm.len(), FRAME * self.ch);
+        if !sessiz(pcm) {
+            self.sessiz = 0;
+        } else if self.sessiz < DINLEN {
+            self.sessiz += 1;
+        } else if let Some(o) = out.get_mut(..self.son.len()) {
+            o.copy_from_slice(&self.son);
+            return Ok(o.len());
+        }
         let n = unsafe {
             opus::opus_encode_float(
                 self.st,
@@ -86,10 +109,11 @@ impl Encoder {
             )
         };
         if n < 0 {
-            Err(format!("Opus kodlama hatası {n}"))
-        } else {
-            Ok(n as usize)
+            return Err(format!("Opus kodlama hatası {n}"));
         }
+        self.son.clear();
+        self.son.extend_from_slice(&out[..n as usize]);
+        Ok(n as usize)
     }
 }
 
@@ -118,6 +142,8 @@ pub struct Decoder {
     denetim: usize,
     /// Son karenin sonundaki kısma çarpanı
     kazanc: f32,
+    /// Son paket sessizlik olarak çözüldüyse kendisi (yoksa boş)
+    sessiz: Vec<u8>,
 }
 
 unsafe impl Send for Decoder {}
@@ -140,7 +166,7 @@ impl Decoder {
         }
         // Açılamazsa (null) yalnızca kayıptan sonraki toparlanma olmaz.
         let yedek = if ch == 1 { unsafe { opus::opus_decoder_create(SAMPLE_RATE as i32, 1, &mut err) } } else { std::ptr::null_mut() };
-        Ok(Decoder { st, yedek, ch, kayip: None, denetim: 0, kazanc: 1.0 })
+        Ok(Decoder { st, yedek, ch, kayip: None, denetim: 0, kazanc: 1.0, sessiz: Vec::new() })
     }
 
     /// Sıradaki paketten önce en az bir kare hiç gelmedi. `sinir`: o paketin sesinin en yüksek tepesi
@@ -153,6 +179,20 @@ impl Decoder {
     /// Kayıp kareler için bu çözücüyü ÇAĞIRMAYIN (bkz. plc.rs): sadece gelen paketleri verin,
     /// kayıptan sonraki ilk paketten önce `kayip` çağırın.
     pub fn decode(&mut self, packet: &[u8], out: &mut [f32]) -> usize {
+        // Dinlenen kodlayıcının yinelediği sessizlik: kodlayıcı gibi çözücü de olduğu yerde bekler.
+        if self.kayip.is_none() && !self.sessiz.is_empty() && self.sessiz == packet {
+            out[..FRAME * self.ch].fill(0.0);
+            return FRAME;
+        }
+        let n = self.denetimli(packet, out);
+        self.sessiz.clear();
+        if out[..n * self.ch].iter().all(|x| x.abs() < 1e-4) {
+            self.sessiz.extend_from_slice(packet);
+        }
+        n
+    }
+
+    fn denetimli(&mut self, packet: &[u8], out: &mut [f32]) -> usize {
         let ilk = self.kayip.take().filter(|_| !self.yedek.is_null());
         if ilk.is_some() {
             std::mem::swap(&mut self.st, &mut self.yedek);
@@ -311,6 +351,55 @@ mod tests {
         assert!(guc(r, 1000.0) > 0.28 && guc(r, 440.0) < 0.01);
         assert!(guc(m, 440.0) > 0.12 && guc(m, 1000.0) > 0.12);
         assert!(guc(m2, 440.0) > 0.25);
+    }
+
+    /// Susulunca kodlayıcı dinlenir: paketler aynı kalır, iki taraf da sessizdir; konuşma dönünce ses yine aslı gibidir.
+    /// Her paketi çözen eski sürümler de aynısını duymalı.
+    #[test]
+    fn sessizlikte_dinlenir() {
+        let konus = voice(48_000, 3);
+        let mut ses = konus.clone();
+        ses.extend(vec![0.0; 48_000 * 3]);
+        ses.extend(&konus);
+        for sabit in [false, true] {
+            let (mut en, mut yeni, mut eski) = (Encoder::new(40).unwrap(), Decoder::new().unwrap(), Decoder::new().unwrap());
+            let (mut hep_en, mut hep) = (Encoder::new(40).unwrap(), Decoder::new().unwrap()); // hiç dinlenmeyen
+            if sabit {
+                en.set_cbr();
+                hep_en.set_cbr();
+            }
+            let (mut buf, mut o) = ([0u8; 1500], [0f32; FRAME]);
+            let (mut a, mut b, mut c, mut paketler) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for x in ses.chunks_exact(FRAME) {
+                let n = en.encode(x, &mut buf).unwrap();
+                paketler.push(buf[..n].to_vec());
+                yeni.decode(&buf[..n], &mut o);
+                a.extend_from_slice(&o);
+                eski.sessiz.clear(); // yineleneni tanımayan sürüm
+                eski.decode(&buf[..n], &mut o);
+                b.extend_from_slice(&o);
+                hep_en.sessiz = 0;
+                let n = hep_en.encode(x, &mut buf).unwrap();
+                hep.decode(&buf[..n], &mut o);
+                c.extend_from_slice(&o);
+            }
+            assert!(paketler[61..200].iter().all(|p| *p == paketler[60]), "kodlayıcı dinlenmiyor");
+            assert!(!sabit || paketler.iter().all(|p| p.len() == paketler[60].len()), "Ghost'ta boyut sabit kalmalı");
+            let tepe = |s: &[f32]| s.iter().fold(0f32, |m, x| m.max(x.abs()));
+            assert!(tepe(&a[62 * FRAME..200 * FRAME]) == 0.0 && tepe(&b[62 * FRAME..200 * FRAME]) < 1e-4);
+            // Opus 6,5 ms geciktirir
+            let snr = |s: &[f32], i: usize| {
+                let (mut h, mut g) = (0.0, 0.0);
+                for (x, y) in konus[..47_000].iter().zip(&s[i + 312..]) {
+                    h += (x - y) * (x - y);
+                    g += x * x;
+                }
+                10.0 * (g / h).log10()
+            };
+            let [son, son_eski, son_hep] = [&a, &b, &c].map(|s| snr(s, 200 * FRAME));
+            println!("sabit {sabit}: sessizlikten sonra konuşma SNR {son:.1} dB, eski sürümde {son_eski:.1} dB, hiç dinlenmese {son_hep:.1} dB");
+            assert!(son.min(son_eski) > son_hep - 1.0 && max_jump(&a[198 * FRAME..]) < max_jump(&konus) * 1.5);
+        }
     }
 
     #[test]

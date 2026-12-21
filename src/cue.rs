@@ -148,15 +148,10 @@ pub fn play_standalone(pcm: &[f32], device: Option<&str>) -> Result<(), String> 
     use ringbuf::traits::{Producer, Split};
     // Cihaz hızı akış açılınca belli olur: 192 kHz'e kadar yetecek yer ayır.
     let (mut prod, cons) = ringbuf::HeapRb::<f32>::new(pcm.len() * 8 + 8192).split();
-    let (stream, rate, _) = match crate::audio::start_output(device, crate::audio::uc(cons), crate::audio::uc(None), Default::default()) {
-        Ok(v) => v,
-        Err(e) if device.is_some() => {
-            let (mut p2, c2) = ringbuf::HeapRb::<f32>::new(pcm.len() * 8 + 8192).split();
-            let v = crate::audio::start_output(None, crate::audio::uc(c2), crate::audio::uc(None), Default::default()).map_err(|_| e)?;
-            std::mem::swap(&mut prod, &mut p2);
-            v
-        }
-        Err(e) => return Err(e),
+    let cikis = crate::audio::uc(crate::audio::Cikis { ses: cons, dinleme: None, zil: Default::default() });
+    let (stream, rate, _) = match crate::audio::start_output(device, cikis.clone(), Default::default()) {
+        Err(e) if device.is_some() => crate::audio::start_output(None, cikis, Default::default()).map_err(|_| e)?,
+        v => v?,
     };
     let mut out = Vec::with_capacity(pcm.len() * rate as usize / 48_000 + 64);
     crate::resample::Resampler::new(SR as u32, rate).process(pcm, &mut out);

@@ -362,8 +362,9 @@ impl Pulse {
         format!("Ses cihazı açılamadı: {e}")
     }
 
-    /// Akışı açar ve başlatır; cihazın adıyla birlikte döner. `ad` yoksa sistemin varsayılanı kullanılır.
-    pub fn ac(mut self, ad: Option<&str>, isle: Isleyici, koptu: Arc<AtomicBool>) -> Result<(Pulse, String), String> {
+    /// Akışı açar ve başlatır; cihazın adıyla birlikte döner. `ad` yoksa sistemin varsayılanı kullanılır. `gecikme`:
+    /// hoparlörde önden tutulan ses ve geri çağırma aralığı (ms).
+    pub fn ac(mut self, ad: Option<&str>, isle: Isleyici, koptu: Arc<AtomicBool>, gecikme: (u32, u32)) -> Result<(Pulse, String), String> {
         let giris = matches!(isle, Isleyici::Mikrofon(_));
         let liste = self.cihazlar(giris);
         let kimlik = match ad {
@@ -380,7 +381,7 @@ impl Pulse {
         let kanal = if giris { 1 } else { 2 };
         let bicim = Bicim { format: 5, hiz: HIZ, kanal }; // 5: float32le
         let ms = |n: u32| HIZ / 1000 * n * kanal as u32 * 4;
-        let tampon = Tampon { maxlength: u32::MAX, tlength: ms(40), prebuf: 0, minreq: ms(10), fragsize: ms(10) };
+        let tampon = Tampon { maxlength: u32::MAX, tlength: ms(gecikme.0), prebuf: 0, minreq: ms(gecikme.1), fragsize: ms(gecikme.1) };
         const GECIKMEYI_AYARLA: c_int = 0x2000;
         let k = self.k;
         self.geri = Box::into_raw(Box::new(Geri { k, isle, tampon: Vec::with_capacity(9600), koptu }));
@@ -485,6 +486,7 @@ unsafe extern "C" fn durum(akis: P, g: *mut Geri) {
 
 unsafe extern "C" fn oku(akis: P, _: usize, g: *mut Geri) {
     let Geri { k, isle: Isleyici::Mikrofon(f), tampon, .. } = &mut *g else { return };
+    crate::oncelik::ses_geri_cagrisi();
     loop {
         let (mut veri, mut n) = (null(), 0usize);
         if (k.stream_peek)(akis, &mut veri, &mut n) < 0 || n == 0 {
@@ -504,6 +506,7 @@ unsafe extern "C" fn oku(akis: P, _: usize, g: *mut Geri) {
 
 unsafe extern "C" fn yaz(akis: P, n: usize, g: *mut Geri) {
     let Geri { k, isle: Isleyici::Hoparlor(f), tampon, .. } = &mut *g else { return };
+    crate::oncelik::ses_geri_cagrisi();
     tampon.clear();
     tampon.resize(n / 8 * 2, 0.0);
     f(tampon);
@@ -527,8 +530,9 @@ mod tests {
         let (mut op, oc) = ringbuf::HeapRb::<f32>::new(960_000).split();
         let (ip, mut ic) = ringbuf::HeapRb::<f32>::new(960_000).split();
         let koptu: [Arc<AtomicBool>; 2] = Default::default();
-        let (_os, oh, oad) = audio::start_output(c.first().map(String::as_str), audio::uc(oc), audio::uc(None), koptu[0].clone()).unwrap();
-        let (_is, ih, iad) = audio::start_input(None, audio::uc(ip), audio::uc(None), koptu[1].clone()).unwrap();
+        let cikis = |ses| audio::uc(audio::Cikis { ses, dinleme: None, zil: Default::default() });
+        let (_os, oh, oad) = audio::start_output(c.first().map(String::as_str), cikis(oc), koptu[0].clone()).unwrap();
+        let (_is, ih, iad) = audio::start_input(None, audio::uc(audio::Giris { ses: ip, damga: None, zil: Default::default() }), koptu[1].clone()).unwrap();
         println!("hoparlör {oad} {oh} Hz, mikrofon {iad} {ih} Hz");
         std::thread::sleep(Duration::from_millis(1500));
         ic.clear();
@@ -547,7 +551,7 @@ mod tests {
         println!("gecikme {} ms, süre {sure:.3} sn, tepe {tepe:.3}, kopukluk {atlama}", bas * 1000 / HIZ as usize);
         assert!((sure - 4.0).abs() < 0.01 && (tepe - 0.3).abs() < 0.01 && atlama == 0);
         assert!(!koptu[0].load(Ordering::Relaxed) && !koptu[1].load(Ordering::Relaxed));
-        assert!(audio::start_output(Some("yok böyle bir cihaz"), audio::uc(ringbuf::HeapRb::new(8).split().1), audio::uc(None), Default::default()).is_err());
+        assert!(audio::start_output(Some("yok böyle bir cihaz"), cikis(ringbuf::HeapRb::new(8).split().1), Default::default()).is_err());
         // Sunucu kapanınca akışlar koptuğunu bildirmeli (motor yeniden açar)
         if let Ok(pid) = std::env::var("SUNUCU_PID") {
             std::process::Command::new("kill").arg(pid).status().unwrap();

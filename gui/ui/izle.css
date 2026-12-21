@@ -4,7 +4,10 @@ html, body { margin: 0; height: 100%; background: #000; color: #e8ecf3; overflow
 .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
 .soluk { color: #9aa3b5; }
 
-canvas { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+#ekran { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; background: #000; pointer-events: none; }
+/* Linux: görüntüyü arka uç sayfanın altına çizer */
+html.yerel, html.yerel body { background: transparent; }
+html.yerel #ekran { display: none; }
 
 .durum { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
   color: #c8cfdc; pointer-events: none; text-align: center; padding: 24px; }
@@ -12,6 +15,8 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: conta
 .durum p { margin: 0; max-width: 520px; font-size: 15px; }
 .spin { width: 30px; height: 30px; border-radius: 50%; border: 3px solid rgba(255,255,255,.15); border-top-color: #00f0ff; animation: d 0.9s steps(18, end) infinite; }
 .durum.bitti .spin { display: none; }
+/* Yayın bittiyse ya da çözülemiyorsa son kare karartılır: yazı okunsun */
+.durum.bitti { background: rgba(0,0,0,.6); }
 @keyframes d { to { transform: rotate(360deg); } }
 
 .ust { position: fixed; top: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px;

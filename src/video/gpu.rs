@@ -189,23 +189,30 @@ fn texture(dev: &ID3D11Device, w: u32, h: u32, fmt: DXGI_FORMAT, bind: D3D11_BIN
     Ok(t.unwrap())
 }
 
-/// BGRA (herhangi bir boyut) → NV12 (hedef boyut), BT.709 sınırlı aralık. Çıkış dokuları halka hâlinde
-/// döner: kodlayıcı bir kareyi kodlarken sonraki kareler başka dokuya yazılır.
+/// BGRA (herhangi bir boyut) → NV12 (hedef boyut), BT.709 sınırlı aralık. Yakalanan doku araya kopya girmeden okunur.
+/// Çıkış dokuları halka hâlinde döner: kodlayıcı bir kareyi kodlarken sonraki kareler başka dokuya yazılır.
 pub struct Converter {
     vdev: ID3D11VideoDevice,
     vctx: ID3D11VideoContext,
     en: ID3D11VideoProcessorEnumerator,
     vp: ID3D11VideoProcessor,
+    device: ID3D11Device,
     ctx: ID3D11DeviceContext,
-    input: ID3D11Texture2D,
-    input_view: ID3D11VideoProcessorInputView,
+    /// Yakalama havuzundaki dokular ve giriş görünümleri
+    girisler: Vec<(ID3D11Texture2D, ID3D11VideoProcessorInputView)>,
+    /// Sürücü yakalanan dokuyu doğrudan okuyamıyorsa kareler önce buraya kopyalanır
+    kopya: Option<(ID3D11Texture2D, ID3D11VideoProcessorInputView)>,
     outputs: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>,
     next: usize,
+    son: Option<ID3D11Texture2D>,
     pub in_w: u32,
     pub in_h: u32,
     pub out_w: u32,
     pub out_h: u32,
 }
+
+/// Yakalama havuzundaki doku sayısından çok görünüm saklanmaz (yeniden açılan yakalama yeni dokularla gelir).
+const GIRIS_EN_COK: usize = 4;
 
 unsafe impl Send for Converter {}
 
@@ -227,16 +234,6 @@ impl Converter {
             };
             let en = vdev.CreateVideoProcessorEnumerator(&desc).map_err(|e| err("Video işlemcisi", e))?;
             let vp = vdev.CreateVideoProcessor(&en, 0).map_err(|e| err("Video işlemcisi", e))?;
-
-            let input = texture(&gpu.device, in_w, in_h, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)
-                .map_err(|e| err("Doku", e))?;
-            let ivd = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
-                FourCC: 0,
-                ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
-                Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPIV { MipSlice: 0, ArraySlice: 0 } },
-            };
-            let mut input_view = None;
-            vdev.CreateVideoProcessorInputView(&input, &en, &ivd, Some(&mut input_view)).map_err(|e| err("Giriş görünümü", e))?;
 
             let ovd = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
                 ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
@@ -267,17 +264,21 @@ impl Converter {
             vctx.VideoProcessorSetStreamAutoProcessingMode(&vp, 0, false);
             let full_out = RECT { left: 0, top: 0, right: out_w as i32, bottom: out_h as i32 };
             vctx.VideoProcessorSetOutputTargetRect(&vp, true, Some(&full_out));
+            let kaynak = RECT { left: 0, top: 0, right: in_w as i32, bottom: in_h as i32 };
+            vctx.VideoProcessorSetStreamSourceRect(&vp, 0, true, Some(&kaynak));
 
             Ok(Converter {
                 vdev,
                 vctx,
                 en,
                 vp,
+                device: gpu.device.clone(),
                 ctx: gpu.context.clone(),
-                input,
-                input_view: input_view.unwrap(),
+                girisler: Vec::new(),
+                kopya: None,
                 outputs,
                 next: 0,
+                son: None,
                 in_w,
                 in_h,
                 out_w,
@@ -286,15 +287,46 @@ impl Converter {
         }
     }
 
-    /// Yakalanan karenin sol üstteki `in_w`×`in_h` bölümünü kopyalar (yakalama tamponu hemen geri verilebilsin).
-    /// Pencere küçülürken yakalama dokusu görüntüden büyük olabilir; kalanı eski/boş içeriktir.
-    pub fn load(&self, src: &ID3D11Texture2D) {
-        let b = D3D11_BOX { left: 0, top: 0, front: 0, right: self.in_w, bottom: self.in_h, back: 1 };
-        unsafe { self.ctx.CopySubresourceRegion(&self.input, 0, 0, 0, 0, src, 0, Some(&b)) };
+    fn gorunum(&self, t: &ID3D11Texture2D) -> windows::core::Result<ID3D11VideoProcessorInputView> {
+        let d = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
+            FourCC: 0,
+            ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPIV { MipSlice: 0, ArraySlice: 0 } },
+        };
+        let mut v = None;
+        unsafe { self.vdev.CreateVideoProcessorInputView(t, &self.en, &d, Some(&mut v))? };
+        Ok(v.unwrap())
     }
 
-    /// Son yüklenen kareyi dönüştürür, NV12 dokusunu döner.
-    pub fn convert(&mut self) -> Result<ID3D11Texture2D, String> {
+    /// `src`nin okunacağı görünüm
+    fn giris(&mut self, src: &ID3D11Texture2D) -> Result<ID3D11VideoProcessorInputView, String> {
+        if self.kopya.is_none() {
+            if let Some((_, v)) = self.girisler.iter().find(|(t, _)| t == src) {
+                return Ok(v.clone());
+            }
+            if let Ok(v) = self.gorunum(src) {
+                if self.girisler.len() == GIRIS_EN_COK {
+                    self.girisler.remove(0);
+                }
+                self.girisler.push((src.clone(), v.clone()));
+                return Ok(v);
+            }
+            let t = texture(&self.device, self.in_w, self.in_h, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)
+                .map_err(|e| err("Doku", e))?;
+            let v = self.gorunum(&t).map_err(|e| err("Giriş görünümü", e))?;
+            self.kopya = Some((t, v));
+        }
+        let (t, v) = self.kopya.as_ref().unwrap();
+        let b = D3D11_BOX { left: 0, top: 0, front: 0, right: self.in_w, bottom: self.in_h, back: 1 };
+        unsafe { self.ctx.CopySubresourceRegion(t, 0, 0, 0, 0, src, 0, Some(&b)) };
+        Ok(v.clone())
+    }
+
+    /// Yakalanan karenin sol üstteki `in_w`×`in_h` bölümünü dönüştürür, NV12 dokusunu döner. (Pencere küçülürken yakalama
+    /// dokusu görüntüden büyük olabilir; kalanı eski/boş içeriktir.) Ekran kartı `src`yi bu işlev döndükten sonra okur:
+    /// yakalama tamponu hemen geri verilmemeli.
+    pub fn convert(&mut self, src: &ID3D11Texture2D) -> Result<ID3D11Texture2D, String> {
+        let giris = self.giris(src)?;
         let (tex, view) = &self.outputs[self.next];
         self.next = (self.next + 1) % self.outputs.len();
         let stream = D3D11_VIDEO_PROCESSOR_STREAM {
@@ -304,7 +336,7 @@ impl Converter {
             PastFrames: 0,
             FutureFrames: 0,
             ppPastSurfaces: std::ptr::null_mut(),
-            pInputSurface: ManuallyDrop::new(Some(self.input_view.clone())),
+            pInputSurface: ManuallyDrop::new(Some(giris)),
             ppFutureSurfaces: std::ptr::null_mut(),
             ppPastSurfacesRight: std::ptr::null_mut(),
             pInputSurfaceRight: ManuallyDrop::new(None),
@@ -315,8 +347,19 @@ impl Converter {
         let [mut s] = streams;
         unsafe { ManuallyDrop::drop(&mut s.pInputSurface) };
         r.map_err(|e| err("Dönüştürme", e))?;
-        let _ = (&self.vdev, &self.en);
+        self.son = Some(tex.clone());
         Ok(tex.clone())
+    }
+
+    /// Son dönüştürülen kare (ekran değişmediyse yeniden kodlamak için)
+    pub fn son(&self) -> Option<ID3D11Texture2D> {
+        self.son.clone()
+    }
+
+    /// Yakalama kapandı: eski görüntü gönderilmesin, yakalama dokuları bellekte kalmasın.
+    pub fn unut(&mut self) {
+        self.son = None;
+        self.girisler.clear();
     }
 }
 

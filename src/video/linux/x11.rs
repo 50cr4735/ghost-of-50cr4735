@@ -1,10 +1,11 @@
 //! X11: ekranlar, pencereler, görüntü yakalama ve genel kısayollar. Her iş parçacığı kendi bağlantısını açar.
 
 use super::gpu::Monitor;
+use super::gst::Kare;
 use super::pencere::{program_adi, Pencere};
 use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void, CStr, CString};
 use std::ptr::{null, null_mut};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use x11_dl::{xfixes::Xlib as Xfixes, xlib, xlib::Xlib, xrandr::Xrandr, xshm};
 
@@ -253,12 +254,30 @@ pub fn on_ekran() -> Result<Monitor, String> {
 
 // ───────────────────────────── Yakalama ─────────────────────────────
 
-/// Ekranın ya da pencerenin o anki görüntüsünün okunduğu, X sunucusuyla paylaşılan bellek
+/// Bir şey çizildiği bildirilmese de görüntüye bu aralıkla bakılır.
+const YOKLA: Duration = Duration::from_millis(500);
+/// Aynı anda bu kadar görüntü tutulur: sonuncusu, çekilmekte olan ve kodlayıcının henüz okumadıkları.
+const RESIM_EN_COK: usize = 5;
+
+/// X sunucusuyla paylaşılan bellek; onu kullanan son kare de bırakılınca sisteme döner.
+struct Bellek(*mut c_void);
+
+unsafe impl Send for Bellek {}
+unsafe impl Sync for Bellek {}
+
+impl Drop for Bellek {
+    fn drop(&mut self) {
+        unsafe { libc::shmdt(self.0) };
+    }
+}
+
+/// Ekranın ya da pencerenin o anki görüntüsünün okunduğu yer
 struct Resim {
     en: u32,
     boy: u32,
     r: *mut xlib::XImage,
     s: Box<xshm::XShmSegmentInfo>,
+    bellek: Arc<Bellek>,
 }
 
 pub struct Yakalama {
@@ -268,10 +287,13 @@ pub struct Yakalama {
     /// Pencerenin sahibi (tüm ekransa yok)
     sahip: Option<u32>,
     mon: Monitor,
-    r: Option<Resim>,
-    /// Son verilen görüntü (BGRx): ekran değişmediyse yeni kare verilmez
-    son: Vec<u8>,
-    boyut: (u32, u32),
+    r: Vec<Resim>,
+    son: Option<Kare>,
+    /// Son görüntünün ekrandaki yeri, alındığı an ve içindeki imleç
+    yer: (i32, i32),
+    bakilan: Instant,
+    imlec: Option<(i32, i32, c_ulong)>,
+    hasar: Option<Hasar>,
 }
 
 // Bağlantıyı yalnızca yakalamanın sahibi olan iş parçacığı kullanır.
@@ -289,7 +311,8 @@ impl Yakalama {
             // Pencerenin içeriği ayrı bir yere çizilsin: yoksa üstüne gelen başka pencereler de görüntüye girerdi.
             ayri_ciz(&b, w)?;
         }
-        Ok(Yakalama { b, w, sahip: pencere.map(|p| p.1), mon: mon.clone(), r: None, son: Vec::new(), boyut: (0, 0) })
+        let hasar = Hasar::izle(&b, w);
+        Ok(Yakalama { b, w, sahip: pencere.map(|p| p.1), mon: mon.clone(), r: Vec::new(), son: None, yer: (0, 0), bakilan: Instant::now(), imlec: None, hasar })
     }
 
     /// Pencere hâlâ açık ve aynı programa mı ait?
@@ -297,11 +320,17 @@ impl Yakalama {
         self.sahip.is_none_or(|pid| self.b.yer(self.w).is_some() && self.b.pid(self.w) == pid)
     }
 
-    fn resim(&mut self, en: u32, boy: u32) -> Result<(), String> {
-        if self.r.as_ref().is_some_and(|r| (r.en, r.boy) == (en, boy)) {
-            return Ok(());
+    /// Bu boyutta, kullanılmayan bir yer (sırası); hepsi kullanılıyorsa `None`
+    fn resim(&mut self, en: u32, boy: u32) -> Result<Option<usize>, String> {
+        if self.r.iter().any(|r| (r.en, r.boy) != (en, boy)) {
+            self.resimleri_birak();
         }
-        self.resim_birak();
+        if let Some(i) = self.r.iter().position(|r| Arc::strong_count(&r.bellek) == 1) {
+            return Ok(Some(i));
+        }
+        if self.r.len() >= RESIM_EN_COK {
+            return Ok(None);
+        }
         let (k, d) = (self.b.k, self.b.d);
         unsafe {
             let mut a: xlib::XWindowAttributes = std::mem::zeroed();
@@ -332,40 +361,53 @@ impl Yakalama {
             let hata = self.b.hata();
             // İki taraf da bağlandı: program çökse bile bellek sistemde kalmasın.
             libc::shmctl(s.shmid, libc::IPC_RMID, null_mut());
-            self.r = Some(Resim { en, boy, r, s });
+            self.r.push(Resim { en, boy, r, s, bellek: Arc::new(Bellek(adres)) });
             if hata != 0 {
-                self.resim_birak();
+                self.resimleri_birak();
                 return Err("Ekran görüntüsü belleği paylaşılamadı".into());
             }
         }
-        Ok(())
+        Ok(Some(self.r.len() - 1))
     }
 
-    fn resim_birak(&mut self) {
-        let Some(mut r) = self.r.take() else { return };
-        unsafe {
-            (self.b.k.shm.XShmDetach)(self.b.d, &mut *r.s);
-            self.b.hata();
-            (*r.r).data = null_mut(); // belleği biz ayırdık
-            (self.b.k.x.XDestroyImage)(r.r);
-            libc::shmdt(r.s.shmaddr as *const c_void);
+    fn resimleri_birak(&mut self) {
+        for mut r in std::mem::take(&mut self.r) {
+            unsafe {
+                (self.b.k.shm.XShmDetach)(self.b.d, &mut *r.s);
+                self.b.hata();
+                (*r.r).data = null_mut(); // belleği biz ayırdık
+                (self.b.k.x.XDestroyImage)(r.r);
+            }
         }
     }
 
-    /// Yeni görüntü varsa alır ve boyutunu döner. Görüntü değişmediyse (ya da pencere o an görünmüyorsa) `None`.
-    pub fn al(&mut self) -> Result<Option<(u32, u32)>, String> {
+    /// Görüntü değiştiyse alır. Değişmediyse (ya da pencere o an görünmüyorsa) `false`.
+    pub fn al(&mut self) -> Result<bool, String> {
+        let im = Imlec::al(&self.b);
+        let cizildi = self.hasar.as_mut().is_none_or(|h| h.var(&self.b));
+        if let Some(s) = self.son.as_ref().filter(|_| !cizildi && self.bakilan.elapsed() < YOKLA) {
+            if im.as_ref().and_then(|i| i.yeri(self.yer, (s.en, s.boy))) == self.imlec {
+                return Ok(false);
+            }
+        }
         let m = &self.mon;
         let (x, y, en, boy, ox, oy) = match self.sahip {
             None => (m.x, m.y, m.width, m.height, m.x, m.y),
             Some(_) => match self.b.yer(self.w) {
                 Some((ox, oy, en, boy, true)) if en > 0 && boy > 0 => (0, 0, en, boy, ox, oy),
-                _ => return Ok(None),
+                _ => return Ok(false),
             },
         };
-        self.resim(en, boy)?;
-        let Some(r) = &self.r else { return Ok(None) };
+        let Some(i) = self.resim(en, boy)? else { return Ok(false) };
+        if let Some(h) = &mut self.hasar {
+            h.sifirla(&self.b); // görüntü alınırken çizilenler yeniden bildirilsin
+        }
+        let r = &self.r[i];
         let oldu = unsafe { (self.b.k.shm.XShmGetImage)(self.b.d, self.w, r.r, x, y, !0) };
         if self.b.hata() != 0 || oldu == 0 {
+            if let Some(h) = &mut self.hasar {
+                h.var = true;
+            }
             // Pencere tam o sırada küçüldü ya da kapandı; ya da ekran çözünürlüğü değişti.
             if self.sahip.is_none() {
                 match self.b.ekranlar().into_iter().find(|e| e.index == self.mon.index) {
@@ -373,21 +415,33 @@ impl Yakalama {
                     _ => return Err("Ekran görüntüsü alınamadı".into()),
                 }
             }
-            return Ok(None);
+            return Ok(false);
         }
-        let piksel = unsafe { std::slice::from_raw_parts_mut(r.s.shmaddr as *mut u8, en as usize * boy as usize * 4) };
-        imlec_ciz(&self.b, piksel, en as i32, boy as i32, ox, oy);
-        if self.boyut == (en, boy) && self.son == *piksel {
-            return Ok(None);
+        let piksel = unsafe { std::slice::from_raw_parts_mut(r.bellek.0 as *mut u8, en as usize * boy as usize * 4) };
+        let imlec = im.as_ref().and_then(|i| i.yeri((ox, oy), (en, boy)));
+        if let (Some(i), Some((x, y, _))) = (&im, imlec) {
+            i.ciz(piksel, x, y, en as i32, boy as i32);
         }
-        self.son.clear();
-        self.son.extend_from_slice(piksel);
-        self.boyut = (en, boy);
-        Ok(Some((en, boy)))
+        let eski = self.son.as_ref().filter(|s| (s.en, s.boy) == (en, boy));
+        let (ayni_boy, ayni) = (eski.is_some(), eski.is_some_and(|s| s.piksel() == &*piksel));
+        // Çizim bildirilmediği hâlde görüntü değişmiş: bu ekran kartı sürücüsü bildirmiyor demektir, hep bakılsın.
+        if ayni_boy && !ayni && !cizildi && imlec == self.imlec {
+            if self.hasar.as_mut().is_some_and(|h| !h.var(&self.b) && h.kacti()) {
+                self.hasar = None;
+            }
+        }
+        (self.yer, self.imlec, self.bakilan) = ((ox, oy), imlec, Instant::now());
+        if ayni {
+            return Ok(false);
+        }
+        let r = &self.r[i];
+        self.son = Some(unsafe { Kare::sar(r.bellek.0 as *const u8, piksel.len(), en, boy, Box::new(r.bellek.clone())) }?);
+        Ok(true)
     }
 
-    pub fn piksel(&self) -> &[u8] {
-        &self.son
+    /// Son görüntü
+    pub fn kare(&self) -> Option<&Kare> {
+        self.son.as_ref()
     }
 
     /// Ekranın yeri ya da boyutu değiştiyse yenilenir (görüntü alınırken hata oluşmasa da kontrol edilmeli: ekran
@@ -403,7 +457,66 @@ impl Yakalama {
 
 impl Drop for Yakalama {
     fn drop(&mut self) {
-        self.resim_birak();
+        self.resimleri_birak();
+    }
+}
+
+/// Pencereye (ya da ekrana) bir şey çizilince X sunucusu bildirir: durağan ekranda görüntü boşuna alınmaz. (XDamage)
+struct Hasar {
+    sifirla: HasarSifirla,
+    no: c_ulong,
+    olay: c_int,
+    /// Son alınan görüntüden sonra çizim oldu
+    var: bool,
+    /// Bildirilmeyen değişiklik sayısı
+    kacan: u32,
+}
+
+type HasarSifirla = unsafe extern "C" fn(*mut xlib::Display, c_ulong, c_ulong, c_ulong);
+
+impl Hasar {
+    fn izle(b: &Bag, w: c_ulong) -> Option<Hasar> {
+        type Sor = unsafe extern "C" fn(*mut xlib::Display, *mut c_int, *mut c_int) -> c_int;
+        type Kur = unsafe extern "C" fn(*mut xlib::Display, c_ulong, c_int) -> c_ulong;
+        static K: OnceLock<Option<(libloading::Library, Sor, Kur, HasarSifirla)>> = OnceLock::new();
+        let k = K.get_or_init(|| unsafe {
+            let l = libloading::Library::new("libXdamage.so.1").ok()?;
+            let s = *l.get::<Sor>(b"XDamageQueryExtension\0").ok()?;
+            let k = *l.get::<Kur>(b"XDamageCreate\0").ok()?;
+            let t = *l.get::<HasarSifirla>(b"XDamageSubtract\0").ok()?;
+            Some((l, s, k, t))
+        });
+        let (_, sor, kur, sifirla) = k.as_ref()?;
+        let (mut olay, mut hata) = (0, 0);
+        if unsafe { sor(b.d, &mut olay, &mut hata) } == 0 {
+            return None;
+        }
+        // 3: ilk çizimde bir kez bildir, `sifirla`ya kadar sus. Bağlantı kapanınca kendiliğinden silinir.
+        let no = unsafe { kur(b.d, w, 3) };
+        (b.hata() == 0).then_some(Hasar { sifirla: *sifirla, no, olay, var: true, kacan: 0 })
+    }
+
+    fn var(&mut self, b: &Bag) -> bool {
+        unsafe {
+            while (b.k.x.XPending)(b.d) > 0 {
+                let mut e: xlib::XEvent = std::mem::zeroed();
+                (b.k.x.XNextEvent)(b.d, &mut e);
+                self.var |= e.get_type() == self.olay;
+            }
+        }
+        self.var
+    }
+
+    fn sifirla(&mut self, b: &Bag) {
+        if std::mem::take(&mut self.var) {
+            unsafe { (self.sifirla)(b.d, self.no, 0, 0) };
+        }
+    }
+
+    /// Bir değişiklik bildirilmedi. Artık güvenilmez mi?
+    fn kacti(&mut self) -> bool {
+        self.kacan += 1;
+        self.kacan > 1
     }
 }
 
@@ -433,17 +546,28 @@ fn ayri_ciz(b: &Bag, w: c_ulong) -> Result<(), String> {
     Ok(())
 }
 
-/// Fare imlecini görüntüye çizer (yakalanan görüntüde yoktur). `ox`, `oy`: görüntünün ekrandaki yeri.
-fn imlec_ciz(b: &Bag, piksel: &mut [u8], en: i32, boy: i32, ox: i32, oy: i32) {
-    let Some(f) = &b.k.fixes else { return };
-    unsafe {
-        let i = (f.XFixesGetCursorImage)(b.d);
-        if i.is_null() {
-            return;
-        }
-        let (iw, ih) = ((*i).width as i32, (*i).height as i32);
-        let (x0, y0) = ((*i).x as i32 - (*i).xhot as i32 - ox, (*i).y as i32 - (*i).yhot as i32 - oy);
-        let p = std::slice::from_raw_parts((*i).pixels, (iw * ih) as usize);
+/// Fare imleci (yakalanan görüntüde yoktur, çizilir)
+struct Imlec {
+    k: &'static Kitaplik,
+    i: *mut x11_dl::xfixes::XFixesCursorImage,
+}
+
+impl Imlec {
+    fn al(b: &Bag) -> Option<Imlec> {
+        let i = unsafe { (b.k.fixes.as_ref()?.XFixesGetCursorImage)(b.d) };
+        (!i.is_null()).then_some(Imlec { k: b.k, i })
+    }
+
+    /// `kose`si ekranın orasında olan görüntüdeki yeri (sol üst) ve biçiminin numarası; görüntüye girmiyorsa `None`
+    fn yeri(&self, kose: (i32, i32), (en, boy): (u32, u32)) -> Option<(i32, i32, c_ulong)> {
+        let i = unsafe { &*self.i };
+        let (x, y) = (i.x as i32 - i.xhot as i32 - kose.0, i.y as i32 - i.yhot as i32 - kose.1);
+        (x < en as i32 && y < boy as i32 && x + i.width as i32 > 0 && y + i.height as i32 > 0).then_some((x, y, i.cursor_serial))
+    }
+
+    fn ciz(&self, piksel: &mut [u8], x0: i32, y0: i32, en: i32, boy: i32) {
+        let (iw, ih, p) = unsafe { ((*self.i).width as i32, (*self.i).height as i32, (*self.i).pixels) };
+        let p = unsafe { std::slice::from_raw_parts(p, (iw * ih) as usize) };
         for y in y0.max(0)..(y0 + ih).min(boy) {
             for x in x0.max(0)..(x0 + iw).min(en) {
                 let s = p[((y - y0) * iw + x - x0) as usize] as u32;
@@ -458,7 +582,12 @@ fn imlec_ciz(b: &Bag, piksel: &mut [u8], en: i32, boy: i32, ox: i32, oy: i32) {
                 }
             }
         }
-        (b.k.x.XFree)(i as *mut _);
+    }
+}
+
+impl Drop for Imlec {
+    fn drop(&mut self) {
+        unsafe { (self.k.x.XFree)(self.i as *mut _) };
     }
 }
 
@@ -598,6 +727,7 @@ mod tests {
             c
         };
         let bekle = |ms| std::thread::sleep(Duration::from_millis(ms));
+        let al = |y: &mut Yakalama| y.al().unwrap().then(|| y.kare().map(|k| (k.en, k.boy))).flatten();
         let ekran = ekranlar().unwrap();
         println!("{ekran:?}");
         let mut alt = saat("#00ff00", "400x300+100+100");
@@ -606,33 +736,50 @@ mod tests {
         let p = p.into_iter().find(|p| p.baslik == "#00ff00").unwrap();
         assert!(p.program == "xclock" && p.pid == alt.id() && !p.simge);
         let mut y = Yakalama::yeni(&ekran[0], Some((p.hwnd, p.pid))).unwrap();
-        assert_eq!(y.al().unwrap(), Some((400, 300)));
-        let bos = renk_orani(y.piksel(), [0, 255, 0]);
+        assert_eq!(al(&mut y), Some((400, 300)));
+        let bos = renk_orani(y.kare().unwrap().piksel(), [0, 255, 0]);
         // Üstünü başka bir pencere kaplasın: o pencere görüntüye girmemeli, ekranda ise görünmeli.
         let mut ust = saat("#ff0000", "900x700+50+50");
         y.al().unwrap();
         let mut e = Yakalama::yeni(&ekran[0], None).unwrap();
-        assert_eq!(e.al().unwrap(), Some((ekran[0].width, ekran[0].height)));
-        let (yesil, kirmizi, ekranda) = (renk_orani(y.piksel(), [0, 255, 0]), renk_orani(y.piksel(), [0, 0, 255]), renk_orani(e.piksel(), [0, 0, 255]));
+        assert_eq!(al(&mut e), Some((ekran[0].width, ekran[0].height)));
+        let (yesil, kirmizi, ekranda) = (renk_orani(y.kare().unwrap().piksel(), [0, 255, 0]), renk_orani(y.kare().unwrap().piksel(), [0, 0, 255]), renk_orani(e.kare().unwrap().piksel(), [0, 0, 255]));
         println!("pencerede yeşil {bos:.2} → {yesil:.2}, kırmızı {kirmizi:.2}; ekranda kırmızı {ekranda:.2}");
         assert!(bos > 0.5 && yesil > 0.5 && kirmizi == 0.0 && ekranda > 0.2);
         // Ekran değişmediyse kare verilmez; imleç oynayınca verilir.
         let fare = |x: &str| Command::new("xdotool").args(["mousemove", x, "900"]).status().unwrap();
         fare("1200");
-        e.al().unwrap();
-        assert_eq!(e.al().unwrap(), None);
+        bekle(50);
+        while e.al().unwrap() {}
+        assert!(!e.al().unwrap() && e.hasar.is_some(), "çizim bildirimi çalışmıyor");
         fare("1300");
         bekle(50);
-        assert!(e.al().unwrap().is_some());
+        assert!(e.al().unwrap() && !e.al().unwrap());
+        // Önceki kare hâlâ kullanılıyorken (kodlayıcıda) üstüne yazılmamalı; yer kalmayınca kare alınmaz, sonra sürer.
+        let mut tutulan = Vec::new();
+        for i in 0..RESIM_EN_COK + 1 {
+            fare(&(1400 + i * 40).to_string());
+            bekle(50);
+            if e.al().unwrap() {
+                let r = e.r.iter().find(|r| r.bellek.0 as *const u8 == e.kare().unwrap().piksel().as_ptr()).unwrap();
+                tutulan.push((r.bellek.clone(), e.kare().unwrap().piksel().to_vec()));
+            }
+        }
+        assert_eq!((tutulan.len(), e.r.len()), (RESIM_EN_COK, RESIM_EN_COK));
+        for (b, eski) in &tutulan {
+            assert!(unsafe { std::slice::from_raw_parts(b.0 as *const u8, eski.len()) } == &eski[..], "kullanılan kare değişti");
+        }
+        drop(tutulan);
+        assert!(e.al().unwrap(), "yer açılınca sürmedi");
         // Boyut değişimi, simge durumu, kapanma: hiçbiri programı düşürmemeli.
         let w = p.hwnd.to_string();
         let xdo = |a: &[&str]| assert!(Command::new("xdotool").args(a).status().unwrap().success());
         xdo(&["windowsize", &w, "640", "360"]);
         bekle(500);
-        assert_eq!(y.al().unwrap(), Some((640, 360)));
+        assert_eq!(al(&mut y), Some((640, 360)));
         xdo(&["windowminimize", &w]);
         bekle(500);
-        assert_eq!(y.al().unwrap(), None);
+        assert!(!y.al().unwrap());
         assert!(y.acik() && pencereler().unwrap().iter().any(|x| x.hwnd == p.hwnd && x.simge));
         let t = std::time::Instant::now();
         for _ in 0..100 {
@@ -641,12 +788,30 @@ mod tests {
         }
         println!("ekran {}×{}: kare başına {:.1} ms (xdotool dahil)", ekran[0].width, ekran[0].height, t.elapsed().as_secs_f32() * 10.0);
         let t = std::time::Instant::now();
-        (0..100).for_each(|_| assert!(e.al().unwrap().is_none()));
-        println!("değişmeyen ekranda {:.1} ms", t.elapsed().as_secs_f32() * 10.0);
+        let n = (0..100).filter(|_| e.al().unwrap()).count();
+        println!("değişmeyen ekranda {:.2} ms", t.elapsed().as_secs_f32() * 10.0);
+        assert_eq!(n, 0);
+        // Bildirim gelmeyen ekranda da (sürücü desteklemiyor) değişiklikler kaçmamalı, sonra hep bakılmalı.
+        e.hasar = Hasar::izle(&e.b, y.w); // başka bir pencereyi izliyor: ekrandaki değişiklikleri hiç bildirmez
+        e.al().unwrap();
+        let mut saatler = Vec::new();
+        for i in 0..3 {
+            saatler.push(saat("#0000ff", &format!("300x200+{}+500", 1000 + i * 320)));
+            let son = Instant::now() + Duration::from_secs(2);
+            while !e.al().unwrap() {
+                assert!(Instant::now() < son, "değişiklik kaçtı");
+                bekle(5);
+            }
+        }
+        assert!(e.hasar.is_none(), "bildirmeyen ekrana güvenilmeye devam edildi");
+        saatler.iter_mut().for_each(|c| {
+            let _ = c.kill();
+            let _ = c.wait();
+        });
         alt.kill().unwrap();
         alt.wait().unwrap();
         bekle(300);
-        assert!(!y.acik() && y.al().unwrap().is_none());
+        assert!(!y.acik() && !y.al().unwrap());
         ust.kill().unwrap();
         ust.wait().unwrap();
 

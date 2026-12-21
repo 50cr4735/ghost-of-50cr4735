@@ -65,7 +65,7 @@ Basit tutuldu, ama kaliteyi belirleyen parçalar gerçekten var:
 | Özellik | Ne işe yarar |
 |---|---|
 | **Opus** (48 kHz, tam bant, 20 ms, VBR, karmaşıklık 10) | Telefon kalitesinin çok üstünde, düşük bant genişliği (~40 kbps ses, kayıp varken yedekle birlikte ~80 kbps) |
-| **DeepFilterNet3 gürültü bastırma** (işlemcide, 10 ms gecikme) | Klavye ve fare tıkırtıları dahil fan, trafik, uğultu gibi tüm arka plan seslerini siler; konuşmaya dokunmaz. Açılamazsa RNNoise'a düşer |
+| **DeepFilterNet3 gürültü bastırma** (işlemcide, 10 ms gecikme) | Klavye ve fare tıkırtıları dahil fan, trafik, uğultu gibi tüm arka plan seslerini siler; konuşmaya dokunmaz |
 | **Yankı engelleme** | Hoparlörle konuşabilirsiniz: hoparlörün çaldığı ses öğrenilip mikrofondan çıkarılır, karşı taraf kendini duymaz. Kulaklıkta sese dokunulmaz. 2,7 ms gecikme ekler |
 | **Otomatik kazanç (AGC) + sınırlayıcı** | Kısık mikrofonlarda konuşmayı standart seviyeye (~-18 dBFS) yükseltir. Yalnızca konuşurken uyarlanır, gürültüyü şişirmez, asla kırpmaz |
 | **Görüşmede ses ayarları** | Mikrofon, hoparlör, ses kalitesi, gürültü bastırma ve otomatik ses yükseltme görüşme sırasında da değiştirilebilir; yalnızca değişen cihaz yeniden açılır, görüşme sürer |
@@ -169,23 +169,25 @@ Kaynak kullanımına dikkat edilen noktalar:
 - Durum yalnızca görüşmedeyken sorgulanır (bağlıyken 5, beklerken 2 kez/sn). Pencere simge durumuna
   küçültülünce veya gizlenince sorgulama **tamamen durur**. Sayfaya yalnızca değişen değerler yazılır
   (aynı metni yeniden yazmak bile tarayıcıya gereksiz stil/boyama işi yaptırır).
-- Animasyonlar yalnızca `transform`/`opacity` ile yapılır (ekran kartında birleştirilir), bulanıklık efekti yoktur.
+- Animasyonlar yalnızca `transform`/`opacity` ile yapılır (sayfa bunlar için yeniden yerleştirilmez), bulanıklık efekti yoktur.
 - WebView2 hafif modda açılır: GPU hızlandırma, arka plan ağ trafiği, çeviri/SmartScreen/eklenti gibi tarayıcı
   özellikleri kapalıdır, JavaScript motoru `lite-mode`'dadır. GPU ve ağ servisleri ayrı süreç yerine ana
   WebView2 sürecinde çalışır (iki süreç ve ~20 MB daha az; ayrı GPU süreci boştayken bile CPU harcıyordu).
-- Ölçülen (8 çekirdekli dizüstü, özel bellek, uygulama + tüm WebView2 süreçleri):
+- Windows'ta ölçülen (4 çekirdekli, 8 iş parçacıklı dizüstü; Görev Yöneticisi'nin gösterdiği bellek; uygulama + tüm
+  WebView2 süreçleri):
 
   | Durum | Bellek | CPU (tüm çekirdeklerin) |
   |---|---|---|
-  | Açılış ekranı, boşta | ~84 MB | ~%0.1 |
-  | Görüşmede, pencere açık | ~95–100 MB | ~%2 |
-  | Görüşmede, simge durumunda | ~94 MB | ~%1.1–1.5 (neredeyse tamamı ses işleme) |
+  | Açılış ekranı, boşta | ~80 MB | ~%0.1 |
+  | Görüşmede, pencere açık | ~90 MB | ~%0.5–1.2 (konuşulurken daha çok) |
+  | Görüşmede, simge durumunda | ~65 MB | ~%0.6–0.7 (neredeyse tamamı ses işleme) |
+  | Hareketli görüntü paylaşırken (720p60) | ~85–130 MB | ~%2–3 |
+  | Hareketli görüntü izlerken (720p60) | ~220 MB | ~%5–8 |
 
-  **Tepside** WebView2 uyutulur ve Windows belleğini geri alır. Ölçülen (Görev Yöneticisi'nin gösterdiği bellek, açılış
-  ekranı): pencere açıkken 113 MB, tepside 1 dakika sonra **11 MB** (uyutmadan 105 MB). Görüşme, sesler ve yayın
-  uykudan etkilenmez; pencere açılınca kaldığı yerden sürer.
+  **Tepside** WebView2 uyutulur ve Windows belleğini geri alır: 1 dakika sonra **~14 MB** (uyutmadan ~70 MB). Görüşme,
+  sesler ve yayın uykudan etkilenmez; pencere açılınca kaldığı yerden sürer.
 
-  Ses motorunun kendisi ~9 MB'tır ve uzun görüşmede sabit kalır. Pencere ~0.3 sn'de açılır, bağlantı kodu ~1 sn'de hazır olur.
+  Görüşme ~10 MB ekler ve bellek uzun görüşmede sabit kalır. Pencere ~0.3 sn'de açılır, bağlantı kodu ~1 sn'de hazır olur.
 - Klavye: **M** sustur, **+ / -** ses düzeyi, **E** sıradaki ses efekti (**Shift+E** öncekine).
 - Ses efektleri bir çekirdeğin %0.1–0.8'ini kullanır (perde araması SIMD'e uygun yazıldı, pencere fonksiyonu
   tablodan okunur, çok katmanlı efektlerde perde bir kez aranıp paylaşılır, sessizlikte "denormal" sayı
@@ -530,7 +532,8 @@ sekmelerden gelir. Dosya Gezgini gibi başka programları başlatan programları
   izleyiciye önce 0 kare/sn ulaşıyordu, şimdi 60.)
 - **Tepside ve oyundayken:** Windows görünmeyen ya da arka plandaki uygulamaları yavaşlatabiliyor. Ses iş
   parçacıkları Windows'un ses sınıfında (MMCSS) çalışır, uygulama verimlilik kısıtlamasından muaftır, yayın ekran
-  kartında yüksek önceliklidir.
+  kartında yüksek önceliklidir. Linux'ta ses ve yayın iş parçacıkları, yaygın masaüstlerinde ses sunucusuyla birlikte
+  kurulan RealtimeKit'ten (`rtkit`) daha yüksek işlemci önceliği alır; bu hizmet yoksa normal öncelikle çalışırlar.
 - **Görüntü başka bir üye üzerinden aktarılmaz.** İzleyici yayıncıya doğrudan bağlanamıyorsa (bazı modemler),
   görüntü gelmez ve pencere bunu söyler; ses/sohbet aracı üzerinden sürer. Eskiden görüntü aracı üyenin
   internetinden geçiyordu ve onun sesini bozuyordu. Dosya aktarımı da aracı başına ~1,5 Mbps ile sınırlı. Yalnızca **İzle**'ye basmış kişilere gönderilir; kimse izlemiyorsa
@@ -544,6 +547,7 @@ sekmelerden gelir. Dosya Gezgini gibi başka programları başlatan programları
   çözme bu uygulamada değil **Microsoft Edge WebView2** işleminde görünür. İzleme penceresinin üst çubuğu çözmenin
   nerede yapıldığını yazar (“ekran kartı” ya da “işlemci”). Bu bilgisayarda 1080p120 kodlarken ölçülen:
   Video Decode motoru ~%35, Video Processing ~%16, 3D yalnızca ~%4.
+- Yayın izlerken ekran kendiliğinden kapanmaz (Linux'ta masaüstünün buna izin vermesi gerekir: GNOME ve KDE Plasma verir).
 - Gecikme iyi bir ağda yaklaşık 100–200 ms. Kayıp olursa eksik parçalar yeniden istenir; kurtarılamazsa izleyici
   bir anahtar kare ister ve görüntü kısa bir duraklamayla toparlanır (bozuk/yeşil görüntü gösterilmez).
 
@@ -558,7 +562,8 @@ düzgün aralıklarla (pacing, en fazla ~5 ms'lik yığın) gönderilir. Görün
 gönderim anı vardır; izleyici yolun en kısa gecikmesine göre ne kadar fazladan beklendiğini (kuyruk gecikmesi)
 ve kaybı 250 ms'de bir bildirir; yayıncı en kötü izleyiciye göre bit hızını ayarlar (kuyruk 60 ms'yi geçerse
 düşür, 35 ms'nin altında ve kayıp yoksa yavaşça artır). Eksik parçalar NACK ile istenir.
-İzleme penceresi kareleri WebView2'nin **WebCodecs** çözücüsüyle ekran kartında çözer. Bu pencere, ana pencereden
+İzleme penceresi kareleri paylaşılan bellekten alır, WebView2'nin **WebCodecs** çözücüsüyle ekran kartında çözer ve bir
+video öğesinde gösterir; böylece görüntü ekrana kartın 3D motoru kullanılmadan gelir. Bu pencere, ana pencereden
 farklı olarak ekran kartı açık ayrı bir WebView2 ortamında çalışır. Bilgisayar sesi WASAPI *process loopback*
 (uygulamanın işlem ağacı hariç) ile alınır, Opus ile stereo (128 kbps; Ghost odalarında 96 kbps) kodlanıp yalnızca izleyenlere gider. Kimse izlemezken ekran hiç
 yakalanmaz ve kodlanmaz. Düzenli anahtar kare yoktur, yalnızca izleyiciye gerektiğinde gönderilir; böylece görüntü
@@ -700,13 +705,15 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/plc.rs`: paket kaybı gizleme (perde tekrarı + yumuşak geçişler)
 - `src/agc.rs`: otomatik kazanç kontrolü ve yumuşak sınırlayıcı
 - `src/cue.rs`: uygulama sesleri (kodla üretilen bildirim sesleri; görüşmenin hoparlör karışımına eklenir)
+- `src/fon.rs`: fon müziğinin hoparlör çıkışı (müziği `gui/src/muzik.rs` çözer ve karıştırır)
 - `src/voice/`: ses değiştirici — `psola.rs` (darbe hizalı, hedef perdeli TD-PSOLA), `pitch.rs` (perde bulucu),
   `vocoder.rs` (LPC ses kodlayıcı: robot, 8-bit, fısıltı), `fx.rs` (filtre, FDN yankı, telsiz susturucusu…), `mod.rs` (efekt tarifleri)
 - `src/yanki.rs`: yankı engelleme: mikrofon ve hoparlör saatlerini eşitleme, frekans bölgesinde parçalı blok Kalman
   süzgeci, kalan yankı bastırıcı
-- `src/denoise.rs`: DeepFilterNet3 gürültü bastırma (lisansı `lisanslar/` klasöründe). `build.rs` ve `src/yarim.rs`
-  modeli 16 bitlik ağırlıklarla gömer, boyutu yarıya iner (çıktı farkı −81 dB). Oda gürültüsünün
-  üstünde ses yokken model uyur
+- `src/dfn.rs`, `src/denoise.rs`: DeepFilterNet3 gürültü bastırma (lisansı `lisanslar/` klasöründe). Ağı, 8 bitlik
+  ağırlıklarla çalışan kendi kodumuz yürütür: konuşma kalitesi asılla aynı (0,2 dB içinde), işlemci yükü yaklaşık
+  dörtte biri. Oda gürültüsünün üstünde ses yokken uyur. `src/dfn3ll.bin`, yayımlanmış modelden
+  `araclar/gurultu_modeli.py` ile üretilir
 - `paketle.ps1`: derleyip gönderilecek klasörü hazırlar
 - `src/resample.rs`: pencerelenmiş sinc örnekleme hızı dönüştürücü (bozulma −70 dB'nin altında)
 - `src/crypto.rs`: parola → anahtar, oda adı + parola → ses / buluşma anahtarı ve konu, ChaCha20-Poly1305
@@ -725,11 +732,12 @@ Ses geri çağırmaları kilitsiz halka tamponlarla çalışır. Bu sayede ağ v
 - Oda en fazla 8 kişidir. Herkes herkese ayrı gönderdiği için (mesh) yükleme hızı kişi sayısıyla artar
   (8 kişide en çok ~0,8 Mbps, ev interneti için sorun değil).
 - Ekran paylaşımında da yayıncı her izleyiciye ayrı gönderir: yüksek kalitede birden çok izleyici, yüksek
-  yükleme hızı ister (yukarıdaki tablo). Ekran paylaşımı yalnızca Windows'ta ve donanım H.264 kodlayıcısı olan
-  ekran kartlarında (son ~10 yılın Intel/NVIDIA/AMD kartları) çalışır. HEVC sıkıştırma için donanım HEVC
+  yükleme hızı ister (yukarıdaki tablo). Windows'ta paylaşım, donanım H.264 kodlayıcısı olan bir
+  ekran kartı ister (son ~10 yılın Intel/NVIDIA/AMD kartları); Linux işlemciyle de kodlayabilir. HEVC sıkıştırma için donanım HEVC
   kodlayıcısı, izleyicide de HEVC çözme gerekir (Windows'ta yoksa Microsoft Store'daki ücretsiz "HEVC Video
   Uzantıları"). AV1 sıkıştırma için AV1 kodlayabilen yeni bir kart gerekir (NVIDIA RTX 40, AMD RX 7000, Intel Arc ya
-  da Core Ultra); ekran kartı AV1 çözemeyen izleyicide görüntüyü işlemci çözer. Tek bir pencere değil, bütün ekran paylaşılır.
+  da Core Ultra); ekran kartı AV1 çözemeyen izleyicide görüntüyü işlemci çözer
+  (Linux'taki farklar: [Screen sharing on Linux](README.md#screen-sharing-on-linux)).
 - Odada buluşma için TCP 1883 (MQTT) dışarı açık olmalı. Bazı kurum/okul ağları bunu engeller; o zaman
   *Sunucusuz bağlantı (IP koduyla)* çalışır. Buluşma sunucuları ücretsiz, herkese açık hizmetlerdir; kapanırlarsa
   yalnızca oda modu etkilenir.

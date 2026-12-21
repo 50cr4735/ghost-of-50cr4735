@@ -206,7 +206,6 @@ fn gecis_tiksiz() {
 /// Gerçek kayıtla dinleme testi (elle çalıştırılır):
 /// `MOKOKO_SES_KAYIT=mikrofon.f32 MOKOKO_SES_CIKTI=klasör cargo test --release voice::kayit -- --ignored --nocapture`
 /// Kayıt: 48 kHz mono ham f32 ya da 16 bit WAV. Her efekt için bir WAV yazar ve perde ölçümlerini yazdırır.
-
 mod kayit {
     use super::super::*;
 
@@ -310,5 +309,23 @@ mod kayit {
             );
             wav(&out_dir.join(format!("{:02}_{}.wav", Preset::ALL.iter().position(|q| *q == p).unwrap(), p.id())), &y);
         }
+    }
+}
+
+/// Uzun sessizlikte efekt durur; ses dönünce hiç durmamış gibi sürer.
+#[test]
+fn sessizlikte_dinlenir() {
+    for p in Preset::ALL.into_iter().filter(|p| *p != Preset::Orijinal) {
+        let ayar = VoiceSettings { preset: p, pitch_st: 4.0, formant_st: 2.0 };
+        let konus = voice_like(1.0, 130.0);
+        let mut v = VoiceChanger::new(ayar);
+        let mut ses = konus.clone();
+        ses.extend(vec![0.0; 48_000 * 12]);
+        ses.extend(&konus);
+        ses.chunks_mut(960).for_each(|k| v.process(k));
+        let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        assert!(ses[48_000 * 12..48_000 * 13].iter().all(|v| *v == 0.0), "{}: durmadı", p.id());
+        let (ilk, son) = (rms(&ses[9600..48_000]), rms(&ses[48_000 * 13 + 9600..]));
+        assert!((20.0 * (son / ilk).log10()).abs() < 1.5, "{}: önce {ilk}, sonra {son}", p.id());
     }
 }

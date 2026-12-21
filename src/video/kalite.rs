@@ -205,8 +205,7 @@ fn kalite_olcekleme() {
                 let t = doku(&gpu, &bgra(&g), w as u32, h as u32);
                 let asil = kucult(&g, w, h, ow, oh);
                 let mut c = Converter::new(&gpu, w as u32, h as u32, ow as u32, oh as u32, 60, 2).unwrap();
-                c.load(&t);
-                let y = parlaklik(&gpu, &c.convert().unwrap());
+                let y = parlaklik(&gpu, &c.convert(&t).unwrap());
                 println!("{} | {ad} {w}×{h} → {ow}×{oh}: {:.1} dB", gpu.adapter_name, psnr(&asil, &y));
             }
         }
@@ -230,8 +229,7 @@ fn kalite_kodlama() {
                     .map(|i| {
                         let g = sahne(tur, w, h, i * es);
                         let t = doku(&gpu, &bgra(&g), w as u32, h as u32);
-                        conv.load(&t);
-                        let y = parlaklik(&gpu, &conv.convert().unwrap());
+                        let y = parlaklik(&gpu, &conv.convert(&t).unwrap());
                         (t, y)
                     })
                     .collect()
@@ -256,8 +254,7 @@ fn kalite_kodlama() {
                 };
                 let (mut kareler, mut sure) = (Vec::new(), 0f64);
                 for k in 0..N {
-                    conv.load(&onbellek[sec(k)].0);
-                    let nv = conv.convert().unwrap();
+                    let nv = conv.convert(&onbellek[sec(k)].0).unwrap();
                     while !e.wants_input() {
                         kareler.extend(e.poll().unwrap());
                         std::thread::sleep(std::time::Duration::from_micros(200));
@@ -350,8 +347,7 @@ fn hevc_gecikme_hiz() {
             e.set_bitrate(hiz);
             let (mut n, mut top, mut anahtar) = (0, 0, 0);
             for k in 0..90 {
-                conv.load(&t[k % 48]);
-                let nv = conv.convert().unwrap();
+                let nv = conv.convert(&t[k % 48]).unwrap();
                 while !e.wants_input() {
                     e.poll().unwrap();
                 }

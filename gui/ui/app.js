@@ -64,8 +64,23 @@ function store_get_mode() {
 }
 const store = window.ayar; // ayar.js
 
+// Yanıp sönen noktalar ve çalan telefon simgesi: CSS animasyonu yerine 0,8 sn'lik tek zamanlayıcı (sonsuz
+// animasyon her karede birleştirme yaptırırdı). Windows'ta animasyonlar kapalıysa yanıp sönmez.
+const azHareket = matchMedia("(prefers-reduced-motion: reduce)");
+const yanan = new Set();
+let yanZaman = 0;
+function yanip(el, ac) {
+  ac = ac && !azHareket.matches;
+  if (ac === yanan.has(el)) return;
+  if (ac) yanan.add(el);
+  else { yanan.delete(el); el.classList.remove("sonuk"); }
+  clearInterval(yanZaman);
+  yanZaman = yanan.size ? setInterval(() => { if (!gorunmuyor()) for (const x of yanan) x.classList.toggle("sonuk"); }, 800) : 0;
+}
+
 function setChip(kind, text) {
   if (ui.chip.dataset.kind !== kind) ui.chip.dataset.kind = kind;
+  yanip(ui.chip.firstElementChild, kind === "busy");
   put(ui.chip.lastElementChild, text);
 }
 
@@ -1304,6 +1319,7 @@ const yui = {
 const share = { list: null, rows: new Map(), known: new Set(), err: null, meter: 0, busy: false, cozemeyenUyari: 0 };
 
 function resetShare() {
+  yanip(recNokta, false);
   for (const r of share.rows.values()) r.li.remove();
   share.rows.clear();
   share.known.clear();
@@ -1509,20 +1525,10 @@ function streamRow(id) {
   return { li, name, sub, btn };
 }
 
-// Paylaşırken yanıp sönen nokta: CSS animasyonu yerine 0,8 sn'lik zamanlayıcı (sonsuz animasyon her karede birleştirme
-// yaptırırdı). Windows'ta animasyonlar kapalıysa yanıp sönmez; paylaşım alanı gizlenince kendiliğinden durur.
-const azHareket = matchMedia("(prefers-reduced-motion: reduce)");
-const recNokta = { el: document.querySelector(".rec"), zaman: 0 };
-function recYanip(ac) {
-  ac = ac && !azHareket.matches;
-  if (ac === Boolean(recNokta.zaman)) return;
-  clearInterval(recNokta.zaman);
-  recNokta.zaman = ac ? setInterval(() => (yui.acik.hidden ? recYanip(false) : recNokta.el.classList.toggle("sonuk")), 800) : 0;
-  if (!ac) recNokta.el.classList.remove("sonuk");
-}
+const recNokta = document.querySelector(".rec");
 function renderShare(d) {
   const y = d.yayinim;
-  recYanip(Boolean(y));
+  yanip(recNokta, Boolean(y));
   if (y) {
     setHidden(yui.acik, false);
     setHidden(yui.paylas, true);
@@ -1739,14 +1745,14 @@ document.addEventListener("contextmenu", (e) => {
 });
 
 // Pencere gizlenince / simge durumuna küçülünce sorgulamayı tamamen durdur.
-document.addEventListener("visibilitychange", () => { schedule(0); chatGorunur(); muzikGorunurluk(); });
+document.addEventListener("visibilitychange", () => { schedule(0); chatGorunur(); muzikGuncelle(); });
 window.addEventListener("focus", chatGorunur);
 try {
   window.__TAURI__.event.listen("pencere-gorunur", (e) => {
     pencereGizli = !e.payload;
     schedule(0);
     chatGorunur();
-    muzikGorunurluk();
+    muzikGuncelle();
     if (!pencereGizli) gosterildi();
   });
 } catch {}
@@ -1755,7 +1761,7 @@ try {
   const win = window.__TAURI__.window.getCurrentWindow();
   win.onResized(async () => {
     const m = await win.isMinimized().catch(() => false);
-    if (m !== minimized) { minimized = m; schedule(0); chatGorunur(); muzikGorunurluk(); }
+    if (m !== minimized) { minimized = m; schedule(0); chatGorunur(); muzikGuncelle(); }
   });
 } catch {}
 
@@ -1810,9 +1816,7 @@ function playIntro() {
     v.addEventListener("playing", () => { if (!intro.bitti) intro.son.hidden = true; }, { once: true });
   }
   try { v.currentTime = 0; } catch {}
-  const p = v.play();
-  if (p) p.catch(introTitle);
-  muzikGuncelle(true);
+  v.play().then(() => muzikGuncelle(true), () => { introTitle(); muzikGuncelle(); });
   parildamaBaslat();
 }
 // Video bitince (ya da giriş kapanınca) oynatıcı bırakılır: çözücü ve kare tamponları (~25 MB) bellekte kalmaz.
@@ -2177,116 +2181,23 @@ function chatGorunur() {
   invoke("sohbet_gorunuyor", { acik: v }).catch(() => {});
 }
 
-// Fon müziği. Açılışta videonun film müziği (ses/acilis.ogg; video dosyasında ses yok) Web Audio ile videoyla aynı anda
-// başlar. Sonuna doğru aynı tondaki uzun parçaya (ses/giris.ogg, 96 sn) yumuşakça geçer; giriş ve mod seçiminde o sürer.
-// Mod seçilince o modun müziği (ses/normal.ogg, ses/ghost.ogg) devralır ve görüşme başlayana kadar döner.
-// Üçünü de araclar/fon_muzigi.py üretir. Pencere gizlenince müzik duraklar; çalmayan parça bellekte tutulmaz.
-const muzik = { ctx: null, gain: null, src: [], calan: null, token: 0, acik: store.get("muzik", true), parca: null };
-const MUZIK_SES = 0.8, GECIS_A = 6.5, GECIS_B = 10; // açılış müziğinden uzun parçaya geçiş (videonun saniyesi)
-const muzikCtx = () => (muzik.ctx = muzik.ctx || new AudioContext({ latencyHint: "playback" }));
-async function sesOku(yol, ctx) {
-  return ctx.decodeAudioData(await (await fetch(yol)).arrayBuffer());
-}
-// Uzun parçalar döngüdür; dosyanın başında ve sonunda 0,5 sn devamı vardır (dönüşte boşluk olmaz).
-// 24 kHz'te çözülür: içlerinde 5 kHz üstü yok, bellek yarıya iner (12–18 MB).
-const DONGU_PAY = 0.5, DONGU_SURE = { giris: 96, normal: 64, ghost: 64 }, MOD_SES = 0.75;
-async function parcaYukle(ad) {
-  if (!muzik.parca || muzik.parca.ad !== ad) {
-    muzik.parca = null;
-    muzik.parca = { ad, buf: await sesOku(`ses/${ad}.ogg`, new OfflineAudioContext(2, 1, 24000)) };
-  }
-  return muzik.parca.buf;
-}
+// Fon müziğini Rust çalar (gui/src/muzik.rs); buradan yalnızca hangisinin çalacağı söylenir. Giriş ve mod seçiminde
+// giriş müziği, sonra seçilen modun müziği; görüşmede, ses denemesinde ve kapalıyken hiçbiri.
+const muzik = { acik: store.get("muzik", true), parca: null, gorunur: true };
 const introGorunur = () => !intro.el.hidden && !intro.el.classList.contains("leaving");
-/** Şu an hangi müzik çalmalı? */
 function muzikHedef() {
   if (!muzik.acik || inCall || testing) return null;
   if (introGorunur() || secimGorunur()) return "giris";
   return ghost ? "ghost" : "normal";
 }
-/** Çalan müziği duruma uydurur; zaten doğrusu çalıyorsa dokunmaz. `bastan`: giriş videosuyla birlikte yeniden başlat. */
-async function muzikGuncelle(bastan = false) {
-  const hedef = muzikHedef();
-  if (hedef === muzik.calan && !bastan) return;
-  muzikDur(bastan ? 0.15 : hedef ? 1.6 : 0.5);
-  muzik.calan = hedef;
-  const token = muzik.token;
-  if (!hedef || inCall) muzik.parca = null; // çalmayacaksa çözülmüş parça (12–18 MB) bellekte durmasın
-  if (!hedef) {
-    // Çalacak bir şey yokken ses aygıtı boşuna açık kalmasın
-    setTimeout(() => { if (token === muzik.token && muzik.ctx) muzik.ctx.suspend().catch(() => {}); }, 700);
-    return;
-  }
-  let veri, acilis = null;
-  try {
-    // Açılış müziği yalnızca video oynarken gerekir
-    [veri, acilis] = await Promise.all([parcaYukle(hedef),
-      hedef === "giris" && introGorunur() && !intro.bitti ? sesOku("ses/acilis.ogg", muzikCtx()) : null]);
-  }
-  catch { if (token === muzik.token) muzik.calan = null; return; }
-  if (token !== muzik.token) return;
-  const ctx = muzikCtx();
-  if (gorunmuyor()) await ctx.suspend().catch(() => {});
-  else if (ctx.state !== "running") await ctx.resume().catch(() => {});
-  if (token !== muzik.token) return;
-  const g = ctx.createGain();
-  g.connect(ctx.destination);
-  const t0 = ctx.currentTime + 0.03;
-  g.gain.setValueAtTime(0, t0);
-  const src = [];
-  const kaynak = (buf, cikis) => {
-    const x = ctx.createBufferSource();
-    x.buffer = buf;
-    x.connect(cikis);
-    src.push(x);
-    return x;
-  };
-  const uzun = kaynak(veri, g);
-  uzun.loop = true;
-  uzun.loopStart = DONGU_PAY;
-  uzun.loopEnd = DONGU_PAY + DONGU_SURE[hedef];
-  // Video nerede ise müzik oradan: ilk açılışta çözme süresi kadar gecikse de görüntüyle aynı yerde olur.
-  const off = acilis && introGorunur() ? intro.video.currentTime || 0 : GECIS_B;
-  if (off < GECIS_A) {
-    g.gain.linearRampToValueAtTime(MUZIK_SES, t0 + (off > 0.25 ? 0.6 : 0.02));
-    // Eşit güçlü çapraz geçiş: düzey düşmeden biri söner, öbürü açılır
-    const egri = (f) => Float32Array.from({ length: 64 }, (_, i) => f((i / 63) * Math.PI / 2));
-    const a = ctx.createGain(), b = ctx.createGain(), t1 = t0 + GECIS_A - off;
-    a.connect(g);
-    b.connect(g);
-    a.gain.setValueCurveAtTime(egri(Math.cos), t1, GECIS_B - GECIS_A);
-    b.gain.setValueAtTime(0, t0);
-    b.gain.setValueCurveAtTime(egri(Math.sin), t1, GECIS_B - GECIS_A);
-    const ac = kaynak(acilis, a);
-    ac.start(t0, off);
-    // Açılış parçası bitince bırakılır (çözülmüş hali ~4 MB)
-    ac.onended = () => { const i = src.indexOf(ac); if (i >= 0) src.splice(i, 1); };
-    uzun.disconnect();
-    uzun.connect(b);
-    uzun.start(t1, DONGU_PAY);
-  } else {
-    g.gain.linearRampToValueAtTime(hedef === "giris" ? MUZIK_SES : MOD_SES, t0 + 2);
-    uzun.start(t0, DONGU_PAY);
-  }
-  muzik.gain = g;
-  muzik.src = src;
-}
-function muzikDur(fade = 0.4) {
-  muzik.token++;
-  const g = muzik.gain, src = muzik.src;
-  muzik.gain = null;
-  muzik.src = [];
-  if (!g) return;
-  const t = muzik.ctx.currentTime;
-  g.gain.cancelScheduledValues(t);
-  g.gain.setValueAtTime(g.gain.value, t);
-  g.gain.linearRampToValueAtTime(0, t + fade);
-  for (const s of src) { try { s.stop(t + fade + 0.05); } catch {} }
-}
-function muzikGorunurluk() {
-  if (!muzik.ctx || !muzik.gain) return;
-  if (gorunmuyor()) muzik.ctx.suspend().catch(() => {});
-  else muzik.ctx.resume().catch(() => {});
+/** Çalan müziği duruma uydurur. `bastan`: giriş videosu oynamaya başladı, film müziği de onunla başlasın. */
+function muzikGuncelle(bastan = false) {
+  const parca = muzikHedef(), gorunur = !gorunmuyor();
+  const film = bastan && parca === "giris" && introGorunur() && !intro.bitti ? intro.video.currentTime : null;
+  if (film === null && parca === muzik.parca && gorunur === muzik.gorunur) return;
+  muzik.parca = parca;
+  muzik.gorunur = gorunur;
+  invoke("muzik", { parca, film, gorunur }).catch(() => {});
 }
 function muzikDugme() {
   const acik = muzik.acik;
@@ -2426,7 +2337,6 @@ $("ys-sonra").addEventListener("click", () => { ys.bekliyor = false; gunKartGizl
 $("ys-neler").addEventListener("click", () => invoke("guncelleme_sayfasi").catch(() => toast("GitHub açılamadı", "warn")));
 $("oto-guncel").checked = store.get("otoGuncelleme", true);
 $("oto-guncel").addEventListener("change", (e) => store.set("otoGuncelleme", e.target.checked));
-// Windows ile başlama: varsayılan açık. Her açılışta yeniden yazılır (uygulama taşınmış olabilir).
 // ── Kısayollar: ekran görüntüsü ve video kaydı (gui/src/anlik.rs) ──────────────
 // Tuş { vk: Windows sanal tuş kodu, mod: 1 Alt · 2 Ctrl · 4 Shift · 8 Win, ad: gösterilen ad }; false: kapalı.
 const TUS_VARSAYILAN = { goruntu: { vk: 123, mod: 0, ad: "F12" }, kayit: { vk: 121, mod: 0, ad: "F10" } };
@@ -2499,6 +2409,7 @@ document.addEventListener("keydown", (e) => {
   kisayollariUygula();
 }, true);
 
+// Windows ile başlama: varsayılan açık. Her açılışta yeniden yazılır (uygulama taşınmış olabilir).
 const otoBaslat = $("oto-baslat");
 const otoBaslatNot = $("oto-baslat-not").textContent;
 async function otoBaslatUygula(acik, kullanici) {

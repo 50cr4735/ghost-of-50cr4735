@@ -14,14 +14,7 @@ path = "src/main.rs"
 cpal = "0.15"
 unsafe-libopus = "0.2"
 nnnoiseless = { version = "0.5", default-features = false }
-# Güçlü gürültü bastırma (klavye, fare, fan…): DeepFilterNet3, 48 kHz, işlemcide gerçek zamanlı. MIT/Apache-2.0
-deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", tag = "v0.5.6", default-features = false, features = ["tract"] }
-# Gürültü modeli yarı hassasiyette gömülür (exe ~20 MB küçülür): build.rs paketler, src/denoise.rs açar.
-flate2 = "1"
-tar = "0.4"
-half = "2"
-ndarray = "0.15"
-# Yankı engelleme (src/yanki.rs): hızlı Fourier dönüşümü. Zaten deep_filter'ın bağımlılığı.
+# Yankı engelleme (src/yanki.rs) ve gürültü bastırma (src/dfn.rs): hızlı Fourier dönüşümü
 realfft = "3"
 ringbuf = "0.4"
 clap = { version = "4", features = ["derive"] }
@@ -47,7 +40,7 @@ tor-hscrypto = "=0.49.0"
 tor-llcrypto = "=0.49.0"
 tor-cell = "=0.49.0"
 tor-rtcompat = "=0.49.0"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time"] }
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -55,20 +48,17 @@ serde_json = "1"
 toml = "0.8"
 # RVC sesleri: ONNX Runtime çalışma anında yüklenir (DLL yoksa yalnızca RVC kapalıdır)
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-24"] }
+# RVC ses modellerinin (.pth, .zip) ve destek paketinin açılması
+flate2 = "1"
 # UDP soket tampon boyutları (görüntü/dosya aktarımı)
 socket2 = "0.6"
-
-[build-dependencies]
-flate2 = "1"
-tar = "0.4"
-half = "2"
-serde_json = "1"
 
 # Linux: ses (libpulse) ve görüntü (GStreamer) kitaplıkları çalışma anında yüklenir; X11 ve masaüstü portalı (D-Bus)
 # kitaplıkları Tauri'nin zaten kullandıklarıdır.
 [target.'cfg(target_os = "linux")'.dependencies]
 libloading = "0.8"
 libc = "0.2"
+tar = "0.4"
 x11-dl = "2.21"
 gio = "0.22"
 
@@ -91,9 +81,6 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
     "Win32_Media_MediaFoundation",
-    "Win32_Media_KernelStreaming",
-    "Win32_Media_Multimedia",
-    "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Diagnostics_ToolHelp",

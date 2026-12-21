@@ -173,10 +173,7 @@ impl Room {
                         let mut pkt = Vec::new();
                         c.seal(&serde_json::to_vec(&a).unwrap_or_default(), &mut pkt);
                         signal.publish(&sub, &pkt, true);
-                        let t = Instant::now();
-                        while running.load(Ordering::Relaxed) && t.elapsed() < ANNOUNCE_EVERY {
-                            thread::sleep(Duration::from_millis(100));
-                        }
+                        engine::uyu(ANNOUNCE_EVERY, || running.load(Ordering::Relaxed));
                     }
                 })
                 .map_err(|e| e.to_string())?
@@ -207,6 +204,7 @@ impl Room {
             return;
         }
         if let Some(h) = self.announcer.lock().unwrap().take() {
+            h.thread().unpark();
             let _ = h.join();
         }
         self.signal.publish(&self.my_sub, &[], true);

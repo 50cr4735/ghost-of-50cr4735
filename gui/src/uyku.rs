@@ -41,8 +41,8 @@ pub fn kucultuldu(w: &WebviewWindow, kucuk: bool) {
     }
 }
 
-/// Yayın izleme penceresi simge durumuna küçültüldü ya da geri açıldı: küçükken kareler çizilmez (çözücü sürer,
-/// açılınca görüntü hemen gelir). Uyutulmaz: kareleri çeken döngü durursa çözücü geride kalır.
+/// Yayın izleme penceresi simge durumuna küçültüldü ya da geri açıldı: sayfa bunu görür, küçükken çizmez ve biraz sonra
+/// görüntü istemeyi de bırakır (izle.js).
 pub fn izleyici_kucultuldu(w: &WebviewWindow, kucuk: bool) {
     let _ = w.with_webview(move |p| unsafe {
         let _ = p.controller().SetIsVisible(!kucuk);

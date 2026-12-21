@@ -87,7 +87,7 @@ impl Pipeline {
         let t = thread::Builder::new()
             .name("mokoko-ekran".into())
             .spawn(move || {
-                crate::oncelik::yayin();
+                let _oncelik = crate::oncelik::yayin();
                 let hazirla = || -> Result<(Kaynagim, Capture, HwEncoder), String> {
                     // Seçilen biçim kodlanamıyorsa başka biçime dönülmez: kullanıcı ne seçtiyse o gider ya da hiç gitmez.
                     if bicim != Bicim::H264 && !kodlanabilen().contains(&bicim) {
@@ -172,8 +172,13 @@ fn run(
     let mut boyut_degisti = start;
     let mut onarim: Vec<Instant> = Vec::new();
     let mut hiz_degisti = start;
+    let mut uyku = Duration::ZERO;
     while running.load(Ordering::Relaxed) {
-        let hata = match enc.poll() {
+        // Kodlayıcıda kare varken uyunmaz, onun çıkması beklenir: kare hazır olur olmaz gider.
+        if !enc.bekleyen_var() {
+            thread::sleep(uyku);
+        }
+        let hata = match enc.poll(uyku) {
             Ok(v) => {
                 v.into_iter().for_each(|f| out.push(f));
                 enc.takildi().then(|| "Kodlayıcı görüntü üretmiyor".to_string())
@@ -215,18 +220,17 @@ fn run(
         if bosta {
             fps_now.store(0, Ordering::Relaxed);
             count = 0;
-            thread::sleep(BOSTA_UYKU);
+            uyku = BOSTA_UYKU;
             continue;
         }
 
         let now = Instant::now();
         if now >= next_due {
-            if let Some(b) = cap.latest()? {
-                if b != boyut {
-                    boyut = b;
-                    boyut_degisti = now;
-                }
-                fresh = true;
+            fresh |= cap.latest()?;
+            let kare = cap.kare().ok_or("Ekran görüntüsü alınamadı")?;
+            if (kare.en, kare.boy) != boyut {
+                boyut = (kare.en, kare.boy);
+                boyut_degisti = now;
             }
             if boyut != enc.giris && boyut_degisti.elapsed() >= PENCERE_DURULMA {
                 let (w, h) = hedef(k.serbest_boyut(), boyut.0, boyut.1, max_h);
@@ -240,7 +244,7 @@ fn run(
             let room = out.queue_ms() < ENCODE_HOLD_MS;
             if out.izleniyor() && boyut == enc.giris && room && enc.wants_input() && (fresh || pending_key || refresh) {
                 // Deneme kareleri 0-3 ms damgalıdır: zaman geriye gitmesin.
-                enc.encode(cap.piksel(), (now - start).as_millis() as u64 + 10, pending_key)?;
+                enc.encode(kare, (now - start).as_millis() as u64 + 10, pending_key)?;
                 pending_key = false;
                 fresh = false;
                 last_encode = now;
@@ -256,9 +260,7 @@ fn run(
             count = 0;
             count_at = now;
         }
-        let kalan = next_due.saturating_duration_since(Instant::now());
-        let en_cok = if enc.bekleyen_var() { Duration::from_millis(1) } else { Duration::from_millis(8) };
-        thread::sleep(kalan.clamp(Duration::from_micros(200), en_cok));
+        uyku = next_due.saturating_duration_since(Instant::now()).clamp(Duration::from_micros(200), Duration::from_millis(20));
     }
     Ok(())
 }

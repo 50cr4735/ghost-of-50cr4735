@@ -5,6 +5,7 @@
 //! yol açar.
 
 use crate::aimodel::zip;
+use crate::beatrice::f16_to_f32;
 use std::collections::HashMap;
 
 const EN_COK_ISLEM: usize = 2_000_000;
@@ -270,20 +271,6 @@ impl Okuyucu {
     }
 }
 
-fn yarim(h: u16) -> f32 {
-    let (e, m) = ((h >> 10 & 31) as i32, (h & 1023) as f32);
-    let v = match e {
-        0 => m * 2f32.powi(-24),
-        31 => return f32::NAN,
-        _ => (1.0 + m / 1024.0) * 2f32.powi(e - 15),
-    };
-    if h & 0x8000 != 0 {
-        -v
-    } else {
-        v
-    }
-}
-
 fn sayilari_oku(b: &[u8], t: Tip, d: &Dilim) -> Option<Vec<f32>> {
     let n = d.boyut.iter().try_fold(1usize, |a, b| a.checked_mul(*b))?;
     if n == 0 {
@@ -298,7 +285,7 @@ fn sayilari_oku(b: &[u8], t: Tip, d: &Dilim) -> Option<Vec<f32>> {
     let oku = |i: usize| {
         let s = &b[i * w..(i + 1) * w];
         match t {
-            Tip::F16 => yarim(u16::from_le_bytes([s[0], s[1]])),
+            Tip::F16 => f16_to_f32(u16::from_le_bytes([s[0], s[1]])),
             Tip::Bf16 => f32::from_bits((u16::from_le_bytes([s[0], s[1]]) as u32) << 16),
             Tip::F32 => f32::from_le_bytes(s.try_into().unwrap()),
             Tip::F64 => f64::from_le_bytes(s.try_into().unwrap()) as f32,
@@ -436,8 +423,8 @@ mod tests {
         assert!(sayilari_oku(&b, Tip::F32, &d(1, &[2, 3], &[3, 1])).is_none());
         assert!(sayilari_oku(&b, Tip::F32, &d(0, &[1 << 40], &[0])).is_none());
         assert!(sayilari_oku(&b, Tip::F32, &d(0, &[usize::MAX, 4], &[1, 1])).is_none());
-        assert_eq!(yarim(0x3c00), 1.0);
-        assert_eq!(yarim(0xc000), -2.0);
-        assert!((yarim(0x3555) - 1.0 / 3.0).abs() < 1e-3);
+        assert_eq!(f16_to_f32(0x3c00), 1.0);
+        assert_eq!(f16_to_f32(0xc000), -2.0);
+        assert!((f16_to_f32(0x3555) - 1.0 / 3.0).abs() < 1e-3);
     }
 }

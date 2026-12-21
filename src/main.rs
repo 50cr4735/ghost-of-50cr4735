@@ -44,7 +44,7 @@ struct Args {
     #[arg(short, long, default_value_t = 60)]
     gecikme: u32,
 
-    /// RNNoise gürültü bastırmayı kapat
+    /// Gürültü bastırmayı kapat
     #[arg(long)]
     gurultu_kapali: bool,
 

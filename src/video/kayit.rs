@@ -3,7 +3,7 @@
 //! Bilgisayar sesi yayındaki gibi GOS'un kendi sesleri hariç yakalanır: görüşmedekilerin sesleri kayda girmez.
 
 use super::anlik::{dokuyu_yaz, on_ekran};
-use super::capture::{init_thread, Capture};
+use super::capture::{init_thread, Bosaltma, Capture};
 use super::boyut::target_size;
 use super::gpu::{err, Converter, Gpu, Monitor};
 use super::loopback;
@@ -56,7 +56,7 @@ impl Kayit {
             .name("mokoko-kayit".into())
             .spawn(move || {
                 init_thread();
-                crate::oncelik::yayin();
+                let _oncelik = crate::oncelik::yayin();
                 let hazir = match Hazirlik::kur(&yol) {
                     Ok(h) => h,
                     Err(e) => {
@@ -210,8 +210,10 @@ fn calis(mut h: Hazirlik, calisiyor: &AtomicBool, yol: &Path, onizleme: &Path, e
     let e = |ad: &'static str| move |x: windows::core::Error| err(ad, x);
     let aralik = Duration::from_micros(1_000_000 / h.fps as u64);
     let t0 = Instant::now();
+    let bosaltma = Bosaltma::new(h.ekran.refresh, aralik);
     let mut sonraki = t0;
-    let mut kare_var = false;
+    // Henüz yazılmamış en yeni kare ve ekran kartının okumakta olabileceği son kare (hemen geri verilmez)
+    let (mut yeni, mut _okunan) = (None, None);
     let mut son_kare: Option<u64> = None;
     let mut onizleme_var = false;
     let mut ses_yazilan: u64 = 0; // kare (sol+sağ bir kare)
@@ -219,20 +221,29 @@ fn calis(mut h: Hazirlik, calisiyor: &AtomicBool, yol: &Path, onizleme: &Path, e
     let mut sinirda = false;
     let (en, boy) = (h.conv.out_w, h.conv.out_h);
     while calisiyor.load(Ordering::Relaxed) {
-        if let Some(k) = h.cap.latest() {
+        let kalan = sonraki.saturating_duration_since(Instant::now());
+        if let Some(k) = bosaltma.zamani(kalan).then(|| h.cap.latest()).flatten() {
             if (k.width, k.height) != (h.conv.in_w, h.conv.in_h) {
                 // Ekran çözünürlüğü değişti: kayıt aynı boyutta sürer.
                 h.conv = Converter::new(&h.gpu, k.width, k.height, en, boy, h.fps, 8)?;
             }
-            h.conv.load(&k.texture);
-            kare_var = true;
             if !onizleme_var {
                 onizleme_var = dokuyu_yaz(&h.gpu, &k.texture, k.width, k.height, onizleme).is_ok();
             }
+            yeni = Some(k);
         }
         let simdi = Instant::now();
-        if kare_var && simdi >= sonraki {
-            let tex = h.conv.convert()?;
+        // Ekran değişmediyse son kare yinelenir (dosyada kare hızı sabit kalsın).
+        let tex = if simdi < sonraki {
+            None
+        } else if let Some(k) = yeni.take() {
+            let t = h.conv.convert(&k.texture)?;
+            _okunan = Some(k);
+            Some(t)
+        } else {
+            h.conv.son()
+        };
+        if let Some(tex) = tex {
             // Zaman damgası kare ızgarasında: geride kalınsa da iki kare aynı zamanı almaz.
             let n = ((simdi - t0).as_nanos() / aralik.as_nanos()) as u64;
             let n = son_kare.map_or(n, |s| n.max(s + 1));
@@ -266,9 +277,7 @@ fn calis(mut h: Hazirlik, calisiyor: &AtomicBool, yol: &Path, onizleme: &Path, e
                 break;
             }
         }
-        // Sıradaki kare zamanına kadar kısa adımlarla uyu (ses tamponu da bu arada dolar).
-        let kalan = sonraki.saturating_duration_since(Instant::now());
-        thread::sleep(kalan.min(Duration::from_millis(4)).max(Duration::from_millis(1)));
+        thread::sleep(bosaltma.uyku(sonraki.saturating_duration_since(Instant::now())).max(Duration::from_millis(1)));
     }
     let sure = t0.elapsed();
     if let Some((_, _, bayrak, t)) = h.ses.take() {
@@ -276,7 +285,7 @@ fn calis(mut h: Hazirlik, calisiyor: &AtomicBool, yol: &Path, onizleme: &Path, e
         let _ = t.join();
     }
     unsafe { h.yazici.Finalize() }.map_err(e("Kayıt dosyası tamamlanamadı"))?;
-    if !kare_var {
+    if son_kare.is_none() {
         return Err("Ekran görüntüsü gelmedi; kayıt boş".into());
     }
     let boyut = std::fs::metadata(yol).map(|m| m.len()).unwrap_or(0);

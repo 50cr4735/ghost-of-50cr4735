@@ -19,14 +19,21 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 mod aises;
 mod anlik;
+#[cfg(target_os = "linux")]
+mod cizim;
+#[cfg(target_os = "linux")]
+mod sahne;
 mod destek;
 mod dm;
 mod ekip;
 mod gecmis;
 mod guncelle;
+#[cfg(windows)]
+mod halka;
 mod imza;
 #[cfg(windows)]
 mod kurulum;
+mod muzik;
 mod otobaslat;
 mod sesler;
 mod sponsor;
@@ -1517,11 +1524,11 @@ fn main() {
     }
     // Windows ile birlikte başladı: pencere açılmaz, uygulama tepside bekler.
     let arka = std::env::args().any(|a| a == "--arka");
-    // İzleme penceresinin (WebKitGTK) GStreamer çözücüleri: NVIDIA'nınki kareleri biriktiriyor (ölçülen: 220 ms yerine
-    // 3 ms), NONE olanlar ise WebKitGTK'nın verdiği düzeni kabul etmiyor. Kullanıcının kendi ayarı sonda: o geçerlidir.
+    // WebKitGTK'nın videoları (açılış, sohbetteki videolar) NVIDIA'nın çözücüsünü seçmesin: pencereler ekran kartı olmadan
+    // çizildiğinden görüntüyü ekran kartından geri kopyalaması gerekir. Kullanıcının kendi ayarı sonda: o geçerlidir.
     #[cfg(target_os = "linux")]
     {
-        let s = "nvh264dec:32,nvh264sldec:32,nvh265dec:32,nvh265sldec:32,nvav1dec:NONE,av1dec:NONE,libde265dec:NONE";
+        let s = "nvh264dec:32,nvh264sldec:32,nvh265dec:32,nvh265sldec:32,libde265dec:NONE";
         let ek = std::env::var("GST_PLUGIN_FEATURE_RANK").map(|e| format!(",{e}")).unwrap_or_default();
         std::env::set_var("GST_PLUGIN_FEATURE_RANK", format!("{s}{ek}"));
     }
@@ -1542,6 +1549,8 @@ fn main() {
     {
         bas += "window.GOS_LINUX=true;";
     }
+    #[cfg(target_os = "linux")]
+    cizim::kur();
     tauri::Builder::default()
         .append_invoke_initialization_script(bas)
         .manage(AppState::default())
@@ -1626,6 +1635,7 @@ fn main() {
             dene,
             panoya_kopyala,
             github_ac,
+            muzik::muzik,
             sesler::ses_cal,
             sesler::ses_ayar,
             sesler::sohbet_gorunuyor,
@@ -1640,9 +1650,10 @@ fn main() {
             yayin::yayin_ac,
             yayin::yayin_izle,
             yayin::yayin_kare,
+            yayin::yayin_gizli,
             yayin::yayin_anahtar,
             yayin::yayin_cozer,
-            yayin::yayin_cozulebilen,
+            yayin::yayin_ust,
             yayin::yayin_bilgi,
             anlik::kisayol_ayarla,
             anlik::kisayol_tus,

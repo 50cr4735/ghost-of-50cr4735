@@ -168,15 +168,17 @@ pub struct VoiceChanger {
     chain: Chain,
     pending: Option<VoiceSettings>,
     fade_in: bool,
+    /// Girişin de çıkışın da kaç örnektir sessiz olduğu
+    sessiz: usize,
 }
+
+/// Bu kadar (1 sn) sessizlikten sonra efekt durur. Efektlerin içindeki gecikmeler bundan çok daha kısadır:
+/// duyulacak bir yankı kalmamıştır.
+const DINLEN: usize = 48_000;
 
 impl VoiceChanger {
     pub fn new(s: VoiceSettings) -> Self {
-        VoiceChanger { current: s, chain: Chain::build(&s), pending: None, fade_in: false }
-    }
-
-    pub fn settings(&self) -> VoiceSettings {
-        self.pending.unwrap_or(self.current)
+        VoiceChanger { current: s, chain: Chain::build(&s), pending: None, fade_in: false, sessiz: 0 }
     }
 
     /// Efekti değiştirir (bir sonraki `process` çağrısında yumuşak geçişle uygulanır).
@@ -194,6 +196,11 @@ impl VoiceChanger {
 
     /// Yerinde işler. Herhangi bir uzunlukta parça verilebilir.
     pub fn process(&mut self, x: &mut [f32]) {
+        let bos = crate::codec::sessiz(x);
+        if bos && self.sessiz >= DINLEN && self.pending.is_none() {
+            x.fill(0.0);
+            return;
+        }
         let _ftz = FlushDenormals::on();
         self.chain.process(x);
         let n = x.len().max(1) as f32;
@@ -211,6 +218,7 @@ impl VoiceChanger {
             }
             self.fade_in = false;
         }
+        self.sessiz = if bos && crate::codec::sessiz(x) { self.sessiz + x.len() } else { 0 };
     }
 }
 

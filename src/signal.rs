@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 /// Herkese açık, ücretsiz MQTT sunucuları (TCP 1883). Yalnızca şifreli duyurular gider.
 pub const BROKERS: &[&str] = &["broker.emqx.io:1883", "broker.hivemq.com:1883", "test.mosquitto.org:1883"];
 
+/// Okuma en çok bu sürede bir uyanır: canlı tutma ve kopan bağlantı denetimi için. (`stop` bağlantıyı kapatıp hemen uyandırır.)
+const UYANMA: Duration = Duration::from_secs(5);
+
 /// Gelen mesaj: (alt konu = gönderenin kimliği, içerik). İçerik boşsa duyuru silinmiştir.
 pub type OnMessage = Arc<dyn Fn(&str, &[u8]) + Send + Sync>;
 /// Birden çok konuda: (konunun sırası, alt konu, içerik)
@@ -31,8 +34,6 @@ struct Conn {
 
 struct Shared {
     bases: Vec<String>,
-    /// Okuma bu sürede bir uyanır. Uzun süre açık kalan ekip bağlantısı işlemciyi az uyandırsın.
-    uyanma: Duration,
     running: AtomicBool,
     conns: Vec<Arc<Conn>>,
     connected: AtomicUsize,
@@ -130,18 +131,14 @@ fn take_packet(buf: &mut Vec<u8>) -> Option<(u8, Vec<u8>)> {
 impl Signal {
     /// `base`: oda konusu (ör. "mokoko/v1/ab12…"). Abonelik `base/+`.
     pub fn start(base: String, on_msg: OnMessage) -> Signal {
-        Self::ac(vec![base], Duration::from_millis(500), Arc::new(move |_, sub, p| on_msg(sub, p)))
+        Self::coklu(vec![base], Arc::new(move |_, sub, p| on_msg(sub, p)))
     }
 
     /// Tek bağlantıdan birden çok konu (ekipler). Yayın `yayinla` ile.
     pub fn coklu(bases: Vec<String>, on_msg: OnMessageCoklu) -> Signal {
-        Self::ac(bases, Duration::from_secs(5), on_msg)
-    }
-
-    fn ac(bases: Vec<String>, uyanma: Duration, on_msg: OnMessageCoklu) -> Signal {
         let conns: Vec<Arc<Conn>> =
             BROKERS.iter().map(|b| Arc::new(Conn { name: b.to_string(), stream: Mutex::new(None) })).collect();
-        let s = Arc::new(Shared { bases, uyanma, running: AtomicBool::new(true), conns, connected: AtomicUsize::new(0), on_msg });
+        let s = Arc::new(Shared { bases, running: AtomicBool::new(true), conns, connected: AtomicUsize::new(0), on_msg });
         let mut handles = Vec::new();
         for c in &s.conns {
             let (s2, c2) = (s.clone(), c.clone());
@@ -186,6 +183,7 @@ impl Signal {
         }
         let hs: Vec<_> = self.handles.lock().unwrap().drain(..).collect();
         for h in hs {
+            h.thread().unpark();
             let _ = h.join();
         }
     }
@@ -194,13 +192,6 @@ impl Signal {
 impl Drop for Signal {
     fn drop(&mut self) {
         self.stop();
-    }
-}
-
-fn sleep_while(s: &Shared, d: Duration) {
-    let end = Instant::now() + d;
-    while s.running.load(Ordering::Relaxed) && Instant::now() < end {
-        thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -214,7 +205,7 @@ fn broker_loop(s: Arc<Shared>, c: Arc<Conn>) {
             s.connected.fetch_sub(1, Ordering::Relaxed);
             backoff = 1;
         }
-        sleep_while(&s, Duration::from_secs(backoff));
+        crate::engine::uyu(Duration::from_secs(backoff), || s.running.load(Ordering::Relaxed));
         backoff = (backoff * 2).min(30);
     }
 }
@@ -256,7 +247,7 @@ fn session(s: &Shared, c: &Conn) -> bool {
     let Ok(w) = st.try_clone() else { return false };
     *c.stream.lock().unwrap() = Some(w);
     s.connected.fetch_add(1, Ordering::Relaxed);
-    let _ = st.set_read_timeout(Some(s.uyanma));
+    let _ = st.set_read_timeout(Some(UYANMA));
     let mut last_ping = Instant::now();
     let mut last_rx = Instant::now();
     while s.running.load(Ordering::Relaxed) {

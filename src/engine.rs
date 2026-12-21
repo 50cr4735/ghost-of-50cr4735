@@ -511,15 +511,15 @@ impl Shared {
     }
 
     fn send_to(&self, plain: &[u8], addr: SocketAddr) {
-        self.raw_send(self.seal(plain), addr);
+        self.raw_send(&self.seal(plain), addr);
     }
 
     /// Şifrelenmiş paketi ağa verir (testte yavaş hat benzetiminden geçirerek).
-    fn raw_send(&self, pkt: Vec<u8>, addr: SocketAddr) {
+    fn raw_send(&self, pkt: &[u8], addr: SocketAddr) {
         match &self.shaper {
-            Some(sh) => sh.push(pkt, addr),
+            Some(sh) => sh.push(pkt.to_vec(), addr),
             None => {
-                let _ = self.socket.send_to(&pkt, addr);
+                let _ = self.socket.send_to(pkt, addr);
             }
         }
     }
@@ -621,7 +621,7 @@ impl Shared {
             if direct.iter().any(|d| d.1 == yedek) {
                 let pkt = self.seal(icerik(yedek));
                 for (a, _) in direct.iter().filter(|d| d.1 == yedek) {
-                    self.raw_send(pkt.clone(), *a);
+                    self.raw_send(&pkt, *a);
                 }
             }
         }
@@ -903,7 +903,7 @@ impl Shared {
         if !direct.is_empty() {
             let pkt = self.seal(plain);
             for a in direct {
-                self.raw_send(pkt.clone(), a);
+                self.raw_send(&pkt, a);
             }
         }
         if direct_only {
@@ -1078,6 +1078,7 @@ pub fn local_ip() -> Option<std::net::IpAddr> {
 /// Bırakıldığında (drop) durur.
 pub struct Keepalive {
     stop: Arc<AtomicBool>,
+    is: thread::JoinHandle<()>,
 }
 
 impl Keepalive {
@@ -1085,23 +1086,33 @@ impl Keepalive {
         let sock = socket.try_clone().ok()?;
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
-        thread::spawn(move || loop {
-            for _ in 0..50 {
-                if stop2.load(Ordering::Relaxed) {
-                    return;
-                }
-                thread::sleep(Duration::from_millis(200));
+        let is = thread::spawn(move || {
+            while uyu(Duration::from_secs(10), || !stop2.load(Ordering::Relaxed)) {
+                stun::send_keepalive(&sock, server);
             }
-            stun::send_keepalive(&sock, server);
         });
-        Some(Keepalive { stop })
+        Some(Keepalive { stop, is })
     }
 }
 
 impl Drop for Keepalive {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.is.thread().unpark();
     }
+}
+
+/// `sure` boyunca ya da `surer` yanlış olana kadar uyur (onu değiştiren `unpark` ile uyandırır). `surer`in sonucunu döner.
+pub(crate) fn uyu(sure: Duration, surer: impl Fn() -> bool) -> bool {
+    let bas = Instant::now();
+    while surer() {
+        let kalan = sure.saturating_sub(bas.elapsed());
+        if kalan.is_zero() {
+            return true;
+        }
+        thread::park_timeout(kalan);
+    }
+    false
 }
 
 /// Bağlantı kodunu adrese çevirir (boşlukları yok sayar).
@@ -1137,12 +1148,12 @@ impl Net {
     pub fn ghost(&self) -> bool {
         self.0.ghost
     }
-    /// `kind` (≥ `KIND_EXT_MIN`) türündeki paketler bu fonksiyona gelir.
     /// Bu kişiye sesin yedek kopyası da gitmeli mi? (ses kaybı bildirdiyse ya da durumunu bilmiyorsak)
     pub fn yedek_gerek(&self, id: u64) -> bool {
         let now = self.0.now_ms();
         self.0.ghost || self.0.peers.lock().unwrap().iter().find(|p| p.id == id).is_none_or(|p| p.yedek_gerek(now))
     }
+    /// `kind` (≥ `KIND_EXT_MIN`) türündeki paketler bu fonksiyona gelir.
     pub fn set_handler(&self, kind: u8, h: PacketHandler) {
         assert!(kind >= KIND_EXT_MIN && kind != KIND_STREAM_AUDIO);
         self.0.handlers.write().unwrap().insert(kind, h);
@@ -1295,8 +1306,10 @@ impl Engine {
         let (ref_prod, ref_cons) = HeapRb::<f32>::new(if aec { 384_000 } else { 2 }).split();
         let (hd_prod, hd_cons) = HeapRb::<yanki::Damga>::new(1024).split();
         let (md_prod, md_cons) = HeapRb::<yanki::Damga>::new(1024).split();
-        let dinleme = aec.then_some(audio::Dinleme { ses: ref_prod, damga: hd_prod });
-        let md_prod = aec.then_some(md_prod);
+        let zil: [Arc<audio::Zil>; 2] = Default::default();
+        let giris = audio::Giris { ses: in_prod, damga: aec.then_some(md_prod), zil: zil[0].clone() };
+        let cikis = audio::Cikis { ses: out_cons, dinleme: aec.then_some(audio::Dinleme { ses: ref_prod, damga: hd_prod }), zil: zil[1].clone() };
+        let [mik_zil, hop_zil] = zil;
         let (tx, rx) = mpsc::sync_channel::<Result<DeviceInfo, String>>(1);
         let mut handles = Vec::new();
         {
@@ -1304,8 +1317,8 @@ impl Engine {
             let (inp, outp) = (cfg.input_device.clone(), cfg.output_device.clone());
             let (vio, vst) = (cfg.virtual_io.clone(), cfg.virtual_stereo.clone());
             handles.push(spawn_named("mokoko-cihaz", move || match vio {
-                Some(v) => virtual_device_loop(s, v, vst, in_prod, out_cons, md_prod, dinleme, tx),
-                None => device_loop(s, inp, outp, in_prod, out_cons, md_prod, dinleme, tx),
+                Some(v) => virtual_device_loop(s, v, vst, giris, cikis, tx),
+                None => device_loop(s, inp, outp, giris, cikis, tx),
             }));
         }
         let devices = match rx.recv() {
@@ -1326,12 +1339,12 @@ impl Engine {
             let s = shared.clone();
             let (rate, dn, ag) = (devices.input_rate, cfg.denoise, cfg.agc);
             let es = aec.then(|| yanki::Esitleyici::new(ref_cons, hd_cons, devices.output_rate, md_cons, rate));
-            handles.push(spawn_named("mokoko-mikrofon", move || capture_loop(s, in_cons, rate, enc, dn, ag, es)));
+            handles.push(spawn_named("mokoko-mikrofon", move || capture_loop(s, in_cons, mik_zil, rate, enc, dn, ag, es)));
         }
         {
             let s = shared.clone();
             let rate = devices.output_rate;
-            handles.push(spawn_named("mokoko-hoparlor", move || playout_loop(s, out_prod, rate)));
+            handles.push(spawn_named("mokoko-hoparlor", move || playout_loop(s, out_prod, hop_zil, rate)));
         }
         {
             let s = shared.clone();
@@ -1415,7 +1428,8 @@ impl Engine {
     }
 
     /// Odadaki (bilinen) diğer kişi sayısı.
-    pub fn peer_count(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn peer_count(&self) -> usize {
         self.shared.peers.lock().unwrap().iter().filter(|p| p.id != self.shared.my_id).count()
     }
 
@@ -1629,25 +1643,22 @@ fn device_loop(
     s: Arc<Shared>,
     inp: Option<String>,
     outp: Option<String>,
-    in_prod: ringbuf::HeapProd<f32>,
-    out_cons: ringbuf::HeapCons<f32>,
-    damga: Option<ringbuf::HeapProd<yanki::Damga>>,
-    dinleme: Option<audio::Dinleme>,
+    giris: audio::Giris,
+    cikis: audio::Cikis,
     tx: mpsc::SyncSender<Result<DeviceInfo, String>>,
 ) {
-    let (in_prod, damga) = (audio::uc(in_prod), audio::uc(damga));
-    let (out_cons, dinleme) = (audio::uc(out_cons), audio::uc(dinleme));
+    let (giris_uc, cikis_uc) = (audio::uc(giris), audio::uc(cikis));
     let koptu: [Arc<AtomicBool>; 2] = Default::default();
     let giris = |ad: Option<&str>| {
         koptu[0].store(false, Ordering::Relaxed);
-        let (is, r, ad) = audio::start_input(ad, in_prod.clone(), damga.clone(), koptu[0].clone())?;
+        let (is, r, ad) = audio::start_input(ad, giris_uc.clone(), koptu[0].clone())?;
         is.play()?;
         s.hizlar[0].store(r, Ordering::Relaxed);
         Ok::<_, String>((is, r, ad))
     };
     let cikis = |ad: Option<&str>| {
         koptu[1].store(false, Ordering::Relaxed);
-        let (os, r, ad) = audio::start_output(ad, out_cons.clone(), dinleme.clone(), koptu[1].clone())?;
+        let (os, r, ad) = audio::start_output(ad, cikis_uc.clone(), koptu[1].clone())?;
         os.play()?;
         s.hizlar[1].store(r, Ordering::Relaxed);
         Ok::<_, String>((os, r, ad))
@@ -1730,10 +1741,8 @@ fn virtual_device_loop(
     s: Arc<Shared>,
     v: VirtualIo,
     stereo: Option<Arc<Mutex<Vec<f32>>>>,
-    mut in_prod: ringbuf::HeapProd<f32>,
-    mut out_cons: ringbuf::HeapCons<f32>,
-    mut damga: Option<ringbuf::HeapProd<yanki::Damga>>,
-    mut dinleme: Option<audio::Dinleme>,
+    mut giris: audio::Giris,
+    mut cikis: audio::Cikis,
     tx: mpsc::SyncSender<Result<DeviceInfo, String>>,
 ) {
     let _ = tx.send(Ok(DeviceInfo {
@@ -1748,15 +1757,8 @@ fn virtual_device_loop(
     let mut k = 0u64;
     while s.running.load(Ordering::Relaxed) {
         (v.input.lock().unwrap())(&mut buf);
-        let n = in_prod.push_slice(&buf);
-        if let Some(d) = damga.as_mut() {
-            let _ = d.try_push((Instant::now(), n as u32));
-        }
-        let n = out_cons.pop_slice(&mut cift);
-        cift[n..].fill(0.0); // boşalma = sessizlik
-        if let Some(d) = dinleme.as_mut() {
-            d.ekle(&cift);
-        }
+        giris.ver(&buf, Instant::now());
+        audio::Kaynak::al(&mut cikis, &mut cift);
         v.output.lock().unwrap().extend(cift.chunks(2).map(|c| (c[0] + c[1]) * 0.5));
         if let Some(s) = &stereo {
             s.lock().unwrap().extend_from_slice(&cift);
@@ -1775,9 +1777,10 @@ const NOISE_ATTEN_DB: f32 = 60.0;
 fn capture_loop(
     s: Arc<Shared>,
     mut cons: ringbuf::HeapCons<f32>,
+    zil: Arc<audio::Zil>,
     in_rate: u32,
     mut enc: Encoder,
-    mut denoise: bool,
+    denoise: bool,
     use_agc: bool,
     mut es: Option<yanki::Esitleyici>,
 ) {
@@ -1789,24 +1792,11 @@ fn capture_loop(
     let mut rs = Resampler::new(in_rate, SAMPLE_RATE);
     let mut raw = vec![0f32; 4096];
     let mut pcm48: Vec<f32> = Vec::with_capacity(FRAME * 4);
-    let mut dn = nnnoiseless::DenoiseState::new();
-    // Asıl gürültü bastırıcı DeepFilterNet3 (klavye/fare tıkırtıları dahil). Açılamazsa RNNoise.
-    // RNNoise her durumda AGC'nin konuşma algılaması için çalışır.
-    let mut dfn = if denoise {
-        match crate::denoise::Uyuyan::new(NOISE_ATTEN_DB) {
-            Ok(d) => Some(d),
-            Err(e) => {
-                (s.events)(Event::Warning(format!("{e}; daha basit gürültü bastırma kullanılıyor")));
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let mut dfn = denoise.then(|| crate::denoise::Uyuyan::new(NOISE_ATTEN_DB));
+    // Gürültü bastırma kapalıyken AGC'nin konuşma algılaması için (açıkken modelin kendi tahmini kullanılır)
+    let mut rnnoise = None;
     let mut aec = yanki::Yanki::new();
     let mut hop = [[0f32; yanki::ADIM]; 2];
-    let mut dn_in = [0f32; nnnoiseless::DenoiseState::FRAME_SIZE];
-    let mut dn_out = [0f32; nnnoiseless::DenoiseState::FRAME_SIZE];
     let mut frame = [0f32; FRAME];
     let mut opus_buf = [0u8; 1500];
     let mut seq: u32 = 0;
@@ -1828,8 +1818,9 @@ fn capture_loop(
         }
         let n = cons.pop_slice(&mut raw);
         if n == 0 {
-            // WASAPI ~10 ms'lik parçalar verir; daha sık uyanmak yalnızca CPU harcar.
-            thread::sleep(Duration::from_millis(8));
+            // Bir kareyi tamamlayacak kadar ses birikene dek uyu.
+            let eksik = ((FRAME - pcm48.len()) * hizlar[0] as usize).div_ceil(SAMPLE_RATE as usize);
+            zil.bekle(eksik, || cons.occupied_len() >= eksik);
             continue;
         }
         rs.process(&raw[..n], &mut pcm48);
@@ -1867,17 +1858,9 @@ fn capture_loop(
                 if v.agc != agc.is_some() {
                     agc = v.agc.then(Agc::new);
                 }
-                if v.denoise && dfn.is_none() {
-                    // Model iş parçacıkları arasında taşınamaz: burada kurulur (görüşme başında olduğu gibi).
-                    // Bu sürede gelen ses tamponda bekler, kaybolmaz.
-                    match crate::denoise::Uyuyan::new(NOISE_ATTEN_DB) {
-                        Ok(d) => dfn = Some(d),
-                        Err(e) => (s.events)(Event::Warning(format!("{e}; daha basit gürültü bastırma kullanılıyor"))),
-                    }
-                } else if !v.denoise {
-                    dfn = None;
+                if v.denoise != dfn.is_some() {
+                    dfn = v.denoise.then(|| crate::denoise::Uyuyan::new(NOISE_ATTEN_DB));
                 }
-                denoise = v.denoise;
             }
 
             if s.muted.load(Ordering::Relaxed) {
@@ -1891,42 +1874,28 @@ fn capture_loop(
                     frame.fill(0.0);
                 }
             } else {
-                // RNNoise 10 ms'lik (480 örnek) parçalar ve 16-bit ölçek bekler.
-                // Gürültü bastırma kapalı olsa da AGC'nin konuşma algılaması (VAD) için çalıştırılır;
-                // ikisi de kapalıysa hiç çalıştırılmaz.
-                for (chunk, yankili) in frame.chunks_mut(nnnoiseless::DenoiseState::FRAME_SIZE).zip(yankili) {
-                    if !denoise && agc.is_none() {
-                        chunk.iter_mut().for_each(|x| *x = agc::soft_limit(*x));
-                        continue;
-                    }
-                    if let Some(d) = dfn.as_mut() {
-                        d.process(chunk);
-                    }
-                    for (d, x) in dn_in.iter_mut().zip(chunk.iter()) {
-                        *d = *x * 32767.0;
-                    }
-                    let mut vad = 0.0;
-                    if !dfn.as_ref().is_some_and(|d| d.uyuyor()) {
-                        vad = dn.process_frame(&mut dn_out, &dn_in);
-                    }
-                    if yankili {
-                        vad = 0.0; // kalan yankı konuşma sanılıp yükseltilmesin
-                    }
-                    if denoise && dfn.is_none() {
-                        for (x, d) in chunk.iter_mut().zip(dn_out.iter()) {
-                            *x = *d / 32767.0;
-                        }
-                    }
-                    match agc.as_mut() {
-                        Some(a) => a.process(chunk, vad),
-                        None => chunk.iter_mut().for_each(|x| *x = agc::soft_limit(*x)),
+                let mut konusma = [false; crate::denoise::ADIM];
+                if let Some(d) = dfn.as_mut() {
+                    konusma = d.process(&mut frame);
+                } else if agc.is_some() {
+                    let r = rnnoise.get_or_insert_with(nnnoiseless::DenoiseState::new);
+                    for (c, k) in frame.chunks_exact(nnnoiseless::DenoiseState::FRAME_SIZE).zip(&mut konusma) {
+                        let (mut x, mut y) = ([0f32; nnnoiseless::DenoiseState::FRAME_SIZE], [0f32; nnnoiseless::DenoiseState::FRAME_SIZE]);
+                        x.iter_mut().zip(c).for_each(|(x, c)| *x = c * 32767.0); // 16 bitlik ölçek bekler
+                        // Gerçek konuşmada genelde >0,9 verir; arası çoğunlukla klavye/uğultu gibi belirsiz seslerdir.
+                        *k = r.process_frame(&mut y, &x) > 0.85;
                     }
                 }
-                if let Some(a) = &agc {
+                if let Some(a) = agc.as_mut() {
+                    for ((c, k), yankili) in frame.chunks_exact_mut(FRAME / konusma.len()).zip(konusma).zip(yankili) {
+                        a.process(c, k && !yankili); // kalan yankı konuşma sanılıp yükseltilmesin
+                    }
                     store_f32(&s.agc_gain_db, a.gain_db());
                     if let Some(l) = a.level_db() {
                         store_f32(&s.mic_level_db, l);
                     }
+                } else {
+                    frame.iter_mut().for_each(|x| *x = agc::soft_limit(*x));
                 }
                 if let Some(a) = ai.as_mut() {
                     a.process(&mut frame);
@@ -2049,7 +2018,7 @@ struct Calan {
 }
 
 /// Her kişinin jitter tamponu → Opus çözme / PLC → hız ayarı → kişi ses düzeyi → karıştır → hoparlör
-fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, mut out_rate: u32) {
+fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, zil: Arc<audio::Zil>, mut out_rate: u32) {
     let _oncelik = crate::oncelik::ses();
     // Bu döngü yaşadıkça uygulama sesleri (katılma, mesaj...) bu hoparlöre karışır.
     let _cues = crate::cue::ActiveGuard::new();
@@ -2188,8 +2157,9 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, mut out_rate: 
                 prod.push_slice(&cift);
             }
         }
-        // 30 ms tampon, 8 ms'lik uykuya yeter.
-        thread::sleep(Duration::from_millis(8));
+        // Tampon üçte birine inene dek uyu: 30 ms'lik tamponla saniyede 50 kez uyanılır.
+        let az = out_rate as usize * kart.ms / 1000 * 2 / 3;
+        zil.bekle(az, || prod.occupied_len() <= az);
     }
 }
 

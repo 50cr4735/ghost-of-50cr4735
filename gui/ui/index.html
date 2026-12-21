@@ -64,7 +64,7 @@
       <button id="g-sponsor" class="sponsor-sekme" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="parsomen" title="Sponsorlarımız">
         <svg class="ss-defne"><use href="#i-laurel"/></svg><span class="ss-yazi">HAYALETİ ÖZGÜR BIRAKANLAR</span><svg class="ss-defne"><use href="#i-laurel"/></svg>
       </button>
-      <button id="g-muzik" class="intro-sound muzik-dugme" type="button" aria-pressed="true"><svg><use href="#i-volume"/></svg></button>
+      <button class="intro-sound muzik-dugme" type="button" aria-pressed="true"><svg><use href="#i-volume"/></svg></button>
     </div>
     <!-- Sponsorlar: yukarıdan aşağı açılan parşömen -->
     <div id="parsomen" class="parsomen" role="dialog" aria-modal="true" aria-labelledby="ps-baslik" hidden>
@@ -270,7 +270,7 @@
     <div class="secim-ust">
       <button id="sc-geri" type="button" title="Giriş ekranına dön" aria-label="Giriş ekranına dön"><svg><use href="#i-back"/></svg></button>
       <h1>Modunu seç</h1>
-      <button id="sc-muzik" class="muzik-dugme" type="button" aria-pressed="true"><svg><use href="#i-volume"/></svg></button>
+      <button class="muzik-dugme" type="button" aria-pressed="true"><svg><use href="#i-volume"/></svg></button>
     </div>
     <button id="sc-normal" class="yan yan-normal" type="button">
       <span class="simge"><img src="img/logo.png" alt=""></span>
@@ -385,7 +385,7 @@
       </div>
 
       <div id="kod-bolum" class="stack" hidden>
-        <div class="card code-card hat-kart">
+        <div class="card hat-kart">
           <div class="label">GOS kimliğin</div>
           <div class="code-row">
             <code id="hat-no" class="code skeleton" translate="no">XXXX-XXXX-XXXX-XXXX</code>
@@ -402,7 +402,7 @@
           <p id="hat-hata" class="err" hidden></p>
         </div>
 
-        <div id="rehber-kart" class="card ek-kart">
+        <div class="card ek-kart">
           <div class="kisi-ust"><div class="label">Kişiler</div><button id="rehber-ekle" class="btn link" type="button">+ Kişi ekle</button></div>
           <ul id="rehber-liste" class="people hat-liste"></ul>
           <p id="rehber-bos" class="ek-not kisi-bos">Kişilerini istediğin adla kaydet; tek tıkla ara ya da mesaj at.</p>
@@ -416,7 +416,7 @@
           <button id="hat-gecmis-sil" class="btn link" type="button">Listeyi temizle</button>
         </div>
 
-        <details class="card settings" id="ip-kart">
+        <details class="card settings">
           <summary><svg><use href="#i-globe"/></svg><span>Sunucusuz bağlantı (IP koduyla)</span><svg class="chev"><use href="#i-chevron"/></svg></summary>
           <div class="settings-body ip-govde">
             <p class="ek-not">Buluşma sunucusu kullanılmaz: ikiniz de birbirinizin bağlantı kodunu (IP adresi ve port) girersiniz. Kod, program her açıldığında değişebilir.</p>

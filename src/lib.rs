@@ -15,9 +15,11 @@ pub mod codec;
 pub mod crypto;
 pub mod cue;
 pub mod denoise;
+mod dfn;
 pub mod ekip;
 pub mod engine;
 pub mod esnek;
+pub mod fon;
 pub mod gecmis;
 pub mod hat;
 pub mod jitter;
@@ -37,6 +39,5 @@ pub mod tor;
 pub mod video;
 pub mod voice;
 pub mod yanki;
-mod yarim;
 #[cfg(test)]
 mod hiz;

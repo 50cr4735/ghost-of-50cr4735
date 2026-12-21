@@ -67,7 +67,7 @@ Die App ist bewusst einfach gehalten, aber alles, was über die Gesprächsqualit
 | Funktion | Was sie tut |
 |---|---|
 | **Opus** (48 kHz, Vollband, 20 ms, VBR, Komplexität 10) | Weit besser als Telefonqualität bei geringer Bandbreite (~40 kbit/s Sprache, ~80 kbit/s mit Redundanz bei Verlust) |
-| **DeepFilterNet3-Rauschunterdrückung** (CPU, 10 ms Latenz) | Entfernt Hintergrundgeräusche wie Lüfter, Verkehr, Brummen, Tastatur- und Mausklicks, ohne die Sprache anzutasten. Fällt auf RNNoise zurück, wenn es nicht starten kann |
+| **DeepFilterNet3-Rauschunterdrückung** (CPU, 10 ms Latenz) | Entfernt Hintergrundgeräusche wie Lüfter, Verkehr, Brummen, Tastatur- und Mausklicks, ohne die Sprache anzutasten |
 | **Echounterdrückung** | Du kannst über Lautsprecher sprechen: Was sie abspielen, wird gelernt und aus dem Mikrofon entfernt, sodass andere sich nicht selbst hören. Mit Kopfhörern bleibt der Ton unverändert. Fügt 2,7 ms hinzu |
 | **Automatische Verstärkungsregelung (AGC) + Limiter** | Hebt leise Mikrofone auf einen Standardpegel (~-18 dBFS). Passt sich nur beim Sprechen an, pumpt kein Rauschen hoch und übersteuert nie |
 | **Einstellungen im Gespräch** | Mikrofon, Lautsprecher, Tonqualität, Rauschunterdrückung und automatische Verstärkung lassen sich auch während des Gesprächs ändern; nur das geänderte Gerät wird neu geöffnet, das Gespräch läuft weiter |
@@ -184,24 +184,26 @@ Ressourcenverbrauch war ein Designziel:
 - Der Status wird nur während eines Anrufs abgefragt (5-mal pro Sekunde verbunden, 2-mal beim Warten). Ist das
   Fenster minimiert oder ausgeblendet, **stoppt** die Abfrage komplett. Nur geänderte Werte werden in die Seite
   geschrieben (schon das erneute Schreiben desselben Textes zwingt den Browser zu unnötiger Stil- und Zeichenarbeit).
-- Animationen nutzen nur `transform`/`opacity` (auf der GPU zusammengesetzt), Unschärfe-Effekte gibt es keine.
+- Animationen nutzen nur `transform`/`opacity` (die Seite muss dafür nicht neu angeordnet werden), Unschärfe-
+  Effekte gibt es keine.
 - WebView2 startet in einem leichten Modus: GPU-Beschleunigung, Netzwerkverkehr im Hintergrund und Browserfunktionen
   wie Übersetzung, SmartScreen und Erweiterungen sind aus, und die JavaScript-Engine läuft im `lite-mode`. GPU- und
   Netzwerkdienst laufen im WebView2-Hauptprozess statt in eigenen Prozessen (zwei Prozesse und ~20 MB weniger; der
   separate GPU-Prozess verbrauchte selbst im Leerlauf CPU).
-- Gemessen (Laptop mit 8 Kernen, privater Speicher, App + alle WebView2-Prozesse):
+- Gemessen unter Windows (Laptop mit 4 Kernen und 8 Threads, Speicher laut Task-Manager, App + alle WebView2-Prozesse):
 
   | Zustand | Speicher | CPU (aller Kerne) |
   |---|---|---|
-  | Startbildschirm, Leerlauf | ~84 MB | ~0,1 % |
-  | Im Anruf, Fenster offen | ~95–100 MB | ~2 % |
-  | Im Anruf, minimiert | ~94 MB | ~1,1–1,5 % (fast alles Audioverarbeitung) |
+  | Startbildschirm, Leerlauf | ~80 MB | ~0,1 % |
+  | Im Anruf, Fenster offen | ~90 MB | ~0,5–1,2 % (mehr, während gesprochen wird) |
+  | Im Anruf, minimiert | ~65 MB | ~0,6–0,7 % (fast alles Audioverarbeitung) |
+  | Beim Teilen eines bewegten Bildes (720p60) | ~85–130 MB | ~2–3 % |
+  | Beim Zuschauen, bewegtes Bild (720p60) | ~220 MB | ~5–8 % |
 
-  **Im Infobereich (Tray)** wird WebView2 angehalten und Windows holt sich den Speicher zurück. Gemessen (Wert im
-  Task-Manager, Startbildschirm): 113 MB bei offenem Fenster, **11 MB** nach 1 Minute im Tray (105 MB ohne Anhalten).
-  Anrufe, Töne und Streams laufen normal weiter.
+  **Im Infobereich (Tray)** wird WebView2 angehalten und Windows holt sich den Speicher zurück: **~14 MB** nach 1 Minute
+  (~70 MB ohne Anhalten). Anrufe, Töne und Streams laufen normal weiter.
 
-  Die Audio-Engine selbst braucht ~9 MB und bleibt auch bei langen Anrufen konstant. Das Fenster öffnet sich in
+  Ein Anruf braucht ~10 MB mehr, und der Speicher bleibt auch bei langen Anrufen konstant. Das Fenster öffnet sich in
   ~0,3 s, der Verbindungscode ist in ~1 s bereit.
 - Tastatur: **M** stumm, **+ / -** Lautstärke, **E** nächster Stimmeffekt (**Umschalt+E** vorheriger).
 - Stimmeffekte brauchen 0,1–0,8 % eines Kerns (die Tonhöhensuche ist SIMD-freundlich geschrieben, Fensterfunktionen
@@ -603,6 +605,8 @@ Maximum pro Zuschauer:
   beim Zuschauer erscheint unter dem Prozess **Microsoft Edge WebView2**, nicht unter dieser App. Die obere Leiste des
   Zuschauerfensters zeigt, wo dekodiert wird („Grafikkarte“ oder „CPU“). Auf diesem Computer beim Kodieren von
   1080p120 gemessen: Video-Decode-Engine ~35 %, Videoverarbeitung ~16 %, 3D nur ~4 %.
+- Während du zuschaust, schaltet sich der Bildschirm nicht von selbst ab (unter Linux muss der Desktop das anbieten, wie
+  GNOME oder KDE Plasma).
 - Die Latenz liegt in einem guten Netz bei etwa 100–200 ms. Bei Verlust werden fehlende Teile erneut angefordert;
   lassen sie sich nicht wiederherstellen, fordert der Zuschauer ein Schlüsselbild an und das Bild erholt sich nach
   einer kurzen Pause (beschädigte oder grüne Bilder werden nie gezeigt).
@@ -618,8 +622,9 @@ Bitrate gesendet (Pacing, Bursts von höchstens ~5 ms). Das Bild geht nie durch 
 Sendezeit; alle 250 ms meldet der Zuschauer Verluste und wie viel zusätzliche Verzögerung er gegenüber dem Minimum
 des Weges sieht (Warteschlangenverzögerung). Der Streamer stellt die Bitrate für den schlechtesten Zuschauer ein
 (senken, wenn die Schlange 60 ms übersteigt, langsam anheben unter 35 ms ohne Verlust). Fehlende Teile werden per
-NACK angefordert. Das Zuschauerfenster dekodiert die Frames auf der Grafikkarte mit dem **WebCodecs**-Decoder von
-WebView2. Anders als das Hauptfenster läuft es in einer eigenen WebView2-Umgebung mit aktivierter GPU. Computer-Audio
+NACK angefordert. Das Zuschauerfenster bekommt die Frames über gemeinsamen Speicher, dekodiert sie auf der Grafikkarte mit
+dem **WebCodecs**-Decoder von WebView2 und zeigt sie in einem Videoelement; so erreichen sie den Bildschirm ohne die
+3D-Engine der Karte. Anders als das Hauptfenster läuft es in einer eigenen WebView2-Umgebung mit aktivierter GPU. Computer-Audio
 wird mit WASAPI *Process Loopback* aufgenommen (ohne den eigenen Prozessbaum der App), in Stereo mit Opus (128 kbit/s; 96 kbit/s in Ghost-Räumen) kodiert
 und nur an Zuschauer gesendet.
 
@@ -769,13 +774,15 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/plc.rs`: Verschleierung von Paketverlusten (Tonhöhenwiederholung + weiche Übergänge)
 - `src/agc.rs`: automatische Verstärkungsregelung und weicher Limiter
 - `src/cue.rs`: App-Töne (im Code erzeugte Benachrichtigungstöne, in die Lautsprecherausgabe des Anrufs gemischt)
+- `src/fon.rs`: Lautsprecherausgabe der Hintergrundmusik (`gui/src/muzik.rs` dekodiert und mischt sie)
 - `src/voice/`: Stimmverzerrer: `psola.rs` (impulsausgerichtetes TD-PSOLA mit Zieltonhöhe), `pitch.rs` (Tonhöhendetektor),
   `vocoder.rs` (LPC-Vocoder: Roboter, 8-Bit, Flüstern), `fx.rs` (Filter, FDN-Hall, Walkie-Talkie-Squelch…), `mod.rs` (Effektrezepte)
 - `src/yanki.rs`: Echounterdrückung: Taktabgleich zwischen Mikrofon und Lautsprecher, partitionierter
   Block-Kalman-Filter im Frequenzbereich, Restechounterdrücker
-- `src/denoise.rs`: DeepFilterNet3-Rauschunterdrückung (ihre Lizenzen liegen im Ordner `lisanslar/`). `build.rs` und
-  `src/yarim.rs` betten das Modell mit 16-Bit-Gewichten ein, was seine Größe halbiert (Ausgabe weicht um −81 dB ab).
-  Das Modell schläft, solange nichts lauter als das Raumrauschen ist
+- `src/dfn.rs`, `src/denoise.rs`: DeepFilterNet3-Rauschunterdrückung (ihre Lizenzen liegen im Ordner `lisanslar/`).
+  Das Netz läuft mit unserem eigenen Code und 8-Bit-Gewichten: gleiche Sprachqualität wie das Original (innerhalb von
+  0,2 dB) bei etwa einem Viertel der Prozessorzeit. Es schläft, solange nichts lauter als das Raumrauschen ist.
+  `src/dfn3ll.bin` erzeugt `araclar/gurultu_modeli.py` aus dem veröffentlichten Modell
 - `paketle.ps1`: baut und bereitet den zu verschickenden Ordner vor
 - `src/resample.rs`: Abtastratenwandler mit gefenstertem Sinc (Verzerrung unter −70 dB)
 - `src/crypto.rs`: Passwort → Schlüssel, Raumname + Passwort → Audio-/Treffpunktschlüssel und Thema, ChaCha20-Poly1305

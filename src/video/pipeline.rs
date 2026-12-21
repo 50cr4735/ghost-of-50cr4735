@@ -1,7 +1,7 @@
 //! Ekran yayını hattı: yakala → (ekran kartında) NV12'ye dönüştür/ölçekle → donanım H.264 / HEVC → `StreamOut`.
 //! Kendi iş parçacığında çalışır. İzleyici yokken ekran yakalanmaz ve kodlama yapılmaz (ekran kartı boşta kalır).
 
-use super::capture::{init_thread, Capture, Frame};
+use super::capture::{init_thread, Bosaltma, Capture, Frame};
 use super::encoder::{kodlanabilen, HwEncoder};
 use super::boyut::hedef;
 use super::gpu::{monitors, Converter, Gpu, Monitor};
@@ -44,13 +44,10 @@ const HIZ_ARTIR: Duration = Duration::from_secs(2);
 /// İzleyici bu kadar süre yoksa yakalama kapatılır; gelince yeniden açılır (ilk kare hemen gelir).
 const BOSTA_KAPAT: Duration = Duration::from_secs(2);
 /// İzleyici yokken döngü aralığı (yeni izleyici en çok bu kadar bekler)
-const BOSTA_UYKU: Duration = Duration::from_millis(20);
-/// Kodlayıcıya kare verildikten sonra çıktısı bu süre boyunca her 1 ms'de yoklanır (gecikme eklenmesin).
-/// Bazı kodlayıcılar son kareyi yenisi gelene dek tutar: sınır, onlarda döngünün sık yoklamada kalmamasını sağlar.
+const BOSTA_UYKU: Duration = Duration::from_millis(50);
+/// Kodlayıcıya kare verildikten sonra çıktısı en çok bu kadar beklenir. Bazı kodlayıcılar son kareyi yenisi gelene dek
+/// tutar: sınır, onlarda döngünün sık yoklamada kalmamasını sağlar.
 const CIKTI_BEKLE: Duration = Duration::from_millis(25);
-/// Çıktı beklenmezken döngü sıradaki kare zamanına kadar en çok bu kadarlık adımlarla uyur. Yakalanan kareler
-/// havuzda bekler (3 tampon, en yenisi alınır): 240 Hz ekranda bile adım başına en çok bir kare gelir, taşmaz.
-const ADIM: Duration = Duration::from_millis(4);
 
 struct Parts {
     /// Paylaşılan pencere (yoksa tüm ekran)
@@ -142,7 +139,7 @@ impl Pipeline {
             .name("mokoko-ekran".into())
             .spawn(move || {
                 init_thread();
-                crate::oncelik::yayin();
+                let _oncelik = crate::oncelik::yayin();
                 let bul = || match kaynak {
                     Kaynak::Ekran(n) => {
                         let m = monitors()?.into_iter().nth(n).ok_or("Ekran bulunamadı")?;
@@ -234,12 +231,15 @@ impl Drop for Pipeline {
 
 fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32, kodlayici: &Mutex<(String, Bicim)>, max_h: u32) -> Result<(), String> {
     let interval = Duration::from_micros(1_000_000 / p.enc.fps as u64);
+    let bosaltma = Bosaltma::new(p.mon.refresh, interval);
     // Test: ekran durağan olsa da her kareyi kodla (kodlayıcının gerçek hızını ölçmek için).
     let force = cfg!(test) && std::env::var("MOKOKO_ZORLA").is_ok();
     let start = Instant::now();
     let mut next_due = start;
-    let mut have_frame = false;
-    let mut fresh = false;
+    // Henüz kodlanmamış en yeni kare
+    let mut yeni: Option<Frame> = None;
+    // Kodlayıcıya verilen son kare ve zamanı: ekran kartı onu hâlâ okuyor olabilir, kodlanmışı gelene dek bırakılmaz.
+    let mut okunan: Option<(Frame, u32)> = None;
     let mut pending_key = true;
     let mut last_encode = start;
     let mut count = 0u32;
@@ -253,6 +253,8 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
     let mut kod_hatasi: Option<String> = None;
     let mut cikmayan = Cikmayan::default();
     let mut cikti_bekleniyor = false;
+    // Kodlayıcının bir kareyi çıkarma süresi (yürüyen ortalama)
+    let mut kod_suresi = Duration::from_millis(5);
     let mut hiz_degisti = start;
     while running.load(Ordering::Relaxed) {
         let mut hata = kod_hatasi.take();
@@ -260,7 +262,12 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
             Ok(v) => {
                 for f in v {
                     cikmayan = Cikmayan::default();
-                    cikti_bekleniyor = false;
+                    if std::mem::take(&mut cikti_bekleniyor) {
+                        kod_suresi = (kod_suresi * 7 + last_encode.elapsed().min(CIKTI_BEKLE)) / 8;
+                    }
+                    if okunan.as_ref().is_some_and(|o| o.1 <= f.ts_ms) {
+                        okunan = None;
+                    }
                     out.push(f);
                 }
             }
@@ -282,10 +289,6 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
             cikmayan = Cikmayan::default();
             cikti_bekleniyor = false;
             pending_key = true;
-            if p.cap.is_none() {
-                have_frame = false;
-                bekleyen = None;
-            }
         }
         if p.enc.fixed_rate {
             // Bit hızı ancak kodlayıcıyı yeniden kurarak değişiyor: büyük farkta ve en fazla 3 sn'de bir.
@@ -295,7 +298,6 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
                 let (b, w, h) = (p.enc.bicim, p.enc.width, p.enc.height);
                 match kodlayici_yenile(p, b, w, h, want) {
                     Ok(()) => {
-                        have_frame &= p.cap.is_some();
                         pending_key = true;
                         cikmayan = Cikmayan::default();
                     }
@@ -337,14 +339,17 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
                     }
                     Err(e) => return Err(e),
                 }
-                have_frame = false; // eski görüntü gönderilmesin
+                // Kapanan yakalamanın (belki kapanan aygıtın) kareleri kalmasın, eski görüntü gönderilmesin.
+                (yeni, okunan, bekleyen) = (None, None, None);
+                p.conv.unut();
                 pending_key = true;
             }
         } else if p.cap.is_some() && son_izleyici.elapsed() > BOSTA_KAPAT {
             p.cap = None;
-            bekleyen = None;
         }
         let Some(cap) = p.cap.as_mut() else {
+            (yeni, okunan, bekleyen) = (None, None, None);
+            p.conv.unut();
             fps_now.store(0, Ordering::Relaxed);
             count = 0;
             thread::sleep(BOSTA_UYKU);
@@ -352,7 +357,7 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
         };
 
         // En yeni ekran karesini al (yalnızca ekran değiştiyse gelir).
-        let mut kare = cap.latest();
+        let mut kare = bosaltma.zamani(next_due.saturating_duration_since(Instant::now())).then(|| cap.latest()).flatten();
         if p.win.is_some() {
             if let Some(f) = kare.take() {
                 if (f.width, f.height) == (p.conv.in_w, p.conv.in_h) {
@@ -382,14 +387,11 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
                     cikmayan = Cikmayan::default();
                     out.set_format(w as u16, h as u16, p.enc.fps as u8);
                     if p.cap.is_none() {
-                        have_frame = false; // aygıt yenilendi: kare yeni yakalamadan gelecek
-                        continue;
+                        continue; // aygıt yenilendi: kare yeni yakalamadan gelecek
                     }
                 }
             }
-            p.conv.load(&f.texture);
-            have_frame = true;
-            fresh = true;
+            yeni = Some(f);
         }
 
         let now = Instant::now();
@@ -399,9 +401,20 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
             let refresh = now - last_encode > Duration::from_secs(1);
             // Gönderme kuyruğu doluysa bu kareyi atla (kodlanmış veriyi atmaktan iyidir: zincir kırılmaz).
             let room = out.queue_ms() < ENCODE_HOLD_MS;
-            if watchers && have_frame && room && p.enc.wants_input() && (fresh || pending_key || refresh || force) {
-                let tex = p.conv.convert()?;
-                if let Err(e) = p.enc.encode(&tex, (now - start).as_millis() as u64, pending_key) {
+            let ts = (now - start).as_millis() as u32;
+            let tex = if !(watchers && room && p.enc.wants_input()) {
+                None
+            } else if let Some(f) = yeni.take() {
+                let t = p.conv.convert(&f.texture)?;
+                okunan = Some((f, ts));
+                Some(t)
+            } else if pending_key || refresh || force {
+                p.conv.son()
+            } else {
+                None
+            };
+            if let Some(tex) = tex {
+                if let Err(e) = p.enc.encode(&tex, ts as u64, pending_key) {
                     kod_hatasi = Some(e); // sıradaki turda kodlayıcı yeniden kurulur
                     continue;
                 }
@@ -409,7 +422,6 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
                 cikmayan.verilen += 1;
                 cikti_bekleniyor = true;
                 pending_key = false;
-                fresh = false;
                 last_encode = now;
                 count += 1;
             }
@@ -423,14 +435,15 @@ fn run(p: &mut Parts, out: &StreamOut, running: &AtomicBool, fps_now: &AtomicU32
             count = 0;
             count_at = now;
         }
-        // Her 1 ms'de uyanmak (saniyede 1000 kez) durağan ekranda bile işlemciyi meşgul ederdi: kodlanan karenin
-        // çıktısı beklenirken sık, yoksa sıradaki kare zamanına kadar kısa adımlarla uyunur (son adım tam o ana denk gelir).
-        let uyku = if cikti_bekleniyor && now - last_encode < CIKTI_BEKLE {
-            Duration::from_millis(1)
-        } else {
-            next_due.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), ADIM)
-        };
-        thread::sleep(uyku);
+        // Sıradaki iş zamanına kadar uyu: yeni kare ya da verilen karenin kodlanmışı. Sonuncusu önceki karelerin süresine
+        // göre beklenir, o süre dolunca her 1 ms'de bakılır.
+        let simdi = Instant::now();
+        let mut uyku = bosaltma.uyku(next_due.saturating_duration_since(simdi));
+        let gecen = simdi - last_encode;
+        if cikti_bekleniyor && gecen < CIKTI_BEKLE {
+            uyku = uyku.min((kod_suresi * 4 / 5).saturating_sub(gecen));
+        }
+        thread::sleep(uyku.max(Duration::from_millis(1)));
     }
     Ok(())
 }
@@ -559,14 +572,13 @@ public class Buyuk : Form { [DllImport("user32")] public static extern bool SetW
         };
         let out = Arc::new(StreamOut::start(a.net(), StreamInfo { id: 7, width: 0, height: 0, fps: 30, kbps: 10000, audio: false, ended: false }));
         ha.set_out(Some(out.clone()));
-        // Gelen kareler: HEVC mi? HEVC karesi VPS (0x40) ile, H.264 karesi SPS (0x67/0x27) ile başlar.
+        // Gelen anahtar kareler HEVC mi?
         let izle = |h: &Arc<VideoHub>, hevc: bool| {
             let v = Arc::new(Mutex::new(Vec::<bool>::new()));
             let k = v.clone();
             let rx = h.watch(a.my_id(), Cozebilen { hevc, av1: false }, Box::new(move |f: EncodedFrame| {
                 if f.key {
-                    let i = f.data.windows(3).position(|w| w == [0, 0, 1]).unwrap();
-                    k.lock().unwrap().push(matches!(f.data[i + 3], 0x40 | 0x42 | 0x46));
+                    k.lock().unwrap().push(Bicim::kareden(&f.data) == Bicim::Hevc);
                 }
             }));
             (rx, v)

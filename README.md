@@ -65,7 +65,7 @@ The app is kept simple, but the parts that decide call quality are all there:
 | Feature | What it does |
 |---|---|
 | **Opus** (48 kHz, fullband, 20 ms, VBR, complexity 10) | Far better than phone quality at low bandwidth (~40 kbps voice, ~80 kbps with redundancy while there is loss) |
-| **DeepFilterNet3 noise suppression** (CPU, 10 ms latency) | Removes background noise such as fans, traffic, hum, and keyboard and mouse clicks, without touching speech. Falls back to RNNoise if it can't start |
+| **DeepFilterNet3 noise suppression** (CPU, 10 ms latency) | Removes background noise such as fans, traffic, hum, and keyboard and mouse clicks, without touching speech |
 | **Echo cancellation** | You can talk over speakers: what they play is learned and removed from your microphone, so others don't hear themselves. With headphones the sound passes through untouched. Adds 2.7 ms |
 | **Automatic gain control (AGC) + limiter** | Raises quiet microphones to a standard level (~-18 dBFS). It adapts only while you speak, doesn't pump up noise, and never clips |
 | **Settings during the call** | Microphone, speakers, sound quality, noise suppression and automatic gain can be changed during the call; only the device that changed is reopened, the call keeps going |
@@ -175,24 +175,25 @@ Resource usage was a design goal:
 - Status is polled only during a call (5 times a second when connected, 2 while waiting). Polling **stops
   completely** when the window is minimized or hidden. Only changed values are written to the page (even
   rewriting the same text makes the browser do needless style and paint work).
-- Animations use only `transform`/`opacity` (composited on the GPU), and there are no blur effects.
+- Animations use only `transform`/`opacity` (the page isn't laid out again for them), and there are no blur effects.
 - WebView2 starts in a lightweight mode: GPU acceleration, background network traffic and browser features such
   as translation, SmartScreen and extensions are off, and the JavaScript engine runs in `lite-mode`. The GPU and
   network services run inside the main WebView2 process instead of separate ones (two fewer processes and
   ~20 MB less; the separate GPU process used CPU even when idle).
-- Measured (8-core laptop, private memory, app + all WebView2 processes):
+- Measured on Windows (laptop with 4 cores and 8 threads, memory as Task Manager shows it, app + all WebView2 processes):
 
   | State | Memory | CPU (of all cores) |
   |---|---|---|
-  | Start screen, idle | ~84 MB | ~0.1% |
-  | In a call, window open | ~95–100 MB | ~2% |
-  | In a call, minimized | ~94 MB | ~1.1–1.5% (almost all of it audio processing) |
+  | Start screen, idle | ~80 MB | ~0.1% |
+  | In a call, window open | ~90 MB | ~0.5–1.2% (more while people talk) |
+  | In a call, minimized | ~65 MB | ~0.6–0.7% (almost all of it audio processing) |
+  | Sharing a moving picture (720p60) | ~85–130 MB | ~2–3% |
+  | Watching a moving picture (720p60) | ~220 MB | ~5–8% |
 
-  **In the tray**, WebView2 is suspended and Windows takes its memory back. Measured (memory shown by Task Manager, start
-  screen): 113 MB with the window open, **11 MB** after 1 minute in the tray (105 MB without suspending). Calls, sounds
-  and streams aren't affected; the window picks up where it left off.
+  **In the tray**, WebView2 is suspended and Windows takes its memory back: **~14 MB** after 1 minute (~70 MB without
+  suspending). Calls, sounds and streams aren't affected; the window picks up where it left off.
 
-  The audio engine itself takes ~9 MB and stays flat during long calls. The window opens in ~0.3 s and the
+  A call adds ~10 MB, and memory stays flat during long calls. The window opens in ~0.3 s and the
   connection code is ready in ~1 s.
 - Keyboard: **M** mute, **+ / -** volume, **E** next voice effect (**Shift+E** previous).
 - Voice effects use 0.1–0.8% of one core (the pitch search is written to be SIMD-friendly, window functions come
@@ -548,7 +549,8 @@ Maximum per viewer:
   (Test: full-screen game simulation, 1080p120: viewers got 0 frames/s before, 60 now.)
 - **In the tray and while gaming:** Windows can slow down apps that are hidden or in the background. The audio
   threads run in Windows' audio class (MMCSS), the app opts out of efficiency throttling, and streaming gets high
-  GPU priority.
+  GPU priority. On Linux, audio and streaming threads get a higher CPU priority from RealtimeKit (`rtkit`), which common
+  desktops install with their sound server; without it they run at normal priority.
 - **Video isn't relayed through another member.** If a viewer can't connect directly to the streamer (some
   routers), no video arrives and the window says so; voice and chat continue through the relay. Video used to
   go through the relaying member's internet and ruin their audio. File transfers are also limited to ~1.5 Mbps
@@ -567,6 +569,8 @@ Maximum per viewer:
   **Microsoft Edge WebView2** process, not this app. The viewer window's top bar shows where decoding happens
   ("graphics card" or "CPU"). Measured on this computer while encoding 1080p120: Video Decode engine ~35%,
   Video Processing ~16%, 3D only ~4%.
+- While you watch, the screen doesn't turn off by itself (on Linux this needs a desktop that lets apps ask for it, such as
+  GNOME or KDE Plasma).
 - Latency on a good network is about 100–200 ms. If there's loss, missing chunks are requested again; if they
   can't be recovered, the viewer asks for a keyframe and the picture recovers after a short pause (corrupted or
   green frames are never shown).
@@ -581,8 +585,9 @@ in CBR mode) → each frame is split into 1120-byte chunks and sent at evenly sp
 (pacing, bursts of at most ~5 ms). The image never goes through the CPU. Each chunk carries its send time; every
 250 ms the viewer reports loss and how much extra delay it sees compared to the path's minimum (queuing delay).
 The streamer sets the bit rate for the worst viewer (lower it if the queue exceeds 60 ms, raise it slowly below
-35 ms with no loss). Missing chunks are requested with NACKs. The viewer window decodes frames on the graphics card
-with WebView2's **WebCodecs** decoder. Unlike the main window, it runs in a separate WebView2 environment with the
+35 ms with no loss). Missing chunks are requested with NACKs. The viewer window gets the frames through shared memory,
+decodes them on the graphics card with WebView2's **WebCodecs** decoder and shows them in a video element, so they reach
+the screen without using the card's 3D engine. Unlike the main window, it runs in a separate WebView2 environment with the
 GPU enabled. Computer audio is captured with WASAPI *process loopback* (excluding the app's own process tree),
 encoded in stereo with Opus (128 kbps; 96 kbps in Ghost rooms) and sent only to viewers. While nobody is watching,
 the screen isn't captured or encoded at all. There are no periodic keyframes; they are sent only when a viewer needs
@@ -597,11 +602,12 @@ each other. The differences:
 - **Wayland:** apps can't see screens or windows, so your desktop asks in its own window what to share. This needs
   `xdg-desktop-portal` with PipeWire (GNOME, KDE Plasma and wlroots desktops have it).
 - **Encoding:** VA-API (Intel, AMD) or NVENC (NVIDIA) if GStreamer offers it, otherwise H.264 on the processor (x264 or
-  OpenH264; 1080p60 takes a few CPU cores, so choose a lower quality on weak computers). HEVC and AV1 can only be chosen
+  OpenH264; 1080p60 takes about one CPU core, so choose a lower quality on weak computers). HEVC and AV1 can only be chosen
   if the graphics card encodes them. The AppImage carries an older GStreamer that can't use NVENC with recent NVIDIA drivers,
   so it encodes on the processor there; with the `.deb` on a current distribution NVENC works.
-- **Watching:** H.264 always works with the AppImage. The `.deb` uses your system's GStreamer; if there is no picture,
-  install `gstreamer1.0-libav`. HEVC needs the same package or a card that decodes it. AV1 needs the `vaav1dec` or
+- **Watching:** GStreamer decodes the stream (on the graphics card through VA-API if it can, otherwise on the processor)
+  and GOS draws the picture itself, so no 3D graphics are needed; it also runs well in a virtual machine. H.264 always works
+  with the AppImage. The `.deb` uses your system's GStreamer; if there is no picture, install `gstreamer1.0-libav`. HEVC needs the same package or a card that decodes it. AV1 needs the `vaav1dec` or
   `dav1ddec` decoder.
 - **Computer audio** needs PulseAudio or PipeWire (every common desktop has one of them). Each playing program is captured
   separately, except GOS itself.
@@ -741,11 +747,11 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
   `gpu.rs` (screens, Direct3D 11, NV12 conversion), `capture.rs` (Windows Graphics Capture), `encoder.rs`
   (Media Foundation hardware H.264 / HEVC / AV1), `pipeline.rs` (capture → convert → encode → send), `loopback.rs` (computer audio), `anlik.rs` (screenshots), `kayit.rs` (screen recording to MP4),
   `pencere.rs` (windows that can be shared), `linux/` the same modules for Linux: `gst.rs` (GStreamer, loaded at run time),
-  `x11.rs` (X11 capture and shortcuts), `portal.rs` (Wayland: xdg-desktop-portal and PipeWire), `ses.rs` (computer audio),
+  `renk.rs` (BGRx → NV12 conversion), `cozucu.rs` (decoding for the viewer window), `x11.rs` (X11 capture and shortcuts), `portal.rs` (Wayland: xdg-desktop-portal and PipeWire), `ses.rs` (computer audio),
   `mod.rs` (`VideoHub`: who is streaming, who is watching)
 - `src/main.rs`: the command-line version
-- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/sponsor.rs` signed sponsor list, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` ringing window, `src/veri.rs` the user's data file, `src/gecmis.rs` recording chat history, `src/otobaslat.rs` starting with Windows, `src/kurulum.rs` the copy installed by GOS-Setup.exe, `src/yayin.rs` screen sharing commands, `src/anlik.rs` screenshot and recording shortcuts (`kisayol_win.rs` and `kisayol_linux.rs` for each system), `ui/` HTML/CSS/JS;
-  `ui/izle.*` the stream viewer window (`ui/webkit.js` converts frames for WebKitGTK), `ui/i18n.js` translations)
+- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/sponsor.rs` signed sponsor list, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` ringing window, `src/veri.rs` the user's data file, `src/gecmis.rs` recording chat history, `src/otobaslat.rs` starting with Windows, `src/kurulum.rs` the copy installed by GOS-Setup.exe, `src/yayin.rs` screen sharing commands (`src/halka.rs` hands the frames to the Windows viewer, `src/sahne.rs` decodes and draws them on Linux), `src/cizim.rs` drawing the Linux windows without OpenGL, `src/muzik.rs` background music, `src/anlik.rs` screenshot and recording shortcuts (`kisayol_win.rs` and `kisayol_linux.rs` for each system), `ui/` HTML/CSS/JS;
+  `ui/izle.*` the stream viewer window, `ui/i18n.js` translations)
 - `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono microphone, stereo output
 - `src/codec.rs`: Opus encoder/decoder settings
 - `src/jitter.rs`: adaptive jitter buffer, recovery from redundancy
@@ -753,13 +759,15 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/plc.rs`: packet loss concealment (pitch repetition + smooth transitions)
 - `src/agc.rs`: automatic gain control and soft limiter
 - `src/cue.rs`: app sounds (notification sounds generated in code, mixed into the call's speaker output)
+- `src/fon.rs`: speaker output for the background music (`gui/src/muzik.rs` decodes and mixes it)
 - `src/voice/`: voice changer: `psola.rs` (pulse-aligned TD-PSOLA with target pitch), `pitch.rs` (pitch detector),
   `vocoder.rs` (LPC vocoder: robot, 8-bit, whisper), `fx.rs` (filters, FDN reverb, walkie-talkie squelch…), `mod.rs` (effect recipes)
 - `src/yanki.rs`: echo cancellation: clock matching between microphone and speaker, partitioned-block frequency-domain
   Kalman filter, residual echo suppressor
-- `src/denoise.rs`: DeepFilterNet3 noise suppression (its licenses are in the `lisanslar/` folder). `build.rs` and
-  `src/yarim.rs` embed the model with 16-bit weights, which halves its size (output differs by −81 dB).
-  The model sleeps while there is no sound above the room noise
+- `src/dfn.rs`, `src/denoise.rs`: DeepFilterNet3 noise suppression (its licenses are in the `lisanslar/` folder).
+  The network runs on our own inference code with 8-bit weights: same speech quality as the original (within 0.2 dB)
+  for about a quarter of its CPU time. It sleeps while there is no sound above the room noise. `src/dfn3ll.bin` is
+  made from the published model by `araclar/gurultu_modeli.py`
 - `paketle.ps1`: builds and prepares the folder to send
 - `kurulum/gos.nsi`: the installer, GOS-Setup.exe (NSIS)
 - `src/resample.rs`: windowed-sinc sample rate converter (distortion below −70 dB)

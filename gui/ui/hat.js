@@ -143,19 +143,24 @@ function hatCiz(d) {
   hatGorusme(d);
 }
 
+/** "Aranıyor" kutusu; çalarken telefon simgesi titrer. */
+function hatKutu(gorunsun, caliyor) {
+  setHidden($("hat-cagri"), !gorunsun);
+  yanip($("hat-cagri").firstElementChild, Boolean(gorunsun && caliyor));
+}
+
 /** Görüşme ekranında aramanın durumu; sonuç olumsuzsa görüşme kendiliğinden kapanır. */
 function hatGorusme(d) {
-  const kutu = $("hat-cagri");
   const a = d.arama;
   const giden = inCall && room && room.hat === "giden";
   const gorunsun = giden && a && !room.gordu && a.durum !== "acti";
-  setHidden(kutu, !gorunsun);
+  hatKutu(gorunsun, a && ["araniyor", "caliyor"].includes(a.durum));
   if (!giden || !a) return;
   if (a.ad && room.ad !== a.ad && !room.gordu) {
     room.ad = a.ad;
     putRaw(ui.odaAd, a.ad);
   }
-  kutu.dataset.durum = a.durum;
+  $("hat-cagri").dataset.durum = a.durum;
   put($("hat-cagri-yazi"), HAT_ARAMA[a.durum] || "");
   if (a.durum === hat.sonDurum) return;
   hat.sonDurum = a.durum;
@@ -175,7 +180,7 @@ function hatGorusme(d) {
 function hatKisiler(kisiler) {
   if (!room || !room.hat) return;
   if (kisiler.some((k) => k.durum === "bagli" || k.durum === "aktarmali")) {
-    if (!room.gordu) { room.gordu = true; setHidden($("hat-cagri"), true); }
+    if (!room.gordu) { room.gordu = true; hatKutu(false); }
   } else if (room.gordu && !kisiler.length && !room.bitiyor) {
     room.bitiyor = true;
     toast(t("{0} görüşmeden ayrıldı.", room.ad));

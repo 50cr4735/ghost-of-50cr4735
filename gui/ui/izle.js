@@ -1,22 +1,20 @@
 "use strict";
-// Ekran paylaşımı izleme penceresi: kareleri arka uçtan toplu çeker, WebCodecs ile (ekran kartında) çözer,
-// her ekran yenilemesinde en son kareyi çizer. Gecikme için tampon yok: geride kalınırsa anahtar kareye atlanır.
+// Ekran paylaşımı izleme penceresi. Windows: kareleri arka uçtan alır, WebCodecs ile (ekran kartında) çözer ve en yenisini
+// gösterir; gecikme için tampon yok, geride kalınırsa anahtar kareye atlanır. Linux: kareleri arka uç çözüp sayfanın
+// altına çizer (gui/src/sahne.rs); saydam sayfa yalnızca denetimleri ve durumu gösterir.
 
 const invoke = window.__TAURI__.core.invoke;
 const win = window.__TAURI__.window.getCurrentWindow();
 const $ = (id) => document.getElementById(id);
-/** WebKitGTK: kareler webkit.js ile MP4 düzenine çevrilir; neyin çözülebildiğini GStreamer bilir (yayin_cozulebilen) */
+/** Linux: görüntüyü arka uç çizer */
 const LINUX = !!window.GOS_LINUX;
-const canvas = $("ekran");
-const g = canvas.getContext("2d", { alpha: false, desynchronized: true });
+const video = $("ekran");
+if (LINUX) document.documentElement.classList.add("yerel");
 
 let dec = null;
 let codec = "";
 let boyut = ""; // çözücünün ayarlandığı HEVC boyutu
-let baslik; // Linux: çözücünün ayarlandığı dizi başlıkları
 let waitKey = true;
-let pending = null;
-let drawing = false;
 let alive = true;
 let ended = false;
 let shown = false;
@@ -24,12 +22,40 @@ let info = null;
 const stat = { frames: 0, bytes: 0, t: performance.now() };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+let sonDurum = "";
 function status(text, done = false) {
+  if (text === sonDurum && !$("durum").hidden) return;
+  sonDurum = text;
   $("durum-metin").textContent = text;
   $("durum").classList.toggle("bitti", done);
   $("durum").hidden = false;
   shown = false;
+  ustBildir();
 }
+
+// Linux: arka uç görüntünün üstüne sayfanın ne kadarını çizecek: durum yazısı görünürken tamamını, denetimler
+// görünürken üst şeridi, yoksa hiçbirini. Denetimler kaybolurken (.25 sn) şerit çizilmeye devam eder.
+let sonUst = null;
+let ustZaman = 0;
+function ustBildir() {
+  if (!LINUX) return;
+  const boy = !$("durum").hidden ? -1 : document.body.classList.contains("gizli") ? 0 : Math.ceil($("ust").getBoundingClientRect().bottom);
+  clearTimeout(ustZaman);
+  const gonder = (b) => {
+    if (b === sonUst) return;
+    sonUst = b;
+    invoke("yayin_ust", { boy: b }).catch(() => {});
+  };
+  if (boy === 0 && sonUst) ustZaman = setTimeout(gonder, 300, 0);
+  else gonder(boy);
+}
+// Linux: durum yazısı görünürken ilk kare çizilince arka uç haber verir.
+window.goruntuGeldi = () => {
+  if (shown) return;
+  shown = true;
+  $("durum").hidden = true;
+  ustBildir();
+};
 
 // HEVC SPS'i (NAL başlığından sonrası) → çözücü kimliği (hev1.<profil>.<uyumluluk>.<kademe+düzey>.<kısıtlar>) ve
 // görünen boyut (kodlanan görüntü 8'in katına tamamlanır; fazlalık yeşil görünür, çizerken kırpılır).
@@ -149,12 +175,8 @@ if (LINUX) {
 }
 const turOf = (c) => (c.startsWith("hev1") ? "hevc" : c.startsWith("av01") ? "av1" : "");
 
-// WebKitGTK `isConfigSupported`a her biçim için "evet" diyor.
-const linuxCozer = LINUX && invoke("yayin_cozulebilen").then(([h264, hevc, av1]) => ({ h264, hevc, av1 })).catch(() => ({ h264: true, hevc: false, av1: false }));
-
 /** Bu bilgisayar `tur` biçimini (4K) çözebiliyor mu? Çözemeyenler yayıncıya gösterilir. */
 async function cozebilir(tur) {
-  if (LINUX) return (await linuxCozer)[tur];
   const ivme = TURLER[tur].donanim ? ["prefer-hardware"] : ["prefer-hardware", "no-preference"];
   for (const hardwareAcceleration of ivme) {
     try {
@@ -208,12 +230,6 @@ function cozucuHata() {
 // Chromium HEVC'nin boyutunu akıştan okumuyor: söylenmezse 1280×720 varsayıp büyük görüntünün yalnızca o köşesini
 // gösteriyor. Bu yüzden boyut ayarda verilir, değişince çözücü yeniden ayarlanır.
 async function configFor(c) {
-  if (LINUX) {
-    if (!(await linuxCozer)[turOf(c) || "h264"]) return null;
-    const cfg = { codec: c, optimizeForLatency: true, description: baslik };
-    if (gorunen) [cfg.codedWidth, cfg.codedHeight] = gorunen;
-    return cfg;
-  }
   for (const hardwareAcceleration of ["prefer-hardware", "no-preference"]) {
     const cfg = { codec: c, optimizeForLatency: true, hardwareAcceleration };
     if (gorunen) [cfg.codedWidth, cfg.codedHeight] = gorunen;
@@ -233,37 +249,148 @@ function newDecoder() {
 
 // Çözücü hata verdi: baştan kur, yayıncıdan anahtar kare iste.
 function resync() {
+  if (LINUX) return;
   waitKey = true;
   newDecoder();
   invoke("yayin_anahtar").catch(() => {});
 }
 
-function onFrame(f) {
-  if (pending) pending.close();
-  pending = f;
-  stat.frames++;
-  cikan++;
-  if (!drawing) { drawing = true; requestAnimationFrame(draw); }
+// Çözülen kareler bir medya izinden <video> öğesine verilir: ekran kartının video yolundan, 3B motoruna uğramadan ekrana
+// gider. Tuvale çizmek izleme süreçlerinin işlemci yükünü üçte birden çok artırıyordu (ölçüldü); yalnızca iz yoksa kullanılır.
+let kareBoy = [0, 0]; // son karenin [en, boy]u
+let iz = null;
+let tuval = null;
+let bekleyen = null; // tuvale çizilmek üzere
+if (!LINUX && window.MediaStreamTrackGenerator) {
+  const uretec = new MediaStreamTrackGenerator({ kind: "video" });
+  iz = uretec.writable.getWriter();
+  video.srcObject = new MediaStream([uretec]);
 }
 
-function draw() {
-  drawing = false;
-  const f = pending;
-  pending = null;
-  if (!f) return;
+function onFrame(f) {
+  stat.frames++;
+  cikan++;
   // HEVC'de çözücü görünen boyutu bildirmiyor (varsayılan 1280×720) ve kodlama fazlalığını kırpmıyor: boyut SPS'ten alınır.
-  const v = f.visibleRect;
-  let en = v.width, boy = v.height;
+  const { x, y, width, height } = f.visibleRect;
+  let en = width, boy = height;
   if (gorunen && codec.startsWith("hev1") && en >= gorunen[0] && en - gorunen[0] < 64 && boy >= gorunen[1] && boy - gorunen[1] < 64) [en, boy] = gorunen;
-  if (canvas.width !== en || canvas.height !== boy) {
-    canvas.width = en;
-    canvas.height = boy;
+  if (en !== width || boy !== height || en !== f.displayWidth || boy !== f.displayHeight) {
+    try {
+      const k = new VideoFrame(f, { visibleRect: { x, y, width: en, height: boy }, displayWidth: en, displayHeight: boy });
+      f.close();
+      f = k;
+    } catch {}
   }
-  g.drawImage(f, 0, 0, (f.displayWidth * en) / v.width, (f.displayHeight * boy) / v.height, 0, 0, en, boy);
-  f.close();
+  kareBoy = [en, boy];
+  if (iz) iz.write(f).catch(() => { f.close(); iz = null; });
+  else {
+    if (bekleyen) bekleyen.close();
+    else requestAnimationFrame(ciz);
+    bekleyen = f;
+  }
   if (!shown) { shown = true; $("durum").hidden = true; }
 }
 
+function ciz() {
+  if (!tuval) {
+    tuval = document.createElement("canvas");
+    tuval.id = video.id;
+    video.replaceWith(tuval);
+  }
+  if (tuval.width !== kareBoy[0] || tuval.height !== kareBoy[1]) [tuval.width, tuval.height] = kareBoy;
+  tuval.getContext("2d", { alpha: false, desynchronized: true }).drawImage(bekleyen, 0, 0, ...kareBoy);
+  bekleyen.close();
+  bekleyen = null;
+}
+
+/** Gelen kareyi çözücüye verir (anahtar karede gerekirse çözücüyü yeni biçime ayarlar). */
+async function kare(data, key, ts) {
+  stat.bytes += data.length;
+  if (ended) {
+    ended = false;
+    document.body.classList.remove("bitti");
+    status("Görüntü bekleniyor…");
+    video.play().catch(() => {});
+  }
+  if (key) {
+    const c = codecOf(data);
+    const tur = c ? turOf(c) : "";
+    if (info.ben && tur && !cozer[tur]) {
+      waitKey = true;
+      codec = "";
+      return status(t("Yayının {0} ile gidiyor ama bu bilgisayar bu biçimi çözemiyor. {0} çözebilen izleyiciler yayını görüyor.", TURLER[tur].ad), true);
+    }
+    if (c && (c !== codec || String(gorunen) !== boyut || dec.state !== "configured")) {
+      const cfg = await configFor(c);
+      if (!cfg) {
+        if (tur) {
+          // Eski sürüm yayıncılar HEVC'de bu bildirimle H.264'e döner.
+          if (cozer[tur]) bicimYok(tur);
+          waitKey = true;
+          codec = "";
+          return status(TURLER[tur].yok);
+        }
+        return status(`Bu bilgisayar bu yayını çözemiyor (${c}). Windows ve Microsoft Edge WebView2 güncel mi?`, true);
+      }
+      if (dec.state === "closed") newDecoder();
+      dec.configure(cfg);
+      codec = c;
+      boyut = String(gorunen);
+      decodeOn = cfg.hardwareAcceleration === "prefer-hardware" ? "gpu" : "cpu";
+    }
+    if (codec) waitKey = false;
+  }
+  if (waitKey || !codec) return;
+  // Ağ takılması sonrası birikmiş kareler bir anda gelir; çözücü bunları gösterilenden hızlı çözüp yetişir (yalnızca
+  // en yenisi çizilir). Ancak ~1 sn birikirse yetişemiyor demektir: elindekileri göstermeyi sürdürürken yayıncıdan
+  // anahtar kare istenir ve ona atlanır (çözücüyü yeniden kurmak görüntüyü daha uzun keserdi).
+  if (!key && dec.decodeQueueSize > Math.max(30, (info && info.fps) || 60)) {
+    waitKey = true;
+    invoke("yayin_anahtar").catch(() => {});
+    return;
+  }
+  try {
+    dec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: ts * 1000, data }));
+    if (!verilen++) ilkVerilen = performance.now();
+  } catch {
+    cozucuHata();
+  }
+}
+
+// WebView2: kareler sayfayla paylaşılan bellekten okunur (düzeni: gui/src/halka.rs); "k" iletisi yeni kare geldiğini
+// söyler. Her kare için istek yapmak, kareyi çözüp çizmekten çok işlemci harcıyordu.
+let halka = null;
+let okunuyor = false;
+async function halkaOku() {
+  if (!halka || !dec || okunuyor) return;
+  okunuyor = true;
+  const { u, tampon, kayit, veri } = halka;
+  try {
+    while (halka.okunan !== u[0]) {
+      const k = 4 + (halka.okunan % kayit) * 4;
+      await kare(new Uint8Array(tampon, veri + u[k], u[k + 1]), u[k + 2] === 1, u[k + 3]);
+      halka.okunan = (halka.okunan + 1) >>> 0;
+      u[1] = halka.okunan;
+    }
+  } finally {
+    okunuyor = false;
+  }
+  if (u[2]) { // yetişemedik, yer kalmadığı için kareler atlandı
+    u[2] = 0;
+    invoke("yayin_anahtar").catch(() => {});
+  }
+}
+if (window.chrome && chrome.webview) {
+  chrome.webview.addEventListener("sharedbufferreceived", (e) => {
+    const tampon = e.getBuffer();
+    const { kayit, veri } = e.additionalData;
+    halka = { tampon, kayit, veri, u: new Uint32Array(tampon, 0, 4 + kayit * 4), okunan: 0 };
+    halkaOku();
+  });
+  chrome.webview.addEventListener("message", (e) => { if (e.data === "k") halkaOku(); });
+}
+
+// Eski WebView2: kareler istekle alınır.
 async function loop() {
   while (alive) {
     let buf;
@@ -273,139 +400,105 @@ async function loop() {
       await sleep(500);
       continue;
     }
-    const st = buf[0];
-    if (st === 2) {
-      status("Görüşme bitti.", true);
-      document.body.classList.add("bitti");
-      return;
-    }
-    if (st === 1 && buf.length === 1) {
-      if (!ended) {
-        ended = true;
-        document.body.classList.add("bitti");
-        status("Yayın sona erdi. Yeniden başlarsa burada görünecek.", true);
-        resync();
-      }
-      continue;
-    }
-    if (st === 3 && buf.length === 1) {
-      status("Yayıncıyla doğrudan bağlantı kurulamadı. Görüntü, başka bir üyenin internetini doldurup onun sesini bozmasın diye aracı üzerinden gönderilmiyor. Sesli görüşme aracı üzerinden sürüyor; bağlantı kurulunca görüntü kendiliğinden gelir.");
-      continue;
-    }
-    if (ended) {
-      ended = false;
-      document.body.classList.remove("bitti");
-      status("Görüntü bekleniyor…");
-    }
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    let i = 1;
-    while (i + 9 <= buf.length) {
+    for (let i = 0; i + 9 <= buf.length;) {
       const len = dv.getUint32(i);
-      const key = buf[i + 4] === 1;
-      const ts = dv.getUint32(i + 5);
-      const data = buf.subarray(i + 9, i + 9 + len);
+      await kare(buf.subarray(i + 9, i + 9 + len), buf[i + 4] === 1, dv.getUint32(i + 5));
       i += 9 + len;
-      stat.bytes += len;
-      if (key) {
-        const c = codecOf(data);
-        const tur = c ? turOf(c) : "";
-        if (info.ben && tur && !cozer[tur]) {
-          waitKey = true;
-          codec = "";
-          status(t("Yayının {0} ile gidiyor ama bu bilgisayar bu biçimi çözemiyor. {0} çözebilen izleyiciler yayını görüyor.", TURLER[tur].ad), true);
-          continue;
-        }
-        let ayni = true;
-        if (LINUX && c) {
-          let y;
-          try { y = webkitKare.baslik(data, c); } catch { continue; }
-          ayni = String(y) === String(baslik);
-          baslik = y;
-        }
-        if (c && (!ayni || c !== codec || String(gorunen) !== boyut || dec.state !== "configured")) {
-          const cfg = await configFor(c);
-          if (!cfg) {
-            if (tur) {
-              // Eski sürüm yayıncılar HEVC'de bu bildirimle H.264'e döner.
-              if (cozer[tur]) bicimYok(tur);
-              waitKey = true;
-              codec = "";
-              status(TURLER[tur].yok);
-              continue;
-            }
-            status(LINUX ? "Bu bilgisayarda H.264 çözücü yok. GStreamer'ın libav eklentisini (gstreamer1.0-libav) kurup GOS'u yeniden aç."
-              : `Bu bilgisayar bu yayını çözemiyor (${c}). Windows ve Microsoft Edge WebView2 güncel mi?`, true);
-            continue;
-          }
-          if (dec.state === "closed") newDecoder();
-          dec.configure(cfg);
-          codec = c;
-          boyut = String(gorunen);
-          decodeOn = LINUX ? "" : cfg.hardwareAcceleration === "prefer-hardware" ? "gpu" : "cpu"; // WebKitGTK nerede çözdüğünü söylemez
-        }
-        if (codec) waitKey = false;
-      }
-      if (waitKey || !codec) continue;
-      // Ağ takılması sonrası birikmiş kareler bir anda gelir; çözücü bunları gösterilenden hızlı çözüp yetişir (yalnızca
-      // en yenisi çizilir). Ancak ~1 sn birikirse yetişemiyor demektir: elindekileri göstermeyi sürdürürken yayıncıdan
-      // anahtar kare istenir ve ona atlanır (çözücüyü yeniden kurmak görüntüyü daha uzun keserdi).
-      if (!key && dec.decodeQueueSize > Math.max(30, (info && info.fps) || 60)) {
-        waitKey = true;
-        invoke("yayin_anahtar").catch(() => {});
-        continue;
-      }
-      try {
-        dec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: ts * 1000, data: LINUX ? webkitKare.kare(data, codec) : data }));
-        if (!verilen++) ilkVerilen = performance.now();
-      } catch {
-        cozucuHata();
-      }
     }
   }
 }
 
-// Ölçüm: gelen kare hızı ve veri hızı
-setInterval(() => {
+// Linux: arka ucun çözücüsünün durumu ve ölçümleri (gui/src/sahne.rs)
+let linuxBicim = "";
+function linuxCozum(c) {
+  stat.frames = c.kare;
+  stat.bytes = c.bayt;
+  decodeOn = c.bicim ? (c.kart ? "gpu" : "cpu") : "";
+  linuxBicim = c.bicim;
+  if (c.bayt && ended) {
+    ended = false;
+    document.body.classList.remove("bitti");
+    status("Görüntü bekleniyor…");
+  }
+  const tur = c.yok === "h264" ? "" : c.yok;
+  if (c.yok) {
+    status(info.ben && tur ? t("Yayının {0} ile gidiyor ama bu bilgisayar bu biçimi çözemiyor. {0} çözebilen izleyiciler yayını görüyor.", TURLER[tur].ad)
+      : tur ? TURLER[tur].yok : "Bu bilgisayarda H.264 çözücü yok. GStreamer'ın libav eklentisini (gstreamer1.0-libav) kurup GOS'u yeniden aç.", true);
+  }
+}
+
+// Saniyede bir: gelen kare hızı ve veri hızı, yayının durumu.
+let tazeleniyor = false;
+setInterval(async () => {
+  if (!info || tazeleniyor || !alive) return;
+  tazeleniyor = true;
+  const b = await invoke("yayin_bilgi").catch(() => null);
+  tazeleniyor = false;
   if (turOf(codec) && verilen > 30 && cikan === 0 && performance.now() - ilkVerilen > 4000) bicimYok(turOf(codec));
+  if (b && b.cozum) linuxCozum(b.cozum);
   const now = performance.now();
   const s = (now - stat.t) / 1000;
   const fps = Math.round(stat.frames / s);
   const mbps = (stat.bytes * 8) / s / 1e6;
+  const bosta = !stat.bytes;
   stat.frames = 0; stat.bytes = 0; stat.t = now;
-  $("olcum").textContent = ended ? "" : `${fps} FPS · ${mbps.toFixed(1)} Mbps` + (decodeOn === "gpu" ? " · ekran kartı" : decodeOn === "cpu" ? " · işlemci" : "") + (turOf(codec) ? ` · ${TURLER[turOf(codec)].ad}` : codec ? " · H.264" : "");
+  const ad = LINUX ? linuxBicim : turOf(codec) ? TURLER[turOf(codec)].ad : codec ? "H.264" : "";
+  $("olcum").textContent = ended ? "" : `${fps} FPS · ${mbps.toFixed(1)} Mbps` + (decodeOn === "gpu" ? " · ekran kartı" : decodeOn === "cpu" ? " · işlemci" : "") + (ad ? ` · ${ad}` : "");
   $("olcum").title = decodeOn === "cpu"
     ? "Görüntü işlemciyle çözülüyor (ekran kartı bu biçimi çözemiyor). Yüksek çözünürlükte bilgisayarı yorabilir; daha düşük kalite iste."
     : LINUX ? "Gelen kare hızı ve veri hızı" : "Gelen kare hızı ve veri hızı. Görüntü ekran kartıyla çözülüyor (Görev Yöneticisi'nde GPU → \"Video Decode\" grafiği).";
-  if (canvas.width > 2) $("bicim").textContent = `${canvas.width}×${canvas.height}` + (info && info.fps ? ` · en fazla ${info.fps} FPS` : "");
-  bilgiTazele();
+  const [en, boy] = LINUX ? [b ? b.genislik : 0, b ? b.yukseklik : 0] : kareBoy;
+  if (en > 2) $("bicim").textContent = `${en}×${boy}` + (info.fps ? ` · en fazla ${info.fps} FPS` : "");
+  if (b) durumIsle(b, bosta);
 }, 1000);
 
-// Yayıncı kare hızını ya da sesi değiştirip yayını yeniden başlatabilir: pencere açıkken bilgiler güncel kalsın.
-let tazeleniyor = false;
-async function bilgiTazele() {
-  if (!info || tazeleniyor) return;
-  tazeleniyor = true;
-  try {
-    const b = await invoke("yayin_bilgi");
-    if (b) {
-      info.fps = b.fps;
-      if (!info.ben && b.ses !== info.ses) {
-        info.ses = b.ses;
-        $("ses-kutu").hidden = !b.ses;
-        if (b.ses) applyVol();
-      }
+// Yayın bitmiş olabilir; yayıncı kare hızını ya da sesi değiştirip yayını yeniden başlatabilir. `bosta`: son saniyede
+// hiç kare gelmedi.
+function durumIsle(b, bosta) {
+  if (b.durum === "bitti") {
+    alive = false;
+    document.body.classList.add("bitti");
+    status("Görüşme bitti.", true);
+  } else if (b.durum === "yok" && bosta && !ended) {
+    ended = true;
+    document.body.classList.add("bitti");
+    status("Yayın sona erdi. Yeniden başlarsa burada görünecek.", true);
+    video.pause(); // son kare kalır; her ekran yenilemesinde yeni kare aranmaz
+    resync();
+  } else if (b.durum === "dolayli" && bosta) {
+    status("Yayıncıyla doğrudan bağlantı kurulamadı. Görüntü, başka bir üyenin internetini doldurup onun sesini bozmasın diye aracı üzerinden gönderilmiyor. Sesli görüşme aracı üzerinden sürüyor; bağlantı kurulunca görüntü kendiliğinden gelir.");
+  }
+  if (b.fps) {
+    info.fps = b.fps;
+    if (!info.ben && b.ses !== info.ses) {
+      info.ses = b.ses;
+      $("ses-kutu").hidden = !b.ses;
+      if (b.ses) applyVol();
     }
-  } catch {}
-  tazeleniyor = false;
+  }
 }
+
+// Sayfa görünmüyorken (simge durumunda, başka pencerelerin arkasında) görüntü istenmez, yayının sesi sürer. Kısa
+// pencere geçişlerinde akış kesilmesin diye biraz beklenir.
+let gizli = false;
+let gizliZaman = 0;
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(gizliZaman);
+  const bildir = (g) => { gizli = g; invoke("yayin_gizli", { gizli: g }).catch(() => {}); };
+  if (document.hidden) gizliZaman = setTimeout(bildir, 3000, true);
+  else if (gizli) bildir(false);
+});
 
 // ── Denetimler ───────────────────────────────────────────────
 let hideTimer = 0;
 function wake() {
   document.body.classList.remove("gizli");
+  ustBildir();
   clearTimeout(hideTimer);
   hideTimer = setTimeout(() => {
     if (!$("ust").matches(":hover")) document.body.classList.add("gizli");
+    ustBildir();
   }, 2500);
 }
 document.addEventListener("mousemove", wake);
@@ -418,7 +511,7 @@ async function toggleFull() {
   $("tam").title = full ? "Tam ekrandan çık (Esc)" : "Tam ekran (F ya da çift tıkla)";
 }
 $("tam").addEventListener("click", toggleFull);
-canvas.addEventListener("dblclick", toggleFull);
+document.addEventListener("dblclick", (e) => { if (!$("ust").contains(e.target)) toggleFull(); });
 $("kapat").addEventListener("click", () => win.close());
 
 let vol = Number(window.GOS_YAYIN_SES ?? 100);
@@ -461,15 +554,14 @@ document.addEventListener("keydown", async (e) => {
 });
 
 (async () => {
-  if (typeof VideoDecoder === "undefined") {
-    status(LINUX ? "Bu bilgisayardaki WebKitGTK sürümü video çözmeyi desteklemiyor. Sistemini güncelle ya da GOS'un AppImage sürümünü kullan."
-      : "Bu bilgisayardaki WebView2 sürümü video çözmeyi desteklemiyor. Microsoft Edge WebView2'yi güncelle.", true);
+  if (!LINUX && typeof VideoDecoder === "undefined") {
+    status("Bu bilgisayardaki WebView2 sürümü video çözmeyi desteklemiyor. Microsoft Edge WebView2'yi güncelle.", true);
     return;
   }
   try {
-    [cozer.hevc, cozer.av1] = await Promise.all([cozebilir("hevc"), cozebilir("av1")]);
+    if (!LINUX) [cozer.hevc, cozer.av1] = await Promise.all([cozebilir("hevc"), cozebilir("av1")]);
     info = await invoke("yayin_izle", { hevc: cozer.hevc, av1: cozer.av1 });
-    for (const tur of Object.keys(cozer)) if (!cozer[tur]) yenidenSor(tur);
+    if (!LINUX) for (const tur of Object.keys(cozer)) if (!cozer[tur]) yenidenSor(tur);
   } catch (e) {
     status(String(e), true);
     return;
@@ -481,8 +573,10 @@ document.addEventListener("keydown", async (e) => {
   if (info.ses) applyVol();
   status(info.genislik ? "Görüntü bekleniyor…" : "Yayın bekleniyor…");
   wake();
+  if (LINUX) return;
   newDecoder();
-  loop();
+  if (info.halka) halkaOku();
+  else loop();
 })();
 
 window.addEventListener("beforeunload", () => { alive = false; });

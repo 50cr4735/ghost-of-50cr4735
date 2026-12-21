@@ -1,4 +1,4 @@
-"""Fon müziklerini üretir: gui/ui/ses/ altında giris.ogg (açılış müziğinin devamı), normal.ogg (huzurlu)
+"""Fon müziklerini üretir: gui/ses/ altında giris.ogg (açılış müziğinin devamı), normal.ogg (huzurlu)
 ve ghost.ogg (karanlık, gizemli).
 
 Müzik bütünüyle burada hesaplanır; kayıt ya da başkasının eseri kullanılmaz. Derlemek için gerekmez,
@@ -213,7 +213,7 @@ def yaz(ad, y, hedef_db):
     y = np.tanh(y / 0.7) * 0.7
     p = int(PAY * SR)
     dosya = np.concatenate([y[:, -p:], y, y[:, :p]], axis=1).T
-    yol = Path(__file__).resolve().parent.parent / "gui/ui/ses" / f"{ad}.ogg"
+    yol = Path(__file__).resolve().parent.parent / "gui/ses" / f"{ad}.ogg"
     yol.parent.mkdir(exist_ok=True)
     sf.write(yol, dosya, SR, format="OGG", subtype="OPUS", compression_level=0.86)
     print(f"{yol.name}: {yol.stat().st_size / 1024:.0f} KB, tepe {20 * np.log10(np.abs(y).max()):.1f} dB")

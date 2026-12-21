@@ -18,7 +18,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -36,6 +36,8 @@ pub const KIND_FILE_GONE: u8 = 11;
 const PART: usize = 1000;
 /// Dosya parçası (UDP paketi ~1200 bayt kalsın: başlık + şifreleme dahil)
 pub const CHUNK: usize = 1150;
+/// Gönderilen dosyadan bir kerede okunan parça sayısı (~64 KB).
+const OKUMA: usize = 56;
 pub const MAX_TEXT_CHARS: usize = 4000;
 pub const MAX_FILE: u64 = 8 << 30;
 /// Bu boyuta kadar görseller sorulmadan indirilir.
@@ -187,6 +189,8 @@ enum Job {
 struct Inner {
     net: Net,
     st: Mutex<State>,
+    /// Bakım iş parçacığına yeni iş çıktı (onay bekleyen mesaj, indirme) ya da sohbet kapanıyor
+    is_var: Condvar,
     running: AtomicBool,
     dir: PathBuf,
     jobs: Mutex<Option<mpsc::Sender<Job>>>,
@@ -352,6 +356,7 @@ impl Chat {
         let inner = Arc::new(Inner {
             net: net.clone(),
             st: Mutex::new(State::default()),
+            is_var: Condvar::new(),
             running: AtomicBool::new(true),
             dir,
             jobs: Mutex::new(Some(tx)),
@@ -559,6 +564,8 @@ impl Chat {
             i.net.remove_handler(k);
         }
         i.jobs.lock().unwrap().take();
+        drop(i.st.lock().unwrap()); // bakım iş parçacığı uyumaya hazırlanıyorsa bildirimi kaçırmasın
+        i.is_var.notify_all();
         for h in self.threads.lock().unwrap().drain(..) {
             let _ = h.join();
         }
@@ -638,6 +645,7 @@ impl Inner {
         if !to.is_empty() {
             let now = Instant::now();
             st.outgoing.insert(id, Out { parts, pending: to.into_iter().collect(), started: now, last: now, sira: sira.unwrap_or(0) });
+            self.is_var.notify_one();
         }
     }
 
@@ -854,6 +862,7 @@ impl Inner {
             bytes: 0,
         };
         st.downloads.insert(id, d);
+        self.is_var.notify_one();
         let f = st.files.get_mut(&id).unwrap();
         f.durum = "iniyor";
         f.hata = None;
@@ -861,16 +870,18 @@ impl Inner {
         Ok(())
     }
 
-    /// Sohbet bakımı: mesajları yeniden gönder, indirmeleri yönet. 10 ms'de bir.
+    /// Sohbet bakımı: mesajları yeniden gönder, indirmeleri yönet. İş varken 10 ms'de bir, yokken uyur.
     fn tick_loop(self: Arc<Self>) {
         let mut last_clean = Instant::now();
         while self.running.load(Ordering::Relaxed) && self.net.is_running() {
-            let now = Instant::now();
             let mut sends: Vec<(Vec<u64>, Vec<Vec<u8>>)> = Vec::new();
             let mut reqs: Vec<(u64, Vec<u8>)> = Vec::new();
             let mut finished: Vec<u64> = Vec::new();
             {
-                let mut st = self.st.lock().unwrap();
+                let st = self.st.lock().unwrap();
+                let bos = st.outgoing.is_empty() && st.downloads.is_empty() && self.running.load(Ordering::Relaxed);
+                let (mut st, _) = self.is_var.wait_timeout(st, Duration::from_millis(if bos { 1000 } else { 10 })).unwrap();
+                let now = Instant::now();
                 // Mesajları yeniden gönder (yalnızca onay vermeyenlere); ayrılanları bekleme.
                 let alive: HashSet<u64> = self.net.peers().iter().map(|p| p.id).collect();
                 let mut dead = Vec::new();
@@ -983,7 +994,6 @@ impl Inner {
             for id in finished {
                 self.finish(id);
             }
-            thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -1032,6 +1042,7 @@ impl Inner {
     /// Dosya parçası isteklerine yanıt verir (ayrı iş parçacığı: disk okuma alıcıyı bekletmesin).
     fn serve_loop(self: Arc<Self>, rx: mpsc::Receiver<Job>) {
         let mut buf = vec![0u8; 12 + CHUNK];
+        let mut blok = vec![0u8; OKUMA * CHUNK];
         while let Ok(job) = rx.recv() {
             let Job::Serve { to, file, ranges } = job;
             let (f, size) = {
@@ -1048,17 +1059,18 @@ impl Inner {
             let n = size.div_ceil(CHUNK as u64);
             buf[..8].copy_from_slice(&file.to_be_bytes());
             for (s, c) in ranges {
-                for i in s..s.saturating_add(c as u32) {
-                    if i as u64 >= n {
-                        break;
-                    }
-                    let off = i as u64 * CHUNK as u64;
-                    let len = (size - off).min(CHUNK as u64) as usize;
-                    buf[8..12].copy_from_slice(&i.to_be_bytes());
-                    if read_at(&f, &mut buf[12..12 + len], off).ok() != Some(len) {
+                let son = (s as u64 + c as u64).min(n);
+                for ilk in (s as u64..son).step_by(OKUMA) {
+                    let off = ilk * CHUNK as u64;
+                    let len = (size - off).min((son - ilk).min(OKUMA as u64) * CHUNK as u64) as usize;
+                    if read_at(&f, &mut blok[..len], off).ok() != Some(len) {
                         continue;
                     }
-                    self.net.send(to, KIND_FILE_DATA, &buf[..12 + len]);
+                    for (i, p) in (ilk as u32..).zip(blok[..len].chunks(CHUNK)) {
+                        buf[8..12].copy_from_slice(&i.to_be_bytes());
+                        buf[12..12 + p.len()].copy_from_slice(p);
+                        self.net.send(to, KIND_FILE_DATA, &buf[..12 + p.len()]);
+                    }
                 }
             }
         }

@@ -8,6 +8,7 @@ use super::encoder;
 use super::gpu::Monitor;
 use super::gst::{self, Boru};
 use super::loopback;
+use super::renk::Nv12;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -54,7 +55,7 @@ impl Kayit {
         let t = thread::Builder::new()
             .name("mokoko-kayit".into())
             .spawn(move || {
-                crate::oncelik::yayin();
+                let _oncelik = crate::oncelik::yayin();
                 let hazir = match Hazirlik::kur(&yol) {
                     Ok(h) => h,
                     Err(e) => {
@@ -173,7 +174,9 @@ fn calis(mut h: Hazirlik, calisiyor: &AtomicBool, yol: &Path, onizleme: &Path, e
 
 fn kaydet(h: &mut Hazirlik, calisiyor: &AtomicBool, yol: &Path, onizleme: &Path, en_cok: u64) -> Result<(Duration, bool), String> {
     let aralik = Duration::from_nanos(SN / h.fps as u64);
-    let _ = jpeg_yaz(onizleme, h.cap.piksel(), h.boyut.0, h.boyut.1);
+    if let Some(k) = h.cap.kare() {
+        let _ = jpeg_yaz(onizleme, k);
+    }
     // Hazırlık sırasında yakalanan ses kaydın başına eklenmesin: görüntünün gerisinde kalırdı.
     if let Some((tampon, _, _)) = &h.ses {
         tampon.lock().unwrap().clear();
@@ -181,20 +184,25 @@ fn kaydet(h: &mut Hazirlik, calisiyor: &AtomicBool, yol: &Path, onizleme: &Path,
     let t0 = Instant::now();
     let mut sonraki = t0;
     let mut son_kare: Option<u64> = None;
+    let renk = Nv12::default();
+    let mut nv12 = None;
     let mut ses_yazilan: u64 = 0; // kare (sol+sağ bir kare)
     let mut boyut_bak = t0;
     let mut sinirda = false;
     while calisiyor.load(Ordering::Relaxed) {
         let simdi = Instant::now();
         if simdi >= sonraki {
+            let yeni = h.cap.latest()?;
             // Ekranın çözünürlüğü değişirse kayıt son görüntüyle sürer (dosyanın boyutu değiştirilemez).
-            let ayni = h.cap.latest()?.is_none_or(|b| b == h.boyut);
-            if ayni && h.cap.piksel().len() == h.boyut.0 as usize * h.boyut.1 as usize * 4 {
+            if let Some(kare) = h.cap.kare().filter(|k| (yeni || nv12.is_none()) && (k.en, k.boy) == h.boyut) {
+                nv12 = Some(renk.cevir(kare.piksel(), kare.en, kare.boy)?);
+            }
+            if let Some(kare) = &nv12 {
                 // Zaman damgası kare ızgarasında: geride kalınsa da iki kare aynı zamanı almaz.
                 let n = ((simdi - t0).as_nanos() / aralik.as_nanos()) as u64;
                 let n = son_kare.map_or(n, |s| n.max(s + 1));
                 son_kare = Some(n);
-                h.boru.ver("giris", h.cap.piksel(), n * SN / h.fps as u64, aralik.as_nanos() as u64)?;
+                h.boru.ver_kare("giris", kare, n * SN / h.fps as u64, aralik.as_nanos() as u64)?;
             }
             sonraki += aralik;
             if sonraki < simdi {

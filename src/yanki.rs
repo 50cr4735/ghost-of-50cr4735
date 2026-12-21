@@ -54,11 +54,15 @@ impl Fft {
     }
     /// `x` bozulur. Ölçek 1/n uygulanır.
     fn geri(&mut self, x: &mut [C], y: &mut [f32]) {
+        self.geri_ham(x, y);
+        let k = 1.0 / y.len() as f32;
+        y.iter_mut().for_each(|v| *v *= k);
+    }
+    /// Ölçeksiz ters dönüşüm. `x` bozulur.
+    pub(crate) fn geri_ham(&mut self, x: &mut [C], y: &mut [f32]) {
         x[0].im = 0.0;
         x[x.len() - 1].im = 0.0;
         let _ = self.geri.process_with_scratch(x, y, &mut self.is_g);
-        let k = 1.0 / y.len() as f32;
-        y.iter_mut().for_each(|v| *v *= k);
     }
 }
 
@@ -119,6 +123,9 @@ impl Kanal {
 
 /// Başlangıç belirsizliği: yankı yolunun beklenen gücü
 const P0: f32 = 0.3;
+/// Her adımda dairesel katlanması giderilen parça sayısı (en güçlü olan ilki dışında, sırayla). Hepsini her adımda
+/// düzeltmek yankı engellemenin yükünü üçte bir artırıyor ama sonucu değiştirmiyordu (üç odada ölçüldü).
+const KISIT: usize = 5;
 /// Yolun ne kadar hızlı değişebileceği (1'e yakın = daha kararlı)
 const A2: f32 = 0.9990;
 
@@ -180,6 +187,8 @@ pub struct Yanki {
     sap: [f32; 2],
     etkin_say: u32,
     baskin: bool,
+    /// Sıradaki kısıtlanacak parça grubunun başı (bkz. `KISIT`)
+    sira: usize,
     t: Vec<f32>,
     f1: Vec<C>,
     f2: Vec<C>,
@@ -220,6 +229,7 @@ impl Yanki {
             sap: [0.0; 2],
             etkin_say: 0,
             baskin: false,
+            sira: 0,
             t: vec![0.0; N],
             f1: vec![C::default(); K],
             f2: vec![C::default(); K],
@@ -298,7 +308,7 @@ impl Yanki {
 
     /// Doğrusal süzgeç: yankı tahmini `y`, kalan `e`; sonra süzgeci güncelle.
     fn suz(&mut self, d: &[f32; ADIM], y: &mut [f32; ADIM], e: &mut [f32; ADIM]) {
-        let Yanki { fft, orta, yan, psi, t, f1, f2, f3, .. } = self;
+        let Yanki { fft, orta, yan, psi, t, f1, f2, f3, sira, .. } = self;
         f1.fill(C::default());
         for k in [&*orta, &*yan].into_iter().filter(|k| k.etkin()) {
             for i in 0..PARCA {
@@ -334,6 +344,7 @@ impl Yanki {
             *psi = 0.9 * *psi + 0.1 * g;
             *s = 1.0 / (*s + psi.max(g) + 1e-6);
         }
+        *sira = (*sira + KISIT) % (PARCA - 1);
         for k in [orta, yan].into_iter().filter(|k| k.etkin()) {
             for i in 0..PARCA {
                 let a = k.yer(i);
@@ -341,15 +352,15 @@ impl Yanki {
                 let (w, p) = (&mut k.w[i * K..(i + 1) * K], &mut k.p[i * K..(i + 1) * K]);
                 for j in 0..K {
                     let mu = p[j] * payda[j];
-                    f3[j] = C::new(x[j].re * f2[j].re + x[j].im * f2[j].im, x[j].re * f2[j].im - x[j].im * f2[j].re) * mu;
                     p[j] = A2 * (1.0 - 0.5 * mu * g[j]).max(0.0) * p[j] + (1.0 - A2) * w[j].norm_sqr() + 1e-9;
+                    w[j] += C::new(x[j].re * f2[j].re + x[j].im * f2[j].im, x[j].re * f2[j].im - x[j].im * f2[j].re) * mu;
                 }
                 // Kısıt: her parça yalnızca kendi 10 ms'sini taşısın (dairesel katlanma olmasın).
-                fft.geri(f3, t);
-                t[ADIM..].fill(0.0);
-                fft.ileri(t, f3);
-                for (w, d) in w.iter_mut().zip(f3.iter()) {
-                    *w += d;
+                if i == 0 || (i + PARCA - 2 - *sira) % (PARCA - 1) < KISIT {
+                    f3.copy_from_slice(w);
+                    fft.geri(f3, t);
+                    t[ADIM..].fill(0.0);
+                    fft.ileri(t, w);
                 }
             }
         }
@@ -767,7 +778,8 @@ impl Esitleyici {
     }
 
     /// Ölçülen saat kayması (milyonda)
-    pub fn kayma_ppm(&self) -> f64 {
+    #[cfg(test)]
+    fn kayma_ppm(&self) -> f64 {
         self.kayma * 1e6
     }
 }
@@ -848,22 +860,31 @@ mod tests {
     #[test]
     #[ignore]
     fn gercek_cihaz_saati() {
-        use ringbuf::traits::{Consumer, Producer, Split};
+        use crate::audio;
+        use ringbuf::traits::{Consumer, Observer, Producer, Split};
         let (ip, mut ic) = ringbuf::HeapRb::<f32>::new(192_000).split();
         let (mut op, oc) = ringbuf::HeapRb::<f32>::new(384_000).split();
         let (rp, rc) = ringbuf::HeapRb::<f32>::new(384_000).split();
         let (mp, mc) = ringbuf::HeapRb::<Damga>::new(1024).split();
         let (hp, hc) = ringbuf::HeapRb::<Damga>::new(1024).split();
-        let (is, ih, _) = crate::audio::start_input(None, crate::audio::uc(ip), crate::audio::uc(Some(mp)), Default::default()).unwrap();
-        let (os, oh, _) = crate::audio::start_output(None, crate::audio::uc(oc), crate::audio::uc(Some(crate::audio::Dinleme { ses: rp, damga: hp })), Default::default()).unwrap();
+        let zil: Arc<audio::Zil> = Default::default();
+        let giris = audio::uc(audio::Giris { ses: ip, damga: Some(mp), zil: zil.clone() });
+        let cikis = audio::uc(audio::Cikis { ses: oc, dinleme: Some(audio::Dinleme { ses: rp, damga: hp }), zil: Default::default() });
+        let (is, ih, _) = audio::start_input(None, giris, Default::default()).unwrap();
+        let (os, oh, _) = audio::start_output(None, cikis, Default::default()).unwrap();
         is.play().unwrap();
         os.play().unwrap();
         let mut es = Esitleyici::new(rc, hc, oh, mc, ih);
         let mut r = [[0f32; ADIM]; 2];
         let (mut kalan, mut sifir, mut t) = (0usize, 0, vec![0f32; 4096]);
         let (mut onceki, mut atlama) = (0.0, 0);
-        for i in 0..3000 {
-            op.push_slice(&[0.0; 960]);
+        let kare = (960 * ih / 48_000) as usize;
+        for i in 0..1500 {
+            op.push_slice(&[0.0; 1920]);
+            // Motordaki gibi: 20 ms birikince hemen işle
+            while ic.occupied_len() < kare {
+                zil.bekle(kare, || ic.occupied_len() >= kare);
+            }
             let n = ic.pop_slice(&mut t);
             kalan += (n as u64 * 48_000 / ih as u64) as usize;
             while kalan >= ADIM {
@@ -876,15 +897,14 @@ mod tests {
                 atlama += 1;
             }
             onceki = es.olcum as f64;
-            if i % 500 == 499 {
+            if i % 250 == 249 {
                 println!(
                     "{} sn: mikrofon {ih}, hoparlör {oh} Hz, fark {:.0} örnek, kayma {:.1} ppm, yeniden hizalama {atlama}, yetişmeyen blok {sifir}",
-                    (i + 1) / 100,
+                    (i + 1) / 50,
                     es.fark,
                     es.kayma_ppm()
                 );
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(sifir < 5 && atlama < 2);
     }

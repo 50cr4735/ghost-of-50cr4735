@@ -21,6 +21,18 @@ struct Esleme {
     _ayrilmis: [P; 8],
 }
 
+/// `GstAppSinkCallbacks`
+#[repr(C)]
+struct Bildirimler {
+    bitti: P,
+    on_kare: P,
+    kare: Option<unsafe extern "C" fn(P, P) -> c_int>,
+    _ayrilmis: [P; 4],
+}
+
+/// Gelen görüntü ve zamanı (ns)
+pub type Dinleyen = Box<dyn Fn(Kare, u64) + Send + Sync>;
+
 macro_rules! kitaplik {
     ($($lib:literal { $($ad:ident: fn($($t:ty),*) $(-> $r:ty)?;)* })*) => {
         struct Kitaplik { $($($ad: unsafe extern "C" fn($($t),*) $(-> $r)?,)*)* _k: Vec<libloading::Library> }
@@ -50,6 +62,7 @@ kitaplik! {
         element_factory_create: fn(P, *const c_char) -> P;
         plugin_feature_get_rank: fn(P) -> u32;
         element_set_state: fn(P, c_int) -> c_int;
+        pipeline_use_clock: fn(P, P);
         element_get_bus: fn(P) -> P;
         element_send_event: fn(P, P) -> c_int;
         bin_get_by_name: fn(P, *const c_char) -> P;
@@ -57,9 +70,12 @@ kitaplik! {
         message_parse_error: fn(P, *mut *mut glib::GError, *mut *mut c_char);
         object_ref_sink: fn(P) -> P;
         object_unref: fn(P);
+        mini_object_ref: fn(P) -> P;
         mini_object_unref: fn(P);
         util_set_object_arg: fn(P, *const c_char, *const c_char);
         buffer_new_allocate: fn(P, usize, P) -> P;
+        buffer_new_wrapped_full: fn(c_int, *const c_void, usize, usize, usize, P, Option<unsafe extern "C" fn(P)>) -> P;
+        buffer_copy_region: fn(P, c_int, usize, usize) -> P;
         buffer_map: fn(P, *mut Esleme, c_int) -> c_int;
         buffer_unmap: fn(P, *mut Esleme);
         buffer_fill: fn(P, usize, *const c_void, usize) -> usize;
@@ -73,6 +89,7 @@ kitaplik! {
         app_src_push_buffer: fn(P, P) -> c_int;
         app_src_end_of_stream: fn(P) -> c_int;
         app_sink_try_pull_sample: fn(P, u64) -> P;
+        app_sink_set_callbacks: fn(P, *mut Bildirimler, P, Option<unsafe extern "C" fn(P)>);
     }
     "libgstvideo-1.0.so.0" {
         video_event_new_upstream_force_key_unit: fn(u64, c_int, u32) -> P;
@@ -81,12 +98,18 @@ kitaplik! {
 
 /// `GstBuffer` içinde `pts`, `dts` ve `duration` (ns): sırayla, sürüm 1 boyunca sabit yerde
 const ZAMAN: usize = 72;
+/// `GstMiniObject.flags` ve içindeki `GST_BUFFER_FLAG_CORRUPTED`
+const BAYRAK: usize = 16;
+const BOZUK: u32 = 1 << 8;
+/// `GST_MEMORY_FLAG_READONLY`
+const SALT_OKUNUR: c_int = 1 << 1;
+/// `GST_BUFFER_COPY_MEMORY`: veri kopyalanmaz, yeni tampon aynı belleği gösterir
+const AYNI_BELLEK: c_int = 1 << 3;
 /// `GST_BUFFER_FLAG_DELTA_UNIT`: önceki karelere bağlı (anahtar değil)
 const FARK_KARE: u32 = 1 << 13;
 const MESAJ_BITTI: c_int = 1;
 const MESAJ_HATA: c_int = 1 << 1;
 const DUR: c_int = 1;
-const DURAKLAT: c_int = 3;
 const OYNAT: c_int = 4;
 
 fn k() -> Result<&'static Kitaplik, String> {
@@ -174,9 +197,94 @@ pub struct Parca {
     pub anahtar: bool,
     /// Zaman damgası (ns)
     pub zaman: Option<u64>,
-    /// Görüntüyse boyutu
+}
+
+/// Görüntü (yakalanan: BGRx). Boru hattına kopyalanmadan verilir: belleği, onu kullanan son tampon da bırakılınca
+/// serbest kalır.
+pub struct Kare {
+    k: &'static Kitaplik,
+    b: P,
+    m: Esleme,
     pub en: u32,
     pub boy: u32,
+}
+
+// İçeriği değişmez, sayacı GStreamer tutar.
+unsafe impl Send for Kare {}
+
+impl Kare {
+    /// `veri`deki `n` baytlık `en`×`boy` görüntü. `veri`, `sahip` bırakılana dek geçerli kalmalı ve değişmemelidir.
+    pub unsafe fn sar(veri: *const u8, n: usize, en: u32, boy: u32, sahip: Box<dyn Send>) -> Result<Kare, String> {
+        unsafe extern "C" fn birak(p: P) {
+            drop(Box::from_raw(p as *mut Box<dyn Send>));
+        }
+        let k = k()?;
+        let b = (k.buffer_new_wrapped_full)(SALT_OKUNUR, veri as *const c_void, n, 0, n, Box::into_raw(Box::new(sahip)) as P, Some(birak));
+        Kare::oku(k, b, en, boy).ok_or_else(|| "Bellek yetmedi".into())
+    }
+
+    fn kopyala(veri: Vec<u8>, en: u32, boy: u32) -> Result<Kare, String> {
+        unsafe { Kare::sar(veri.as_ptr(), veri.len(), en, boy, Box::new(veri)) }
+    }
+
+    /// Tamponun (bize ait olan başvurusunun) içeriğini okumaya açar.
+    unsafe fn oku(k: &'static Kitaplik, b: P, en: u32, boy: u32) -> Option<Kare> {
+        let mut m: Esleme = std::mem::zeroed();
+        if b.is_null() {
+            return None;
+        }
+        if (k.buffer_map)(b, &mut m, 1) == 0 {
+            (k.mini_object_unref)(b);
+            return None;
+        }
+        Some(Kare { k, b, m, en, boy })
+    }
+
+    pub fn piksel(&self) -> &[u8] {
+        if self.m.boyut == 0 {
+            return &[];
+        }
+        unsafe { std::slice::from_raw_parts(self.m.veri, self.m.boyut) }
+    }
+}
+
+impl Drop for Kare {
+    fn drop(&mut self) {
+        unsafe {
+            (self.k.buffer_unmap)(self.b, &mut self.m);
+            (self.k.mini_object_unref)(self.b);
+        }
+    }
+}
+
+/// `appsink`te bekleyen BGRx görüntü ve zamanı (beklemez, kopyalamaz)
+unsafe fn kare_al(k: &'static Kitaplik, oge: P) -> Option<(Kare, u64, bool)> {
+    let s = (k.app_sink_try_pull_sample)(oge, 0);
+    if s.is_null() {
+        return None;
+    }
+    let (caps, b) = ((k.sample_get_caps)(s), (k.sample_get_buffer)(s));
+    let (mut en, mut boy) = (0, 0);
+    let boyutlu = !caps.is_null() && {
+        let y = (k.caps_get_structure)(caps, 0);
+        (k.structure_get_int)(y, c"width".as_ptr(), &mut en) != 0 && (k.structure_get_int)(y, c"height".as_ptr(), &mut boy) != 0
+    };
+    let kare = (boyutlu && !b.is_null() && en > 0 && boy > 0).then(|| {
+        let zaman = *((b as *const u8).add(ZAMAN) as *const u64);
+        let bozuk = *((b as *const u8).add(BAYRAK) as *const u32) & BOZUK != 0;
+        Some((Kare::oku(k, (k.mini_object_ref)(b), en as u32, boy as u32)?, zaman, bozuk))
+    });
+    (k.mini_object_unref)(s);
+    let (kare, zaman, bozuk) = kare.flatten()?;
+    let (satir, p) = (en as usize * 4, kare.piksel());
+    let (n, adim) = (satir * boy as usize, p.len() / boy as usize);
+    if p.len() == n {
+        return Some((kare, zaman, bozuk));
+    }
+    // Satır sonlarında dolgu var: sıkıştır
+    let dolgulu = adim > satir && p.len() % boy as usize == 0;
+    let sik = dolgulu.then(|| Kare::kopyala(p.chunks_exact(adim).flat_map(|s| &s[..satir]).copied().collect(), en as u32, boy as u32).ok())??;
+    Some((sik, zaman, bozuk))
 }
 
 /// Çalışan boru hattı
@@ -223,9 +331,6 @@ impl Boru {
     pub fn oynat(&self) -> Result<(), String> {
         self.durum(OYNAT)
     }
-    pub fn duraklat(&self) -> Result<(), String> {
-        self.durum(DURAKLAT)
-    }
 
     fn oge(&self, ad: &str) -> P {
         self.ogeler[ad]
@@ -243,13 +348,29 @@ impl Boru {
                 return Err("Bellek yetmedi".into());
             }
             (self.k.buffer_fill)(b, 0, veri.as_ptr() as *const c_void, veri.len());
-            let z = (b as *mut u8).add(ZAMAN) as *mut u64;
-            *z = zaman;
-            *z.add(2) = sure;
-            match (self.k.app_src_push_buffer)(self.oge(kaynak), b) {
-                0 => Ok(()),
-                _ => Err(self.hata().unwrap_or_else(|| "Görüntü hattı durdu".into())),
+            self.it(kaynak, b, zaman, sure)
+        }
+    }
+
+    /// `appsrc`ye görüntüyü kopyalamadan verir. Zamanlar ns.
+    pub fn ver_kare(&self, kaynak: &str, kare: &Kare, zaman: u64, sure: u64) -> Result<(), String> {
+        unsafe {
+            let b = (self.k.buffer_copy_region)(kare.b, AYNI_BELLEK, 0, usize::MAX);
+            if b.is_null() {
+                return Err("Bellek yetmedi".into());
             }
+            self.it(kaynak, b, zaman, sure)
+        }
+    }
+
+    /// Zamanı yazılan tamponu `appsrc`ye devreder.
+    unsafe fn it(&self, kaynak: &str, b: P, zaman: u64, sure: u64) -> Result<(), String> {
+        let z = (b as *mut u8).add(ZAMAN) as *mut u64;
+        *z = zaman;
+        *z.add(2) = sure;
+        match (self.k.app_src_push_buffer)(self.oge(kaynak), b) {
+            0 => Ok(()),
+            _ => Err(self.hata().unwrap_or_else(|| "Görüntü hattı durdu".into())),
         }
     }
 
@@ -267,14 +388,6 @@ impl Boru {
                 return None;
             }
             let mut p = Parca::default();
-            let caps = (k.sample_get_caps)(s);
-            if !caps.is_null() {
-                let y = (k.caps_get_structure)(caps, 0);
-                let (mut en, mut boy) = (0, 0);
-                if (k.structure_get_int)(y, c"width".as_ptr(), &mut en) != 0 && (k.structure_get_int)(y, c"height".as_ptr(), &mut boy) != 0 {
-                    (p.en, p.boy) = (en as u32, boy as u32);
-                }
-            }
             let b = (k.sample_get_buffer)(s);
             let mut m: Esleme = std::mem::zeroed();
             if !b.is_null() && (k.buffer_map)(b, &mut m, 1) != 0 {
@@ -288,6 +401,31 @@ impl Boru {
             (k.mini_object_unref)(s);
             Some(p)
         }
+    }
+
+    /// `appsink`te BGRx görüntü varsa alır (beklemez, kopyalamaz). `true`: kaynak kareyi bozuk işaretlemiş.
+    pub fn al_kare(&self, hedef: &str) -> Option<(Kare, bool)> {
+        unsafe { kare_al(self.k, self.oge(hedef)) }.map(|(k, _, bozuk)| (k, bozuk))
+    }
+
+    /// Hat saat kullanmaz: canlı kaynak, karenin zamanı gelsin diye beklemez.
+    pub fn saatsiz(&self) {
+        unsafe { (self.k.pipeline_use_clock)(self.boru, std::ptr::null_mut()) }
+    }
+
+    /// `hedef`e (`appsink`) gelen her BGRx görüntü bekletilmeden `f`ye verilir (boru hattının iş parçacığında).
+    pub fn dinle(&self, hedef: &str, f: Dinleyen) {
+        unsafe extern "C" fn geldi(oge: P, f: P) -> c_int {
+            if let Some((kare, zaman, _)) = k().ok().and_then(|k| kare_al(k, oge)) {
+                (*(f as *const Dinleyen))(kare, zaman);
+            }
+            0
+        }
+        unsafe extern "C" fn birak(f: P) {
+            drop(Box::from_raw(f as *mut Dinleyen));
+        }
+        let mut b = Bildirimler { bitti: null_mut(), on_kare: null_mut(), kare: Some(geldi), _ayrilmis: [null_mut(); 4] };
+        unsafe { (self.k.app_sink_set_callbacks)(self.oge(hedef), &mut b, Box::into_raw(Box::new(f)) as P, Some(birak)) };
     }
 
     /// `hedef`i besleyen kodlayıcıdan anahtar kare ister.

@@ -411,7 +411,6 @@ pub fn sil(kok: &Path, id: &str) -> Result<(), String> {
     if !gecerli_id(id) {
         return Err("Model bulunamadı".into());
     }
-    crate::ai::unut();
     std::fs::remove_dir_all(kok.join(id)).map_err(|e| format!("Model silinemedi: {e}"))
 }
 

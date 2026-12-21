@@ -3,7 +3,7 @@
 //!
 //! Paketler (şifreli kanalın içinde, `[tür][gönderen]` başlığından sonra):
 //! - 22 BİLGİ    `[yayın:4][en:2][boy:2][fps:1][kbps:4][bayrak:1]`        her saniye herkese (bayrak b7 = bitti)
-//! - 23 İZLE     `[yayın:4][açık:1][çözebildiği:1]`                        izleyiciden her saniye (b0 = HEVC, b1 = 1280×720'den büyük HEVC; HEVC yalnızca 1080p'nin üstünde kullanılır; eski sürümler göndermez)
+//! - 23 İZLE     `[yayın:4][açık:1][bayrak:1]`                             izleyiciden her saniye (çözebildiği biçimler ve penceresinin gizli olduğu: `COZER_…`, `GIZLI`)
 //! - 24 GÖRÜNTÜ  `[yayın:4][kare:4][parça:2][adet:2][bayrak:1][zaman:4][gönderim:4][veri]` (bayrak b0 = anahtar kare)
 //! - 25 EKSİK    `[yayın:4][n:1]{[kare:4][k:1][parça:2 × k]}`             k = 0: karenin tamamı
 //! - 26 BİLDİRİM `[yayın:4][alınan:4][kayıp:4][bayt:4][anahtar iste:1][kuyruk gecikmesi ms:2][süre ms:2]`
@@ -37,8 +37,8 @@ const BOS_BEKLE: Duration = Duration::from_millis(20);
 /// Yayın bu hızla başlar, ağ elverdikçe en yüksek hıza çıkar.
 const START_KBPS: u32 = 8_000;
 const WATCH_TIMEOUT: Duration = Duration::from_millis(3500);
-/// Yeniden gönderme için saklanan kare sayısı (120 FPS'de 2,5 sn)
-const HISTORY: usize = 300;
+/// Kareler yeniden gönderme için bu kadar (ms) saklanır: izleyici eksik kareyi en çok 2,5 sn bekler.
+const SAKLA_MS: u32 = 2_700;
 /// 2K ve üstünde HEVC bu oranda daha az veriyle H.264 kadar iyi: dar hatlar ve aynı hattan giden ses rahatlasın.
 const HEVC_ORAN: f64 = 0.75;
 /// AV1 en az HEVC kadar verimli (donanım kodlayıcılarında ölçülmedi; HEVC ile aynı oran kullanılır).
@@ -50,6 +50,9 @@ const COZER_HEVC: u8 = 1;
 const COZER_HEVC_BUYUK: u8 = 2;
 /// AV1 çözebiliyor (1.14.0'dan önceki izleyiciler bildirmez: AV1 yayını göremezler)
 const COZER_AV1: u8 = 4;
+/// İzleme penceresi simge durumunda ya da başka pencerelerin arkasında: görüntü istemiyor, yayının sesini dinliyor.
+/// (2.2.0 ve öncesinin yayıncıları bilmez, göndermeyi sürdürür; izleyici gelen görüntüyü atar.)
+const GIZLI: u8 = 8;
 /// Gönderme kuyruğu bundan uzunsa (hedef hızla ms) yeni kare kodlanmaz, bekletilir. Kodlanmış veriyi
 /// atmak kare zincirini kırar (izleyici anahtar kare bekler, donar); kodlamadan önce bekletmek yalnızca
 /// kare hızını düşürür. Hızlı değişen oyun görüntüsünde kodlayıcı hedefin birkaç katını üretebiliyor.
@@ -90,6 +93,18 @@ impl Bicim {
 
     pub fn kimlikten(s: &str) -> Option<Bicim> {
         Bicim::HEPSI.into_iter().find(|b| b.kimlik() == s)
+    }
+
+    /// Anahtar karenin biçimi. AV1 karesi zaman ayırıcıyla ya da dizi başlığıyla başlar; diğerlerinde birimler 00 00 01
+    /// ile ayrılır, HEVC'nin ilk birimi VPS, SPS ya da AUD'dir (bu değerler H.264'te geçersizdir).
+    pub fn kareden(d: &[u8]) -> Bicim {
+        if d.starts_with(&[0x12, 0]) || d.first().is_some_and(|b| b & 0xfa == 0x0a) {
+            return Bicim::Av1;
+        }
+        match d.windows(4).find(|w| w.starts_with(&[0, 0, 1])) {
+            Some([.., 0x40 | 0x42 | 0x46]) => Bicim::Hevc,
+            _ => Bicim::H264,
+        }
     }
 
     /// Aynı görüntü için H.264'e göre gereken veri: yayının en yüksek hızı bununla çarpılır.
@@ -184,13 +199,20 @@ struct Watcher {
     last: Instant,
     loss: f64,
     fb_at: Instant,
-    /// Çözebildiğini bildirdiği biçimler (`COZER_…`)
+    /// Çözebildiğini bildirdiği biçimler (`COZER_…`) ve `GIZLI`
     cozer: u8,
     /// Yolda biriken kuyruk gecikmesi (ms): son ve bir önceki bildirim
     qdelay: f64,
     once: f64,
     /// İzleyiciye ulaşan veri hızı (kbps)
     recv_kbps: f64,
+}
+
+impl Watcher {
+    /// Görüntü istiyor (penceresi gizli değil)
+    fn goruyor(&self) -> bool {
+        self.cozer & GIZLI == 0
+    }
 }
 
 enum Pkt {
@@ -205,7 +227,8 @@ pub(crate) struct OutState {
     /// yeniden gönderimler önce
     urgent: VecDeque<Pkt>,
     queued_bytes: usize,
-    history: VecDeque<(u32, Vec<Arc<Vec<u8>>>)>,
+    /// Gönderilen kareler: (kare, zamanı, parçaları)
+    history: VecDeque<(u32, u32, Vec<Arc<Vec<u8>>>)>,
     /// Yeniden gönderilen parçalar: (kime, kare, parça) → an. Aynı parça yoldayken bir daha gönderilmez.
     yeniden: HashMap<(u64, u32, u16), Instant>,
     pub(crate) next_frame: u32,
@@ -348,6 +371,8 @@ pub(crate) struct OutInner {
     key_wanted: AtomicBool,
     target_kbps: AtomicU32,
     watcher_count: AtomicUsize,
+    /// İzleyicilerden görüntü isteyenler
+    goren: AtomicUsize,
     running: AtomicBool,
     /// Gönderme kuyruğuna paket girdi (ya da yayın bitiyor): kuyruk boşken bekleyen gönderme döngüsünü uyandırır.
     uyandir: Condvar,
@@ -392,6 +417,7 @@ impl StreamOut {
             onizleniyor: AtomicBool::new(false),
             key_wanted: AtomicBool::new(true),
             watcher_count: AtomicUsize::new(0),
+            goren: AtomicUsize::new(0),
             running: AtomicBool::new(true),
             uyandir: Condvar::new(),
             sent_bytes: AtomicUsize::new(0),
@@ -401,7 +427,7 @@ impl StreamOut {
         let t = thread::Builder::new()
             .name("mokoko-yayin-gonder".into())
             .spawn(move || {
-                crate::oncelik::yayin();
+                let _oncelik = crate::oncelik::yayin();
                 i.run()
             })
             .unwrap();
@@ -433,9 +459,9 @@ impl StreamOut {
         self.inner.watcher_count.load(Ordering::Relaxed)
     }
 
-    /// Kareler birine (izleyici ya da kendi önizlememiz) gidiyor mu? Gitmiyorsa ekran yakalanmaz.
+    /// Kareler birine (penceresi görünen izleyici ya da kendi önizlememiz) gidiyor mu? Gitmiyorsa ekran yakalanmaz.
     pub fn izleniyor(&self) -> bool {
-        self.watchers() > 0 || self.inner.onizleniyor.load(Ordering::Relaxed)
+        self.inner.goren.load(Ordering::Relaxed) > 0 || self.inner.onizleniyor.load(Ordering::Relaxed)
     }
 
     /// Yayıncının kendi yayınını görmesi: kodlanan her kare `sink`'e de verilir (None: kapat).
@@ -445,6 +471,15 @@ impl StreamOut {
         *i.onizleme.lock().unwrap() = sink.map(|sink| Onizleme { sink });
         i.onizleniyor.store(var, Ordering::Relaxed);
         if var {
+            i.key_wanted.store(true, Ordering::Release);
+        }
+    }
+
+    /// Önizleme penceresi gizlendi ya da yeniden göründü: gizliyken kare almaz.
+    pub fn onizleme_gizle(&self, gizli: bool) {
+        let i = &self.inner;
+        i.onizleniyor.store(!gizli && i.onizleme.lock().unwrap().is_some(), Ordering::Relaxed);
+        if !gizli {
             i.key_wanted.store(true, Ordering::Release);
         }
     }
@@ -490,14 +525,16 @@ impl StreamOut {
     /// Kodlanmış kareyi gönderir (izleyici yoksa atar).
     pub fn push(&self, f: EncodedFrame) {
         let i = &self.inner;
-        if let Some(o) = i.onizleme.lock().unwrap().as_mut() {
-            (o.sink)(f.clone());
+        if i.onizleniyor.load(Ordering::Relaxed) {
+            if let Some(o) = i.onizleme.lock().unwrap().as_mut() {
+                (o.sink)(f.clone());
+            }
         }
         let mut st = i.st.lock().unwrap();
         let frame = st.next_frame;
         st.next_frame = st.next_frame.wrapping_add(1);
         st.produced += f.data.len();
-        if st.watchers.is_empty() {
+        if !st.watchers.values().any(Watcher::goruyor) {
             return;
         }
         let count = f.data.len().div_ceil(FRAG).max(1);
@@ -538,8 +575,8 @@ impl StreamOut {
             pkts.push(p);
         }
         i.uyandir.notify_one();
-        st.history.push_back((frame, pkts));
-        while st.history.len() > HISTORY {
+        st.history.push_back((frame, f.ts_ms, pkts));
+        while st.history.front().is_some_and(|h| f.ts_ms.saturating_sub(h.1) > SAKLA_MS) {
             st.history.pop_front();
         }
         if st.yeniden.len() > 4000 {
@@ -613,7 +650,11 @@ impl OutInner {
             st.watchers.remove(&from);
         } else if let Some(w) = st.watchers.get_mut(&from) {
             w.last = now;
+            let gizliydi = !w.goruyor();
             w.cozer = cozer;
+            if gizliydi && w.goruyor() {
+                self.key_wanted.store(true, Ordering::Release);
+            }
         } else {
             st.watchers.insert(from, Watcher { last: now, loss: 0.0, fb_at: now - Duration::from_secs(10), cozer, qdelay: 0.0, once: 0.0, recv_kbps: 0.0 });
             self.key_wanted.store(true, Ordering::Release); // yeni izleyici anahtar kareyle başlasın
@@ -621,7 +662,12 @@ impl OutInner {
                 self.target_kbps.store(k, Ordering::Relaxed);
             }
         }
+        self.say(&st);
+    }
+
+    fn say(&self, st: &OutState) {
         self.watcher_count.store(st.watchers.len(), Ordering::Relaxed);
+        self.goren.store(st.watchers.values().filter(|w| w.goruyor()).count(), Ordering::Relaxed);
     }
 
     fn on_nack(&self, from: u64, b: &[u8]) {
@@ -648,7 +694,7 @@ impl OutInner {
             if b.len() < p + k * 2 {
                 break;
             }
-            let Some((_, pkts)) = st.history.iter().find(|(f, _)| *f == frame) else {
+            let Some((_, _, pkts)) = st.history.iter().find(|h| h.0 == frame) else {
                 p += k * 2;
                 continue;
             };
@@ -734,10 +780,10 @@ impl OutInner {
             {
                 let mut st = self.st.lock().unwrap();
                 st.watchers.retain(|_, w| now - w.last < WATCH_TIMEOUT);
-                self.watcher_count.store(st.watchers.len(), Ordering::Relaxed);
+                self.say(&st);
                 // Görüntü yalnızca doğrudan bağlı izleyicilere gider: başka bir üye üzerinden aktarılırsa
                 // onun yükleme hattını doldurur ve onun sesini bozar.
-                watchers = st.watchers.keys().copied().filter(|w| self.net.is_direct(*w)).collect();
+                watchers = st.watchers.iter().filter(|(id, w)| w.goruyor() && self.net.is_direct(**id)).map(|(id, _)| *id).collect();
 
                 // Bit hızı: izleyicilerin en kötüsünün kuyruk gecikmesine ve kaybına göre (çeyrek saniyede bir).
                 if now - last_ctl >= FEEDBACK_EVERY {
@@ -746,7 +792,7 @@ impl OutInner {
                     let produced_kbps = st.produced as f64 * 8.0 / span / 1000.0;
                     st.produced = 0;
                     let tavan = (st.max_kbps as f64 * st.bicim.oran()) as u32;
-                    if !st.watchers.is_empty() || !self.onizleniyor.load(Ordering::Relaxed) {
+                    if st.watchers.values().any(Watcher::goruyor) || !self.onizleniyor.load(Ordering::Relaxed) {
                         if let Some(k) = st.ag_hizi.take() {
                             self.target_kbps.store(k, Ordering::Relaxed);
                         }
@@ -754,7 +800,7 @@ impl OutInner {
                         let k = self.target_kbps.swap(tavan.max(MIN_KBPS), Ordering::Relaxed);
                         st.ag_hizi.get_or_insert(k);
                     }
-                    let fresh: Vec<&Watcher> = st.watchers.values().filter(|w| now - w.fb_at < Duration::from_millis(1500)).collect();
+                    let fresh: Vec<&Watcher> = st.watchers.values().filter(|w| w.goruyor() && now - w.fb_at < Duration::from_millis(1500)).collect();
                     if !fresh.is_empty() {
                         // Yalnızca yoldaki kuyruk: kodlayıcının hedeften fazla üretmesi ağ tıkanması değildir
                         // (onu kodlamadan önce bekletme çözer). Sayılırsa hız en alta iner ve orada kalırdı.
@@ -890,6 +936,8 @@ struct InState {
     qd_sum: f64,
     qd_n: u32,
     fb_last: Instant,
+    /// Son görüntü paketinin geldiği an
+    son_paket: Instant,
 }
 
 pub type FrameSink = Box<dyn FnMut(EncodedFrame) + Send>;
@@ -903,6 +951,8 @@ pub(crate) struct InInner {
     start: Instant,
     /// Bu izleyicinin çözebildiği biçimler (`COZER_…`)
     cozer: AtomicU8,
+    /// İzleme penceresi görünmüyor: görüntü alınmaz
+    gizli: AtomicBool,
 }
 
 /// İzleyici tarafı taşıma: bir kişinin yayınını alır, kareleri sırayla `sink`'e verir.
@@ -940,17 +990,19 @@ impl StreamIn {
                 qd_sum: 0.0,
                 qd_n: 0,
                 fb_last: Instant::now(),
+                son_paket: Instant::now(),
             }),
             sink: Mutex::new(sink),
             running: AtomicBool::new(true),
             start: Instant::now(),
             cozer: AtomicU8::new(cozer.bayrak()),
+            gizli: AtomicBool::new(false),
         });
         let i = inner.clone();
         let t = thread::Builder::new()
             .name("mokoko-yayin-al".into())
             .spawn(move || {
-                crate::oncelik::yayin();
+                let _oncelik = crate::oncelik::yayin();
                 i.run()
             })
             .unwrap();
@@ -978,6 +1030,25 @@ impl StreamIn {
     pub fn set_cozer(&self, c: Cozebilen) {
         self.inner.cozer.store(c.bayrak(), Ordering::Relaxed);
         self.inner.izle();
+    }
+
+    /// İzleme penceresi gizlendi ya da yeniden göründü: gizliyken yayıncı görüntü göndermez (kimsenin görmediği görüntü
+    /// iki tarafta da işlemciyi, ekran kartını ve hattı doldururdu), yayının sesi sürer.
+    pub fn set_gizli(&self, gizli: bool) {
+        let i = &self.inner;
+        if i.gizli.swap(gizli, Ordering::Relaxed) == gizli {
+            return;
+        }
+        {
+            let mut st = i.st.lock().unwrap();
+            if let Some(id) = st.stream {
+                InInner::reset(&mut st, id);
+            }
+        }
+        i.izle();
+        if !gizli {
+            self.request_key();
+        }
     }
 
     pub fn stop(&self) {
@@ -1023,7 +1094,7 @@ impl InInner {
     }
 
     fn on_video(&self, b: &[u8]) {
-        if b.len() < VHDR {
+        if b.len() < VHDR || self.gizli.load(Ordering::Relaxed) {
             return;
         }
         let id = be32(b);
@@ -1040,6 +1111,7 @@ impl InInner {
             Some(s) if s == id => {}
             Some(_) | None => InInner::reset(&mut st, id),
         }
+        st.son_paket = Instant::now();
         if let Some(n) = st.next {
             if frame.wrapping_sub(n) > u32::MAX / 2 {
                 return; // eski kare
@@ -1118,7 +1190,7 @@ impl InInner {
                     }
                     st.need_key = false;
                     st.delivered += 1;
-                    let data: Vec<u8> = a.parts.into_iter().flatten().flatten().collect();
+                    let data = a.parts.iter().flatten().map(Vec::as_slice).collect::<Vec<_>>().concat();
                     out.push(EncodedFrame { data, key: a.key, ts_ms: a.ts });
                     continue;
                 }
@@ -1216,7 +1288,7 @@ impl InInner {
         if let Some(s) = s {
             let mut b = s.to_be_bytes().to_vec();
             b.push(1);
-            b.push(self.cozer.load(Ordering::Relaxed));
+            b.push(self.cozer.load(Ordering::Relaxed) | if self.gizli.load(Ordering::Relaxed) { GIZLI } else { 0 });
             self.net.send(self.from, KIND_WATCH, &b);
         }
     }
@@ -1230,6 +1302,10 @@ impl InInner {
             if now - last_watch >= Duration::from_secs(1) {
                 last_watch = now;
                 self.izle();
+            }
+            if self.gizli.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(50));
+                continue;
             }
             if now - last_fb >= FEEDBACK_EVERY {
                 last_fb = now;
@@ -1327,7 +1403,12 @@ impl InInner {
                 flush(&mut b, &mut n);
             }
             self.deliver(true);
-            thread::sleep(Duration::from_millis(4));
+            // Eksik kare varken sık bakılır. Yokken yapılacak iş de yok: kayıp ancak yeni paket gelince anlaşılır.
+            let ara = {
+                let st = self.st.lock().unwrap();
+                if !st.frames.is_empty() { 4 } else if st.son_paket.elapsed() < Duration::from_millis(100) { 8 } else { 20 }
+            };
+            thread::sleep(Duration::from_millis(ara));
         }
     }
 }

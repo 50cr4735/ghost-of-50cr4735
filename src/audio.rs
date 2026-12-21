@@ -1,11 +1,15 @@
-//! Mikrofon ve hoparlör (cpal). Geri çağırmalar kilitsiz halka tamponlarla çalışır.
+//! Mikrofon ve hoparlör (cpal). Geri çağırmalar kilitsiz halka tamponlarla çalışır; ses iş parçacıkları sık sık bakmak
+//! yerine uyur, iş birikince onları geri çağırma uyandırır (`Zil`).
 
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
 use ringbuf::traits::{Consumer, Observer, Producer};
 use ringbuf::{HeapCons, HeapProd};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use crate::yanki::Damga;
+use std::sync::atomic::{fence, AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::{self, Thread};
+use std::time::{Duration, Instant};
 
 /// Ses kartı geri çağırmasının kullandığı uç. Cihaz kopup yeniden açılınca yeni akış aynı uçla sürer; kilit yalnızca
 /// o an el değiştirir, çalışırken hep boştur.
@@ -41,18 +45,95 @@ fn hata(e: impl std::fmt::Display) -> String {
     e
 }
 
+/// Ses iş parçacığını uyandıran zil: tampondaki örnek sayısı eşiği geçince geri çağırma çalar.
+#[derive(Default)]
+pub struct Zil {
+    kim: OnceLock<Thread>,
+    esik: AtomicUsize,
+}
+
+impl Zil {
+    /// Çağıran iş parçacığı zil çalana dek uyur; `hazir` ise hiç uyumaz. Cihaz susarsa en çok 50 ms sürer.
+    pub fn bekle(&self, esik: usize, hazir: impl Fn() -> bool) {
+        self.kim.get_or_init(thread::current);
+        self.esik.store(esik, Ordering::Relaxed);
+        fence(Ordering::SeqCst); // eşik yazılırken gelen ses gözden kaçmasın
+        if !hazir() {
+            thread::park_timeout(Duration::from_millis(50));
+        }
+    }
+    fn cal(&self, gerek: impl Fn(usize) -> bool) {
+        fence(Ordering::SeqCst);
+        if let Some(t) = self.kim.get().filter(|_| gerek(self.esik.load(Ordering::Relaxed))) {
+            t.unpark();
+        }
+    }
+}
+
+/// Mikrofon geri çağırmasının yazdığı uç (tek kanal)
+pub struct Giris {
+    pub ses: HeapProd<f32>,
+    /// Yankı engelleme için geri çağırma zamanları
+    pub damga: Option<HeapProd<Damga>>,
+    /// En az eşik kadar örnek birikince çalar
+    pub zil: Arc<Zil>,
+}
+
+impl Giris {
+    pub fn ver(&mut self, x: &[f32], an: Instant) {
+        let n = self.ses.push_slice(x);
+        if let Some(d) = self.damga.as_mut() {
+            let _ = d.try_push((an, n as u32));
+        }
+        let var = self.ses.occupied_len();
+        self.zil.cal(|esik| var >= esik);
+    }
+}
+
+/// Hoparlör geri çağırmasına ses veren
+pub trait Kaynak: Send + 'static {
+    /// Linux'ta ses sunucusunun önden tutacağı ses ve isteme aralığı (ms)
+    const GECIKME: (u32, u32) = (40, 10);
+    /// Sıradaki sesi (sol, sağ, sol, sağ…) `x`e yazar. Dönen: hepsi hazır mıydı?
+    fn al(&mut self, x: &mut [f32]) -> bool;
+}
+
+/// Hoparlör geri çağırmasının okuduğu uç (sol, sağ, sol, sağ…)
+pub struct Cikis {
+    pub ses: HeapCons<f32>,
+    pub dinleme: Option<Dinleme>,
+    /// Eşik kadar örnek (en az bir sonraki geri çağırmalık) kalınca çalar
+    pub zil: Arc<Zil>,
+}
+
+impl Kaynak for Cikis {
+    /// Yetişmeyen yer sessizliktir.
+    fn al(&mut self, x: &mut [f32]) -> bool {
+        // Üretici hep çift sayıda örnek yazar: kanallar yer değiştirmez.
+        let n = self.ses.pop_slice(x);
+        x[n..].fill(0.0);
+        x.iter_mut().for_each(|v| *v = v.clamp(-1.0, 1.0));
+        if let Some(d) = self.dinleme.as_mut() {
+            d.ekle(x);
+        }
+        let kalan = self.ses.occupied_len();
+        self.zil.cal(|esik| kalan <= esik.max(x.len()));
+        n == x.len()
+    }
+}
+
 /// Yankı engelleme için hoparlöre gerçekten verilen ses (sol, sağ…) ve geri çağırma zamanları.
 pub struct Dinleme {
     pub ses: HeapProd<f32>,
-    pub damga: HeapProd<crate::yanki::Damga>,
+    pub damga: HeapProd<Damga>,
 }
 
 impl Dinleme {
-    pub fn ekle(&mut self, cift: &[f32]) {
+    fn ekle(&mut self, cift: &[f32]) {
         let n = cift.len().min(self.ses.vacant_len()) / 2 * 2;
         self.ses.push_slice(&cift[..n]);
         if n > 0 {
-            let _ = self.damga.try_push((std::time::Instant::now(), (n / 2) as u32));
+            let _ = self.damga.try_push((Instant::now(), (n / 2) as u32));
         }
     }
 }
@@ -180,16 +261,11 @@ fn tamponlar(rate: u32) -> impl Iterator<Item = cpal::BufferSize> {
     kucuk.into_iter().chain([cpal::BufferSize::Default])
 }
 
-/// Mikrofonu açar; mono örnekleri `prod`'a yazar. (akış, örnekleme hızı, cihaz adı) döner.
-pub fn start_input(
-    name: Option<&str>,
-    prod: Uc<HeapProd<f32>>,
-    damga: Uc<Option<HeapProd<crate::yanki::Damga>>>,
-    koptu: Arc<AtomicBool>,
-) -> Result<(Akis, u32, String), String> {
+/// Mikrofonu açar; mono örnekleri `giris`e yazar. (akış, örnekleme hızı, cihaz adı) döner.
+pub fn start_input(name: Option<&str>, giris: Uc<Giris>, koptu: Arc<AtomicBool>) -> Result<(Akis, u32, String), String> {
     #[cfg(target_os = "linux")]
     if let Some(p) = crate::pulse::Pulse::baglan() {
-        let (a, ad) = p.ac(name, crate::pulse::Isleyici::Mikrofon(Box::new(mikrofon_isle(1, prod, damga))), koptu)?;
+        let (a, ad) = p.ac(name, crate::pulse::Isleyici::Mikrofon(Box::new(mikrofon_isle(1, giris))), koptu, Cikis::GECIKME)?;
         return Ok((Akis::Pulse(a), crate::pulse::HIZ, ad));
     }
     let dev = pick(true, name)?;
@@ -199,12 +275,12 @@ pub fn start_input(
     let mut sonuc = Err(String::new());
     for tampon in tamponlar(rate) {
         let cfg = StreamConfig { buffer_size: tampon, ..cfg.clone() };
-        let (prod, damga, koptu) = (prod.clone(), damga.clone(), koptu.clone());
+        let (giris, koptu) = (giris.clone(), koptu.clone());
         sonuc = match fmt {
-            SampleFormat::F32 => build_in::<f32>(&dev, &cfg, prod, damga, koptu),
-            SampleFormat::I16 => build_in::<i16>(&dev, &cfg, prod, damga, koptu),
-            SampleFormat::U16 => build_in::<u16>(&dev, &cfg, prod, damga, koptu),
-            SampleFormat::I32 => build_in::<i32>(&dev, &cfg, prod, damga, koptu),
+            SampleFormat::F32 => build_in::<f32>(&dev, &cfg, giris, koptu),
+            SampleFormat::I16 => build_in::<i16>(&dev, &cfg, giris, koptu),
+            SampleFormat::U16 => build_in::<u16>(&dev, &cfg, giris, koptu),
+            SampleFormat::I32 => build_in::<i32>(&dev, &cfg, giris, koptu),
             f => return Err(format!("Desteklenmeyen mikrofon örnek biçimi: {f:?}")),
         };
         if sonuc.is_ok() {
@@ -215,26 +291,19 @@ pub fn start_input(
 }
 
 /// Cihazdan gelen ses parçasını işleyen geri çağırma
-fn mikrofon_isle<T>(
-    ch: usize,
-    prod: Uc<HeapProd<f32>>,
-    damga: Uc<Option<HeapProd<crate::yanki::Damga>>>,
-) -> impl FnMut(&[T]) + Send + 'static
+fn mikrofon_isle<T>(ch: usize, giris: Uc<Giris>) -> impl FnMut(&[T]) + Send + 'static
 where
     T: SizedSample,
     f32: FromSample<T>,
 {
+    let mut mono: Vec<f32> = Vec::with_capacity(4800);
     move |data: &[T]| {
-        let simdi = std::time::Instant::now();
-        let (Ok(mut prod), Ok(mut damga)) = (prod.lock(), damga.lock()) else { return };
-        let mut n = 0;
-        for frame in data.chunks(ch) {
-            // Kanalları tek kanala (mono) indir.
-            let s: f32 = frame.iter().map(|&x| f32::from_sample(x)).sum::<f32>() / ch as f32;
-            n += prod.try_push(s).is_ok() as u32;
-        }
-        if let Some(d) = damga.as_mut() {
-            let _ = d.try_push((simdi, n));
+        let simdi = Instant::now();
+        // Kanalları tek kanala (mono) indir.
+        mono.clear();
+        mono.extend(data.chunks_exact(ch).map(|f| f.iter().map(|&x| f32::from_sample(x)).sum::<f32>() / ch as f32));
+        if let Ok(mut g) = giris.lock() {
+            g.ver(&mono, simdi);
         }
     }
 }
@@ -242,15 +311,14 @@ where
 fn build_in<T>(
     dev: &Device,
     cfg: &StreamConfig,
-    prod: Uc<HeapProd<f32>>,
-    damga: Uc<Option<HeapProd<crate::yanki::Damga>>>,
+    giris: Uc<Giris>,
     koptu: Arc<AtomicBool>,
 ) -> Result<Stream, String>
 where
     T: SizedSample,
     f32: FromSample<T>,
 {
-    let mut isle = mikrofon_isle::<T>(cfg.channels as usize, prod, damga);
+    let mut isle = mikrofon_isle::<T>(cfg.channels as usize, giris);
     dev.build_input_stream(
         cfg,
         move |data: &[T], _| isle(data),
@@ -263,16 +331,11 @@ where
     .map_err(hata)
 }
 
-/// Hoparlörü açar; stereo örnekleri (sol, sağ, sol, sağ…) `cons`'tan okur. (akış, örnekleme hızı, cihaz adı) döner.
-pub fn start_output(
-    name: Option<&str>,
-    cons: Uc<HeapCons<f32>>,
-    dinleme: Uc<Option<Dinleme>>,
-    koptu: Arc<AtomicBool>,
-) -> Result<(Akis, u32, String), String> {
+/// Hoparlörü açar; stereo örnekleri `cikis`tan okur. (akış, örnekleme hızı, cihaz adı) döner.
+pub fn start_output<K: Kaynak>(name: Option<&str>, cikis: Uc<K>, koptu: Arc<AtomicBool>) -> Result<(Akis, u32, String), String> {
     #[cfg(target_os = "linux")]
     if let Some(p) = crate::pulse::Pulse::baglan() {
-        let (a, ad) = p.ac(name, crate::pulse::Isleyici::Hoparlor(Box::new(hoparlor_isle(2, cons, dinleme))), koptu)?;
+        let (a, ad) = p.ac(name, crate::pulse::Isleyici::Hoparlor(Box::new(hoparlor_isle(2, cikis))), koptu, K::GECIKME)?;
         return Ok((Akis::Pulse(a), crate::pulse::HIZ, ad));
     }
     let dev = pick(false, name)?;
@@ -282,12 +345,12 @@ pub fn start_output(
     let mut sonuc = Err(String::new());
     for tampon in tamponlar(rate) {
         let cfg = StreamConfig { buffer_size: tampon, ..cfg.clone() };
-        let (cons, dinleme, koptu) = (cons.clone(), dinleme.clone(), koptu.clone());
+        let (cikis, koptu) = (cikis.clone(), koptu.clone());
         sonuc = match fmt {
-            SampleFormat::F32 => build_out::<f32>(&dev, &cfg, cons, dinleme, koptu),
-            SampleFormat::I16 => build_out::<i16>(&dev, &cfg, cons, dinleme, koptu),
-            SampleFormat::U16 => build_out::<u16>(&dev, &cfg, cons, dinleme, koptu),
-            SampleFormat::I32 => build_out::<i32>(&dev, &cfg, cons, dinleme, koptu),
+            SampleFormat::F32 => build_out::<f32, K>(&dev, &cfg, cikis, koptu),
+            SampleFormat::I16 => build_out::<i16, K>(&dev, &cfg, cikis, koptu),
+            SampleFormat::U16 => build_out::<u16, K>(&dev, &cfg, cikis, koptu),
+            SampleFormat::I32 => build_out::<i32, K>(&dev, &cfg, cikis, koptu),
             f => return Err(format!("Desteklenmeyen hoparlör örnek biçimi: {f:?}")),
         };
         if sonuc.is_ok() {
@@ -298,65 +361,41 @@ pub fn start_output(
 }
 
 /// Hoparlörün istediği ses parçasını dolduran geri çağırma
-fn hoparlor_isle<T>(
-    ch: usize,
-    cons: Uc<HeapCons<f32>>,
-    dinleme: Uc<Option<Dinleme>>,
-) -> impl FnMut(&mut [T]) + Send + 'static
+fn hoparlor_isle<T, K: Kaynak>(ch: usize, cikis: Uc<K>) -> impl FnMut(&mut [T]) + Send + 'static
 where
     T: SizedSample + FromSample<f32>,
 {
-    let mut calinan: Vec<f32> = Vec::with_capacity(9600);
+    let mut cift: Vec<f32> = Vec::with_capacity(9600);
     move |data: &mut [T]| {
-        let (Ok(mut cons), Ok(mut dinleme)) = (cons.lock(), dinleme.lock()) else { return };
-        let mut short = false;
-        calinan.clear();
-        for frame in data.chunks_mut(ch) {
-            // Üretici hep çift sayıda örnek yazar: ya ikisi de vardır ya hiçbiri (kanallar yer değiştirmez).
-            let mut s = [0f32; 2];
-            if cons.occupied_len() >= 2 {
-                cons.pop_slice(&mut s);
-            } else {
-                short = true;
-            }
-            let [l, r] = s.map(|v| v.clamp(-1.0, 1.0));
-            if dinleme.is_some() {
-                calinan.extend([l, r]);
-            }
-            let orta = (l + r) * 0.5;
-            if let [x] = frame {
+        let Ok(mut c) = cikis.lock() else { return };
+        cift.resize(data.len() / ch * 2, 0.0);
+        if !c.al(&mut cift) {
+            UNDERRUNS.fetch_add(1, Ordering::Relaxed);
+        }
+        for (kare, s) in data.chunks_exact_mut(ch).zip(cift.chunks_exact(2)) {
+            let orta = (s[0] + s[1]) * 0.5;
+            if let [x] = kare {
                 *x = T::from_sample(orta);
                 continue;
             }
-            for (i, x) in frame.iter_mut().enumerate() {
+            for (i, x) in kare.iter_mut().enumerate() {
                 // Çok kanallı düzen: sol, sağ, orta, bas, arka sol, arka sağ…
-                *x = T::from_sample(match i {
-                    2 | 3 => orta,
-                    i if i % 2 == 0 => l,
-                    _ => r,
-                });
+                *x = T::from_sample(if i == 2 || i == 3 { orta } else { s[i % 2] });
             }
-        }
-        if let Some(d) = dinleme.as_mut() {
-            d.ekle(&calinan);
-        }
-        if short {
-            UNDERRUNS.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
 
-fn build_out<T>(
+fn build_out<T, K: Kaynak>(
     dev: &Device,
     cfg: &StreamConfig,
-    cons: Uc<HeapCons<f32>>,
-    dinleme: Uc<Option<Dinleme>>,
+    cikis: Uc<K>,
     koptu: Arc<AtomicBool>,
 ) -> Result<Stream, String>
 where
     T: SizedSample + FromSample<f32>,
 {
-    let mut isle = hoparlor_isle::<T>(cfg.channels as usize, cons, dinleme);
+    let mut isle = hoparlor_isle::<T, K>(cfg.channels as usize, cikis);
     dev.build_output_stream(
         cfg,
         move |data: &mut [T], _| isle(data),

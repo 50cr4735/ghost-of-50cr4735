@@ -74,7 +74,8 @@ unsafe fn activate(pid: Option<u32>) -> Result<IAudioClient, String> {
     unk.ok_or("Bilgisayar sesi: istemci yok")?.cast().map_err(|e| err("Bilgisayar sesi", e))
 }
 
-fn format(float: bool) -> WAVEFORMATEX {
+/// 48 kHz stereo
+pub(crate) fn format(float: bool) -> WAVEFORMATEX {
     let bits = if float { 32 } else { 16 };
     let align = 2 * bits / 8;
     WAVEFORMATEX {

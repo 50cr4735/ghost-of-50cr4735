@@ -1,6 +1,7 @@
 //! Ekran ya da pencere yakalama: X11'de doğrudan, Wayland'da masaüstünün portalıyla. Kareler BGRx'tir.
 
 use super::gpu::Monitor;
+use super::gst::Kare;
 use super::{portal, x11};
 use std::time::{Duration, Instant};
 
@@ -22,8 +23,8 @@ impl Capture {
         Ok(Capture { ic, bakis: Instant::now() })
     }
 
-    /// Son alıştan beri görüntü değiştiyse yeni boyutuyla döner; içerik `piksel`dedir.
-    pub fn latest(&mut self) -> Result<Option<(u32, u32)>, String> {
+    /// Son alıştan beri görüntü değişti mi? İçerik `kare`dedir.
+    pub fn latest(&mut self) -> Result<bool, String> {
         match &mut self.ic {
             Ic::X11(y) => {
                 if self.bakis.elapsed() > Duration::from_secs(1) {
@@ -39,16 +40,14 @@ impl Capture {
         }
     }
 
-    /// İlk kareyi bekler; boyutunu döner.
+    /// İlk kareyi bekler; boyutunu döner. (Wayland'da ilk kare açılırken alınır.)
     pub fn ilk(&mut self) -> Result<(u32, u32), String> {
-        if let Ic::Portal(y) = &self.ic {
-            return Ok(y.boyut()); // ilk kare açılırken alındı
-        }
         let son = Instant::now() + Duration::from_millis(1500);
         loop {
-            if let Some(b) = self.latest()? {
-                return Ok(b);
+            if let Some(k) = self.kare() {
+                return Ok((k.en, k.boy));
             }
+            self.latest()?;
             if Instant::now() > son {
                 return Err("Ekran görüntüsü alınamadı".into());
             }
@@ -56,16 +55,17 @@ impl Capture {
         }
     }
 
-    pub fn piksel(&self) -> &[u8] {
+    /// Son görüntü
+    pub fn kare(&self) -> Option<&Kare> {
         match &self.ic {
-            Ic::X11(y) => y.piksel(),
-            Ic::Portal(y) => y.piksel(),
+            Ic::X11(y) => y.kare(),
+            Ic::Portal(y) => y.kare(),
         }
     }
 
     /// İzleyici kalmadı ya da yeniden geldi.
-    pub fn duraklat(&self, dur: bool) -> Result<(), String> {
-        match &self.ic {
+    pub fn duraklat(&mut self, dur: bool) -> Result<(), String> {
+        match &mut self.ic {
             Ic::X11(_) => Ok(()),
             Ic::Portal(y) => y.duraklat(dur),
         }

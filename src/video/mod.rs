@@ -1,12 +1,15 @@
 //! Ekran yayını: yakalama → NV12'ye dönüştürme → H.264 / HEVC / AV1 kodlayıcı → `transport` ile izleyicilere.
 //! Windows: Windows Graphics Capture, Direct3D 11 ve Media Foundation (donanım kodlayıcı; Intel Quick Sync, NVIDIA
 //! NVENC, AMD AMF). Linux (`linux/`): X11 ya da masaüstü portalı (Wayland) ve GStreamer. İzleyici tarafında kareler
-//! arayüze (WebView2 ya da WebKitGTK'nın WebCodecs çözücüsüne) verilir.
+//! Windows'ta arayüze (WebView2'nin WebCodecs çözücüsüne) verilir, Linux'ta `cozucu` ile çözülür.
 
 pub mod transport;
 
 #[cfg(any(windows, target_os = "linux"))]
 mod boyut;
+#[cfg(target_os = "linux")]
+#[path = "linux/cozucu.rs"]
+pub mod cozucu;
 #[cfg(target_os = "linux")]
 #[path = "linux/gst.rs"]
 pub mod gst;
@@ -15,6 +18,9 @@ mod kalite;
 #[cfg(target_os = "linux")]
 #[path = "linux/portal.rs"]
 pub mod portal;
+#[cfg(target_os = "linux")]
+#[path = "linux/renk.rs"]
+mod renk;
 #[cfg(target_os = "linux")]
 #[path = "linux/x11.rs"]
 pub mod x11;
@@ -39,7 +45,7 @@ sisteme_ozgu! {
     pub mod kayit = "kayit.rs", "linux/kayit.rs";
     pub mod pencere = "pencere.rs", "linux/pencere.rs";
     pub mod pipeline = "pipeline.rs", "linux/pipeline.rs";
-    mod ses = "ses_win.rs", "linux/ses.rs";
+    pub(crate) mod ses = "ses_win.rs", "linux/ses.rs";
 }
 #[cfg(any(windows, target_os = "linux"))]
 pub mod loopback;
@@ -167,10 +173,6 @@ impl VideoHub {
         i
     }
 
-    pub fn watching(&self) -> Vec<u64> {
-        self.ins.lock().unwrap().keys().copied().collect()
-    }
-
     pub fn stop(&self) {
         for k in [KIND_INFO, KIND_WATCH, KIND_NACK, KIND_FEEDBACK, KIND_VIDEO] {
             self.net.remove_handler(k);
@@ -188,6 +190,7 @@ mod tests {
     use super::*;
     use crate::engine::{self, Config, Engine, Security, Session, VirtualIo};
     use std::net::SocketAddr;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::thread;
 
     fn kisi(ad: &str, targets: Vec<SocketAddr>, kayip: u8) -> (Engine, u16) {
@@ -213,6 +216,14 @@ mod tests {
         (Engine::start(sock, sess, cfg, Arc::new(|_| {})).unwrap(), port)
     }
 
+    fn bekle(f: &dyn Fn() -> bool, ad: &str) {
+        let t = Instant::now();
+        while !f() {
+            assert!(t.elapsed() < Duration::from_secs(10), "{ad}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Sahte kare: ilk 4 bayt kare numarası, gerisi numaradan türetilen desen. Boyut, gerçek kodlayıcı gibi
     /// hedef bit hızına göre (anahtar kare 4 kat).
     fn sahte(n: u32, key: bool, len: usize) -> EncodedFrame {
@@ -225,14 +236,6 @@ mod tests {
     /// yalnızken en yüksek hızla kodlanır.
     #[test]
     fn bicim_kurali_ve_onizleme() {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        let bekle = |f: &dyn Fn() -> bool, ad: &str| {
-            let t = Instant::now();
-            while !f() {
-                assert!(t.elapsed() < Duration::from_secs(10), "{ad}");
-                thread::sleep(Duration::from_millis(10));
-            }
-        };
         let (a, pa) = kisi("a", vec![], 0);
         let (b, _) = kisi("b", vec![SocketAddr::from(([127, 0, 0, 1], pa))], 0);
         let (ha, hb) = (VideoHub::start(a.net()), VideoHub::start(b.net()));
@@ -276,8 +279,55 @@ mod tests {
         ha.stop();
     }
 
-    /// %3 kayıplı ağda 60 FPS, ~15 Mbps yayın: kareler sırayla, bozulmadan ve neredeyse eksiksiz gelir.
-        /// Gerçek Tor ağı: üç kişi (kuran + iki katılan). Katılanlar birbirini kuran üzerinden bulmalı; kuran ekran
+    /// Penceresi gizlenen izleyiciye görüntü gitmez (bakan kalmadıysa ekran da yakalanmaz) ama izleyici sayılır;
+    /// yeniden görününce görüntü anahtar kareden sürer.
+    #[test]
+    fn gizli_izleyiciye_goruntu_gitmez() {
+        let (a, pa) = kisi("a", vec![], 0);
+        let (b, _) = kisi("b", vec![SocketAddr::from(([127, 0, 0, 1], pa))], 0);
+        let (ha, hb) = (VideoHub::start(a.net()), VideoHub::start(b.net()));
+        let out = Arc::new(StreamOut::start(a.net(), StreamInfo { id: 4, width: 1280, height: 720, fps: 60, kbps: 8000, audio: false, ended: false }));
+        ha.set_out(Some(out.clone()));
+        let gelen = Arc::new(Mutex::new(Vec::new()));
+        let g = gelen.clone();
+        let rx = hb.watch(a.my_id(), Cozebilen::default(), Box::new(move |f| g.lock().unwrap().push(f.key)));
+        bekle(&|| out.izleniyor(), "izleyici gelmedi");
+        let mut n = 0;
+        let mut yayinla = |kac| {
+            for _ in 0..kac {
+                out.push(sahte(n, out.take_key_request(), 5000));
+                n += 1;
+                thread::sleep(Duration::from_millis(16));
+            }
+        };
+        yayinla(20);
+        bekle(&|| gelen.lock().unwrap().len() > 10, "görüntü gelmedi");
+        rx.set_gizli(true);
+        bekle(&|| !out.izleniyor(), "gizli izleyici için yakalama sürüyor");
+        let once = gelen.lock().unwrap().len();
+        yayinla(20);
+        assert_eq!((out.watchers(), gelen.lock().unwrap().len()), (1, once));
+        rx.set_gizli(false);
+        bekle(&|| out.izleniyor(), "izleyici yeniden görünmedi");
+        yayinla(20);
+        bekle(&|| gelen.lock().unwrap().len() > once + 10, "görüntü sürmedi");
+        assert!(gelen.lock().unwrap()[once], "anahtar kareyle başlamalı");
+
+        // Önizleme de öyle
+        let k = gelen.clone();
+        rx.stop();
+        bekle(&|| !out.izleniyor(), "izleyici ayrılmadı");
+        out.onizle(Some(Box::new(move |f| k.lock().unwrap().push(f.key))));
+        out.onizleme_gizle(true);
+        assert!(!out.izleniyor());
+        out.take_key_request();
+        out.onizleme_gizle(false);
+        assert!(out.izleniyor() && out.take_key_request());
+        hb.stop();
+        ha.stop();
+    }
+
+    /// Gerçek Tor ağı: üç kişi (kuran + iki katılan). Katılanlar birbirini kuran üzerinden bulmalı; kuran ekran
     /// paylaşırken izleyenin duyduğu ses kesilmemeli ve gecikmesi patlamamalı. İnternet ister.
     #[test]
     #[ignore]
@@ -379,7 +429,8 @@ mod tests {
         drop((ta, tb, tc));
     }
 
-#[test]
+    /// %3 kayıplı ağda 60 FPS, ~15 Mbps yayın: kareler sırayla, bozulmadan ve neredeyse eksiksiz gelir.
+    #[test]
     fn yayin_kayipla() {
         let lo = |p: u16| SocketAddr::from(([127, 0, 0, 1], p));
         let (a, pa) = kisi("Yayıncı", vec![], 3);
@@ -444,7 +495,6 @@ mod tests {
         hb.stop();
         ha.stop();
     }
-    use std::sync::atomic::Ordering;
 
     /// İki taraf aynı güvenlik kodunu görür (geçici anahtarlar ping'le değişildi).
     #[test]

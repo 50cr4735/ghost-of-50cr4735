@@ -92,8 +92,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .chip[data-kind="live"] i { background: var(--ok); box-shadow: 0 0 0 3px rgba(61, 214, 140, .18); }
 .chip[data-kind="warn"] i, .nat[data-kind="warn"] i { background: var(--warn); }
 .chip[data-kind="err"] i, .nat[data-kind="err"] i { background: var(--danger); }
-.chip[data-kind="busy"] i { background: var(--warn); animation: pulse 1.4s steps(7, end) infinite; }
-@keyframes pulse { 50% { opacity: .3; } }
+.chip[data-kind="busy"] i { background: var(--warn); }
+.chip i.sonuk { opacity: .3; }
 
 /* ── Yerleşim ────────────────────────────────── */
 main { padding: 10px 16px 20px; max-width: 560px; margin: 0 auto; }
@@ -244,8 +244,9 @@ button:focus-visible, summary:focus-visible, .toggle input:focus-visible + .sw {
 .bar i {
   display: block; height: 100%; width: 100%;
   background: linear-gradient(90deg, var(--accent), var(--accent-2));
-  transform: scaleX(0); transform-origin: left center;
-  transition: transform .12s linear; will-change: transform;
+  /* Geçiş (transition) yok: konuşurken saniyede 5 kez değişir, her geçiş pencereyi 0,12 sn boyunca ekranın her
+     tazelenmesinde yeniden çizdiriyordu (165 Hz'te bir çekirdeğin ~%30'u). Konuşan kişinin halkası da öyle. */
+  transform: scaleX(0); transform-origin: left center; will-change: transform;
 }
 .bar i.alt { background: linear-gradient(90deg, var(--accent-2), var(--alt)); }
 
@@ -411,7 +412,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px 
 .person { display: grid; grid-template-columns: 40px 1fr 110px; align-items: center; gap: 12px;
           padding: 8px 10px; border-radius: var(--radius-sm); background: var(--field); border: 1px solid var(--border); }
 .person .avatar { width: 40px; height: 40px; font-weight: 700; font-size: 14px; color: #071311;
-                  background: hsl(var(--h, 170) 55% 62%); border: 0; transition: box-shadow .12s; }
+                  background: hsl(var(--h, 170) 55% 62%); border: 0; }
 .person .avatar.talking { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--ok); }
 .person[data-durum="baglaniyor"] .avatar, .person[data-durum="koptu"] .avatar { filter: grayscale(.85) brightness(.7); }
 .p-info { min-width: 0; }
@@ -891,12 +892,11 @@ body.intro-acik { overflow: hidden; }
 .hat-cagri { display: flex; align-items: center; gap: 10px; margin: 2px 0 12px; padding: 12px 14px; border-radius: var(--radius-sm);
   border: 1px solid rgb(var(--a1) / .4); background: rgb(var(--a1) / .07); color: var(--tint); font-weight: 600; }
 .hat-cagri[hidden] { display: none; }
-.hat-cagri svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; animation: hat-titre 1.2s steps(2, end) infinite; }
+.hat-cagri svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; }
+.hat-cagri svg.sonuk { animation: hat-titre .6s steps(2, end); } /* çalarken 1,6 sn'de bir: `yanip` (app.js) */
 .hat-cagri[data-durum="red"], .hat-cagri[data-durum="rahatsiz"], .hat-cagri[data-durum="mesgul"],
 .hat-cagri[data-durum="cevapsiz"], .hat-cagri[data-durum="ulasilamiyor"] { border-color: rgba(229, 72, 77, .45); background: rgba(229, 72, 77, .08); color: var(--danger-text); }
-.hat-cagri:not([data-durum="araniyor"]):not([data-durum="caliyor"]) svg { animation: none; }
-@keyframes hat-titre { 0%, 100% { transform: rotate(0); } 10%, 30% { transform: rotate(-14deg); } 20%, 40% { transform: rotate(14deg); } 50% { transform: rotate(0); } }
-@media (prefers-reduced-motion: reduce) { .hat-cagri svg { animation: none; } }
+@keyframes hat-titre { 0%, 100% { transform: rotate(0); } 20%, 60% { transform: rotate(-14deg); } 40%, 80% { transform: rotate(14deg); } }
 
 /* ── Sponsorlar: giriş ekranındaki sekme ve parşömen ──
    WebView2 ekran kartı kapalı çalışır (bellek için): ekranda değişen her kare, pencerenin işlemcide yeniden

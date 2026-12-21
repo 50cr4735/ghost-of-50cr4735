@@ -7,7 +7,7 @@
 use crate::beatrice::{Converter, Stream48, Voice, Weights};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
 /// Seçilen yapay zekâ sesi
@@ -57,24 +57,6 @@ impl AiGosterge {
     }
 }
 
-/// Son açılan model (ses kapatılıp açılınca yeniden okunmasın)
-static BELLEK: Mutex<Option<(PathBuf, Arc<Weights>)>> = Mutex::new(None);
-
-fn agirliklar(yol: &PathBuf) -> Result<Arc<Weights>, String> {
-    let mut b = BELLEK.lock().unwrap();
-    if let Some((_, w)) = b.as_ref().filter(|(p, _)| p == yol) {
-        return Ok(w.clone());
-    }
-    let w = Arc::new(Weights::load(yol)?);
-    *b = Some((yol.clone(), w.clone()));
-    Ok(w)
-}
-
-/// Modeli bellekten atar (dosyası silinirken).
-pub fn unut() {
-    *BELLEK.lock().unwrap() = None;
-}
-
 /// 20 ms'lik kareler; bu kadar süren sessizlikten sonra model çalıştırılmaz (işlemci boşa yorulmasın).
 const UYKU_KARE: u32 = 25;
 /// Bunun altı sessizlik sayılır (−80 dBFS)
@@ -106,13 +88,15 @@ impl AiStream {
         AiStream { v, g, motor }
     }
 
-    /// Yalnızca RVC sesinin perdesi değiştiyse modeli yeniden yüklemeden uygular.
+    /// Aynı sesin yalnızca perdesi ya da tonlaması değiştiyse modeli yeniden yüklemeden uygular.
     pub fn ayarla(&mut self, yeni: &AiSes) -> bool {
-        let Motor::Rvc { a, .. } = &self.motor else { return false };
-        let ayni = a.durum() != crate::rvc::Durum::Hata && AiSes { perde: self.v.perde, ..yeni.clone() } == self.v;
+        let ayni = self.g.durum() != AiDurum::Hata && AiSes { perde: self.v.perde, ifade: self.v.ifade, ..yeni.clone() } == self.v;
         if ayni {
-            a.set_perde(yeni.perde);
-            self.v.perde = yeni.perde;
+            match &mut self.motor {
+                Motor::Beatrice(b) => b.ayarla(yeni.perde, yeni.ifade),
+                Motor::Rvc { a, .. } => a.set_perde(yeni.perde),
+            }
+            self.v = yeni.clone();
         }
         ayni
     }
@@ -151,6 +135,8 @@ impl Drop for AiStream {
 struct BtStream {
     rx: mpsc::Receiver<Result<Stream48, String>>,
     st: Option<Stream48>,
+    perde: f32,
+    ifade: f32,
     g: Arc<AiGosterge>,
     acilis: f32,
     /// Alçak frekans süzgeci (modelin çıkışında hafif doğru akım olabiliyor)
@@ -162,14 +148,19 @@ struct BtStream {
 impl BtStream {
     fn start(v: AiSes, g: Arc<AiGosterge>) -> Self {
         let (tx, rx) = mpsc::channel();
+        let (perde, ifade) = (v.perde, v.ifade);
         let _ = std::thread::Builder::new().name("ai-ses-yukle".into()).spawn(move || {
-            let r = agirliklar(&v.klasor).and_then(|w| {
-                let ses = Voice { spk: v.konusmaci, perde: v.perde, ifade: v.ifade, kaydirma: 0.0, formant: 0.0 };
-                Ok(Stream48::new(Converter::new(&w, ses)?))
-            });
-            let _ = tx.send(r);
+            let ses = Voice { spk: v.konusmaci, perde: v.perde, ifade: v.ifade, kaydirma: 0.0, formant: 0.0 };
+            let _ = tx.send(Weights::load(&v.klasor).and_then(|w| Ok(Stream48::new(Converter::new(&w, ses)?))));
         });
-        BtStream { rx, st: None, g, acilis: 0.0, hp: [0.0; 4], sure: 0.0, sessiz: 0 }
+        BtStream { rx, st: None, perde, ifade, g, acilis: 0.0, hp: [0.0; 4], sure: 0.0, sessiz: 0 }
+    }
+
+    fn ayarla(&mut self, perde: f32, ifade: f32) {
+        (self.perde, self.ifade) = (perde, ifade);
+        if let Some(s) = self.st.as_mut() {
+            s.conv.ayarla(perde, ifade);
+        }
     }
 
     fn process(&mut self, x: &mut [f32]) {
@@ -177,6 +168,7 @@ impl BtStream {
             match self.rx.try_recv() {
                 Ok(Ok(s)) => {
                     self.st = Some(s);
+                    self.ayarla(self.perde, self.ifade); // yüklenirken değişmiş olabilir
                     self.g.yaz(AiDurum::Hazir);
                 }
                 Ok(Err(e)) => {

@@ -32,14 +32,12 @@ impl Agc {
         (self.voiced_frames >= 100).then(|| 20.0 * self.level.max(1e-6).log10())
     }
 
-    /// `vad`: 0..1 konuşma olasılığı (RNNoise'tan).
-    pub fn process(&mut self, x: &mut [f32], vad: f32) {
+    pub fn process(&mut self, x: &mut [f32], konusma: bool) {
         let rms = (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt();
         let old_gain = self.gain;
 
-        // Gerçek konuşmada RNNoise VAD'ı genelde >0.9 verir; 0.6–0.85 arası çoğunlukla
-        // klavye/uğultu gibi belirsiz seslerdir. -66 dBFS altı ise her durumda oda gürültüsüdür.
-        if vad > 0.85 && rms > 5e-4 {
+        // -66 dBFS altı her durumda oda gürültüsüdür.
+        if konusma && rms > 5e-4 {
             self.voiced_frames += 1;
             // İlk konuşmada hızlı, sonra yavaş seviye takibi.
             let a = if self.voiced_frames < 20 { 0.3 } else { 0.05 };
@@ -83,7 +81,7 @@ mod tests {
             let mut x: Vec<f32> = (0..480)
                 .map(|i| 0.0141 * (2.0 * std::f32::consts::PI * 200.0 * (f * 480 + i) as f32 / 48000.0).sin())
                 .collect();
-            agc.process(&mut x, 0.95);
+            agc.process(&mut x, true);
             assert!(x.iter().all(|s| s.abs() <= 1.0));
             out_rms = (x.iter().map(|s| s * s).sum::<f32>() / 480.0).sqrt();
         }
@@ -96,7 +94,7 @@ mod tests {
         let mut agc = Agc::new();
         for _ in 0..300 {
             let mut x = vec![0.001f32; 480];
-            agc.process(&mut x, 0.05); // konuşma yok
+            agc.process(&mut x, false);
         }
         assert!((agc.gain_db()).abs() < 0.01);
     }

@@ -29,7 +29,7 @@ const BINS_PER_OCTAVE: f32 = 96.0;
 
 // ---------------------------------------------------------------- model ağırlıkları
 
-fn f16_to_f32(h: u16) -> f32 {
+pub(crate) fn f16_to_f32(h: u16) -> f32 {
     let s = ((h >> 15) as u32) << 31;
     let e = ((h >> 10) & 0x1f) as u32;
     let m = (h & 0x3ff) as u32;
@@ -1288,12 +1288,16 @@ impl Converter {
             sims: Vec::with_capacity(512),
             dbg: Trace::default(),
         };
-        c.set_voice(ws, voice)?;
+        c.ses_kur(ws, voice)?;
         Ok(c)
     }
 
-    /// Konuşmacıyı/ayarları değiştirir (akış durumu korunur).
-    pub fn set_voice(&mut self, ws: &Weights, v: Voice) -> Result<(), String> {
+    /// Hedef perde ve tonlama konuşurken de değişebilir.
+    pub fn ayarla(&mut self, perde: f32, ifade: f32) {
+        (self.voice.perde, self.voice.ifade) = (perde, ifade);
+    }
+
+    fn ses_kur(&mut self, ws: &Weights, v: Voice) -> Result<(), String> {
         let (spk, s) = ws.get("g.spk")?;
         if v.spk >= s[0] {
             return Err(format!("modelde {} konuşmacı var, {} istendi", s[0], v.spk));
