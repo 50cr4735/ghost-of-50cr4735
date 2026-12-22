@@ -7,7 +7,7 @@
 <img src="docs/img/banner-ru.webp" alt="GOS: твои данные остаются у тебя. Без рекламы, бесплатно, без аккаунтов." width="100%">
 
 ### [⬇ Скачать GOS.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
-Windows 10/11 ([установщик](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)) · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · бесплатно, с открытым кодом (MIT)
+Windows 10/11 ([установщик](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)) · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · [Android](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk) · бесплатно, с открытым кодом (MIT)
 
 <table><tr>
 <td valign="top" width="33%"><h3 align="center">ТВОИ ДАННЫЕ ОСТАЮТСЯ У ТЕБЯ</h3><p align="center">Ни аккаунтов, ни наших серверов. Голос, чат и файлы идут напрямую от компьютера к компьютеру со сквозным шифрованием.</p></td>
@@ -51,6 +51,16 @@ Debian или Linux Mint вместо этого можно установить
 (`sudo apt install ./GOS_<версия>_amd64.deb`); его обновляют установкой нового `.deb`. Работает всё, что есть
 в версии для Windows; немногие отличия демонстрации экрана описаны в английском README ([Screen sharing on Linux](README.md#screen-sharing-on-linux)). Для значка в трее нужна поддержка AppIndicator (в GNOME — расширение «AppIndicator and
 KStatusNotifierItem Support»).
+
+**Android 9 и новее (64-битный ARM):** открой эту страницу на телефоне, скачай **[GOS.apk](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk)** и нажми на файл. Android один раз спросит, можно ли браузеру
+устанавливать приложения, а Play Защита может предупредить, потому что приложение не из Play Маркета. Работают комнаты, команды, прямые звонки, чат, файлы, режим Ghost, эффекты голоса и
+голоса Beatrice 2; можно смотреть экраны, которые показывают компьютеры. Разговор продолжается при выключенном экране, а ответить на звонок можно не разблокируя телефон. Отличия:
+
+- Телефон пока не может показывать свой экран; нет сочетаний клавиш для снимков и записи и голосов RVC.
+- Чтобы тебе могли позвонить, GOS остаётся на связи в фоне, и Android показывает для этого беззвучное уведомление (отключается в *⚙ Настройках*). После перезагрузки телефона GOS
+  не запускается сам: открой его один раз. Если звонки приходят с опозданием, сними в настройках ограничение батареи.
+- Полученные файлы лежат в `Download/Ghost of 50cr4735`. Обновления, как и на компьютере, проверяются по подписи разработчика, затем Android просит подтвердить установку.
+- При удалении приложения данные стираются; сначала экспортируй их в *⚙ Настройках*.
 
 ## Что это?
 
@@ -734,8 +744,9 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "общий-пароль"
   (аппаратный H.264 / HEVC / AV1 через Media Foundation), `pipeline.rs` (захват → перевод → кодирование → отправка), `loopback.rs`
   (звук компьютера), `anlik.rs` (снимки экрана), `kayit.rs` (запись экрана в MP4), `pencere.rs` (окна для показа), `mod.rs` (`VideoHub`: кто транслирует, кто смотрит)
 - `src/main.rs`: версия для командной строки
-- `gui/`: приложение на Tauri (`src/main.rs` команды, `src/guncelle.rs` обновление, `src/sponsor.rs` подписанный список спонсоров, `src/ekip.rs` окно вызова, `src/veri.rs` файл данных пользователя, `src/gecmis.rs` запись истории чата, `src/otobaslat.rs` запуск вместе с Windows, `src/yayin.rs` команды показа
+- `gui/`: приложение на Tauri (`src/lib.rs` команды, `src/guncelle.rs` обновление, `src/sponsor.rs` подписанный список спонсоров, `src/ekip.rs` окно вызова, `src/veri.rs` файл данных пользователя, `src/gecmis.rs` запись истории чата, `src/otobaslat.rs` запуск вместе с Windows, `src/yayin.rs` команды показа
   экрана, `src/anlik.rs` горячие клавиши снимков и записи, `ui/` HTML/CSS/JS; `ui/izle.*` окно просмотра трансляции, `ui/i18n.js` переводы)
+- `gui/android/`: проект для Android: часть на Kotlin (`Kopru.kt` мост к Rust, фоновая служба, уведомления, экран входящего звонка, вывод звука), вторая половина — `gui/src/android.rs`; APK собирает `derle.sh`
 - `src/audio.rs`: микрофон/динамики (cpal, WASAPI), моно-микрофон, стереовывод
 - `src/codec.rs`: настройки кодировщика/декодера Opus
 - `src/jitter.rs`: адаптивный джиттер-буфер, восстановление из избыточности

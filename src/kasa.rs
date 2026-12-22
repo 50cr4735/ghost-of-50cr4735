@@ -410,7 +410,7 @@ pub fn ice_aktar(kaynak: &Path, parola: &str, klasor: &Path) -> Result<(Zeroizin
     let mut b = [0u8; 24];
     if f.read_exact(&mut b).is_err() || &b[..8] != IMZA_DISA {
         return Err(if &b[..8] == IMZA {
-            "Bu, GOS'un kendi veri dosyası; yalnızca oluşturulduğu Windows hesabında açılır. Öteki bilgisayarda \"Dışa aktar\" ile bir yedek oluşturup onu seç.".into()
+            "Bu, GOS'un kendi veri dosyası; yalnızca oluşturulduğu Windows hesabında açılır. Öteki cihazda \"Dışa aktar\" ile bir yedek oluşturup onu seç.".into()
         } else {
             "Bu bir GOS yedeği değil".into()
         });

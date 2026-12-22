@@ -31,6 +31,8 @@ mod sistem;
 #[path = "kisayol_linux.rs"]
 mod sistem;
 
+pub(crate) use sistem::yerel_saat;
+
 /// Bir kısayol: Windows sanal tuş kodu ve değiştiriciler (1 Alt, 2 Ctrl, 4 Shift, 8 Win).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Tus {

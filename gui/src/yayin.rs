@@ -176,6 +176,8 @@ impl YayinDurumu {
 }
 
 pub fn yayin_pencereleri_kapat(app: &AppHandle) {
+    #[cfg(target_os = "android")]
+    let _ = crate::android::cagir("izle_kapat", serde_json::json!({}));
     for (label, w) in app.webview_windows() {
         if label.starts_with("yayin-") {
             let _ = w.destroy();
@@ -511,6 +513,7 @@ pub async fn yayin_ac(app: AppHandle, id: Option<String>) -> Result<(), String> 
     };
     let label = etiket(from);
     if let Some(w) = app.get_webview_window(&label) {
+        #[cfg(desktop)]
         let _ = w.unminimize();
         let _ = w.set_focus();
         return Ok(());
@@ -522,9 +525,23 @@ pub async fn yayin_ac(app: AppHandle, id: Option<String>) -> Result<(), String> 
         let y = st.yayin.lock().unwrap();
         y.hub.as_ref().and_then(|h| h.net().peer_name(from)).unwrap_or_else(|| crate::metin(["Yayın", "Stream", "Übertragung", "Трансляция", "共享"]).into())
     };
+    let pencere = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("izle.html".into()))
+        // Veri klasörü ayrı olduğundan seçili dili bilmez: söylenmezse Windows'un dilini alır, uygulamanınkini de değiştirirdi.
+        .initialization_script(format!(
+            "window.GOS_DIL='{}';window.GOS_YAYIN_SES={};",
+            crate::dil_kodu(),
+            crate::veri::ayar_sayi("yayin-ses").unwrap_or(100.0)
+        ));
+    // Telefonda izleme ayrı bir tam ekrandır.
+    #[cfg(target_os = "android")]
+    let pencere = {
+        let _ = (ad, kendi);
+        pencere.activity_name("IzleActivity")
+    };
     // Ana pencere ekran kartını kullanmaz (bellek/işlemci tasarrufu). İzleme penceresi ise donanım
     // çözücüsü için ekran kartı ister; farklı tarayıcı ayarları ayrı bir WebView2 veri klasörü gerektirir.
-    let pencere = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("izle.html".into()))
+    #[cfg(desktop)]
+    let pencere = pencere
         .title(format!(
             "{ad} — {} · Ghost of 50cr4735",
             crate::metin(["ekran paylaşımı", "screen share", "Bildschirmfreigabe", "показ экрана", "屏幕共享"])
@@ -532,13 +549,7 @@ pub async fn yayin_ac(app: AppHandle, id: Option<String>) -> Result<(), String> 
         .inner_size(1280.0, 760.0)
         .min_inner_size(480.0, 300.0)
         .background_color(tauri::window::Color(0, 0, 0, 255))
-        .theme(Some(tauri::Theme::Dark))
-        // Veri klasörü ayrı olduğundan seçili dili bilmez: söylenmezse Windows'un dilini alır, uygulamanınkini de değiştirirdi.
-        .initialization_script(format!(
-            "window.GOS_DIL='{}';window.GOS_YAYIN_SES={};",
-            crate::dil_kodu(),
-            crate::veri::ayar_sayi("yayin-ses").unwrap_or(100.0)
-        ));
+        .theme(Some(tauri::Theme::Dark));
     #[cfg(windows)]
     let pencere = pencere
         .data_directory(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("izleyici"))
@@ -772,6 +783,15 @@ pub async fn yayin_ses(app: AppHandle, window: tauri::WebviewWindow, deger: f32)
         e.set_stream_volume(from, deger.clamp(0.0, 2.0));
     }
     Ok(())
+}
+
+/// İzleme penceresinin kapatma düğmesi
+#[tauri::command]
+pub async fn yayin_kapat(_window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return blocking(|| crate::android::cagir("izle_kapat", serde_json::json!({})).map(drop)).await;
+    #[cfg(desktop)]
+    _window.close().map_err(|e| e.to_string())
 }
 
 /// İzleme penceresi kapanınca: yayını almayı bırak.

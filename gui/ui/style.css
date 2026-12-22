@@ -1098,3 +1098,8 @@ body.intro-acik { overflow: hidden; }
 .yalniz-linux { display: none !important; }
 .linux .yalniz-linux { display: revert !important; }
 .linux .yalniz-win { display: none !important; }
+/* Android sürümü (telefon.js) */
+html:not(.android) .yalniz-tel, .android .yalniz-pc, .android .yalniz-win { display: none !important; }
+.android .ai-sutunlar { grid-template-columns: 1fr; }
+.android .controls { gap: 12px; }
+.android { -webkit-tap-highlight-color: transparent; }

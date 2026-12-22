@@ -7,7 +7,7 @@
 <img src="docs/img/banner-en.webp" alt="GOS: your data stays with you. No ads, no fees, no accounts." width="100%">
 
 ### [⬇ Download GOS.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
-Windows 10/11 ([setup](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)) · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · free and open source (MIT)
+Windows 10/11 ([setup](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)) · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · [Android](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk) · free and open source (MIT)
 
 <table><tr>
 <td valign="top" width="33%"><h3 align="center">YOUR DATA STAYS WITH YOU</h3><p align="center">No accounts and no servers of our own. Voice, chat and files go straight from computer to computer, end-to-end encrypted.</p></td>
@@ -51,6 +51,16 @@ Linux Mint you can install the `.deb` from the [release page](https://github.com
 that one is updated by installing the new `.deb`. Everything in the Windows version works; see
 [Screen sharing on Linux](#screen-sharing-on-linux) for the few differences. The tray icon needs
 AppIndicator support (on GNOME, the "AppIndicator and KStatusNotifierItem Support" extension).
+
+**Android 9 or newer (64-bit ARM):** open this page on the phone, download **[GOS.apk](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk)** and tap it. Android asks once whether your
+browser may install apps, and Play Protect may warn because the app isn't from the Play Store. Rooms, teams, direct calls, chat, files, Ghost mode, voice effects and
+Beatrice 2 voices work, and you can watch the screens that computers share. Calls go on while the screen is off, and you can answer without unlocking the phone. Differences:
+
+- The phone can't share its own screen yet, and there are no screenshot and recording shortcuts and no RVC voices.
+- To be reachable, GOS stays connected in the background; Android shows a silent notification for that (*⚙ Settings* → *Stay connected in the background*). It doesn't start
+  by itself after the phone restarts: open it once. If calls arrive late, press *Remove battery restriction* in the settings.
+- Received files are in `Download/Ghost of 50cr4735`. Updates are checked against the developer's signature like on the computer, then Android asks you to confirm the installation.
+- Uninstalling deletes your data, so export it first (*⚙ Settings* → *Export*).
 
 ## What is it?
 
@@ -110,6 +120,18 @@ window app with the connection code, a copy button, level meters, mute, a volume
 The interface files are embedded in the exe, so it can be sent as a single file. It uses WebView2, which comes
 with Windows 10/11 (Chromium isn't bundled, which keeps it small and light). Node.js isn't needed.
 
+### Android
+
+```bash
+ANDROID_HOME=… JAVA_HOME=… bash gui/android/derle.sh
+```
+
+Output: `gui/android/app/build/outputs/apk/release/app-release.apk`. It needs the Android SDK (platform 36, build tools 35, the NDK version named in `gui/android/ortam.sh`), Java 17 and
+`rustup target add aarch64-linux-android`; on Windows run it in Git Bash. Without a key (`GOS_ANAHTAR_DOSYA`, `GOS_ANAHTAR_PAROLA`) the APK is signed with the local debug key: it installs, but can't
+update a published GOS, because Android only accepts updates signed with the same key.
+
+### How the app behaves
+
 **Start screen:** every launch opens with a short intro animation (the stone bust turning into the ghost,
 ending on the "GHOST OF 50cr4735" title), your username, language selection with flags, an update check and a link
 to this GitHub page. The name and language are asked only here. The **Those who set the ghost free** button at the top unrolls a parchment with GOS's sponsors (see [Sponsors](#sponsors-those-who-set-the-ghost-free)).
@@ -150,7 +172,8 @@ with the same version (`git tag v0.2.0`, `git push origin v0.2.0`). GitHub Actio
 creates the release with `GOS.exe` and `GOS-Setup.exe` (built from `kurulum/gos.nsi` with NSIS) attached (~20–30 minutes). The workflow refuses a tag that doesn't
 match the version in `gui/Cargo.toml`.
 
-Once the release exists, download the exe and sign it: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`; the AppImage too: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS-x86_64.AppImage linux` (writes `imzalar/v1.2.0-linux.sig`).
+Once the release exists, download the exe and sign it: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS.exe`; the AppImage too: `cargo run --release -p mokoko-gui --example imzala -- 1.2.0 GOS-x86_64.AppImage linux` (writes `imzalar/v1.2.0-linux.sig`), and the Android app with `-- 1.2.0 GOS.apk android`.
+The APK itself is signed during the build with the Android key from the repository secrets (see `.github/workflows/release.yml`).
 Push the resulting `imzalar/v1.2.0.sig` to `main`; until then the app says the version hasn't been signed yet. The key
 is in `%USERPROFILE%\.ghost50-imza`: back it up and keep it out of the repository. If you fork the project, create your
 own with `-- anahtar`.
@@ -750,8 +773,9 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
   `renk.rs` (BGRx → NV12 conversion), `cozucu.rs` (decoding for the viewer window), `x11.rs` (X11 capture and shortcuts), `portal.rs` (Wayland: xdg-desktop-portal and PipeWire), `ses.rs` (computer audio),
   `mod.rs` (`VideoHub`: who is streaming, who is watching)
 - `src/main.rs`: the command-line version
-- `gui/`: the Tauri app (`src/main.rs` commands, `src/guncelle.rs` updates, `src/sponsor.rs` signed sponsor list, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` ringing window, `src/veri.rs` the user's data file, `src/gecmis.rs` recording chat history, `src/otobaslat.rs` starting with Windows, `src/kurulum.rs` the copy installed by GOS-Setup.exe, `src/yayin.rs` screen sharing commands (`src/halka.rs` hands the frames to the Windows viewer, `src/sahne.rs` decodes and draws them on Linux), `src/cizim.rs` drawing the Linux windows without OpenGL, `src/muzik.rs` background music, `src/anlik.rs` screenshot and recording shortcuts (`kisayol_win.rs` and `kisayol_linux.rs` for each system), `ui/` HTML/CSS/JS;
+- `gui/`: the Tauri app (`src/lib.rs` commands, `src/guncelle.rs` updates, `src/sponsor.rs` signed sponsor list, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` ringing window, `src/veri.rs` the user's data file, `src/gecmis.rs` recording chat history, `src/otobaslat.rs` starting with Windows, `src/kurulum.rs` the copy installed by GOS-Setup.exe, `src/yayin.rs` screen sharing commands (`src/halka.rs` hands the frames to the Windows viewer, `src/sahne.rs` decodes and draws them on Linux), `src/cizim.rs` drawing the Linux windows without OpenGL, `src/muzik.rs` background music, `src/anlik.rs` screenshot and recording shortcuts (`kisayol_win.rs` and `kisayol_linux.rs` for each system), `ui/` HTML/CSS/JS;
   `ui/izle.*` the stream viewer window, `ui/i18n.js` translations)
+- `gui/android/`: the Android project: Kotlin side (`Kopru.kt` bridge to Rust, background service, notifications, incoming call screen, audio routing), its other half is `gui/src/android.rs`; `derle.sh` builds the APK
 - `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono microphone, stereo output
 - `src/codec.rs`: Opus encoder/decoder settings
 - `src/jitter.rs`: adaptive jitter buffer, recovery from redundancy

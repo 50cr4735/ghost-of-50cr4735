@@ -36,4 +36,10 @@ body.bitti .canli { background: #4b5263; }
 .ib:focus-visible { outline: 2px solid #00f0ff; outline-offset: 2px; }
 .ib svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ses { display: flex; align-items: center; gap: 6px; margin-right: 4px; }
+/* Android: ekran zaten tam; bilgiler dar ekranda alta sarar */
+html.android #tam { display: none; }
+html.android .ust { flex-wrap: wrap; row-gap: 4px; padding-right: 64px; }
+html.android #kapat { position: absolute; top: 8px; right: 12px; }
+html.android #olcum { font-size: 11px; }
+html.android .ib { width: 44px; height: 44px; }
 .ses input { width: 96px; accent-color: #00f0ff; }

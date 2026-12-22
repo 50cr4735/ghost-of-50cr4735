@@ -143,6 +143,8 @@ pub fn ses() -> Koruma {
     }
     #[cfg(target_os = "linux")]
     linux::yukselt("ses", linux::SES);
+    #[cfg(target_os = "android")]
+    android("ses", -19); // ANDROID_PRIORITY_URGENT_AUDIO
     k
 }
 
@@ -161,7 +163,16 @@ pub fn yayin() -> Koruma {
     }
     #[cfg(target_os = "linux")]
     linux::yukselt("yayın", linux::YAYIN);
+    #[cfg(target_os = "android")]
+    android("yayın", -8); // ANDROID_PRIORITY_URGENT_DISPLAY
     k
+}
+
+/// Android programların kendi iş parçacıklarını öne almasına izin verir.
+#[cfg(target_os = "android")]
+fn android(ad: &str, nice: i32) {
+    let oldu = unsafe { libc::setpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t, nice) } == 0;
+    not(format!("{ad} iş parçacıkları öncelik {nice}: {}", if oldu { "tamam" } else { "olmadı" }));
 }
 
 /// `ses`in, iş parçacığını başkasının (ses kitaplığının) açtığı geri çağırmalar için olanı: her çağrıda

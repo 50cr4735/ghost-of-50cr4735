@@ -49,6 +49,10 @@ sisteme_ozgu! {
 }
 #[cfg(any(windows, target_os = "linux"))]
 pub mod loopback;
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+pub use android::{encoder, gpu, loopback, pencere, pipeline};
 
 use crate::engine::Net;
 use std::collections::HashMap;

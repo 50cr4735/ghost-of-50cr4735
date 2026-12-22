@@ -1,0 +1,301 @@
+package com.mokoko.app
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.ActivityManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.Process
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Rust ile Android arasındaki tek kapı (öbür ucu: gui/src/android.rs). Rust `cagir` ile bir iş ister; Android `olay` ile
+ * haber verir. İkisi de JSON taşır. `cagir` Rust'ın iş parçacıklarından gelir, arayüz iş parçacığından asla.
+ */
+object Kopru {
+    init {
+        System.loadLibrary("gos")
+    }
+
+    lateinit var uyg: Context
+    val arayuz = Handler(Looper.getMainLooper())
+
+    @Volatile var ana: MainActivity? = null
+    @Volatile var izle: IzleActivity? = null
+
+    /** Bu sınıfı Rust'a tanıtır ve klasörleri bildirir (satır satır AD=yol). Rust'ın ana işlevi başlamadan önce çağrılır. */
+    @JvmStatic private external fun kur(ortam: String)
+    @JvmStatic private external fun olay(ad: String, veri: String)
+
+    fun hazirla(c: Context) {
+        if (::uyg.isInitialized) return
+        uyg = c.applicationContext
+        val (d, g) = uyg.filesDir.path to uyg.cacheDir.path
+        @Suppress("DEPRECATION")
+        val inen = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path
+        kur("HOME=$d\nTMPDIR=$g\nXDG_DATA_HOME=$d/veri\nXDG_CONFIG_HOME=$d/ayar\nXDG_CACHE_HOME=$g\nGOS_INDIRILENLER=$inen")
+        agiIzle()
+    }
+
+    fun bildir(ad: String, veri: JSONObject = JSONObject()) = olay(ad, veri.toString())
+
+    @JvmStatic
+    fun cagir(komut: String, veri: String): String {
+        val y = JSONObject()
+        try {
+            y.put("tamam", yap(komut, JSONObject(veri)) ?: JSONObject.NULL)
+        } catch (e: Throwable) {
+            y.put("hata", e.message ?: e.toString())
+        }
+        return y.toString()
+    }
+
+    private fun yap(komut: String, v: JSONObject): Any? = when (komut) {
+        "metinler" -> Bildirimler.metinler(v)
+        "izin" -> izin(v.getString("ad"))
+        "hizmet" -> Hizmet.ayarla(v)
+        "cagri" -> Bildirimler.cagri(v)
+        "cagri_bitti" -> Bildirimler.cagriBitti(v)
+        "bildirim" -> Bildirimler.goster(v)
+        "bildirim_sil" -> Bildirimler.sil(v.getInt("no"))
+        "hoparlor" -> Ses.hoparlor(v.getBoolean("acik"))
+        "dosya_sec" -> dosyaSec(v)
+        "belge_yeri" -> belgeYeri(v.getString("ad"))
+        "belge_yaz" -> belgeYaz(Uri.parse(v.getString("uri")), File(v.getString("yol")))
+        "dosya_ac" -> dosyaAc(File(v.getString("yol")))
+        "tara" -> MediaScannerConnection.scanFile(uyg, arrayOf(v.getString("yol")), null, null)
+        "klasor_ac" -> klasorAc()
+        "adres_ac" -> baslat(Intent(Intent.ACTION_VIEW, Uri.parse(v.getString("adres"))))
+        "pano" -> pano(v.getString("metin"))
+        "http" -> http(v)
+        "apk_kur" -> apkKur(File(v.getString("yol")))
+        "izle_kapat" -> arayuzde { izle?.finish() }
+        "bugun" -> java.time.LocalDate.now().toString()
+        "pil" -> pil(v.getBoolean("iste"))
+        "yeniden_baslat" -> yenidenBaslat()
+        "cik" -> cik()
+        "her_seyi_sil" -> (uyg.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).clearApplicationUserData()
+        else -> throw IllegalArgumentException("Bilinmeyen komut: $komut")
+    }
+
+    fun arayuzde(f: () -> Unit) {
+        arayuz.post(f)
+    }
+
+    // ── İzinler ──────────────────────────────────────────────────────────────
+
+    fun mikrofonVar() = uyg.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** İzin yoksa ister ve yanıtı bekler. */
+    private fun izin(ad: String): Boolean {
+        val i = when (ad) {
+            "mikrofon" -> android.Manifest.permission.RECORD_AUDIO
+            "bildirim" -> if (Build.VERSION.SDK_INT >= 33) android.Manifest.permission.POST_NOTIFICATIONS else return true
+            // Android 10 ve öncesinde ortak İndirilenler klasörüne yazmak izin ister
+            "depo" -> if (Build.VERSION.SDK_INT <= 29) android.Manifest.permission.WRITE_EXTERNAL_STORAGE else return true
+            else -> throw IllegalArgumentException(ad)
+        }
+        if (uyg.checkSelfPermission(i) == android.content.pm.PackageManager.PERMISSION_GRANTED) return true
+        return bekle<Boolean>(180) { a, son -> a.izinIste(i, son) } ?: false
+    }
+
+    /** Ana ekrana bir iş yaptırıp sonucunu bekler. Ekran yoksa ya da süre dolarsa null. */
+    private fun <T> bekle(sn: Long, f: (MainActivity, (T?) -> Unit) -> Unit): T? {
+        val a = ana ?: return null
+        val sonuc = AtomicReference<T?>()
+        val kilit = CountDownLatch(1)
+        arayuz.post {
+            try {
+                f(a) { sonuc.set(it); kilit.countDown() }
+            } catch (e: Throwable) {
+                kilit.countDown()
+            }
+        }
+        kilit.await(sn, TimeUnit.SECONDS)
+        return sonuc.get()
+    }
+
+    // ── Dosyalar ─────────────────────────────────────────────────────────────
+
+    /** Seçilen dosyaları `hedef` klasörüne kopyalar, yollarını döner. */
+    private fun dosyaSec(v: JSONObject): JSONArray {
+        val hedef = File(v.getString("hedef"))
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, v.optBoolean("coklu"))
+        val r = bekle<Intent>(3600) { a, son -> a.sonucIcin(i, son) }
+        val adresler = ArrayList<Uri>()
+        r?.clipData?.let { c -> for (n in 0 until c.itemCount) adresler.add(c.getItemAt(n).uri) }
+        if (adresler.isEmpty()) r?.data?.let { adresler.add(it) }
+        val y = JSONArray()
+        for ((n, u) in adresler.withIndex()) {
+            val ad = (belgeAdi(u) ?: "dosya").replace(Regex("[/\\\\\\u0000]"), "_").trimStart('.').ifEmpty { "dosya" }
+            // Aynı adlı iki dosya birbirini ezmesin: her biri kendi klasöründe
+            val f = File(File(hedef, "${System.currentTimeMillis()}-$n").apply { mkdirs() }, ad)
+            (uyg.contentResolver.openInputStream(u) ?: throw Exception("Dosya açılamadı")).use { g -> f.outputStream().use { g.copyTo(it, 1 shl 18) } }
+            y.put(f.path)
+        }
+        return y
+    }
+
+    private fun belgeAdi(u: Uri): String? =
+        uyg.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+
+    private fun belgeYeri(ad: String): String? {
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(tur(ad)).putExtra(Intent.EXTRA_TITLE, ad)
+        return bekle<Intent>(3600) { a, son -> a.sonucIcin(i, son) }?.data?.toString()
+    }
+
+    private fun belgeYaz(u: Uri, f: File): String? {
+        try {
+            (uyg.contentResolver.openOutputStream(u, "wt") ?: throw Exception("Dosya kaydedilemedi")).use { c -> f.inputStream().use { it.copyTo(c, 1 shl 18) } }
+        } catch (e: Throwable) {
+            try { DocumentsContract.deleteDocument(uyg.contentResolver, u) } catch (_: Throwable) {}
+            throw e
+        }
+        return belgeAdi(u)
+    }
+
+    private fun tur(ad: String): String =
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(ad.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+
+    private fun paylas(f: File): Uri = FileProvider.getUriForFile(uyg, "${uyg.packageName}.dosya", f)
+
+    private fun dosyaAc(f: File) = baslat(
+        Intent.createChooser(
+            Intent(Intent.ACTION_VIEW).setDataAndType(paylas(f), tur(f.name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null
+        ).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    )
+
+    private fun klasorAc() {
+        val u = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download/Ghost of 50cr4735")
+        try {
+            baslat(Intent(Intent.ACTION_VIEW).setDataAndType(u, DocumentsContract.Document.MIME_TYPE_DIR).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (_: Throwable) {
+            baslat(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS))
+        }
+    }
+
+    private fun baslat(i: Intent) {
+        val a: Activity? = ana
+        if (a != null) a.startActivity(i) else uyg.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun pano(metin: String) {
+        val p = uyg.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        p.setPrimaryClip(ClipData.newPlainText("GOS", metin))
+    }
+
+    // ── Ağ ───────────────────────────────────────────────────────────────────
+
+    /** HTTPS isteği; yanıtın gövdesi `hedef` dosyasına yazılır. Durum kodunu döner. */
+    private fun http(v: JSONObject): Int {
+        val enCok = v.optLong("en_cok", Long.MAX_VALUE)
+        val son = System.nanoTime() + TimeUnit.SECONDS.toNanos(v.optLong("sure", 20))
+        val u = URL(v.getString("adres"))
+        require(u.protocol == "https" || (u.protocol == "http" && u.host == "127.0.0.1")) { "Yalnızca HTTPS" }
+        val b = u.openConnection() as HttpURLConnection
+        try {
+            b.connectTimeout = 15_000
+            b.readTimeout = 20_000
+            b.setRequestProperty("User-Agent", "Ghost50cr4735")
+            v.optString("kabul").takeIf { it.isNotEmpty() }?.let { b.setRequestProperty("Accept", it) }
+            val kod = b.responseCode
+            (if (kod >= 400) b.errorStream else b.inputStream)?.use { g ->
+                File(v.getString("hedef")).outputStream().use { c ->
+                    val t = ByteArray(1 shl 16)
+                    var n = 0L
+                    while (true) {
+                        val k = g.read(t)
+                        if (k < 0) break
+                        n += k
+                        if (n > enCok) throw Exception("Yanıt çok büyük")
+                        if (System.nanoTime() > son) throw Exception("Süre doldu")
+                        c.write(t, 0, k)
+                    }
+                }
+            }
+            return kod
+        } finally {
+            b.disconnect()
+        }
+    }
+
+    /** Wi-Fi ↔ mobil veri geçişleri: Rust bağlantılarını yeni ağdan yeniden kurar. */
+    private fun agiIzle() {
+        val c = uyg.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        try {
+            c.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                private var onceki: Network? = null
+                override fun onAvailable(n: Network) {
+                    val degisti = onceki != null && onceki != n
+                    onceki = n
+                    if (degisti) bildir("ag")
+                }
+                override fun onLost(n: Network) {}
+            })
+        } catch (_: RuntimeException) {
+        }
+    }
+
+    // ── Uygulama ─────────────────────────────────────────────────────────────
+
+    private fun apkKur(f: File) = baslat(
+        Intent(Intent.ACTION_VIEW).setDataAndType(paylas(f), "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
+
+    /** Pil kısıtlaması kalkmış mı? `iste`: kalkmamışsa Android'in sorusunu açar. */
+    @SuppressLint("BatteryLife")
+    private fun pil(iste: Boolean): Boolean {
+        val p = uyg.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val serbest = p.isIgnoringBatteryOptimizations(uyg.packageName)
+        if (!serbest && iste) baslat(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${uyg.packageName}")))
+        return serbest
+    }
+
+    private fun yenidenBaslat() {
+        arayuz.post {
+            Hizmet.durdur()
+            Bildirimler.hepsiniSil()
+            YenidenActivity.ac(ana ?: uyg) // bu süreci o kapatır
+        }
+    }
+
+    fun cik() {
+        arayuz.post {
+            izle?.finish()
+            ana?.finishAndRemoveTask()
+            oldur()
+        }
+    }
+
+    private fun oldur() {
+        Hizmet.durdur()
+        Bildirimler.hepsiniSil()
+        arayuz.postDelayed({ Process.killProcess(Process.myPid()) }, 300)
+    }
+}

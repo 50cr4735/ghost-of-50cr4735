@@ -7,7 +7,7 @@
 <img src="docs/img/banner-de.webp" alt="GOS: Deine Daten bleiben bei dir. Keine Werbung, keine Kosten, kein Konto." width="100%">
 
 ### [⬇ GOS.exe herunterladen](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
-Windows 10/11 ([Setup](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)) · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · kostenlos und Open Source (MIT)
+Windows 10/11 ([Setup](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)) · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · [Android](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk) · kostenlos und Open Source (MIT)
 
 <table><tr>
 <td valign="top" width="33%"><h3 align="center">DEINE DATEN BLEIBEN BEI DIR</h3><p align="center">Kein Konto und kein eigener Server. Stimme, Chat und Dateien gehen Ende-zu-Ende-verschlüsselt direkt von Computer zu Computer.</p></td>
@@ -53,6 +53,16 @@ installieren (`sudo apt install ./GOS_<Version>_amd64.deb`); es wird durch Insta
 Alles aus der Windows-Version funktioniert; die wenigen Unterschiede bei der Bildschirmfreigabe stehen im englischen README
 ([Screen sharing on Linux](README.md#screen-sharing-on-linux)). Das Tray-Symbol braucht AppIndicator-Unterstützung
 (unter GNOME die Erweiterung „AppIndicator and KStatusNotifierItem Support“).
+
+**Android 9 oder neuer (64-Bit-ARM):** Öffne diese Seite auf dem Handy, lade **[GOS.apk](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk)** herunter und tippe darauf. Android fragt einmal, ob dein
+Browser Apps installieren darf, und Play Protect warnt eventuell, weil die App nicht aus dem Play Store kommt. Räume, Teams, direkte Anrufe, Chat, Dateien, Ghost-Modus, Stimmeffekte und
+Beatrice-2-Stimmen funktionieren, und du kannst Bildschirme ansehen, die Computer freigeben. Anrufe laufen bei ausgeschaltetem Bildschirm weiter und lassen sich annehmen, ohne das Handy zu entsperren. Unterschiede:
+
+- Das Handy kann seinen eigenen Bildschirm noch nicht freigeben; Tastenkürzel für Screenshots und Aufnahmen sowie RVC-Stimmen gibt es nicht.
+- Damit du erreichbar bist, bleibt GOS im Hintergrund verbunden; Android zeigt dafür eine stumme Benachrichtigung (abschaltbar in *⚙ Einstellungen*). Nach einem Neustart des Handys
+  startet GOS nicht von selbst: Öffne es einmal. Kommen Anrufe verspätet an, hebe in den Einstellungen die Akku-Beschränkung auf.
+- Empfangene Dateien liegen in `Download/Ghost of 50cr4735`. Updates werden wie am Computer anhand der Signatur des Entwicklers geprüft, danach bittet Android dich, die Installation zu bestätigen.
+- Beim Deinstallieren werden deine Daten gelöscht; exportiere sie vorher in *⚙ Einstellungen*.
 
 ## Was ist das?
 
@@ -765,8 +775,9 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
   `encoder.rs` (Media-Foundation-Hardware-H.264/HEVC/AV1), `pipeline.rs` (Aufnahme → Umwandlung → Kodierung → Senden),
   `loopback.rs` (Computer-Audio), `anlik.rs` (Bildschirmfotos), `kayit.rs` (Bildschirmaufnahme als MP4), `pencere.rs` (teilbare Fenster), `mod.rs` (`VideoHub`: wer streamt, wer schaut zu)
 - `src/main.rs`: die Kommandozeilenversion
-- `gui/`: die Tauri-App (`src/main.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/sponsor.rs` signierte Sponsorenliste, `src/ekip.rs` Anruffenster, `src/veri.rs` die Datendatei des Nutzers, `src/gecmis.rs` Aufzeichnen des Chatverlaufs, `src/otobaslat.rs` Start mit Windows, `src/yayin.rs` Befehle der
+- `gui/`: die Tauri-App (`src/lib.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/sponsor.rs` signierte Sponsorenliste, `src/ekip.rs` Anruffenster, `src/veri.rs` die Datendatei des Nutzers, `src/gecmis.rs` Aufzeichnen des Chatverlaufs, `src/otobaslat.rs` Start mit Windows, `src/yayin.rs` Befehle der
   Bildschirmfreigabe, `src/anlik.rs` Tastenkürzel für Bildschirmfotos und Aufnahmen, `ui/` HTML/CSS/JS; `ui/izle.*` das Zuschauerfenster, `ui/i18n.js` Übersetzungen)
+- `gui/android/`: das Android-Projekt: Kotlin-Seite (`Kopru.kt` Brücke zu Rust, Hintergrunddienst, Benachrichtigungen, Anrufbildschirm, Audioausgabe), das Gegenstück ist `gui/src/android.rs`; `derle.sh` baut das APK
 - `src/audio.rs`: Mikrofon/Lautsprecher (cpal, WASAPI), Mono-Mikrofon, Stereo-Ausgabe
 - `src/codec.rs`: Einstellungen des Opus-Encoders/-Decoders
 - `src/jitter.rs`: adaptiver Jitter-Puffer, Wiederherstellung aus der Redundanz

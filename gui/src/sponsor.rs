@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::imza::{hex, ACIK_ANAHTAR};
 pub use crate::sponsor_liste::*;
@@ -57,7 +57,7 @@ fn base64(b: &[u8]) -> String {
 }
 
 fn klasor(app: &AppHandle) -> Option<PathBuf> {
-    Some(app.path().app_local_data_dir().ok()?.join("sponsorlar"))
+    Some(crate::yerel(app).ok()?.join("sponsorlar"))
 }
 
 /// Saklanan liste: imzası ve görselleri yeniden doğrulanır (dosyalar elle değiştirildiyse gösterilmez).
@@ -107,15 +107,10 @@ fn adres() -> String {
 }
 
 fn indir(adres: &str, en_cok: u64) -> Result<Vec<u8>, String> {
-    let out = crate::guncelle::curl()
-        .args(["--max-time", "20", "--max-filesize", &en_cok.to_string(), "-f"])
-        .arg(adres)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() || out.stdout.len() as u64 > en_cok {
-        return Err("indirilemedi".into());
+    match crate::guncelle::http_al(adres, "", Some(en_cok)) {
+        Some((200, govde)) if govde.len() as u64 <= en_cok => Ok(govde),
+        _ => Err("indirilemedi".into()),
     }
-    Ok(out.stdout)
 }
 
 /// GitHub'dan yeni listeyi çeker; yeni ve geçerliyse saklar.

@@ -1,0 +1,11 @@
+.gradle/
+build/
+.kotlin/
+local.properties
+# Derlemede üretilenler (ortam.sh, derle.sh, wry ve tauri)
+/tauri-android/
+/tauri.settings.gradle
+/app/tauri.build.gradle.kts
+/app/proguard-tauri.pro
+/app/src/main/java/com/mokoko/app/uretilen/
+/app/src/main/jniLibs/

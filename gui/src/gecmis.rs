@@ -138,18 +138,14 @@ pub async fn gecmis_dosya_bayt(kopya: String) -> Result<Response, String> {
 #[tauri::command]
 pub async fn gecmis_dosya_kaydet(kopya: String, ad: String) -> Result<bool, String> {
     blocking(move || {
-        let Some(p) = rfd::FileDialog::new()
-            .set_title(crate::metin(["Dosyayı kaydet", "Save file", "Datei speichern", "Сохранить файл", "保存文件"]))
-            .set_file_name(mokoko::chat::safe_name(&ad))
-            .save_file()
-        else {
-            return Ok(false);
-        };
-        let mut f = std::fs::File::create(&p).map_err(|e| format!("Dosya kaydedilemedi: {e}"))?;
-        veri::gecmis().dosya_oku(&kopya, &mut f).inspect_err(|_| {
-            let _ = std::fs::remove_file(&p);
+        let baslik = crate::metin(["Dosyayı kaydet", "Save file", "Datei speichern", "Сохранить файл", "保存文件"]);
+        let r = crate::secici::kaydet(crate::secici::Istek { baslik, suzgec: None, klasor: None }, &mokoko::chat::safe_name(&ad), |p| {
+            let mut f = std::fs::File::create(p).map_err(|e| format!("Dosya kaydedilemedi: {e}"))?;
+            veri::gecmis().dosya_oku(&kopya, &mut f).inspect_err(|_| {
+                let _ = std::fs::remove_file(p);
+            })
         })?;
-        Ok(true)
+        Ok(r.is_some())
     })
     .await
 }

@@ -7,7 +7,10 @@
 //! Linux'ta uygulamanın yanı kullanılmaz (AppImage salt okunurdur, paketle kurulan sistem klasöründedir):
 //! bilgiler her zaman `~/.local/share/<kimlik>` klasöründedir.
 
-use crate::{blocking, ekip, guncelle, metin, AppState};
+use crate::secici::{self, Istek};
+#[cfg(desktop)]
+use crate::guncelle;
+use crate::{blocking, ekip, metin, AppState};
 use mokoko::gecmis::Gecmis;
 use mokoko::kasa::{self, hex, unhex, Dosya, Hata};
 use serde::{Deserialize, Serialize};
@@ -227,9 +230,9 @@ fn ac_ya_da_kur(dir: &Path) -> Result<Acilan, Hata> {
         std::fs::rename(&yol, dir.join(format!("GOS-data.acilamadi-{t}.gos")))?;
         let _ = std::fs::rename(dir.join(GECMIS), dir.join(format!("{GECMIS}.acilamadi-{t}")));
         #[cfg(windows)]
-        let u = "GOS-data.gos bu Windows hesabında açılamadı ve kenara alındı; GOS boş bir dosyayla başladı. Başka bir bilgisayardan taşımak için orada \"Dışa aktar\"ı kullan.";
+        let u = "GOS-data.gos bu Windows hesabında açılamadı ve kenara alındı; GOS boş bir dosyayla başladı. Başka bir cihazdan taşımak için orada \"Dışa aktar\"ı kullan.";
         #[cfg(not(windows))]
-        let u = "GOS-data.gos bu kullanıcı hesabında açılamadı ve kenara alındı; GOS boş bir dosyayla başladı. Başka bir bilgisayardan taşımak için orada \"Dışa aktar\"ı kullan.";
+        let u = "GOS-data.gos bu kullanıcı hesabında açılamadı ve kenara alındı; GOS boş bir dosyayla başladı. Başka bir cihazdan taşımak için orada \"Dışa aktar\"ı kullan.";
         uyari = Some(u);
     }
     Ok(Acilan { dosya: Dosya::olustur(&yol, dpapi)?, icerik: Icerik::default(), yeni: true, uyari })
@@ -261,6 +264,16 @@ pub fn yerel_klasor(kimlik: &str) -> PathBuf {
     return std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join(kimlik);
     #[cfg(not(windows))]
     xdg("XDG_DATA_HOME", ".local/share").join(kimlik)
+}
+
+fn ayar_betigi(i: &Icerik, yeni: bool) -> String {
+    format!("window.GOS_AYAR={};window.GOS_YENI={yeni};", serde_json::to_string(&i.ayarlar).unwrap_or_else(|_| "{}".into()))
+}
+
+/// Ekran yeniden açılıyor (süreç yaşıyordu): sayfa, süreç başlarkenki değil şimdiki ayarlarla başlasın.
+#[cfg(target_os = "android")]
+pub fn simdiki_betik() -> String {
+    ayar_betigi(&veri().ic.lock().unwrap().icerik, false)
 }
 
 /// Pencereler açılmadan önce bir kez çağrılır. Sayfaya verilecek başlangıç kodunu döner.
@@ -304,10 +317,7 @@ pub fn baslat(kimlik: &str) -> String {
     let anahtar = unhex::<32>(&icerik.gecmis_anahtar).unwrap_or_else(mokoko::keyring::random_bytes::<32>);
     icerik.gecmis_anahtar = hex(&anahtar);
     let gun = icerik.gecmis.gun;
-    let js = format!(
-        "window.GOS_AYAR={};window.GOS_YENI={yeni};",
-        serde_json::to_string(&icerik.ayarlar).unwrap_or_else(|_| "{}".into())
-    );
+    let js = ayar_betigi(&icerik, yeni);
     let _ = VERI.set(Veri {
         gecmis: Gecmis::new(dir.join(GECMIS), anahtar),
         dir,
@@ -454,34 +464,24 @@ fn gorusme_yok(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Bugünün tarihi (yerel saatle), "2026-01-31"
 fn bugun() -> String {
-    // 1970'ten beri geçen günden takvim tarihi (Howard Hinnant'ın algoritması)
-    let g = (SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() / 86_400) as i64 + 719_468;
-    let (era, doe) = (g / 146_097, g % 146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let (gun, ay) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
-    format!("{:04}-{ay:02}-{gun:02}", yoe + era * 400 + (ay <= 2) as i64)
+    #[cfg(desktop)]
+    {
+        let [y, a, g, ..] = crate::anlik::yerel_saat();
+        format!("{y:04}-{a:02}-{g:02}")
+    }
+    #[cfg(target_os = "android")]
+    crate::android::cagir("bugun", serde_json::json!({})).ok().and_then(|v| Some(v.as_str()?.to_string())).unwrap_or_default()
 }
 
 /// Yer seçtirip parolalı bir yedek yazar. Vazgeçilirse `None`.
 #[tauri::command]
 pub async fn veri_disa_aktar(parola: String, sohbet: bool) -> Result<Option<String>, String> {
     blocking(move || {
-        let Some(mut hedef) = rfd::FileDialog::new()
-            .set_title(metin(["Yedeğin kaydedileceği yer", "Where to save the backup", "Speicherort der Sicherung", "Куда сохранить копию", "选择备份保存位置"]))
-            .set_file_name(format!("GOS-backup-{}.gos", bugun()))
-            .add_filter("GOS", &["gos"])
-            .save_file()
-        else {
-            return Ok(None);
-        };
-        if hedef.extension().is_none() {
-            hedef.set_extension("gos");
-        }
-        disa_aktar(&hedef, &parola, sohbet)?;
-        Ok(Some(hedef.to_string_lossy().into()))
+        let baslik = metin(["Yedeğin kaydedileceği yer", "Where to save the backup", "Speicherort der Sicherung", "Куда сохранить копию", "选择备份保存位置"]);
+        let istek = Istek { baslik, suzgec: Some(("GOS", &["gos"])), klasor: None };
+        secici::kaydet(istek, &format!("GOS-backup-{}.gos", bugun()), |hedef| disa_aktar(hedef, &parola, sohbet))
     })
     .await
 }
@@ -505,10 +505,9 @@ static SECILEN: Mutex<Option<PathBuf>> = Mutex::new(None);
 #[tauri::command]
 pub async fn veri_sec() -> Result<Option<String>, String> {
     blocking(|| {
-        let p = rfd::FileDialog::new()
-            .set_title(metin(["GOS yedeğini seç", "Choose a GOS backup", "GOS-Sicherung auswählen", "Выберите копию GOS", "选择 GOS 备份文件"]))
-            .add_filter("GOS", &["gos"])
-            .pick_file();
+        let baslik = metin(["GOS yedeğini seç", "Choose a GOS backup", "GOS-Sicherung auswählen", "Выберите копию GOS", "选择 GOS 备份文件"]);
+        let istek = Istek { baslik, suzgec: Some(("GOS", &["gos"])), klasor: None };
+        let p = secici::sec(istek, false, &std::env::temp_dir().join("secilen"))?.into_iter().next();
         let ad = p.as_ref().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
         *SECILEN.lock().unwrap() = p;
         Ok(ad)
@@ -523,6 +522,7 @@ pub async fn veri_ice_aktar(app: AppHandle, parola: String) -> Result<(), String
         gorusme_yok(&app)?;
         let yol = SECILEN.lock().unwrap().clone().ok_or("Önce bir yedek dosyası seç")?;
         ice_aktar(&yol, &parola)?;
+        secici::gecici_sil(&yol);
         yeniden_baslat(&app);
         Ok(())
     })
@@ -561,6 +561,13 @@ fn ice_aktar(yol: &Path, parola: &str) -> Result<(), String> {
     sonuc
 }
 
+#[cfg(target_os = "android")]
+fn yeniden_baslat(app: &AppHandle) {
+    ekip::kapat(app);
+    let _ = crate::android::cagir("yeniden_baslat", serde_json::json!({}));
+}
+
+#[cfg(desktop)]
 fn yeniden_baslat(app: &AppHandle) {
     if let Ok(exe) = guncelle::kendi_yolum() {
         let mut c = crate::sistem_komutu(exe);
@@ -586,13 +593,22 @@ pub async fn veri_yok_et(app: AppHandle, modeller: bool, inenler: bool) -> Resul
         let kalan = yok_et(modeller) + if inenler { kasa::klasoru_karala(&mokoko::chat::default_dir(), u64::MAX) } else { 0 };
         crate::otobaslat::kaldir();
         crate::eski_izleri_sil();
-        // Kalan: WebView2'nin önbelleği. Uygulama açıkken silinemez; kapanınca kısa süre çalışan ikinci bir süreç siler.
-        if let Ok(exe) = guncelle::kendi_yolum() {
-            let dil = crate::DIL.load(std::sync::atomic::Ordering::Relaxed);
-            let _ = crate::sistem_komutu(exe).args(["--temizle", &std::process::id().to_string(), &dil.to_string(), &kalan.to_string()]).spawn();
+        // Android uygulamanın geri kalan her şeyini (tarayıcının deposu, önbellek, izinler) kendisi siler ve süreci kapatır.
+        #[cfg(target_os = "android")]
+        {
+            let _ = kalan;
+            crate::android::cagir("her_seyi_sil", serde_json::json!({})).map(drop)
         }
-        crate::cik(&app);
-        Ok(())
+        #[cfg(desktop)]
+        {
+            // Kalan: WebView2'nin önbelleği. Uygulama açıkken silinemez; kapanınca kısa süre çalışan ikinci bir süreç siler.
+            if let Ok(exe) = guncelle::kendi_yolum() {
+                let dil = crate::DIL.load(std::sync::atomic::Ordering::Relaxed);
+                let _ = crate::sistem_komutu(exe).args(["--temizle", &std::process::id().to_string(), &dil.to_string(), &kalan.to_string()]).spawn();
+            }
+            crate::cik(&app);
+            Ok(())
+        }
     })
     .await
 }
@@ -663,6 +679,7 @@ fn dosyalari_sil(dir: &Path, yerel: &Path, modeller: bool) -> usize {
     kalan
 }
 
+#[cfg(desktop)]
 /// `--temizle <süreç> <dil> <kalan>`: asıl süreç kapanınca WebView2'nin klasörlerini siler ve sonucu söyler.
 pub fn temizle_sonra(kimlik: &str, args: &[String]) {
     let sayi = |i: usize| args.get(i).and_then(|a| a.parse::<u32>().ok());
@@ -740,7 +757,7 @@ fn tarayici_klasorleri(_: &str, yerel: &Path) -> Vec<PathBuf> {
     vec![yerel.join("EBWebView"), yerel.join("izleyici")]
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn tarayici_klasorleri(kimlik: &str, yerel: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(yerel)
         .map(|rd| {

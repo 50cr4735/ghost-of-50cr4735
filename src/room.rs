@@ -6,7 +6,7 @@
 //! paketleri gönderir; bağlantılar kendiliğinden kurulur.
 
 use crate::crypto::{room_keys, Crypto, RoomKeys};
-use crate::engine::{self, clip_name, Config, Engine, EventSink, Keepalive, Security, Session, MAX_PEOPLE};
+use crate::engine::{self, clip_name, Config, Engine, EventSink, Security, Session, MAX_PEOPLE};
 use crate::signal::Signal;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -60,7 +60,6 @@ pub struct Room {
     running: Arc<AtomicBool>,
     announcer: Mutex<Option<JoinHandle<()>>>,
     my_sub: String,
-    _keepalive: Option<Keepalive>,
     /// Oda adı (kullanıcının yazdığı gibi)
     pub name: String,
 }
@@ -132,15 +131,6 @@ impl Room {
         }
 
         let local_port = socket.local_addr().map(|a| a.port()).unwrap_or(0);
-        let mut adres: Vec<String> = Vec::new();
-        if let Some(a) = p.public {
-            adres.push(a.to_string());
-        }
-        if let Some(ip) = engine::local_ip() {
-            adres.push(SocketAddr::new(ip, local_port).to_string());
-        }
-        adres.push(SocketAddr::from(([127, 0, 0, 1], local_port)).to_string());
-        let keepalive = p.keepalive_server.and_then(|s| Keepalive::start(&socket, s));
 
         let session = Session { name: name.clone(), security: Security::RoomKey(keys.audio), targets: vec![] };
         let engine = match Engine::start(socket, session, cfg, events) {
@@ -150,6 +140,9 @@ impl Room {
                 return Err(e);
             }
         };
+        if let Some(s) = p.keepalive_server {
+            engine.dis_adres_izle(s, p.public);
+        }
         {
             let mut st = state.lock().unwrap();
             for (id, (ad, addrs)) in st.pending.drain() {
@@ -161,8 +154,9 @@ impl Room {
         let my_sub = format!("{:016x}", engine.my_id());
         let running = Arc::new(AtomicBool::new(true));
         let announcer = {
-            let (signal, running, sub) = (signal.clone(), running.clone(), my_sub.clone());
-            let ann = Ann { v: 1, id: my_sub.clone(), ad: name, adres, zaman: 0 };
+            let (signal, running, sub, engine) = (signal.clone(), running.clone(), my_sub.clone(), engine.clone());
+            let ann = Ann { v: 1, id: my_sub.clone(), ad: name, adres: vec![], zaman: 0 };
+            let ilk = p.public;
             thread::Builder::new()
                 .name("mokoko-duyuru".into())
                 .spawn(move || {
@@ -170,6 +164,10 @@ impl Room {
                     while running.load(Ordering::Relaxed) {
                         let mut a = ann.clone();
                         a.zaman = unix_ms();
+                        // Adresler her seferinde yeniden bakılır: ağ değişince (Wi-Fi ↔ mobil veri) yenileri duyurulur.
+                        let yerel = engine::local_ip().map(|ip| SocketAddr::new(ip, local_port));
+                        let kendi = SocketAddr::from(([127, 0, 0, 1], local_port));
+                        a.adres = [engine.dis_adres().or(ilk), yerel, Some(kendi)].iter().flatten().map(|a| a.to_string()).collect();
                         let mut pkt = Vec::new();
                         c.seal(&serde_json::to_vec(&a).unwrap_or_default(), &mut pkt);
                         signal.publish(&sub, &pkt, true);
@@ -184,7 +182,6 @@ impl Room {
             running,
             announcer: Mutex::new(Some(announcer)),
             my_sub,
-            _keepalive: keepalive,
             name: room.to_string(),
         })
     }

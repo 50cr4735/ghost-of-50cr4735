@@ -116,14 +116,14 @@ async function gecmisGoster() {
   setHidden($("gecmis-serit"), true);
   put(ui.sohbetBos, ghost
     ? "Henüz mesaj yok. Yazdıkların, gönderdiğin görseller ve dosyalar yalnızca bu görüşmedekilere gider; kimse kaydetmez."
-    : "Henüz mesaj yok. Yazdıkların, gönderdiğin görseller ve dosyalar yalnızca bu görüşmedekilere gider; sunucuda saklanmaz. Sohbet geçmişini açmış olanların kendi bilgisayarında kalır.");
+    : "Henüz mesaj yok. Yazdıkların, gönderdiğin görseller ve dosyalar yalnızca bu görüşmedekilere gider; sunucuda saklanmaz. Sohbet geçmişini açmış olanların kendi cihazında kalır.");
   if (ghost) return; // Ghost sohbeti asla kaydedilmez
   let s = null;
   try { s = await invoke("gecmis_oku", { id: null, once: null }); } catch {}
   if (j !== gz.jeton || !inCall) return;
   const var_ = !!s && s.mesajlar.length > 0;
   setHidden($("gecmis-serit"), !var_ && !gz.ayar.acik);
-  put($("gecmis-serit-yazi"), gz.ayar.acik ? "Sohbet bu bilgisayara kaydediliyor" : "Önceki mesajlar gösteriliyor");
+  put($("gecmis-serit-yazi"), gz.ayar.acik ? "Sohbet bu cihaza kaydediliyor" : "Önceki mesajlar gösteriliyor");
   if (!var_) return;
   eskiSayfa(kap, s, null, chatUrls);
   kap.append(el("div", "gun-ayrac simdi", "Bu görüşme"));
@@ -132,7 +132,7 @@ async function gecmisGoster() {
 }
 
 async function buSohbetiSil() {
-  if (!(await onayla("Bu sohbetin geçmişi silinsin mi?", "Bu konuşmanın bu bilgisayardaki kayıtlı mesajları ve dosya kopyaları silinir. Geri alınamaz; karşıdakilerin kayıtlarını etkilemez.", "Sil"))) return;
+  if (!(await onayla("Bu sohbetin geçmişi silinsin mi?", "Bu konuşmanın bu cihazdaki kayıtlı mesajları ve dosya kopyaları silinir. Geri alınamaz; karşıdakilerin kayıtlarını etkilemez.", "Sil"))) return;
   try {
     await invoke("gecmis_sil", { id: null });
     gz.jeton++;
@@ -302,14 +302,14 @@ async function veriBasla() {
   $("gp-geri").addEventListener("click", gecmisListe);
   $("gp-sil").addEventListener("click", async () => {
     const id = gz.acik;
-    if (!(await onayla("Bu sohbetin geçmişi silinsin mi?", "Bu konuşmanın bu bilgisayardaki kayıtlı mesajları ve dosya kopyaları silinir. Geri alınamaz; karşıdakilerin kayıtlarını etkilemez.", "Sil"))) return;
+    if (!(await onayla("Bu sohbetin geçmişi silinsin mi?", "Bu konuşmanın bu cihazdaki kayıtlı mesajları ve dosya kopyaları silinir. Geri alınamaz; karşıdakilerin kayıtlarını etkilemez.", "Sil"))) return;
     try { await invoke("gecmis_sil", { id }); toast("Sohbet geçmişi silindi."); } catch (e) { toast(String(e), "warn"); }
     gecmisListe();
   });
   const temizle = async (yalniz_dosyalar) => {
     const tamam = yalniz_dosyalar
       ? await onayla("Saklanan dosyalar silinsin mi?", "Geçmişteki bütün dosya ve görsel kopyaları silinir, mesajlar kalır. İndirilenler klasöründeki dosyalara dokunulmaz.", "Sil")
-      : await onayla("Bütün sohbet geçmişi silinsin mi?", "Bütün konuşmaların kayıtlı mesajları ve dosya kopyaları bu bilgisayardan silinir. Geri alınamaz.", "Tümünü sil");
+      : await onayla("Bütün sohbet geçmişi silinsin mi?", "Bütün konuşmaların kayıtlı mesajları ve dosya kopyaları bu cihazdan silinir. Geri alınamaz.", "Tümünü sil");
     if (!tamam) return;
     try { await invoke("gecmis_temizle", { yalnizDosyalar: yalniz_dosyalar }); toast(yalniz_dosyalar ? "Saklanan dosyalar silindi." : "Sohbet geçmişi silindi."); } catch (e) { toast(String(e), "warn"); }
     gecmisListe();

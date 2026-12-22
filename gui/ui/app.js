@@ -516,7 +516,7 @@ function setCallTab(sohbet) {
     chat.unread = 0;
     ui.okunmamis.hidden = true;
     scrollChat(true);
-    ui.yazi.focus();
+    if (!ANDROID) ui.yazi.focus(); // telefonda klavye ekranın yarısını kaplar: yalnızca dokununca açılsın
   }
 }
 
@@ -791,7 +791,7 @@ const TSUKUYOMI = /つくよみ|tsukuyomi/i;
 const AI_DURUM = {
   yukleniyor: "Ses yükleniyor… Bu sırada karşı taraf seni duymaz.",
   hata: "Bu ses açılamadı. Karşı taraf seni duymuyor; başka bir ses seç.",
-  yavas: "Bilgisayarın bu sese yetişemiyor; sesin kesilebilir.",
+  yavas: "Cihazın bu sese yetişemiyor; sesin kesilebilir.",
 };
 const RVC_DURUM = {
   hata: LINUX ? "Bu ses açılamadı ve karşı taraf seni duymuyor. Ekran kartının Vulkan sürücüsü eksik olabilir; başka bir ses seç."
@@ -813,7 +813,7 @@ async function loadAi() {
   }));
   const kurulu = ai.list.some((s) => s.ad === "Tsukuyomi-chan");
   const rvcSesi = new Set(["tanit-rvc", ...ai.list.filter((s) => s.rvc).map((s) => s.id)]);
-  const frag = fxButtons([...(kurulu ? [] : [{ id: "tanit", ad: "Project Beatrice" }]), { id: "tanit-rvc", ad: "AI LAB Türkiye" }, ...ai.list]);
+  const frag = fxButtons([...(kurulu ? [] : [{ id: "tanit", ad: "Project Beatrice" }]), ...(ANDROID ? [] : [{ id: "tanit-rvc", ad: "AI LAB Türkiye" }]), ...ai.list]);
   for (const b of frag.children) {
     b.classList.add("ai");
     b.lastElementChild.setAttribute("translate", "no");
@@ -1125,6 +1125,7 @@ function enterCall(b) {
   hatCiz(hat.d);
   chatGorunur();
   schedule(0);
+  if (ANDROID) telefon.gorusme(b);
 }
 
 /** `gecis` === true: hemen ardından başka bir görüşmeye giriliyor. */
@@ -1163,8 +1164,7 @@ function schedule(ms) {
 // DOM'a yalnızca değer değiştiğinde yaz: aynı değeri yeniden yazmak bile tarayıcıya stil/yerleşim/boyama
 // işi ve erişilebilirlik olayları ürettirir. Konuşulurken yoklama saniyede 5 kez çalıştığı için bu fark eder.
 function put(el, text) {
-  const v = tx(text);
-  if (el.textContent !== v) el.textContent = v;
+  i18n.yaz(el, text);
 }
 /** Kullanıcı içeriği (ad vb.): çevrilmeden yazılır. */
 function putRaw(el, text) {
@@ -1329,6 +1329,7 @@ function resetShare() {
   yui.acik.hidden = true;
   yui.paylas.hidden = false;
   yui.paylas.disabled = false;
+  if (ANDROID) $("yayin-kart").hidden = true;
 }
 
 const shortEnc = (n) => n.replace(/(\s*Hardware(\s+Accelerated)?)?\s*(H\.?26[45]|HEVC|AV1)?\s*Encoder(\s+MFT)?$/i, "").replace(/\s*Video$/i, "");
@@ -1581,6 +1582,7 @@ function renderShare(d) {
     if (!seen.has(id)) { r.li.remove(); share.rows.delete(id); share.known.delete(id); }
   }
   setHidden(yui.liste, share.rows.size === 0);
+  if (ANDROID) setHidden($("yayin-kart"), share.rows.size === 0);
 }
 
 yui.paylas.addEventListener("click", openShareForm);
@@ -1617,7 +1619,7 @@ ui.tSohbet.addEventListener("click", () => setCallTab(true));
 ui.gonder.addEventListener("click", sendMessage);
 ui.yazi.addEventListener("input", growInput);
 ui.yazi.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
+  if (e.key === "Enter" && !ANDROID && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
 });
 ui.ekle.addEventListener("click", async () => {
   try { if (await invoke("dosya_sec_gonder")) setCallTab(true); } catch (e) { toast(String(e), "warn"); }
@@ -1855,7 +1857,7 @@ async function gosterildi() {
 }
 
 function focusSetup() {
-  if (mode === "ekip") return;
+  if (mode === "ekip" || ANDROID) return;
   (mode === "oda" ? (ui.oda.value ? ui.odaSifre : ui.oda) : ui.hedef).focus({ preventScroll: true });
 }
 function syncProfil() {
@@ -1930,7 +1932,7 @@ function showIntro() {
   setHidden(intro.el, false);
   document.body.classList.add("intro-acik");
   playIntro();
-  intro.ad.focus();
+  if (!ANDROID) intro.ad.focus();
 }
 let introTimer = 0;
 /** Giriş ve mod seçimi ekranlarını hemen kapatır (ekipten gelen çağrı açılınca). */
@@ -1952,6 +1954,7 @@ function closeIntro() {
   kullaniciAdi = ad;
   store.set("ad", ad);
   invoke("ekip_ben", { ad, rahatsiz: null }).catch(() => {});
+  if (ANDROID) telefon.girildi();
   syncProfil();
   intro.el.classList.add("leaving");
   intro.video.pause();
@@ -2225,7 +2228,6 @@ $("efekt-ses").addEventListener("change", (e) => {
 });
 ui.cikis.addEventListener("change", sesAyar);
 document.addEventListener("dil", muzikDugme);
-document.addEventListener("dil", () => { if (gun.son) gunYaz(...gun.son); });
 
 // ── Güncelleme: GitHub'daki son sürümü denetler, varsa indirip kurar ──
 // Uygulama açılınca bir kez kendiliğinden denetler (ayarlardan kapatılabilir). Yeni sürüm varsa üstte bir bildirim
@@ -2235,10 +2237,9 @@ let gunAdim = "denetle"; // düğmenin yapacağı iş: denetle | guncelle | sayf
 let gunSayfa = "";
 let gunTimer = 0;
 function gunYaz(text, kind = "") {
-  gun.son = [text, kind]; // dil değişince yeniden yazılır (sürüm numarası içeren çeviri geriye bulunamaz)
   put(gun.yazi, text);
   if ((gun.yazi.dataset.kind || "") !== kind) gun.yazi.dataset.kind = kind;
-  gun.yazi.title = gun.yazi.textContent;
+  gun.yazi.title = text; // sayfa çevirir (i18n.js), dil değişince de
 }
 function gunBtn(adim, label, primary = false) {
   gunAdim = adim;
@@ -2272,7 +2273,8 @@ async function gunDenetle(oto = false) {
       // İmzası henüz yayımlanmamış sürüm kurulamaz: onu kendiliğinden duyurma.
       if (oto && d.indirilebilir && d.imzali) {
         put(ys.baslik, `Yeni sürüm var: ${d.son}`);
-        ysYaz(`Sende ${d.simdiki} yüklü. Güncellersen indirilir ve uygulama yeniden başlar.`);
+        ysYaz(ANDROID ? `Sende ${d.simdiki} yüklü. Güncellersen indirilir; kurmak için Android senden onay ister.`
+          : `Sende ${d.simdiki} yüklü. Güncellersen indirilir ve uygulama yeniden başlar.`);
         ys.bekliyor = true;
         gunKartGoster();
       }
@@ -2315,12 +2317,14 @@ async function gunKur() {
       ysYaz(`İndiriliyor… ${i18n.pct(yuzde)}`);
       meter(ys.cubuk.firstElementChild, yuzde / 100);
     } else if (p.durum === "bekliyor") {
-      gunYaz("Güncelleme hazır; görüşme bitince yeniden başlayacak", "ok");
-      ysYaz("Güncelleme hazır; görüşme bitince yeniden başlayacak");
+      const s = ANDROID ? "Güncelleme hazır; görüşme bitince kurulacak" : "Güncelleme hazır; görüşme bitince yeniden başlayacak";
+      gunYaz(s, "ok");
+      ysYaz(s);
     } else if (p.durum === "bitti") {
       clearInterval(gunTimer);
-      gunYaz("Güncellendi, yeniden başlatılıyor…", "ok");
-      ysYaz("Güncellendi, yeniden başlatılıyor…");
+      const s = ANDROID ? "İndirildi. Android'in açtığı pencerede güncellemeyi onayla." : "Güncellendi, yeniden başlatılıyor…";
+      gunYaz(s, "ok");
+      ysYaz(s);
     } else if (p.durum === "hata") {
       clearInterval(gunTimer);
       gunHata(p.hata || "");
@@ -2350,7 +2354,9 @@ function tusCiz(alinan = {}) {
     b.classList.toggle("bekliyor", tusBekleyen === k);
     b.classList.toggle("kapali", !v && tusBekleyen !== k);
     b.classList.toggle("alinamadi", !!v && alinan[k] === false);
-    put(b, tusBekleyen === k ? t("Bir tuşa bas…") : v ? v.ad : t("Kapalı"));
+    const yazi = tusBekleyen === k ? "Bir tuşa bas…" : v ? "" : "Kapalı";
+    b.setAttribute("translate", yazi ? "yes" : "no"); // tuşun adı (Pause, Home…) çevrilmez
+    if (yazi) put(b, yazi); else putRaw(b, v.ad);
   }
 }
 async function kisayollariUygula() {
@@ -2359,7 +2365,7 @@ async function kisayollariUygula() {
     const d = await invoke("kisayol_ayarla", { goruntu: tus(tuslar.goruntu), kayit: tus(tuslar.kayit) });
     tusCiz(d);
     const sorun = [!d.goruntu && "Ekran görüntüsü", !d.kayit && "Video kaydı"].filter(Boolean);
-    put($("tus-not"), sorun.length ? t("Bu tuşu başka bir program kullanıyor; başka bir tuş seç.") : d.genel ? tusNot : tusOdakNot);
+    put($("tus-not"), sorun.length ? "Bu tuşu başka bir program kullanıyor; başka bir tuş seç." : d.genel ? tusNot : tusOdakNot);
     $("tus-not").classList.toggle("uyari", sorun.length > 0);
   } catch (e) {
     tusCiz();
@@ -2447,9 +2453,10 @@ setPrivacy(false);
 setMode(mode);
 intro.ad.value = kullaniciAdi;
 document.body.classList.add("intro-acik");
-intro.ad.focus();
+if (!ANDROID) intro.ad.focus();
 muzikDugme();
-if (!pencereGizli) {
+if (ANDROID) telefon.basla();
+else if (!pencereGizli) {
   playIntro();
   prepare();
 }

@@ -7,7 +7,7 @@
 <img src="docs/img/banner-zh.webp" alt="GOS：你的数据只属于你。无广告、免费、无需账号。" width="100%">
 
 ### [⬇ 下载 GOS.exe](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
-Windows 10/11（[安装程序](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)）· Linux（[AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)）· 免费开源（MIT）
+Windows 10/11（[安装程序](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)）· Linux（[AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)）· [Android](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk) · 免费开源（MIT）
 
 <table><tr>
 <td valign="top" width="33%"><h3 align="center">你的数据只属于你</h3><p align="center">没有账号，也没有我们自己的服务器。语音、聊天和文件端到端加密，在电脑之间直接传输。</p></td>
@@ -48,6 +48,14 @@ Windows 10/11（[安装程序](https://github.com/50cr4735/ghost-of-50cr4735/rel
 [版本页面](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest)上的 `.deb`（`sudo apt install ./GOS_<版本>_amd64.deb`）；该版本通过安装新的 `.deb` 来更新。Windows 版的
 所有功能都可用；屏幕共享的少量差异见英文 README（[Screen sharing on Linux](README.md#screen-sharing-on-linux)）。
 托盘图标需要 AppIndicator 支持（GNOME 上需安装“AppIndicator and KStatusNotifierItem Support”扩展）。
+
+**Android 9 或更高版本（64 位 ARM）：** 在手机上打开本页面，下载 **[GOS.apk](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk)** 并点按它。Android 会询问一次是否允许浏览器安装应用；由于应用不是来自 Play 商店，
+Play 保护机制也可能发出警告。房间、团队、直接呼叫、聊天、文件、Ghost 模式、变声效果和 Beatrice 2 声音都可以使用，还能观看电脑共享的屏幕。关闭屏幕后通话会继续，无需解锁手机即可接听。不同之处：
+
+- 手机暂时不能共享自己的屏幕；没有截图和录制快捷键，也没有 RVC 声音。
+- 为了能接到呼叫，GOS 会在后台保持连接，Android 会为此显示一条静音通知（可在 *⚙ 设置* 中关闭）。手机重启后 GOS 不会自动启动，请打开一次。如果来电有延迟，请在设置中解除电池限制。
+- 收到的文件保存在 `Download/Ghost of 50cr4735`。更新与电脑版一样会验证开发者签名，然后由 Android 请你确认安装。
+- 卸载应用会删除你的数据，请先在 *⚙ 设置* 中导出。
 
 ## 这是什么？
 
@@ -603,9 +611,10 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "shared-password"
   `capture.rs`（Windows Graphics Capture）、`encoder.rs`（Media Foundation 硬件 H.264 / HEVC / AV1）、`pipeline.rs`（采集 → 转换 → 编码 → 发送）、
   `loopback.rs`（电脑声音）、`anlik.rs`（截图）、`kayit.rs`（录制为 MP4）、`pencere.rs`（可共享的窗口）、`mod.rs`（`VideoHub`：谁在直播、谁在观看）
 - `src/main.rs`：命令行版本
-- `gui/`：Tauri 应用（`src/main.rs` 命令，`src/guncelle.rs` 更新，`src/sponsor.rs` 签名的赞助者列表，`src/imza.rs` 更新签名，`src/uyku.rs` 在托盘中挂起，
+- `gui/`：Tauri 应用（`src/lib.rs` 命令，`src/guncelle.rs` 更新，`src/sponsor.rs` 签名的赞助者列表，`src/imza.rs` 更新签名，`src/uyku.rs` 在托盘中挂起，
   `src/ekip.rs` 来电窗口，`src/veri.rs` 用户数据文件，`src/gecmis.rs` 记录聊天记录，`src/otobaslat.rs` 随 Windows 启动，
   `src/yayin.rs` 屏幕共享命令，`src/anlik.rs` 截图和录制快捷键，`ui/` HTML/CSS/JS；`ui/izle.*` 直播观看窗口，`ui/i18n.js` 翻译）
+- `gui/android/`：Android 项目：Kotlin 部分（`Kopru.kt` 与 Rust 的桥接、后台服务、通知、来电界面、音频路由），另一半是 `gui/src/android.rs`；`derle.sh` 用来构建 APK
 - `src/audio.rs`：麦克风/扬声器（cpal，WASAPI），单声道麦克风，立体声输出
 - `src/codec.rs`：Opus 编码器/解码器设置
 - `src/jitter.rs`：自适应抖动缓冲，从冗余中恢复

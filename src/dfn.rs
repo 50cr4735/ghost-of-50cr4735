@@ -140,11 +140,37 @@ fn carp4(w: &[u8], q: &[i16], y: &mut [[i32; 4]]) {
     unsafe {
         if avx2() { carp4_avx2(w, q, y) } else { carp4_sse2(w, q, y) }
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: boylar yukarıda denetlendi; NEON her 64 bit ARM'da vardır.
+    unsafe {
+        carp4_neon(w, q, y)
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     carp4_duz(w, q, y)
 }
 
-#[cfg(any(test, not(target_arch = "x86_64")))]
+#[cfg(target_arch = "aarch64")]
+unsafe fn carp4_neon(w: &[u8], q: &[i16], y: &mut [[i32; 4]]) {
+    use std::arch::aarch64::*;
+    for (a, y) in y.iter_mut().enumerate() {
+        let mut s = [vdupq_n_s32(0); 4];
+        for i in 0..H / 16 {
+            let x = vld1q_s16(q.as_ptr().add(a * H + i * 16));
+            let z = vld1q_s16(q.as_ptr().add(a * H + i * 16 + 8));
+            for (j, s) in s.iter_mut().enumerate() {
+                let v = vld1q_s8(w.as_ptr().add(i * 64 + j * 16) as *const i8);
+                let (alt, ust) = (vmovl_s8(vget_low_s8(v)), vmovl_high_s8(v));
+                *s = vmlal_s16(*s, vget_low_s16(alt), vget_low_s16(x));
+                *s = vmlal_high_s16(*s, alt, x);
+                *s = vmlal_s16(*s, vget_low_s16(ust), vget_low_s16(z));
+                *s = vmlal_high_s16(*s, ust, z);
+            }
+        }
+        *y = s.map(|s| vaddvq_s32(s));
+    }
+}
+
+#[cfg(any(test, not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
 fn carp4_duz(w: &[u8], q: &[i16], y: &mut [[i32; 4]]) {
     for (q, y) in q.chunks_exact(H).zip(y) {
         *y = [0; 4];
@@ -751,7 +777,8 @@ impl Dfn {
             unsafe { self.isle_avx2(x) };
             return &self.lsnr;
         }
-        self.isle_f::<false>(x);
+        // Her 64 bit ARM çarpıp toplamayı (FMA) tek işlemde yapar.
+        self.isle_f::<{ cfg!(target_arch = "aarch64") }>(x);
         &self.lsnr
     }
 

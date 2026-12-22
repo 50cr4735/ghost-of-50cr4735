@@ -284,8 +284,17 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{stem}-{}{ext}", rand_u64()))
 }
 
+/// İnen dosya Android'e bildirilir ki Galeri ve Dosyalar onu hemen göstersin.
+#[cfg(target_os = "android")]
+pub static INDI: std::sync::OnceLock<fn(&Path)> = std::sync::OnceLock::new();
+
 /// Varsayılan indirme klasörü: `İndirilenler\Ghost of 50cr4735`.
 pub fn default_dir() -> PathBuf {
+    // Telefonun ortak İndirilenler klasörü: yolunu uygulama açılırken Android söyler.
+    #[cfg(target_os = "android")]
+    if let Some(d) = std::env::var_os("GOS_INDIRILENLER") {
+        return PathBuf::from(d).join("Ghost of 50cr4735");
+    }
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
     #[cfg(not(windows))]
     if let Some(d) = home.as_deref().and_then(xdg_indirilenler) {
@@ -1019,6 +1028,10 @@ impl Inner {
                 Ok(dest)
             });
             if let Ok(p) = &res {
+                #[cfg(target_os = "android")]
+                if let Some(f) = INDI.get() {
+                    f(p);
+                }
                 me.bildir(Olan::Indi(format!("{id:016x}"), p.clone()));
             }
             let mut st = me.st.lock().unwrap();

@@ -5,6 +5,12 @@ edition = "2021"
 description = "Ghost of 50cr4735 — P2P voice chat (graphical interface)"
 license = "MIT"
 
+# Uygulamanın kendisi kitaplıktadır: bilgisayarda küçük bir programdan, Android'de Kotlin'den başlatılır.
+# (Android'de `--crate-type cdylib` ile derlenir; bkz. android/derle.sh)
+[lib]
+name = "mokoko_gui"
+path = "src/lib.rs"
+
 [[bin]]
 name = "GOS"
 path = "src/main.rs"
@@ -20,11 +26,17 @@ tauri = { version = "2", features = ["custom-protocol", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 # Güncelleme denetimi: GitHub yanıtını okumak için
 serde_json = "1"
-# Yerel "dosya seç" penceresi (sohbette dosya gönderme)
-rfd = { version = "0.18", default-features = false }
 # Güncelleme imzası (Ed25519 + SHA-256)
 ed25519-dalek = "3"
 sha2 = "0.10"
+
+# Yerel "dosya seç" penceresi (sohbette dosya gönderme); Android'de sistemin seçicisi (src/secici.rs)
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = { version = "0.18", default-features = false }
+
+# Kotlin tarafıyla köprü (Tauri'nin kullandığı sürümle aynı olmalı)
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
 
 # Tek kopya: uygulama zaten açıksa (tepside de olsa) yeni kopya açılmaz, mevcut pencere öne gelir.
 [target.'cfg(windows)'.dependencies]

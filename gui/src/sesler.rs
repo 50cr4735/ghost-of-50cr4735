@@ -20,6 +20,11 @@ static SON: Mutex<Vec<(Cue, Instant)>> = Mutex::new(Vec::new());
 /// Görüşme dışında aynı anda açık hoparlör akışı sayısı
 static TEK_BASINA: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(target_os = "android")]
+pub fn acik() -> bool {
+    ACIK.load(Ordering::Relaxed)
+}
+
 pub fn cal(c: Cue) {
     if !ACIK.load(Ordering::Relaxed) {
         return;

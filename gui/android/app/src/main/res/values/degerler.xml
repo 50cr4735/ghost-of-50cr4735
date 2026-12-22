@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ad" translatable="false">Ghost of 50cr4735</string>
+    <color name="zemin">#0C121E</color>
+    <color name="simge_zemin">#0C121E</color>
+    <style name="Gos" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/zemin</item>
+        <item name="android:colorBackground">@color/zemin</item>
+        <item name="android:navigationBarColor">@color/zemin</item>
+        <item name="android:statusBarColor">@color/zemin</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="colorAccent">#2DD4BF</item>
+    </style>
+    <style name="Gos.Izle">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+    <style name="Gos.Cagri" />
+</resources>

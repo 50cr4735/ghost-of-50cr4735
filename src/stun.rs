@@ -138,9 +138,11 @@ pub fn discover(sock: &UdpSocket) -> Option<Discovery> {
     Some(Discovery { public, nat, keepalive_server: server })
 }
 
-/// Modemdeki eşlemeyi canlı tutmak için yanıt beklemeden istek gönderir.
-pub fn send_keepalive(sock: &UdpSocket, server: SocketAddr) {
-    let _ = sock.send_to(&request(&txid()), server);
+/// Modemdeki eşlemeyi canlı tutmak için yanıt beklemeden istek gönderir. Yanıtı tanımak için isteğin kimliğini döner.
+pub fn send_keepalive(sock: &UdpSocket, server: SocketAddr) -> [u8; 12] {
+    let id = txid();
+    let _ = sock.send_to(&request(&id), server);
+    id
 }
 
 #[cfg(test)]

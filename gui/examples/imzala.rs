@@ -208,9 +208,9 @@ fn calis() -> Result<(), String> {
             println!("Özel anahtar: {} (YEDEKLE, paylaşma)\nAçık anahtar: {acik}", yol.display());
         }
         ["sponsor"] => sponsor()?,
-        // Linux AppImage'ının imzası ayrı dosyaya: v<sürüm>-linux.sig
-        [surum, exe] | [surum, exe, "linux"] => {
-            let ek = if a.len() == 3 { "-linux" } else { "" };
+        // Linux AppImage'ının ve Android APK'sının imzaları ayrı dosyalara: v<sürüm>-linux.sig, v<sürüm>-android.sig
+        [surum, exe] | [surum, exe, "linux" | "android"] => {
+            let ek = a.get(2).map(|p| format!("-{p}")).unwrap_or_default();
             let surum = surum.trim_start_matches('v');
             let k = ozel_anahtar()?;
             let ozet = imza::dosya_ozeti(Path::new(exe)).map_err(|e| format!("{exe}: {e}"))?;
@@ -222,7 +222,7 @@ fn calis() -> Result<(), String> {
             std::fs::write(&c, format!("{s}\n")).map_err(|e| e.to_string())?;
             println!("SHA-256: {}\nİmza yazıldı: {}", imza::hex(&ozet), c.display());
         }
-        _ => return Err("kullanım: imzala anahtar | imzala <sürüm> <exe> | imzala <sürüm> <AppImage> linux | imzala sponsor".into()),
+        _ => return Err("kullanım: imzala anahtar | imzala <sürüm> <exe> | imzala <sürüm> <AppImage> linux | imzala <sürüm> <apk> android | imzala sponsor".into()),
     }
     Ok(())
 }

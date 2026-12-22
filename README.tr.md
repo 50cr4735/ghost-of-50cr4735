@@ -7,7 +7,7 @@
 <img src="docs/img/banner-tr.webp" alt="GOS: verilerin sende kalsın. Reklam yok, ücret yok, hesap yok." width="100%">
 
 ### [⬇ GOS.exe'yi indir](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.exe)
-Windows 10/11 ([kurulum](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)) · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · ücretsiz ve açık kaynak (MIT)
+Windows 10/11 ([kurulum](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-Setup.exe)) · Linux ([AppImage](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS-x86_64.AppImage)) · [Android](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk) · ücretsiz ve açık kaynak (MIT)
 
 <table><tr>
 <td valign="top" width="33%"><h3 align="center">VERİLERİN SENDE KALSIN</h3><p align="center">Hesap yok, kendi sunucumuz yok. Ses, yazışma ve dosyalar uçtan uca şifreli olarak doğrudan bilgisayardan bilgisayara gider.</p></td>
@@ -51,6 +51,16 @@ Debian ya da Linux Mint'te bunun yerine [sürüm sayfasındaki](https://github.c
 (`sudo apt install ./GOS_<sürüm>_amd64.deb`); o, yeni `.deb` kurularak güncellenir. Windows sürümündeki
 her şey çalışır; ekran paylaşımındaki birkaç fark İngilizce README'de ([Screen sharing on Linux](README.md#screen-sharing-on-linux)). Tepsi simgesi için AppIndicator desteği gerekir (GNOME'da "AppIndicator and KStatusNotifierItem
 Support" eklentisi).
+
+**Android 9 ve üstü (64 bit ARM):** bu sayfayı telefonda aç, **[GOS.apk](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk)** dosyasını indir ve dokun. Android bir kez tarayıcının uygulama
+kurmasına izin verip vermediğini sorar; uygulama Play Store'dan gelmediği için Play Protect de uyarabilir. Odalar, ekipler, doğrudan arama, sohbet, dosyalar, Ghost modu, ses efektleri ve
+Beatrice 2 sesleri çalışır; bilgisayarların paylaştığı ekranları izleyebilirsin. Görüşme ekran kapalıyken sürer, aramaları kilidi açmadan yanıtlayabilirsin. Farkları:
+
+- Telefon şimdilik kendi ekranını paylaşamaz; ekran görüntüsü ve kayıt kısayolları ile RVC sesleri yoktur.
+- Aranabilmen için GOS arka planda bağlı kalır, Android bunun için sessiz bir bildirim gösterir (*⚙ Ayarlar* → *Arka planda bağlı kal*). Telefon yeniden başlayınca kendiliğinden açılmaz:
+  bir kez aç. Aramalar geç geliyorsa ayarlardaki *Pil kısıtlamasını kaldır* düğmesine bas.
+- Gelen dosyalar `Download/Ghost of 50cr4735` klasöründedir. Güncellemeler bilgisayardaki gibi geliştiricinin imzasıyla denetlenir, sonra Android kurulumu onaylamanı ister.
+- Uygulamayı kaldırmak bilgilerini siler; önce dışa aktar (*⚙ Ayarlar* → *Dışa aktar*).
 
 ## Nedir?
 
@@ -696,8 +706,9 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
   `pencere.rs` (paylaşılabilecek pencereler),
   `mod.rs` (`VideoHub`: kim yayında, kim izliyor)
 - `src/main.rs`: komut satırı sürümü
-- `gui/`: Tauri arayüzü (`src/main.rs` komutlar, `src/guncelle.rs` güncelleme, `src/sponsor.rs` imzalı sponsor listesi, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/ekip.rs` çalma penceresi, `src/veri.rs` kullanıcının veri dosyası, `src/gecmis.rs` sohbet geçmişinin yazılması, `src/otobaslat.rs` Windows ile başlama, `src/yayin.rs` ekran paylaşımı komutları, `src/anlik.rs` ekran görüntüsü ve kayıt kısayolları, `ui/` HTML/CSS/JS;
+- `gui/`: Tauri arayüzü (`src/lib.rs` komutlar, `src/guncelle.rs` güncelleme, `src/sponsor.rs` imzalı sponsor listesi, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/ekip.rs` çalma penceresi, `src/veri.rs` kullanıcının veri dosyası, `src/gecmis.rs` sohbet geçmişinin yazılması, `src/otobaslat.rs` Windows ile başlama, `src/yayin.rs` ekran paylaşımı komutları, `src/anlik.rs` ekran görüntüsü ve kayıt kısayolları, `ui/` HTML/CSS/JS;
   `ui/izle.*` yayın izleme penceresi, `ui/i18n.js` çeviriler)
+- `gui/android/`: Android projesi: Kotlin tarafı (`Kopru.kt` Rust ile köprü, arka plan hizmeti, bildirimler, gelen çağrı ekranı, ses yolu); öbür ucu `gui/src/android.rs`; APK'yı `derle.sh` derler
 - `src/audio.rs`: mikrofon/hoparlör (cpal, WASAPI), mono mikrofon, stereo çıkış
 - `src/codec.rs`: Opus kodlayıcı/çözücü ayarları
 - `src/jitter.rs`: uyarlanabilir jitter tamponu, yedekten kurtarma

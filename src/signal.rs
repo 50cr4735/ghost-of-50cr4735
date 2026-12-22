@@ -12,7 +12,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -20,7 +20,26 @@ use std::time::{Duration, Instant};
 pub const BROKERS: &[&str] = &["broker.emqx.io:1883", "broker.hivemq.com:1883", "test.mosquitto.org:1883"];
 
 /// Okuma en çok bu sürede bir uyanır: canlı tutma ve kopan bağlantı denetimi için. (`stop` bağlantıyı kapatıp hemen uyandırır.)
-const UYANMA: Duration = Duration::from_secs(5);
+/// Telefonda daha seyrek: her uyanış pil harcar.
+const UYANMA: Duration = Duration::from_secs(if cfg!(target_os = "android") { 20 } else { 5 });
+
+/// Ağ kaç kez değişti (Wi-Fi ↔ mobil veri) ve o sırada uyandırılacak bağlantılar
+static AG: AtomicUsize = AtomicUsize::new(0);
+static HEPSI: Mutex<Vec<Weak<Shared>>> = Mutex::new(Vec::new());
+
+/// Ağ değişti: eski ağdaki bağlantılar kapatılıp beklemeden yeniden kurulur.
+pub fn ag_degisti() {
+    AG.fetch_add(1, Ordering::SeqCst);
+    let hepsi: Vec<_> = HEPSI.lock().unwrap().iter().filter_map(Weak::upgrade).collect();
+    for c in hepsi.iter().flat_map(|s| &s.conns) {
+        if let Some(st) = c.stream.lock().unwrap().as_ref() {
+            let _ = st.shutdown(std::net::Shutdown::Both);
+        }
+        if let Some(t) = c.is.lock().unwrap().as_ref() {
+            t.unpark();
+        }
+    }
+}
 
 /// Gelen mesaj: (alt konu = gönderenin kimliği, içerik). İçerik boşsa duyuru silinmiştir.
 pub type OnMessage = Arc<dyn Fn(&str, &[u8]) + Send + Sync>;
@@ -30,6 +49,7 @@ pub type OnMessageCoklu = Arc<dyn Fn(usize, &str, &[u8]) + Send + Sync>;
 struct Conn {
     name: String,
     stream: Mutex<Option<TcpStream>>,
+    is: Mutex<Option<thread::Thread>>,
 }
 
 struct Shared {
@@ -137,8 +157,13 @@ impl Signal {
     /// Tek bağlantıdan birden çok konu (ekipler). Yayın `yayinla` ile.
     pub fn coklu(bases: Vec<String>, on_msg: OnMessageCoklu) -> Signal {
         let conns: Vec<Arc<Conn>> =
-            BROKERS.iter().map(|b| Arc::new(Conn { name: b.to_string(), stream: Mutex::new(None) })).collect();
+            BROKERS.iter().map(|b| Arc::new(Conn { name: b.to_string(), stream: Mutex::new(None), is: Mutex::new(None) })).collect();
         let s = Arc::new(Shared { bases, running: AtomicBool::new(true), conns, connected: AtomicUsize::new(0), on_msg });
+        {
+            let mut h = HEPSI.lock().unwrap();
+            h.retain(|w| w.strong_count() > 0);
+            h.push(Arc::downgrade(&s));
+        }
         let mut handles = Vec::new();
         for c in &s.conns {
             let (s2, c2) = (s.clone(), c.clone());
@@ -198,15 +223,18 @@ impl Drop for Signal {
 /// Bir sunucuya bağlanır, abone olur, mesajları okur; koparsa artan aralıklarla yeniden dener.
 fn broker_loop(s: Arc<Shared>, c: Arc<Conn>) {
     let mut backoff = 1u64;
+    *c.is.lock().unwrap() = Some(thread::current());
     while s.running.load(Ordering::Relaxed) {
+        let ag = AG.load(Ordering::SeqCst);
         let ok = session(&s, &c);
         *c.stream.lock().unwrap() = None;
         if ok {
             s.connected.fetch_sub(1, Ordering::Relaxed);
             backoff = 1;
         }
-        crate::engine::uyu(Duration::from_secs(backoff), || s.running.load(Ordering::Relaxed));
-        backoff = (backoff * 2).min(30);
+        // Ağ değiştiyse beklenmez
+        let ayni = crate::engine::uyu(Duration::from_secs(backoff), || s.running.load(Ordering::Relaxed) && AG.load(Ordering::SeqCst) == ag);
+        backoff = if ayni { (backoff * 2).min(30) } else { 1 };
     }
 }
 

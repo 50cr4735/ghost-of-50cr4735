@@ -10,6 +10,9 @@ const $ = (id) => document.getElementById(id);
 const LINUX = !!window.GOS_LINUX;
 const video = $("ekran");
 if (LINUX) document.documentElement.classList.add("yerel");
+/** Android: ayrı bir tam ekran; bitince ya da geri tuşuyla kapanır */
+const ANDROID = !!window.GOS_ANDROID;
+if (ANDROID) document.documentElement.classList.add("android");
 
 let dec = null;
 let codec = "";
@@ -446,8 +449,8 @@ setInterval(async () => {
   const ad = LINUX ? linuxBicim : turOf(codec) ? TURLER[turOf(codec)].ad : codec ? "H.264" : "";
   $("olcum").textContent = ended ? "" : `${fps} FPS · ${mbps.toFixed(1)} Mbps` + (decodeOn === "gpu" ? " · ekran kartı" : decodeOn === "cpu" ? " · işlemci" : "") + (ad ? ` · ${ad}` : "");
   $("olcum").title = decodeOn === "cpu"
-    ? "Görüntü işlemciyle çözülüyor (ekran kartı bu biçimi çözemiyor). Yüksek çözünürlükte bilgisayarı yorabilir; daha düşük kalite iste."
-    : LINUX ? "Gelen kare hızı ve veri hızı" : "Gelen kare hızı ve veri hızı. Görüntü ekran kartıyla çözülüyor (Görev Yöneticisi'nde GPU → \"Video Decode\" grafiği).";
+    ? "Görüntü işlemciyle çözülüyor (ekran kartı bu biçimi çözemiyor). Yüksek çözünürlükte cihazı yorabilir; daha düşük kalite iste."
+    : LINUX || ANDROID ? "Gelen kare hızı ve veri hızı" : "Gelen kare hızı ve veri hızı. Görüntü ekran kartıyla çözülüyor (Görev Yöneticisi'nde GPU → \"Video Decode\" grafiği).";
   const [en, boy] = LINUX ? [b ? b.genislik : 0, b ? b.yukseklik : 0] : kareBoy;
   if (en > 2) $("bicim").textContent = `${en}×${boy}` + (info.fps ? ` · en fazla ${info.fps} FPS` : "");
   if (b) durumIsle(b, bosta);
@@ -497,7 +500,7 @@ function wake() {
   ustBildir();
   clearTimeout(hideTimer);
   hideTimer = setTimeout(() => {
-    if (!$("ust").matches(":hover")) document.body.classList.add("gizli");
+    if (ANDROID || !$("ust").matches(":hover")) document.body.classList.add("gizli");
     ustBildir();
   }, 2500);
 }
@@ -511,8 +514,8 @@ async function toggleFull() {
   $("tam").title = full ? "Tam ekrandan çık (Esc)" : "Tam ekran (F ya da çift tıkla)";
 }
 $("tam").addEventListener("click", toggleFull);
-document.addEventListener("dblclick", (e) => { if (!$("ust").contains(e.target)) toggleFull(); });
-$("kapat").addEventListener("click", () => win.close());
+document.addEventListener("dblclick", (e) => { if (!ANDROID && !$("ust").contains(e.target)) toggleFull(); });
+$("kapat").addEventListener("click", () => invoke("yayin_kapat").catch(() => {}));
 
 let vol = Number(window.GOS_YAYIN_SES ?? 100);
 let muted = false;
@@ -555,7 +558,7 @@ document.addEventListener("keydown", async (e) => {
 
 (async () => {
   if (!LINUX && typeof VideoDecoder === "undefined") {
-    status("Bu bilgisayardaki WebView2 sürümü video çözmeyi desteklemiyor. Microsoft Edge WebView2'yi güncelle.", true);
+    status(ANDROID ? "Telefonundaki Android System WebView video çözmeyi desteklemiyor. Google Play'den güncelle." : "Bu bilgisayardaki WebView2 sürümü video çözmeyi desteklemiyor. Microsoft Edge WebView2'yi güncelle.", true);
     return;
   }
   try {

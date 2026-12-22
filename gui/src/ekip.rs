@@ -3,15 +3,21 @@
 //! Her şey Rust'ta yürür: pencere tepsideyken sayfa uyur ama çağrı yine çalar. Arayüze yalnızca "bir şey değişti"
 //! denir (`ekip` olayı); o da `ekip_durum` ile son durumu alır.
 
-use crate::{blocking, metin};
+use crate::blocking;
+#[cfg(desktop)]
+use crate::metin;
 use mokoko::cue::Cue;
 use mokoko::ekip::{AramaDurum, EkipDurum, Ekipler, GelenBilgi, Kayit, Olay};
 use mokoko::hat::{self, Hat, HatDurum};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(desktop)]
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager};
+#[cfg(desktop)]
+use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 /// Veri dosyasında ekiplerle ilgili bölüm (bkz. `veri`)
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -105,7 +111,8 @@ impl Yonetici {
             self.ekipler.liste().iter().flat_map(|e| &e.uyeler).any(|u| matches!(u.arama, Some(AramaDurum::Araniyor | AramaDurum::Caliyor)))
         };
         crate::sesler::zil(if self.ekipler.gelen().is_some() || self.hat.caliyor() {
-            Some(Cue::Zil)
+            // Android'de telefonun kendi zil sesi ve titreşimi çalar (sessiz moda da o uyar).
+            cfg!(desktop).then_some(Cue::Zil)
         } else if caldiriyor() || self.hat.ariyor() {
             Some(Cue::Arama)
         } else {
@@ -167,8 +174,13 @@ fn olay(app: &AppHandle, y: &Yonetici, o: Olay) {
         Olay::Calan(g) => pencere_ac(app, y, &g),
         Olay::Yazi { no, ad, metin, z } => {
             bildir("mesaj", ad.clone(), metin.chars().take(80).collect());
+            #[cfg(target_os = "android")]
+            let _bildirim = (no.clone(), ad.clone());
             crate::dm::gelen(app, no, ad, metin, z);
             if !ana_gorunur(app) {
+                #[cfg(target_os = "android")]
+                crate::android::mesaj(&_bildirim.0, &_bildirim.1);
+                #[cfg(desktop)]
                 tepsi_yazisi_mesaj(app);
             }
         }
@@ -176,6 +188,12 @@ fn olay(app: &AppHandle, y: &Yonetici, o: Olay) {
             let _ = app.emit_to("main", "dm", &no);
         }
         Olay::CalanBitti { cevapsiz: false } => pencere_kapat(app, y),
+        #[cfg(target_os = "android")]
+        Olay::CalanBitti { cevapsiz: true } => {
+            let ad = y.pencere.lock().unwrap().take();
+            crate::android::cagri_bitti(ad.as_deref().filter(|_| !ana_gorunur(app)));
+        }
+        #[cfg(desktop)]
         Olay::CalanBitti { cevapsiz: true } => {
             if ana_gorunur(app) {
                 // Uygulama zaten ekranda: cevapsız çağrı ekip ekranında görünür
@@ -191,6 +209,12 @@ fn olay(app: &AppHandle, y: &Yonetici, o: Olay) {
     haber_ver(app);
 }
 
+#[cfg(target_os = "android")]
+fn ana_gorunur(_: &AppHandle) -> bool {
+    crate::android::gorunur()
+}
+
+#[cfg(desktop)]
 fn ana_gorunur(app: &AppHandle) -> bool {
     app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
 }
@@ -202,6 +226,7 @@ fn haber_ver(app: &AppHandle) {
     }
 }
 
+#[cfg(desktop)]
 fn tepsi_yazisi_mesaj(app: &AppHandle) {
     if let Some(t) = app.tray_by_id("ana") {
         let _ = t.set_tooltip(Some(metin([
@@ -214,7 +239,11 @@ fn tepsi_yazisi_mesaj(app: &AppHandle) {
     }
 }
 
+#[cfg(target_os = "android")]
+fn tepsi_yazisi(_: &AppHandle, _: bool) {}
+
 /// Simgenin üstüne gelince görünen yazı
+#[cfg(desktop)]
 pub fn tepsi_yazisi(app: &AppHandle, cevapsiz: bool) {
     if let Some(t) = app.tray_by_id("ana") {
         let _ = t.set_tooltip(Some(if cevapsiz {
@@ -227,15 +256,35 @@ pub fn tepsi_yazisi(app: &AppHandle, cevapsiz: bool) {
 
 // ── Çalma penceresi ──────────────────────────────────────────────────────────
 
+#[cfg(desktop)]
 const GENISLIK: f64 = 340.0;
+#[cfg(desktop)]
 const YUKSEKLIK: f64 = 148.0;
+#[cfg(desktop)]
 const KENAR: f64 = 14.0;
 
+#[cfg(desktop)]
 fn pencere(app: &AppHandle, y: &Yonetici) -> Option<WebviewWindow> {
     let l = y.pencere.lock().unwrap().clone()?;
     app.get_webview_window(&l)
 }
 
+/// Android'de çalma penceresi yerine bildirim ve (ekran kilitliyken) tam ekran çağrı ekranı vardır; `pencere` arayanın
+/// adını tutar.
+#[cfg(target_os = "android")]
+fn pencere_ac(_: &AppHandle, y: &Yonetici, g: &GelenBilgi) {
+    *y.pencere.lock().unwrap() = Some(g.ad.clone());
+    let gorsel = if g.ekip == "hat" { y.hat.gorsel(&g.uye) } else { y.ekipler.uye_gorsel(&g.ekip, &g.uye) };
+    crate::android::cagri(g, gorsel.map(|g| g.to_vec()));
+}
+
+#[cfg(target_os = "android")]
+fn pencere_kapat(_: &AppHandle, y: &Yonetici) {
+    *y.pencere.lock().unwrap() = None;
+    crate::android::cagri_bitti(None);
+}
+
+#[cfg(desktop)]
 fn pencere_kapat(app: &AppHandle, y: &Yonetici) {
     let w = pencere(app, y);
     *y.pencere.lock().unwrap() = None;
@@ -245,6 +294,7 @@ fn pencere_kapat(app: &AppHandle, y: &Yonetici) {
 }
 
 /// Sağ altta, oyunun klavyesini ve odağını almadan açılır.
+#[cfg(desktop)]
 fn pencere_ac(app: &AppHandle, y: &Yonetici, g: &GelenBilgi) {
     static SIRA: AtomicU32 = AtomicU32::new(0);
     pencere_kapat(app, y);
@@ -284,23 +334,27 @@ fn pencere_ac(app: &AppHandle, y: &Yonetici, g: &GelenBilgi) {
 #[tauri::command]
 pub async fn cagri_yanit(app: AppHandle, cagri: String, ac: bool) -> Result<(), String> {
     blocking(move || {
-        let y = yonetici(&app)?;
-        if y.hat.gelen().is_some_and(|g| g.cagri == cagri) {
-            if let Some(oda) = y.hat.yanitla(&cagri, ac) {
-                *y.hat_oda.lock().unwrap() = Some(oda);
-                crate::pencereyi_goster(&app);
-                haber_ver(&app);
-            }
-            return Ok(());
-        }
-        if let Some(ekip) = y.ekipler.yanitla(&cagri, ac) {
-            *y.girilecek.lock().unwrap() = Some(ekip);
-            crate::pencereyi_goster(&app);
-            haber_ver(&app);
-        }
+        yanitla(&app, &cagri, ac);
         Ok(())
     })
     .await
+}
+
+pub fn yanitla(app: &AppHandle, cagri: &str, ac: bool) {
+    let Ok(y) = yonetici(app) else { return };
+    if y.hat.gelen().is_some_and(|g| g.cagri == cagri) {
+        if let Some(oda) = y.hat.yanitla(cagri, ac) {
+            *y.hat_oda.lock().unwrap() = Some(oda);
+            crate::pencereyi_goster(app);
+            let _ = app.emit_to("main", "ekip", ()); // görünmese de: kilitli telefonda görüşmeye arkadaki sayfa girer
+        }
+        return;
+    }
+    if let Some(ekip) = y.ekipler.yanitla(cagri, ac) {
+        *y.girilecek.lock().unwrap() = Some(ekip);
+        crate::pencereyi_goster(app);
+        let _ = app.emit_to("main", "ekip", ());
+    }
 }
 
 /// "Cevapsız çağrı" bildirimi: kapat ya da uygulamayı göster

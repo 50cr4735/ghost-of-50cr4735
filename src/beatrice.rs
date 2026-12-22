@@ -297,6 +297,7 @@ fn f32_to_f16(v: f32) -> u16 {
     s | h as u16
 }
 
+#[cfg(any(test, not(target_arch = "aarch64")))]
 #[inline(always)]
 fn dot_plain(a: &[f32], b: &[f32]) -> f32 {
     let n = a.len().min(b.len());
@@ -349,8 +350,47 @@ unsafe fn dot_fma(a: &[f32], b: &[f32]) -> f32 {
     r
 }
 
+/// Telefon işlemcileri (her 64 bit ARM'da NEON ve FMA vardır)
+#[cfg(target_arch = "aarch64")]
+#[inline]
+fn dot_neon(a: &[f32], b: &[f32]) -> f32 {
+    use std::arch::aarch64::*;
+    let n = a.len().min(b.len());
+    let (pa, pb) = (a.as_ptr(), b.as_ptr());
+    // SAFETY: okunan her konum `n`den küçüktür.
+    unsafe {
+        let mut s = [vdupq_n_f32(0.0); 4];
+        let mut i = 0;
+        while i + 16 <= n {
+            for (j, s) in s.iter_mut().enumerate() {
+                *s = vfmaq_f32(*s, vld1q_f32(pa.add(i + j * 4)), vld1q_f32(pb.add(i + j * 4)));
+            }
+            i += 16;
+        }
+        while i + 4 <= n {
+            s[0] = vfmaq_f32(s[0], vld1q_f32(pa.add(i)), vld1q_f32(pb.add(i)));
+            i += 4;
+        }
+        let mut r = vaddvq_f32(vaddq_f32(vaddq_f32(s[0], s[1]), vaddq_f32(s[2], s[3])));
+        while i < n {
+            r += *pa.add(i) * *pb.add(i);
+            i += 1;
+        }
+        r
+    }
+}
+
 #[inline]
 fn dot(a: &[f32], b: &[f32]) -> f32 {
+    #[cfg(target_arch = "aarch64")]
+    return dot_neon(a, b);
+    #[cfg(not(target_arch = "aarch64"))]
+    dot_x(a, b)
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+#[inline]
+fn dot_x(a: &[f32], b: &[f32]) -> f32 {
     #[cfg(target_arch = "x86_64")]
     if has_fma() {
         return unsafe { dot_fma(a, b) };
@@ -408,6 +448,7 @@ struct Lin {
     /// f32 ağırlıklar (F16C yoksa) — aksi halde boş
     w: Vec<f32>,
     /// f16 ağırlıklar (AVX2+FMA+F16C varsa)
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     h: Vec<u16>,
     b: Option<Vec<f32>>,
     nin: usize,
@@ -442,7 +483,7 @@ impl Lin {
             return;
         }
         for (o, yo) in y.iter_mut().enumerate() {
-            *yo = dot_plain(&self.w[o * self.nin..(o + 1) * self.nin], x) + self.b.as_ref().map_or(0.0, |b| b[o]);
+            *yo = dot(&self.w[o * self.nin..(o + 1) * self.nin], x) + self.b.as_ref().map_or(0.0, |b| b[o]);
         }
     }
 }
@@ -564,7 +605,7 @@ fn matvec32(w: &[f32], x: &[f32], y: &mut [f32]) {
     }
     let n = x.len();
     for (o, yo) in y.iter_mut().enumerate() {
-        *yo = dot_plain(&w[o * n..(o + 1) * n], x);
+        *yo = dot(&w[o * n..(o + 1) * n], x);
     }
 }
 

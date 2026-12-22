@@ -468,6 +468,8 @@ impl Chain {
 struct FlushDenormals {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     old: u32,
+    #[cfg(target_arch = "aarch64")]
+    old: u64,
 }
 
 impl FlushDenormals {
@@ -486,7 +488,17 @@ impl FlushDenormals {
             unsafe { _mm_setcsr(old | 0x8040) };
             FlushDenormals { old }
         }
-        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+        #[cfg(target_arch = "aarch64")]
+        {
+            let old: u64;
+            // SAFETY: FPCR yalnızca bu iş parçacığının kayan nokta kipidir; FZ (bit 24) denormalleri sıfır sayar.
+            unsafe {
+                std::arch::asm!("mrs {}, fpcr", out(reg) old, options(nomem, nostack));
+                std::arch::asm!("msr fpcr, {}", in(reg) old | 1 << 24, options(nomem, nostack));
+            }
+            FlushDenormals { old }
+        }
+        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
         FlushDenormals {}
     }
 }
@@ -504,6 +516,11 @@ impl Drop for FlushDenormals {
         // SAFETY: on() içinde okunan değeri geri yazar.
         unsafe {
             std::arch::x86::_mm_setcsr(self.old)
+        };
+        #[cfg(target_arch = "aarch64")]
+        // SAFETY: on() içinde okunan değeri geri yazar.
+        unsafe {
+            std::arch::asm!("msr fpcr, {}", in(reg) self.old, options(nomem, nostack))
         };
     }
 }

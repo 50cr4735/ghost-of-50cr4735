@@ -337,6 +337,10 @@ async fn make_client(dir: &Path, ctx: &Ctx) -> Result<Arc<TorClient<tor_rtcompat
         .primary()
         .kind(tor_config::ExplicitOrAuto::Explicit(tor_keymgr::config::ArtiKeystoreKind::Ephemeral));
     let cfg = b.build().map_err(|e| format!("Tor ayarı: {e}"))?;
+    // Bilgisayarda sistemin TLS'i kullanılır; Android'de rustls (şifreleme: ring).
+    #[cfg(target_os = "android")]
+    #[allow(deprecated)] // ring'de kuantum sonrası anahtar değişimi yok; Tor devrelerinin kendi şifrelemesi bundan ayrıdır
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let client = TorClient::builder().config(cfg).create_unbootstrapped().map_err(|e| format!("Tor: {e}"))?;
     let mut ev = client.bootstrap_events();
     let c2 = ctx.clone();

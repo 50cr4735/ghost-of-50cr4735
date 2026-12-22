@@ -2,7 +2,9 @@
 # on GitHub's own servers from this repository's source code and attached to a GitHub release of the same name.
 # The in-app updater looks for a file named exactly "GOS.exe" (Linux: "GOS-x86_64.AppImage"). Versions up to 1.5.1
 # look for "Ghost50cr4735.exe", so the same file is attached under that name too (one signature covers both: it signs
-# the contents, not the name). The AppImage has its own signature, imzalar/v<version>-linux.sig.
+# the contents, not the name). The AppImage has its own signature, imzalar/v<version>-linux.sig, and the Android app
+# (GOS.apk) imzalar/v<version>-android.sig. Android only updates an app signed with the same key: that key is in the
+# repository secrets GOS_ANDROID_KEYSTORE (the keystore file, base64) and GOS_ANDROID_PASSWORD.
 name: Release
 
 on:
@@ -178,8 +180,45 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  android:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Get the source code
+        run: |
+          git clone --depth 1 --branch "${GITHUB_REF_NAME}" "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git log -1 --format='%H %s'
+
+      # The runner has the Android SDK and Java 17; only the pinned NDK is added.
+      - name: Install Rust and the NDK
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target aarch64-linux-android
+          rustup default 1.98.1
+          . <(grep '^NDK_SURUM=' gui/android/ortam.sh)
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_SURUM" "platforms;android-36" "build-tools;35.0.0" > /dev/null
+
+      - name: Build the APK
+        env:
+          KEYSTORE: ${{ secrets.GOS_ANDROID_KEYSTORE }}
+          GOS_ANAHTAR_PAROLA: ${{ secrets.GOS_ANDROID_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then echo "::error::The secret GOS_ANDROID_KEYSTORE is missing"; exit 1; fi
+          export GOS_ANAHTAR_DOSYA="$RUNNER_TEMP/gos.jks" JAVA_HOME="$JAVA_HOME_17_X64" CARGO_EK=--locked
+          base64 -d <<< "$KEYSTORE" > "$GOS_ANAHTAR_DOSYA"
+          bash gui/android/derle.sh arm64
+          rm "$GOS_ANAHTAR_DOSYA"
+          mkdir out
+          cp gui/android/app/build/outputs/apk/release/app-release.apk out/GOS.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs out/GOS.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: out/GOS.apk
+          if-no-files-found: error
+
   release:
-    needs: [windows, setup, setup-check, linux]
+    needs: [windows, setup, setup-check, linux, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -198,6 +237,7 @@ jobs:
           setup=GOS-Setup.exe
           app=GOS-x86_64.AppImage
           deb="GOS_${version}_amd64.deb"
+          apk=GOS.apk
           cp "$exe" "$old"
           sha() { sha256sum "$1" | cut -d' ' -f1; }
           mb() { echo $(( $(stat -c %s "$1") / 1024 / 1024 )); }
@@ -213,6 +253,9 @@ jobs:
           On Ubuntu, Debian or Linux Mint you can install \`${deb}\` instead (updates: download the new .deb from this page).
           RVC voices need a Vulkan driver and a strong graphics card. They haven't been tried on a real Linux graphics card yet, so please report any problems.
 
+          **Android 9 or newer (64-bit ARM):** open this page on the phone, download \`${apk}\` and tap it. Android asks once to allow installing apps from your browser.
+          The Android version can do everything except sharing its own screen, screenshot and recording shortcuts, and RVC voices.
+
           Built by GitHub Actions from commit ${GITHUB_SHA}.
 
           | File | Size | SHA-256 |
@@ -221,7 +264,8 @@ jobs:
           | \`${setup}\` | ~$(mb "$setup") MB | \`$(sha "$setup")\` |
           | \`${app}\` | ~$(mb "$app") MB | \`$(sha "$app")\` |
           | \`${deb}\` | ~$(mb "$deb") MB | \`$(sha "$deb")\` |
+          | \`${apk}\` | ~$(mb "$apk") MB | \`$(sha "$apk")\` |
           NOTES
           cat ../notes.md
-          gh release create "${GITHUB_REF_NAME}" "$exe" "$setup" "$old" "$app" "$deb" --repo "${GITHUB_REPOSITORY}" \
+          gh release create "${GITHUB_REF_NAME}" "$exe" "$setup" "$old" "$app" "$deb" "$apk" --repo "${GITHUB_REPOSITORY}" \
             --title "Ghost of 50cr4735 ${GITHUB_REF_NAME}" --notes-file ../notes.md --verify-tag

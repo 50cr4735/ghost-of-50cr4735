@@ -233,7 +233,7 @@ function dmBuyut() {
 async function dmSil() {
   const no = rh.dm;
   if (!no) return;
-  if (!(await onayla("Yazışma silinsin mi?", "Bu kişiyle yazışmalar ve görüşmelerdeki sohbet bu bilgisayardan silinir; henüz ulaşmamış mesajların gönderilmez. Geri alınamaz; karşındakinin kayıtlarını etkilemez.", "Sil"))) return;
+  if (!(await onayla("Yazışma silinsin mi?", "Bu kişiyle yazışmalar ve görüşmelerdeki sohbet bu cihazdan silinir; henüz ulaşmamış mesajların gönderilmez. Geri alınamaz; karşındakinin kayıtlarını etkilemez.", "Sil"))) return;
   try { await invoke("dm_sil", { no }); } catch (e) { toast(String(e), "warn"); }
   $("dm-pencere").close();
   ekipYenile();
@@ -257,7 +257,7 @@ function rehberBasla() {
   $("dm-gonder").addEventListener("click", dmGonder);
   $("dm-yazi").addEventListener("input", dmBuyut);
   $("dm-yazi").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); dmGonder(); }
+    if (e.key === "Enter" && !ANDROID && !e.shiftKey && !e.isComposing) { e.preventDefault(); dmGonder(); }
   });
   $("dm-ara").addEventListener("click", () => { const no = rh.dm; $("dm-pencere").close(); hatAra(no); });
   $("dm-kisi").addEventListener("click", () => {

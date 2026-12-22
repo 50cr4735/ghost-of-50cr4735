@@ -4,6 +4,7 @@
 //! dosyanın başkalarınca dağıtılmasına izin vermez; bu yüzden yalnızca resmî sayfası açılır, kullanıcı koşulları
 //! orada onaylayıp indirdiği dosyayı seçer.
 
+use crate::secici::{self, Istek};
 use mokoko::ai::{AiDurum, AiSes};
 use mokoko::aimodel;
 use serde::Serialize;
@@ -32,7 +33,7 @@ pub struct Ses {
 }
 
 fn kok(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("ai-modeller"))
+    Ok(crate::yerel(app)?.join("ai-modeller"))
 }
 
 fn sesler(m: aimodel::Model) -> Vec<Ses> {
@@ -80,15 +81,19 @@ pub async fn ai_sesler(app: AppHandle) -> Result<Vec<Ses>, String> {
 #[tauri::command]
 pub async fn ai_ekle(app: AppHandle) -> Result<Vec<Ses>, String> {
     crate::blocking(move || {
-        let mut d = rfd::FileDialog::new()
-            .set_title(crate::metin(["Ses modelini seç (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Choose a voice model (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Stimmmodell auswählen (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Выберите модель голоса (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "选择语音模型（Beatrice 2：.zip、.toml · RVC：.pth、.zip）"]))
-            .add_filter("Beatrice 2 / RVC", &["zip", "toml", "pth"]);
-        if let Ok(i) = app.path().download_dir() {
-            d = d.set_directory(i);
-        }
-        match d.pick_file() {
+        let baslik = crate::metin(["Ses modelini seç (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Choose a voice model (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Stimmmodell auswählen (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Выберите модель голоса (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "选择语音模型（Beatrice 2：.zip、.toml · RVC：.pth、.zip）"]);
+        // RVC modelleri (.pth) telefona ağır gelir; orada yalnızca Beatrice 2.
+        let uzantilar: &[&str] = if cfg!(desktop) { &["zip", "toml", "pth"] } else { &["zip"] };
+        let istek = Istek { baslik, suzgec: Some(("Beatrice 2 / RVC", uzantilar)), klasor: app.path().download_dir().ok() };
+        match secici::sec(istek, false, &std::env::temp_dir().join("secilen"))?.first() {
             Some(p) => {
-                let m = aimodel::kur(&p, &kok(&app)?)?;
+                let m = aimodel::kur(p, &kok(&app)?);
+                secici::gecici_sil(p);
+                let m = m?;
+                if cfg!(mobile) && m.rvc {
+                    aimodel::sil(&kok(&app)?, &m.id)?;
+                    return Err("RVC sesleri telefonda çalışmaz. Beatrice 2 modeli ekle.".into());
+                }
                 Ok(sesler(m))
             }
             None => Ok(vec![]),

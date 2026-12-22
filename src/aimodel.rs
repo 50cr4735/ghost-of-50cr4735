@@ -279,7 +279,7 @@ fn destek_yaz(k: &Path, ad: &str, v: &[u8]) -> Result<(), String> {
 }
 
 /// ONNX Runtime'ın Linux paketinden (`.tgz`) yalnızca kitaplığı alır.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 pub fn ort_ac(b: &[u8], k: &Path) -> Result<(), String> {
     use std::io::Read;
     let bozuk = |_| "İndirilen dosya bozuk".to_string();

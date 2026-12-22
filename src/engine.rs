@@ -391,6 +391,13 @@ impl Peer {
     }
 }
 
+struct DisAdres {
+    sunucu: SocketAddr,
+    /// Son isteğin kimliği: yalnızca onun yanıtı kabul edilir
+    istek: [u8; 12],
+    adres: Option<SocketAddr>,
+}
+
 struct Shared {
     socket: UdpSocket,
     my_id: u64,
@@ -409,6 +416,10 @@ struct Shared {
     allowed: Vec<SocketAddr>,
     /// Az önce "ayrıldım" diyenler (kimlik, an): geciken paketleri onları geri eklemesin
     departed: Mutex<Vec<(u64, u64)>>,
+    /// Oda: internetten görünen adresimiz (ağ değişince de güncel kalır)
+    dis_adres: Mutex<Option<DisAdres>>,
+    /// Ağ değişti: dış adres hemen yeniden sorulsun
+    ag_degisti: AtomicBool,
     full_warned: AtomicBool,
     muted: AtomicBool,
     running: AtomicBool,
@@ -636,6 +647,19 @@ impl Shared {
                 self.send_to(e, a);
             }
         }
+    }
+
+    /// STUN sunucusunun yanıtı mı? Öyleyse dış adresi günceller.
+    fn stun_yaniti(&self, b: &[u8], src: SocketAddr) -> bool {
+        if b[..2] != [1, 1] {
+            return false;
+        }
+        if let Some(d) = self.dis_adres.lock().unwrap().as_mut().filter(|d| d.sunucu == src) {
+            if let Some(a) = stun::parse_response(b, &d.istek) {
+                d.adres = Some(a);
+            }
+        }
+        true
     }
 
     /// Kişiyi bulur ya da (izin varsa) ekler. Dizini döner.
@@ -1259,6 +1283,8 @@ impl Engine {
             targets: Mutex::new(session.targets.clone()),
             allowed: session.targets.clone(),
             departed: Mutex::new(Vec::new()),
+            dis_adres: Mutex::new(None),
+            ag_degisti: AtomicBool::new(false),
             full_warned: AtomicBool::new(false),
             muted: AtomicBool::new(false),
             running: AtomicBool::new(true),
@@ -1396,10 +1422,28 @@ impl Engine {
             p.name = name;
         }
         for a in addrs {
-            if !p.candidates.contains(a) && p.candidates.len() < 8 {
+            if !p.candidates.contains(a) {
+                if p.candidates.len() >= 8 {
+                    p.candidates.remove(0); // ağ değiştirdikçe adresleri birikir: en eskisi gider
+                }
                 p.candidates.push(*a);
             }
         }
+    }
+
+    /// Modemdeki eşlemeyi canlı tutar ve internetten görünen adresi izler (oda duyurusu için).
+    pub fn dis_adres_izle(&self, sunucu: SocketAddr, adres: Option<SocketAddr>) {
+        *self.shared.dis_adres.lock().unwrap() = Some(DisAdres { sunucu, istek: [0; 12], adres });
+    }
+
+    /// Bilinen son dış adres
+    pub fn dis_adres(&self) -> Option<SocketAddr> {
+        self.shared.dis_adres.lock().unwrap().as_ref()?.adres
+    }
+
+    /// Ağ değişti (Wi-Fi ↔ mobil veri): dış adres hemen yeniden sorulur.
+    pub fn ag_degisti(&self) {
+        self.shared.ag_degisti.store(true, Ordering::Relaxed);
     }
 
     /// Bu adrese de ping at (Ghost modunda Tor köprüsünün yerel adresleri). Yanıt gelince kişi bulunur.
@@ -1939,7 +1983,7 @@ fn receiver_loop(s: Arc<Shared>) {
             Ok(v) => v,
             Err(_) => continue, // zaman aşımı veya ICMP "ulaşılamıyor" — yok say
         };
-        if n < 2 {
+        if n < 2 || s.stun_yaniti(&buf[..n], src) {
             continue;
         }
         let plain: Vec<u8> = match (buf[0], &s.crypto) {
@@ -2169,6 +2213,12 @@ fn ping_loop(s: Arc<Shared>) {
     let mut tick: u64 = 0;
     while s.running.load(Ordering::Relaxed) {
         let now = s.now_ms().max(1);
+        // Modem eşlemesi 10 sn'de bir yenilenir; yanıtından dış adres de öğrenilir.
+        if s.ag_degisti.swap(false, Ordering::Relaxed) || tick % 40 == 39 {
+            if let Some(d) = s.dis_adres.lock().unwrap().as_mut() {
+                d.istek = stun::send_keepalive(&s.socket, d.sunucu);
+            }
+        }
         {
             let mut peers = s.peers.lock().unwrap();
 

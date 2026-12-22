@@ -5,6 +5,7 @@ use serde::Serialize;
 
 #[derive(Serialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub enum Hal {
     Acik,
     Kapali,
@@ -20,15 +21,20 @@ pub enum Hal {
 pub fn otomatik_baslat(acik: bool, kullanici: bool) -> Result<Hal, String> {
     #[cfg(windows)]
     return win::uygula(acik, kullanici);
-    #[cfg(not(windows))]
-    lin::uygula(acik, kullanici)
+    #[cfg(target_os = "linux")]
+    return lin::uygula(acik, kullanici);
+    #[cfg(target_os = "android")]
+    {
+        let _ = (acik, kullanici);
+        Ok(Hal::Yok)
+    }
 }
 
 /// Kayıt defterindeki her iki değeri de siler ("Varlığını Yok Et"). Linux'ta başlangıç dosyasını.
 pub fn kaldir() {
     #[cfg(windows)]
     win::kaldir();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     lin::kaldir();
 }
 
@@ -39,7 +45,7 @@ pub fn kimlik_dosyasi(kimlik: &str) -> std::io::Result<()> {
     lin::kimlik_dosyasi(kimlik)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 mod lin {
     use super::Hal;
     use std::path::{Path, PathBuf};
