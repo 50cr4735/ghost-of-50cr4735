@@ -276,8 +276,23 @@ pub fn simdiki_betik() -> String {
     ayar_betigi(&veri().ic.lock().unwrap().icerik, false)
 }
 
-/// Pencereler açılmadan önce bir kez çağrılır. Sayfaya verilecek başlangıç kodunu döner.
+/// Bu telefonda daha önce kullanılmış mı?
+#[cfg(target_os = "android")]
+pub fn var(kimlik: &str) -> bool {
+    yerel_klasor(kimlik).join(DOSYA).exists()
+}
+
+/// Pencereler açılmadan önce bir kez çağrılır. Sayfaya verilecek başlangıç kodunu döner. Android'de ekransız başlangıçta
+/// açılmışsa yeniden açılmaz.
 pub fn baslat(kimlik: &str) -> String {
+    #[cfg(target_os = "android")]
+    static SIRA: Mutex<()> = Mutex::new(());
+    #[cfg(target_os = "android")]
+    let _sira = SIRA.lock().unwrap();
+    #[cfg(target_os = "android")]
+    if VERI.get().is_some() {
+        return simdiki_betik();
+    }
     #[cfg(not(windows))]
     let _ = KIMLIK.set(kimlik.to_string());
     let yerel = yerel_klasor(kimlik);
@@ -385,6 +400,12 @@ pub fn ekip_yaz(d: ekip::Dosya) -> Result<(), String> {
 /// Sayı olarak saklanan bir ayar
 pub fn ayar_sayi(ad: &str) -> Option<f64> {
     ic().icerik.ayarlar.get(ad)?.as_f64()
+}
+
+/// Saklanan bir ayarın kendisi
+#[cfg(target_os = "android")]
+pub fn ayar(ad: &str) -> Option<Value> {
+    ic().icerik.ayarlar.get(ad).cloned()
 }
 
 // ── Arayüz komutları ─────────────────────────────────────────────────────────

@@ -61,6 +61,10 @@ pub struct Yonetici {
     pencere: Mutex<Option<String>>,
 }
 
+/// Android'de ekrandan bağımsız: telefon açılınca ekran olmadan kurulur, uygulama açılınca o kullanılır.
+#[cfg(target_os = "android")]
+static KURULU: std::sync::OnceLock<Arc<Yonetici>> = std::sync::OnceLock::new();
+
 fn yonetici(app: &AppHandle) -> Result<Arc<Yonetici>, String> {
     app.try_state::<Arc<Yonetici>>().map(|y| y.inner().clone()).ok_or_else(|| "Ekipler açılamadı".into())
 }
@@ -106,6 +110,24 @@ impl Yonetici {
         }
     }
 
+    /// Doğru: kabul edildi, arayüz görüşmeye girecek.
+    fn yanitla(&self, cagri: &str, ac: bool) -> bool {
+        if self.hat.gelen().is_some_and(|g| g.cagri == cagri) {
+            let oda = self.hat.yanitla(cagri, ac);
+            let kabul = oda.is_some();
+            if kabul {
+                *self.hat_oda.lock().unwrap() = oda;
+            }
+            return kabul;
+        }
+        let ekip = self.ekipler.yanitla(cagri, ac);
+        let kabul = ekip.is_some();
+        if kabul {
+            *self.girilecek.lock().unwrap() = ekip;
+        }
+        kabul
+    }
+
     fn zil(&self) {
         let caldiriyor = || {
             self.ekipler.liste().iter().flat_map(|e| &e.uyeler).any(|u| matches!(u.arama, Some(AramaDurum::Araniyor | AramaDurum::Caliyor)))
@@ -123,6 +145,49 @@ impl Yonetici {
 
 /// Uygulama açılırken: kayıtlı ekipler yüklenir ve (Normal modda) bağlanılır.
 pub fn baslat(app: &AppHandle) {
+    #[cfg(target_os = "android")]
+    let y = ekransiz_baslat();
+    #[cfg(desktop)]
+    let y = {
+        let a = app.clone();
+        kur(move |y, o| olay(&a, y, o))
+    };
+    app.manage(y);
+}
+
+/// Ekran (ve Tauri) olmadan: çağrılar ve mesajlar bildirimle gelir. Kuruluysa var olanı verir.
+#[cfg(target_os = "android")]
+pub fn ekransiz_baslat() -> Arc<Yonetici> {
+    KURULU
+        .get_or_init(|| {
+            kur(|y, o| match crate::android::app() {
+                Some(a) => olay(a, y, o),
+                None => ekransiz_olay(y, o),
+            })
+        })
+        .clone()
+}
+
+/// `olay`ın ekransız karşılığı: haber verilecek sayfa yoktur, açılınca durumu kendisi alır.
+#[cfg(target_os = "android")]
+fn ekransiz_olay(y: &Yonetici, o: Olay) {
+    match o {
+        Olay::Kaydet => return y.kaydet(),
+        Olay::Calan(g) => cagri_goster(y, &g),
+        Olay::CalanBitti { cevapsiz } => {
+            let ad = y.pencere.lock().unwrap().take();
+            crate::android::cagri_bitti(ad.as_deref().filter(|_| cevapsiz));
+        }
+        Olay::Yazi { no, ad, metin, z } => {
+            crate::dm::gelen_sakla(&no, &ad, metin, z);
+            crate::android::mesaj(&no, &ad);
+        }
+        Olay::Liste | Olay::Katildi { .. } | Olay::Ayrildi { .. } | Olay::Iletildi { .. } => {}
+    }
+    y.zil();
+}
+
+fn kur(isle: impl Fn(&Yonetici, Olay) + Send + 'static) -> Arc<Yonetici> {
     let mut d = crate::veri::ekip_al();
     let (tx, rx) = mpsc::channel::<Olay>();
     let tx2 = tx.clone();
@@ -148,15 +213,15 @@ pub fn baslat(app: &AppHandle) {
     y.ekipler.mesgul_ayarla(Arc::new(move || w.upgrade().is_some_and(|y| y.hat.caliyor())));
     let w = Arc::downgrade(&y);
     y.hat.mesgul_ayarla(Arc::new(move || w.upgrade().is_some_and(|y| y.ekipler.caliyor())));
-    app.manage(y.clone());
-    let a = app.clone();
     let y2 = y.clone();
     std::thread::spawn(move || {
         for o in rx {
-            olay(&a, &y2, o);
+            isle(&y2, o);
         }
     });
-    std::thread::spawn(move || y.baglantiyi_uydur());
+    let y2 = y.clone();
+    std::thread::spawn(move || y2.baglantiyi_uydur());
+    y
 }
 
 fn olay(app: &AppHandle, y: &Yonetici, o: Olay) {
@@ -273,6 +338,11 @@ fn pencere(app: &AppHandle, y: &Yonetici) -> Option<WebviewWindow> {
 /// adını tutar.
 #[cfg(target_os = "android")]
 fn pencere_ac(_: &AppHandle, y: &Yonetici, g: &GelenBilgi) {
+    cagri_goster(y, g);
+}
+
+#[cfg(target_os = "android")]
+fn cagri_goster(y: &Yonetici, g: &GelenBilgi) {
     *y.pencere.lock().unwrap() = Some(g.ad.clone());
     let gorsel = if g.ekip == "hat" { y.hat.gorsel(&g.uye) } else { y.ekipler.uye_gorsel(&g.ekip, &g.uye) };
     crate::android::cagri(g, gorsel.map(|g| g.to_vec()));
@@ -342,18 +412,29 @@ pub async fn cagri_yanit(app: AppHandle, cagri: String, ac: bool) -> Result<(), 
 
 pub fn yanitla(app: &AppHandle, cagri: &str, ac: bool) {
     let Ok(y) = yonetici(app) else { return };
-    if y.hat.gelen().is_some_and(|g| g.cagri == cagri) {
-        if let Some(oda) = y.hat.yanitla(cagri, ac) {
-            *y.hat_oda.lock().unwrap() = Some(oda);
-            crate::pencereyi_goster(app);
-            let _ = app.emit_to("main", "ekip", ()); // görünmese de: kilitli telefonda görüşmeye arkadaki sayfa girer
-        }
-        return;
-    }
-    if let Some(ekip) = y.ekipler.yanitla(cagri, ac) {
-        *y.girilecek.lock().unwrap() = Some(ekip);
+    if y.yanitla(cagri, ac) {
         crate::pencereyi_goster(app);
-        let _ = app.emit_to("main", "ekip", ());
+        let _ = app.emit_to("main", "ekip", ()); // görünmese de: kilitli telefonda görüşmeye arkadaki sayfa girer
+    }
+}
+
+/// Sayfa daha açılmadan yanıtlandı: açılınca görüşmeye girer.
+#[cfg(target_os = "android")]
+pub fn ekransiz_yanitla(cagri: &str, ac: bool) {
+    if let Some(y) = KURULU.get() {
+        if y.yanitla(cagri, ac) {
+            if let Some(a) = crate::android::app() {
+                let _ = a.emit_to("main", "ekip", ());
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub fn ekransiz_kapat() {
+    if let Some(y) = KURULU.get() {
+        y.ekipler.stop();
+        y.hat.stop();
     }
 }
 

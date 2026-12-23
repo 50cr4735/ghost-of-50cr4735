@@ -254,7 +254,7 @@ jobs:
           RVC voices need a Vulkan driver and a strong graphics card. They haven't been tried on a real Linux graphics card yet, so please report any problems.
 
           **Android 9 or newer (64-bit ARM):** open this page on the phone, download \`${apk}\` and tap it. Android asks once to allow installing apps from your browser.
-          The Android version can do everything except sharing its own screen, screenshot and recording shortcuts, and RVC voices.
+          The Android version can do everything except RVC voices, including sharing the phone's own screen and sound.
 
           Built by GitHub Actions from commit ${GITHUB_SHA}.
 

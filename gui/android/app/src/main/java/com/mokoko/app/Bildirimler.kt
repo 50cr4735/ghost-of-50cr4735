@@ -21,12 +21,15 @@ object Bildirimler {
     const val HIZMET = 1
     private const val CAGRI = 2
     private const val CEVAPSIZ = 3
+    private const val EKRAN = 4
 
     private const val K_ARKA = "arka"
-    private const val K_GORUSME = "gorusme"
+    /** 2.4.0'da "gorusme"ydi; Android kurulu kanalın önemini değiştirtmediğinden adı değişti. */
+    private const val K_GORUSME = "suren"
     private const val K_CAGRI = "cagri"
     private const val K_CAGRI_SESSIZ = "cagri-sessiz"
     private const val K_MESAJ = "mesaj"
+    private const val K_ANLIK = "anlik"
 
     private var m = JSONObject()
     /** Şu an çalan çağrı */
@@ -40,10 +43,15 @@ object Bildirimler {
     fun metinler(v: JSONObject) {
         m = v
         val n = Kopru.uyg.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        fun kanal(id: String, onem: Int, f: NotificationChannel.() -> Unit = {}) =
-            n.createNotificationChannel(NotificationChannel(id, metin("k_$id"), onem).apply(f))
+        fun kanal(id: String, onem: Int, ad: String = id, f: NotificationChannel.() -> Unit = {}) =
+            n.createNotificationChannel(NotificationChannel(id, metin("k_$ad"), onem).apply(f))
         kanal(K_ARKA, NotificationManager.IMPORTANCE_MIN) { setShowBadge(false) }
-        kanal(K_GORUSME, NotificationManager.IMPORTANCE_LOW) { setShowBadge(false) }
+        n.deleteNotificationChannel("gorusme")
+        // Sessiz ama "Sessiz" bölümünde değil: düğmeleri (ekran görüntüsü, durdur) panelde hemen görünsün
+        kanal(K_GORUSME, NotificationManager.IMPORTANCE_DEFAULT, "gorusme") {
+            setShowBadge(false)
+            setSound(null, null)
+        }
         kanal(K_MESAJ, NotificationManager.IMPORTANCE_HIGH)
         val titresim = longArrayOf(0, 900, 900, 900, 900)
         kanal(K_CAGRI, NotificationManager.IMPORTANCE_HIGH) {
@@ -54,6 +62,7 @@ object Bildirimler {
             enableVibration(true)
             vibrationPattern = titresim
         }
+        kanal(K_ANLIK, NotificationManager.IMPORTANCE_HIGH) { setSound(null, null) }
         kanal(K_CAGRI_SESSIZ, NotificationManager.IMPORTANCE_HIGH) { setSound(null, null) }
         Hizmet.tazele()
     }
@@ -64,8 +73,8 @@ object Bildirimler {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    private fun is_(no: Int, ad: String, cagri: String? = null): PendingIntent = PendingIntent.getBroadcast(
-        Kopru.uyg, no, Intent(Kopru.uyg, Alici::class.java).setAction(ad).putExtra("cagri", cagri),
+    private fun is_(no: Int, ad: String, cagri: String? = null, anlik: Int = 0): PendingIntent = PendingIntent.getBroadcast(
+        Kopru.uyg, no, Intent(Kopru.uyg, Alici::class.java).setAction(ad).putExtra("cagri", cagri).putExtra("no", anlik),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
@@ -75,16 +84,43 @@ object Bildirimler {
     /** Arka plan hizmetinin kalıcı bildirimi */
     fun hizmet(h: Hizmet.Hal): Notification = if (h.gorusme) {
         kur(K_GORUSME).setContentTitle(h.baslik.ifEmpty { metin("gorusme") }).setContentText(metin(if (h.sessiz) "mikrofon_kapali" else "gorusme_suruyor"))
-            .setContentIntent(ekran(10)).setOngoing(true).setCategory(NotificationCompat.CATEGORY_CALL)
+            .setContentIntent(ekran(10)).setOngoing(true).setCategory(NotificationCompat.CATEGORY_CALL).setOnlyAlertOnce(true)
+            .setGroup("gorusme") // ayrı gruplar: yoksa Android ikisini tek satıra kapatıyor
             .setUsesChronometer(true).setWhen(h.bas).setShowWhen(true)
             .addAction(0, metin(if (h.sessiz) "mikrofonu_ac" else "mikrofonu_kapat"), is_(11, "sustur"))
             .addAction(0, metin("bitir"), is_(12, "bitir"))
+            .addAction(0, metin("goruntu_al"), PendingIntent.getActivity(
+                Kopru.uyg, 14, Intent(Kopru.uyg, YakalaActivity::class.java).setAction(YakalaActivity.GORUNTU).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            ))
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).build()
     } else {
         kur(K_ARKA).setContentTitle(metin("bagli")).setContentText(metin("bagli_alt"))
             .setContentIntent(ekran(10)).setOngoing(true).setShowWhen(false).setPriority(NotificationCompat.PRIORITY_MIN)
             .addAction(0, metin("cik"), is_(13, "cik")).build()
     }
+
+    /** Ekran paylaşılırken ya da kaydedilirken duran bildirim: başka uygulamadayken buradan bitirilir. `kayit`: başladığı an (yoksa 0) */
+    fun ekran(yayin: Boolean, kayit: Long) {
+        if (!yayin && kayit == 0L) return yon.cancel(EKRAN)
+        val b = kur(K_GORUSME).setContentTitle(metin(if (!yayin) "ekran_kayit" else if (kayit == 0L) "ekran_yayin" else "ekran_ikisi"))
+            .setContentIntent(ekran(10)).setOngoing(true).setOnlyAlertOnce(true).setGroup("ekran")
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC) // Android 15, ekran paylaşılırken ötekilerin içeriğini ve düğmelerini gizler
+        if (yayin) b.addAction(0, metin("yayini_durdur"), is_(15, "yayin_dur"))
+        if (kayit != 0L) b.addAction(0, metin("kaydi_bitir"), is_(16, "kayit_dur")).setUsesChronometer(true).setWhen(kayit).setShowWhen(true)
+        yon.notify(EKRAN, b.build())
+    }
+
+    /** Alınan görüntü ya da biten kayıt, GOS ekranda değilken: hemen gönderilebilsin */
+    fun anlik(v: JSONObject) {
+        val no = v.getInt("no")
+        yon.notify(K_ANLIK, no, kur(K_ANLIK).setContentTitle(v.getString("baslik")).setContentText(v.getString("metin"))
+            .setContentIntent(ekran(25)).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .addAction(0, metin("anlik_gonder"), is_(1000 + 2 * no, "anlik_gonder", null, no))
+            .addAction(0, metin("sil"), is_(1001 + 2 * no, "anlik_sil", null, no)).build())
+    }
+
+    fun anlikSil(no: Int) = yon.cancel(K_ANLIK, no)
 
     /** Gelen çağrı: çalan bildirim; ekran kilitliyse tam ekran açılır. */
     fun cagri(v: JSONObject) {
@@ -137,12 +173,23 @@ object Bildirimler {
     fun hepsiniSil() = yon.cancelAll()
 }
 
+/** Telefon açıldı (kilidi ilk kez çözüldü) ya da GOS güncellendi: ekran açılmadan çağrı beklemeye başlanır. */
+class Acilis : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        val acilis = i.action == Intent.ACTION_BOOT_COMPLETED
+        if (!acilis && i.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val bekle = goAsync() // bitene kadar Android süreci yaşatır ve hizmeti başlatmaya izin verir
+        Kopru.ekransizBasla(c, acilis) { bekle.finish() }
+    }
+}
+
 /** Bildirimlerdeki düğmeler */
 class Alici : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         when (i.action) {
             "reddet" -> i.getStringExtra("cagri")?.let { Bildirimler.yanitla(it, false) }
-            "sustur", "bitir", "cik" -> Kopru.bildir(i.action!!)
+            "sustur", "bitir", "cik", "yayin_dur", "kayit_dur" -> Kopru.bildir(i.action!!)
+            "anlik_gonder", "anlik_sil" -> Kopru.bildir(i.action!!, JSONObject().put("no", i.getIntExtra("no", -1)))
         }
     }
 }

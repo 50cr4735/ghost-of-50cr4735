@@ -56,9 +56,11 @@ AppIndicator support (on GNOME, the "AppIndicator and KStatusNotifierItem Suppor
 browser may install apps, and Play Protect may warn because the app isn't from the Play Store. Rooms, teams, direct calls, chat, files, Ghost mode, voice effects and
 Beatrice 2 voices work, and you can watch the screens that computers share. Calls go on while the screen is off, and you can answer without unlocking the phone. Differences:
 
-- The phone can't share its own screen yet, and there are no screenshot and recording shortcuts and no RVC voices.
-- To be reachable, GOS stays connected in the background; Android shows a silent notification for that (*⚙ Settings* → *Stay connected in the background*). It doesn't start
-  by itself after the phone restarts: open it once. If calls arrive late, press *Remove battery restriction* in the settings.
+- The phone can share its own screen in a call, with the sound playing on it (Android 10 or newer; some music and movie apps don't allow their sound to be captured). Android asks for permission each time.
+- *Record the screen* is under the share button. For a screenshot, open the notification panel during a call and tap *Screenshot* in the call notification. GOS then asks whether to send it to the chat; what you send is also kept in `Download/Ghost of 50cr4735/Kayıtlar` (not in Ghost mode).
+- There are no RVC voices on the phone.
+- To be reachable, GOS stays connected in the background; Android shows a silent notification for that (*⚙ Settings* → *Stay connected in the background*). After the
+  phone restarts, GOS connects by itself once you unlock it (*Start when the phone starts*); some phones also ask you to allow *Autostart* for GOS in Android's settings. If calls arrive late, press *Remove battery restriction* in the settings.
 - Received files are in `Download/Ghost of 50cr4735`. Updates are checked against the developer's signature like on the computer, then Android asks you to confirm the installation.
 - Uninstalling deletes your data, so export it first (*⚙ Settings* → *Export*).
 
@@ -775,7 +777,7 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/main.rs`: the command-line version
 - `gui/`: the Tauri app (`src/lib.rs` commands, `src/guncelle.rs` updates, `src/sponsor.rs` signed sponsor list, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` ringing window, `src/veri.rs` the user's data file, `src/gecmis.rs` recording chat history, `src/otobaslat.rs` starting with Windows, `src/kurulum.rs` the copy installed by GOS-Setup.exe, `src/yayin.rs` screen sharing commands (`src/halka.rs` hands the frames to the Windows viewer, `src/sahne.rs` decodes and draws them on Linux), `src/cizim.rs` drawing the Linux windows without OpenGL, `src/muzik.rs` background music, `src/anlik.rs` screenshot and recording shortcuts (`kisayol_win.rs` and `kisayol_linux.rs` for each system), `ui/` HTML/CSS/JS;
   `ui/izle.*` the stream viewer window, `ui/i18n.js` translations)
-- `gui/android/`: the Android project: Kotlin side (`Kopru.kt` bridge to Rust, background service, notifications, incoming call screen, audio routing), its other half is `gui/src/android.rs`; `derle.sh` builds the APK
+- `gui/android/`: the Android project: Kotlin side (`Kopru.kt` bridge to Rust, background service, notifications, incoming call screen, audio routing, screen capture and recording), its other half is `gui/src/android.rs`; `derle.sh` builds the APK
 - `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono microphone, stereo output
 - `src/codec.rs`: Opus encoder/decoder settings
 - `src/jitter.rs`: adaptive jitter buffer, recovery from redundancy

@@ -1102,4 +1102,10 @@ body.intro-acik { overflow: hidden; }
 html:not(.android) .yalniz-tel, .android .yalniz-pc, .android .yalniz-win { display: none !important; }
 .android .ai-sutunlar { grid-template-columns: 1fr; }
 .android .controls { gap: 12px; }
+#tel-kayit .mono { margin-left: 4px; font-variant-numeric: tabular-nums; }
+#tel-kayit:not(.danger) .rec { box-shadow: none; }
+#tel-kayit.danger .rec { background: #fff; box-shadow: none; }
+.share > .fx-note { margin: 0; }
+.anlik img { display: block; max-width: 100%; max-height: 46vh; margin: 0 auto; border-radius: 10px; }
+.anlik img[hidden] { display: none; }
 .android { -webkit-tap-highlight-color: transparent; }

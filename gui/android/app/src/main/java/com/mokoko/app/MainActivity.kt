@@ -72,6 +72,7 @@ class MainActivity : TauriActivity() {
 
     override fun onStart() {
         super.onStart()
+        Hizmet.ekranAcildi()
         Kopru.bildir("gorunur", JSONObject().put("acik", true))
     }
 

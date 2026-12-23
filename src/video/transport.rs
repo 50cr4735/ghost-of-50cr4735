@@ -126,6 +126,28 @@ impl Bicim {
     }
 }
 
+/// Android'in kodlayıcısı ayar bilgisini (SPS, PPS; AV1'de dizi başlığı) ayrı verir: yeni izleyici çözmeye her anahtar
+/// kareden başlayabilsin diye karenin başına eklenir. Kare onu zaten taşıyorsa olduğu gibi kalır.
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn ayar_ekle(ayar: &[u8], kare: &[u8]) -> Vec<u8> {
+    let dizi = |d: &[u8]| d.first().is_some_and(|b| b & 0xfa == 0x0a);
+    // AV1'in ayarı av1C kutusudur (4 bayt, sonra dizi başlığı)
+    let av1 = if ayar.first() == Some(&0x81) { ayar.get(4..) } else { Some(ayar).filter(|a| dizi(a)) };
+    let (bas, ayar) = match av1 {
+        Some(a) => {
+            let bas = if kare.starts_with(&[0x12, 0]) { 2 } else { 0 }; // zaman ayırıcı başta kalır
+            (bas, if dizi(&kare[bas..]) { &[][..] } else { a })
+        }
+        None => {
+            // H.264'te SPS 7. tür, HEVC'de VPS/SPS 0x40/0x42; önünde yalnızca AUD ve SEI olabilir
+            let hevc = Bicim::kareden(ayar) == Bicim::Hevc;
+            let var = kare[..kare.len().min(256)].windows(4).any(|w| w.starts_with(&[0, 0, 1]) && if hevc { matches!(w[3], 0x40 | 0x42) } else { w[3] & 31 == 7 });
+            (0, if var { &[][..] } else { ayar })
+        }
+    };
+    [&kare[..bas], ayar, &kare[bas..]].concat()
+}
+
 /// İzleyicinin çözebildiği biçimler (H.264'ü herkes çözer).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Cozebilen {

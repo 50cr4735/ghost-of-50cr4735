@@ -58,9 +58,11 @@ Alles aus der Windows-Version funktioniert; die wenigen Unterschiede bei der Bil
 Browser Apps installieren darf, und Play Protect warnt eventuell, weil die App nicht aus dem Play Store kommt. Räume, Teams, direkte Anrufe, Chat, Dateien, Ghost-Modus, Stimmeffekte und
 Beatrice-2-Stimmen funktionieren, und du kannst Bildschirme ansehen, die Computer freigeben. Anrufe laufen bei ausgeschaltetem Bildschirm weiter und lassen sich annehmen, ohne das Handy zu entsperren. Unterschiede:
 
-- Das Handy kann seinen eigenen Bildschirm noch nicht freigeben; Tastenkürzel für Screenshots und Aufnahmen sowie RVC-Stimmen gibt es nicht.
+- Das Handy kann im Gespräch seinen eigenen Bildschirm teilen, samt dem Ton, der darauf läuft (ab Android 10; manche Musik- und Film-Apps lassen ihren Ton nicht aufnehmen). Android fragt jedes Mal nach der Erlaubnis.
+- *Bildschirm aufnehmen* steht unter dem Teilen-Knopf. Für ein Bildschirmfoto öffne im Gespräch die Benachrichtigungen und tippe in der Gesprächsbenachrichtigung auf *Bildschirmfoto*. GOS fragt dann, ob es in den Chat gesendet werden soll; Gesendetes bleibt auch in `Download/Ghost of 50cr4735/Kayıtlar` (nicht im Ghost-Modus).
+- RVC-Stimmen gibt es auf dem Handy nicht.
 - Damit du erreichbar bist, bleibt GOS im Hintergrund verbunden; Android zeigt dafür eine stumme Benachrichtigung (abschaltbar in *⚙ Einstellungen*). Nach einem Neustart des Handys
-  startet GOS nicht von selbst: Öffne es einmal. Kommen Anrufe verspätet an, hebe in den Einstellungen die Akku-Beschränkung auf.
+  verbindet sich GOS von selbst, sobald du es entsperrst (*Beim Einschalten des Telefons starten*); manche Handys verlangen dafür zusätzlich die Erlaubnis *Autostart* in den Android-Einstellungen. Kommen Anrufe verspätet an, hebe in den Einstellungen die Akku-Beschränkung auf.
 - Empfangene Dateien liegen in `Download/Ghost of 50cr4735`. Updates werden wie am Computer anhand der Signatur des Entwicklers geprüft, danach bittet Android dich, die Installation zu bestätigen.
 - Beim Deinstallieren werden deine Daten gelöscht; exportiere sie vorher in *⚙ Einstellungen*.
 
@@ -777,7 +779,7 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/main.rs`: die Kommandozeilenversion
 - `gui/`: die Tauri-App (`src/lib.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/sponsor.rs` signierte Sponsorenliste, `src/ekip.rs` Anruffenster, `src/veri.rs` die Datendatei des Nutzers, `src/gecmis.rs` Aufzeichnen des Chatverlaufs, `src/otobaslat.rs` Start mit Windows, `src/yayin.rs` Befehle der
   Bildschirmfreigabe, `src/anlik.rs` Tastenkürzel für Bildschirmfotos und Aufnahmen, `ui/` HTML/CSS/JS; `ui/izle.*` das Zuschauerfenster, `ui/i18n.js` Übersetzungen)
-- `gui/android/`: das Android-Projekt: Kotlin-Seite (`Kopru.kt` Brücke zu Rust, Hintergrunddienst, Benachrichtigungen, Anrufbildschirm, Audioausgabe), das Gegenstück ist `gui/src/android.rs`; `derle.sh` baut das APK
+- `gui/android/`: das Android-Projekt: Kotlin-Seite (`Kopru.kt` Brücke zu Rust, Hintergrunddienst, Benachrichtigungen, Anrufbildschirm, Audioausgabe, Bildschirmaufnahme), das Gegenstück ist `gui/src/android.rs`; `derle.sh` baut das APK
 - `src/audio.rs`: Mikrofon/Lautsprecher (cpal, WASAPI), Mono-Mikrofon, Stereo-Ausgabe
 - `src/codec.rs`: Einstellungen des Opus-Encoders/-Decoders
 - `src/jitter.rs`: adaptiver Jitter-Puffer, Wiederherstellung aus der Redundanz

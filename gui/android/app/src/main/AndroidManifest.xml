@@ -7,12 +7,14 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Uygulama içinden güncelleme: indirilen ve imzası doğrulanan APK'yı Android'in kurucusuna verir -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -64,6 +66,13 @@
             android:theme="@style/Gos.Cagri"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode" />
         <activity
+            android:name=".YakalaActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=".yakala"
+            android:theme="@style/Gos.Yakala"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboardHidden" />
+        <activity
             android:name=".YenidenActivity"
             android:exported="false"
             android:excludeFromRecents="true"
@@ -74,12 +83,18 @@
             android:name=".Hizmet"
             android:exported="false"
             android:stopWithTask="false"
-            android:foregroundServiceType="microphone|mediaPlayback|specialUse">
+            android:foregroundServiceType="microphone|mediaPlayback|mediaProjection|specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the encrypted connection open so that friends can call; there is no push server." />
         </service>
         <receiver android:name=".Alici" android:exported="false" />
+        <receiver android:name=".Acilis" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.dosya"

@@ -1329,10 +1329,11 @@ function resetShare() {
   yui.acik.hidden = true;
   yui.paylas.hidden = false;
   yui.paylas.disabled = false;
-  if (ANDROID) $("yayin-kart").hidden = true;
 }
 
 const shortEnc = (n) => n.replace(/(\s*Hardware(\s+Accelerated)?)?\s*(H\.?26[45]|HEVC|AV1)?\s*Encoder(\s+MFT)?$/i, "").replace(/\s*Video$/i, "");
+// Telefondaki kodlayıcı adları (c2.qti.avc.encoder…) kullanıcıya bir şey söylemez
+const kodlayiciAdi = (n) => (ANDROID ? "" : " · " + shortEnc(n));
 const mbps = (kbps) => (kbps / 1000).toLocaleString(i18n.locale(), { minimumFractionDigits: kbps < 10000 ? 1 : 0, maximumFractionDigits: kbps < 10000 ? 1 : 0 });
 
 async function openShareForm() {
@@ -1345,7 +1346,7 @@ async function openShareForm() {
   }
   yui.paylas.disabled = false;
   if (!share.list.ekranlar.length && !share.list.pencereler.length) return toast("Paylaşılacak ekran bulunamadı.", "warn");
-  if (!share.list.kodlayicilar.length) toast(LINUX ? "H.264 kodlayıcı bulunamadı (paket adı: gstreamer1.0-plugins-bad)" : "Donanım H.264 kodlayıcı bulunamadı; ekran kartı sürücünü güncellemeyi dene.", "warn");
+  if (!share.list.kodlayicilar.length) toast(ANDROID ? "Bu telefonda H.264 kodlayıcı bulunamadı." : LINUX ? "H.264 kodlayıcı bulunamadı (paket adı: gstreamer1.0-plugins-bad)" : "Donanım H.264 kodlayıcı bulunamadı; ekran kartı sürücünü güncellemeyi dene.", "warn");
   fillSources("e" + store.get("yayin-ekran", 0));
   yui.ses.checked = store.get("yayin-sesi", true);
   fillBicim(store.get("yayin-bicim", "h264"));
@@ -1405,7 +1406,7 @@ const RES_NAME = { 720: "720p (HD)", 1080: "1080p (Full HD)", 1440: "2K (1440p)"
 function fillBicim(want) {
   const opts = share.list.bicimler.map((b) => {
     const o = new Option(b.ad, b.id);
-    if (!b.var) { o.disabled = true; o.textContent += " — " + t("ekran kartın kodlayamıyor"); }
+    if (!b.var) { o.disabled = true; o.textContent += " — " + t(ANDROID ? "bu telefon kodlayamıyor" : "ekran kartın kodlayamıyor"); }
     return o;
   });
   yui.bicim.replaceChildren(...opts);
@@ -1422,11 +1423,13 @@ function chosenQuality() {
 
 function fillQualities() {
   const e = screenOf();
-  put(yui.sesAd, windowChosen() ? "Bu programın sesini de paylaş" : "Bilgisayar sesini de paylaş");
-  put(yui.sesNot, windowChosen()
+  put(yui.sesAd, ANDROID ? "Telefonda çalan sesi de paylaş" : windowChosen() ? "Bu programın sesini de paylaş" : "Bilgisayar sesini de paylaş");
+  put(yui.sesNot, ANDROID
+    ? "Oyun, video, müzik… Görüşmedeki konuşmalar yayına girmez. Bazı müzik ve film uygulamaları sesini paylaştırmaz."
+    : windowChosen()
     ? "Yalnızca seçtiğin programın sesi gider; diğer programlar ve bildirimler duyulmaz."
     : "Oyun, video, müzik… Görüşmedeki konuşmalar yayına girmez.");
-  const [savedH, savedF] = String(store.get("yayin-kalite", "1080p60")).split("p");
+  const [savedH, savedF] = String(store.get("yayin-kalite", ANDROID ? "1080p30" : "1080p60")).split("p");
   const heights = [...new Set(share.list.kaliteler.map((q) => q.yukseklik))];
   const ropts = heights.map((h) => {
     const o = new Option(RES_NAME[h] || `${h}p`, String(h));
@@ -1465,7 +1468,8 @@ function qualityNote() {
   if (b && b.id === "av1") parts.push(t("AV1 yayınını yalnızca bu sürümü ya da daha yenisini kullanan izleyiciler görebilir. Ekran kartı AV1 çözemeyen izleyicide görüntüyü işlemci çözer; yüksek çözünürlükte bilgisayarı yorabilir."));
   if (q.fps >= 120) parts.push(t("120 FPS'nin farkını yalnızca 120 Hz ve üstü ekranı olan izleyiciler görür."));
   if (q.fps >= 120 && q.yukseklik >= 2160) parts.push(t("4K 120 FPS'yi her ekran kartı çözemez; izleyicide takılırsa 60 FPS seç."));
-  if (share.list.sorar) parts.push(t("Neyin paylaşılacağını masaüstün kendi penceresinde sorar; orada tek bir pencere seçersen yalnızca o görünür."));
+  if (ANDROID) parts.push(t("Android izin sorar; bazı telefonlarda ekranın tamamı yerine tek bir uygulama da seçilebilir. O uygulama ekranda değilken görüntü gitmez. Paylaşırken gelen bildirimler de görünebilir. Mobil verideysen kotandan gider."));
+  else if (share.list.sorar) parts.push(t("Neyin paylaşılacağını masaüstün kendi penceresinde sorar; orada tek bir pencere seçersen yalnızca o görünür."));
   else if (windowChosen()) parts.push(t("Yalnızca bu pencere görünür; masaüstün ve diğer pencerelerin görünmez. Pencereyi simge durumuna küçültürsen görüntü donar."));
   else if (e.yukseklik < 2160) parts.push(t("Bu ekran {0}×{1}; 4K için 4K bir ekran gerekir.", e.genislik, e.yukseklik));
   yui.not.textContent = parts.join(" ");
@@ -1490,9 +1494,9 @@ async function startShare() {
     share.err = null;
     yui.form.hidden = true;
     yui.acik.hidden = false;
-    put(yui.bilgi, `${b.genislik}×${b.yukseklik} · ${b.fps} FPS · ${shortEnc(b.kodlayici)}`);
-    if (b.fps < q.fps) toast(t("Ekran kartın {0} FPS kodlamayı desteklemiyor; {1} FPS ile paylaşılıyor.", q.fps, b.fps), "warn");
-    else if (b.ses_hatasi) toast("Bilgisayar sesi paylaşılamıyor: " + b.ses_hatasi, "warn");
+    put(yui.bilgi, `${b.genislik}×${b.yukseklik} · ${b.fps} FPS${kodlayiciAdi(b.kodlayici)}`);
+    if (b.fps < q.fps) toast(ANDROID ? t("Telefonun {0} FPS kodlayamıyor; {1} FPS ile paylaşılıyor.", q.fps, b.fps) : t("Ekran kartın {0} FPS kodlamayı desteklemiyor; {1} FPS ile paylaşılıyor.", q.fps, b.fps), "warn");
+    else if (b.ses_hatasi) toast((ANDROID ? "Telefonun sesi paylaşılamıyor: " : "Bilgisayar sesi paylaşılamıyor: ") + b.ses_hatasi, "warn");
     else if (win) toast("Pencere paylaşılıyor. İzlemek isteyenler “İzle”ye basınca görüntü gider.");
     else toast("Ekranın paylaşılıyor. İzlemek isteyenler “İzle”ye basınca görüntü gider.");
   } catch (e) {
@@ -1537,10 +1541,10 @@ function renderShare(d) {
     put(yui.ne, y.pencere ? "Bir pencereni paylaşıyorsun" : "Ekranını paylaşıyorsun");
     put(yui.gor.lastElementChild, y.izliyorum ? "Yayın pencereni öne getir" : "Yayınını gör");
     put(yui.izleyici, y.izleyici ? t("{0} kişi izliyor", y.izleyici) : "Henüz izleyen yok");
-    const enc = shortEnc(y.kodlayici);
+    const enc = kodlayiciAdi(y.kodlayici);
     put(yui.bilgi, y.izleyici || y.izliyorum
-      ? `${y.genislik}×${y.yukseklik} · ${y.fps_anlik}/${y.fps} FPS · ${mbps(y.kbps)} Mbps · ${y.bicim} · ${enc}`
-      : `${y.genislik}×${y.yukseklik} · ${y.fps} FPS · ${enc} · izleyen olunca gönderilir`);
+      ? `${y.genislik}×${y.yukseklik} · ${y.fps_anlik}/${y.fps} FPS · ${mbps(y.kbps)} Mbps · ${y.bicim}${enc}`
+      : `${y.genislik}×${y.yukseklik} · ${y.fps} FPS${enc} · izleyen olunca gönderilir`);
     // Biçimi (HEVC, AV1) çözemeyen izleyiciler görüntüyü göremez
     const tip = y.cozemeyen ? t("{0} izleyici {1} çözemiyor; yayını göremez. Sıkıştırmayı H.264 yaparsan herkes görebilir.", y.cozemeyen, y.bicim) : "";
     if (yui.bilgi.title !== tip) yui.bilgi.title = tip;
@@ -1582,7 +1586,6 @@ function renderShare(d) {
     if (!seen.has(id)) { r.li.remove(); share.rows.delete(id); share.known.delete(id); }
   }
   setHidden(yui.liste, share.rows.size === 0);
-  if (ANDROID) setHidden($("yayin-kart"), share.rows.size === 0);
 }
 
 yui.paylas.addEventListener("click", openShareForm);
@@ -2325,6 +2328,12 @@ async function gunKur() {
       const s = ANDROID ? "İndirildi. Android'in açtığı pencerede güncellemeyi onayla." : "Güncellendi, yeniden başlatılıyor…";
       gunYaz(s, "ok");
       ysYaz(s);
+      if (ANDROID) { // o pencerede vazgeçilebilir: yeniden açılabilsin (dosya bir daha inmez)
+        gunBtn("guncelle", "Kurulumu aç", true);
+        setHidden(ys.cubuk, true);
+        setHidden(ys.dugmeler, false);
+        put($("ys-guncelle").firstElementChild, "Kurulumu aç");
+      }
     } else if (p.durum === "hata") {
       clearInterval(gunTimer);
       gunHata(p.hata || "");
@@ -2415,7 +2424,7 @@ document.addEventListener("keydown", (e) => {
   kisayollariUygula();
 }, true);
 
-// Windows ile başlama: varsayılan açık. Her açılışta yeniden yazılır (uygulama taşınmış olabilir).
+// Windows ile (telefonda: telefon açılınca) başlama: varsayılan açık. Her açılışta yeniden yazılır (uygulama taşınmış olabilir).
 const otoBaslat = $("oto-baslat");
 const otoBaslatNot = $("oto-baslat-not").textContent;
 async function otoBaslatUygula(acik, kullanici) {
@@ -2427,7 +2436,7 @@ async function otoBaslatUygula(acik, kullanici) {
   put($("oto-baslat-not"), hal === "windows" ? kapatilmis : otoBaslatNot);
   if (hal === "acik" && !kullanici && store.get("otoBaslat", null) === null) {
     store.set("otoBaslat", true);
-    toast("GOS artık bilgisayar açılınca başlar. Giriş ekranındaki ayarlardan kapatabilirsin.");
+    if (!ANDROID) toast("GOS artık bilgisayar açılınca başlar. Giriş ekranındaki ayarlardan kapatabilirsin.");
   }
 }
 otoBaslat.addEventListener("change", (e) => {

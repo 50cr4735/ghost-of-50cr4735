@@ -28,6 +28,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -50,6 +51,16 @@ object Kopru {
     /** Bu sınıfı Rust'a tanıtır ve klasörleri bildirir (satır satır AD=yol). Rust'ın ana işlevi başlamadan önce çağrılır. */
     @JvmStatic private external fun kur(ortam: String)
     @JvmStatic private external fun olay(ad: String, veri: String)
+    @JvmStatic private external fun ekransiz(dil: String, acilis: Boolean): Boolean
+
+    // Ekran paylaşımı (Ekran.kt): kareler ve ses kopyalanmadan geçer
+    /** Yayının istedikleri: kbps | izleniyor << 32 | anahtar kare << 33 | hatta yer var << 34. Yayın yoksa -1. */
+    @JvmStatic external fun yayinIstek(): Long
+    /** `bayrak`: 1 anahtar kare, 2 kodlayıcının ayar bilgisi (kare değil) */
+    @JvmStatic external fun yayinKare(b: ByteBuffer, bas: Int, n: Int, bayrak: Int, ms: Int)
+    @JvmStatic external fun yayinBoyut(en: Int, boy: Int, fps: Int)
+    @JvmStatic external fun yayinDurdu(neden: String)
+    @JvmStatic external fun yayinSes(b: ByteBuffer, n: Int)
 
     fun hazirla(c: Context) {
         if (::uyg.isInitialized) return
@@ -59,6 +70,19 @@ object Kopru {
         val inen = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path
         kur("HOME=$d\nTMPDIR=$g\nXDG_DATA_HOME=$d/veri\nXDG_CONFIG_HOME=$d/ayar\nXDG_CACHE_HOME=$g\nGOS_INDIRILENLER=$inen")
         agiIzle()
+    }
+
+    /**
+     * Ekran açılmadan çağrı beklemeye başlar (ayarlar izin veriyorsa). `acilis`: telefon açıldı. `son`, arayüz iş
+     * parçacığında, başlayıp başlamadığını alır.
+     */
+    fun ekransizBasla(c: Context, acilis: Boolean, son: (Boolean) -> Unit) {
+        hazirla(c)
+        val dil = java.util.Locale.getDefault().language
+        Thread {
+            val oldu = ekransiz(dil, acilis)
+            arayuz.post { son(oldu) }
+        }.start()
     }
 
     fun bildir(ad: String, veri: JSONObject = JSONObject()) = olay(ad, veri.toString())
@@ -78,6 +102,15 @@ object Kopru {
         "metinler" -> Bildirimler.metinler(v)
         "izin" -> izin(v.getString("ad"))
         "hizmet" -> Hizmet.ayarla(v)
+        "ekran" -> Ekran.bilgi()
+        "kodlayicilar" -> JSONObject().apply { for ((ad, tur) in Kodlayici.TURLER) Kodlayici.bul(tur)?.let { put(ad, it.name) } }
+        "yayin_baslat" -> Ekran.yayinBaslat(v)
+        "yayin_durdur" -> Ekran.yayinDurdur()
+        "yayin_ses" -> EkranSes.yayin(v.getBoolean("acik"))
+        "kayit_baslat" -> Ekran.kayitBaslat(v)
+        "kayit_durdur" -> Ekran.kayitDurdur()
+        "anlik_bildir" -> Bildirimler.anlik(v)
+        "anlik_sil" -> Bildirimler.anlikSil(v.optInt("no", -1))
         "cagri" -> Bildirimler.cagri(v)
         "cagri_bitti" -> Bildirimler.cagriBitti(v)
         "bildirim" -> Bildirimler.goster(v)
@@ -95,6 +128,7 @@ object Kopru {
         "apk_kur" -> apkKur(File(v.getString("yol")))
         "izle_kapat" -> arayuzde { izle?.finish() }
         "bugun" -> java.time.LocalDate.now().toString()
+        "simdi" -> java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", java.util.Locale.ROOT))
         "pil" -> pil(v.getBoolean("iste"))
         "yeniden_baslat" -> yenidenBaslat()
         "cik" -> cik()

@@ -88,6 +88,10 @@ struct Bekleyen {
     surum: String,
 }
 
+/// Android: indirilip doğrulanmış, kurucuya verilmiş sürüm. Kullanıcı Android'in penceresinde vazgeçerse
+/// aynı dosya yeniden indirilmeden bir daha sunulur.
+#[cfg(target_os = "android")]
+static INDIRILMIS: Mutex<Option<String>> = Mutex::new(None);
 static BEKLEYEN: Mutex<Option<Bekleyen>> = Mutex::new(None);
 static ILERLEME: Mutex<Ilerleme> = Mutex::new(Ilerleme { durum: "yok", inen: 0, toplam: 0, hata: None });
 
@@ -311,20 +315,27 @@ pub fn guncelle(app: AppHandle) -> Result<(), String> {
     }
     let b = BEKLEYEN.lock().unwrap().take().ok_or("Önce güncellemeleri denetle")?;
     ilerleme("iniyor", b.boyut, None);
-    std::thread::spawn(move || match indir_ve_kur(&b) {
+    std::thread::spawn(move || match hazir(&b).map_or_else(|| indir_ve_kur(&b), Ok) {
         Ok(exe) => {
             // İndirme sürerken bir görüşmeye girildiyse onu kesme: bitince yeniden başlat.
             while app.state::<crate::AppState>().inner.lock().unwrap().engine.is_some() {
                 ilerleme("bekliyor", b.boyut, None);
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
-            ilerleme("bitti", b.boyut, None);
             #[cfg(target_os = "android")]
-            if let Err(e) = crate::android::cagir("apk_kur", serde_json::json!({ "yol": exe.to_string_lossy() })) {
-                eprintln!("Kurucu açılamadı: {e}");
-                ilerleme("hata", b.boyut, Some("Android'in uygulama kurucusu açılamadı".into()));
+            {
+                // Kurucu yalnızca açılır, sonucu bildirilmez: "Kurulumu aç" düğmesi yeniden açabilsin.
+                let boyut = b.boyut;
+                *INDIRILMIS.lock().unwrap() = Some(b.surum.clone());
                 *BEKLEYEN.lock().unwrap() = Some(b);
+                ilerleme("bitti", boyut, None);
+                if let Err(e) = crate::android::cagir("apk_kur", serde_json::json!({ "yol": exe.to_string_lossy() })) {
+                    eprintln!("Kurucu açılamadı: {e}");
+                    ilerleme("hata", boyut, Some("Android'in uygulama kurucusu açılamadı".into()));
+                }
             }
+            #[cfg(desktop)]
+            ilerleme("bitti", b.boyut, None);
             #[cfg(desktop)]
             {
                 std::thread::sleep(std::time::Duration::from_millis(700));
@@ -357,6 +368,19 @@ fn imza_al(surum: &str) -> Result<String, String> {
         Some((404, _)) => Err("Bu sürüm henüz imzalanmadı. Biraz sonra yeniden dene.".into()),
         _ => Err("GitHub'a bağlanılamadı".into()),
     }
+}
+
+/// Bu sürüm daha önce indirilip doğrulandıysa dosyası (Android sıkışınca geçici klasörü silebilir).
+#[cfg(target_os = "android")]
+fn hazir(b: &Bekleyen) -> Option<PathBuf> {
+    let ayni = INDIRILMIS.lock().unwrap().as_deref() == Some(b.surum.as_str());
+    kendi_yolum().ok().filter(|p| ayni && p.is_file())
+}
+
+/// Bilgisayarda kurulan güncelleme hemen açılır, bekleyen olmaz.
+#[cfg(desktop)]
+fn hazir(_b: &Bekleyen) -> Option<PathBuf> {
+    None
 }
 
 fn indir_ve_kur(b: &Bekleyen) -> Result<PathBuf, String> {

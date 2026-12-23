@@ -40,10 +40,13 @@ pub fn sakla(no: &str, ad: &str, s: Satir) {
 
 /// Gelen mesaj: saklanır, arayüze haber verilir, ses çalar.
 pub fn gelen(app: &AppHandle, no: String, ad: String, metin: String, z: u64) {
-    let s = Satir { kimden: no.clone(), ad: ad.clone(), benim: false, zaman: z, metin: Some(metin), dosya: None, kopya: None };
-    sakla(&no, &ad, s);
+    gelen_sakla(&no, &ad, metin, z);
     crate::sesler::cal(mokoko::cue::Cue::Mesaj);
     let _ = app.emit_to("main", "dm", &no);
+}
+
+pub fn gelen_sakla(no: &str, ad: &str, metin: String, z: u64) {
+    sakla(no, ad, Satir { kimden: no.into(), ad: ad.into(), benim: false, zaman: z, metin: Some(metin), dosya: None, kopya: None });
 }
 
 #[derive(Serialize)]

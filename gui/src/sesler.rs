@@ -112,6 +112,12 @@ pub fn ses_cal(ad: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Sayfa olmadan başlarken kayıtlı ayar
+#[cfg(target_os = "android")]
+pub fn acik_ayarla(acik: bool) {
+    ACIK.store(acik, Ordering::Relaxed);
+}
+
 #[tauri::command]
 pub fn ses_ayar(acik: bool, cikis: Option<String>) {
     ACIK.store(acik, Ordering::Relaxed);

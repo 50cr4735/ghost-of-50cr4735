@@ -4,8 +4,12 @@
 //! gelir; orada beklenmez, iş ayrı bir iş parçacığında yapılır.
 
 use crate::{metin, AppState};
-use jni::objects::{GlobalRef, JClass, JString, JValue};
+use jni::objects::{GlobalRef, JByteBuffer, JClass, JString, JValue};
+use jni::sys::{jboolean, jint, jlong};
 use jni::{JNIEnv, JavaVM};
+use mokoko::video::android as ekran;
+use mokoko::video::pipeline::PipeInfo;
+use mokoko::video::Bicim;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -13,8 +17,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 static KOPRU: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
 static APP: OnceLock<AppHandle> = OnceLock::new();
-/// Ana ekran görünüyor mu
-static GORUNUR: AtomicBool = AtomicBool::new(true);
+/// Ana ekran görünüyor mu (ekransız başlangıçta: hayır)
+static GORUNUR: AtomicBool = AtomicBool::new(false);
 /// Ayar: ekranda değilken de bağlı kal (aramalar ve ekip çağrıları gelsin)
 static ARKA: AtomicBool = AtomicBool::new(true);
 /// Süren görüşmenin adı
@@ -45,8 +49,137 @@ extern "system" fn Java_com_mokoko_app_Kopru_olay(mut env: JNIEnv, _: JClass, ad
     if ad == "gorunur" {
         GORUNUR.store(veri["acik"] == true, Ordering::SeqCst); // sırası bozulmasın: hemen
     }
-    let Some(app) = APP.get() else { return };
-    std::thread::spawn(move || olay(app, &ad, &veri));
+    std::thread::spawn(move || match APP.get() {
+        Some(app) => olay(app, &ad, &veri),
+        None => ekransiz_olay(&ad, &veri),
+    });
+}
+
+// ── Ekransız başlangıç: telefon açıldı, GOS güncellendi ya da Android kapattığı süreci yeniden başlattı ──
+
+/// Tauri ekran olmadan başlayamaz; çağrı beklemek için gerekenler onsuz kurulur. Ekran açılınca `ekip::baslat` bunları
+/// devralır. `acilis`: telefon açıldı ("Telefon açılınca başla" ayarına bakılır). Yanlış dönerse bağlanılmadı.
+#[no_mangle]
+extern "system" fn Java_com_mokoko_app_Kopru_ekransiz(mut env: JNIEnv, _: JClass, dil: JString, acilis: jboolean) -> jboolean {
+    let dil: String = env.get_string(&dil).map(String::from).unwrap_or_default();
+    std::panic::catch_unwind(|| ekransiz(&dil, acilis != 0)).unwrap_or(false).into()
+}
+
+fn ekransiz(sistem_dili: &str, acilis: bool) -> bool {
+    if APP.get().is_some() {
+        return true;
+    }
+    let kimlik = crate::baglam().config().identifier.clone();
+    if !crate::veri::var(&kimlik) {
+        return false; // hiç kullanılmamış
+    }
+    crate::veri::baslat(&kimlik);
+    let kapali = |ad: &str| crate::veri::ayar(ad) == Some(Value::Bool(false));
+    let arka = crate::veri::ayar_sayi("arka-bagli") != Some(0.0);
+    if !arka || (acilis && kapali("otoBaslat")) {
+        return false;
+    }
+    ARKA.store(true, Ordering::SeqCst);
+    // Sayfanın seçtiği gibi: kayıtlı dil, yoksa telefonunki, o da yoksa İngilizce
+    let dil = crate::veri::ayar("dil").and_then(|d| d.as_str().map(String::from)).unwrap_or_else(|| sistem_dili.into());
+    crate::dil_sec(if ["tr", "en", "de", "ru", "zh"].contains(&dil.as_str()) { &dil } else { "en" });
+    crate::sesler::acik_ayarla(!kapali("efektSes"));
+    metinler();
+    crate::ekip::ekransiz_baslat();
+    hizmeti_uydur();
+    true
+}
+
+fn ekransiz_olay(ad: &str, veri: &Value) {
+    match ad {
+        "cagri" => {
+            if let Some(c) = veri["cagri"].as_str() {
+                crate::ekip::ekransiz_yanitla(c, veri["ac"] == true);
+            }
+        }
+        "ag" => mokoko::signal::ag_degisti(),
+        "cik" => {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                crate::ekip::ekransiz_kapat();
+                let _ = crate::veri::kaydet_simdi();
+                let _ = tx.send(());
+            });
+            // Ağ yavaşsa bile en fazla 3 sn bekle.
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(3));
+            iste("cik", json!({}));
+        }
+        _ => {}
+    }
+}
+
+// ── Ekran paylaşımı (Ekran.kt): Kotlin'in kendi iş parçacıklarından gelir, kareler kopyalanmadan okunur ──
+
+/// `b`deki `[bas, bas + n)` baytları
+unsafe fn dilim<'a>(env: &JNIEnv, b: &'a JByteBuffer, bas: jint, n: jint) -> Option<&'a [u8]> {
+    let (p, sig) = (env.get_direct_buffer_address(b).ok()?, env.get_direct_buffer_capacity(b).ok()?);
+    let (bas, n) = (usize::try_from(bas).ok()?, usize::try_from(n).ok()?);
+    (bas.checked_add(n)? <= sig).then(|| std::slice::from_raw_parts(p.add(bas), n))
+}
+
+#[no_mangle]
+extern "system" fn Java_com_mokoko_app_Kopru_yayinIstek(_: JNIEnv, _: JClass) -> jlong {
+    ekran::istek()
+}
+
+#[no_mangle]
+extern "system" fn Java_com_mokoko_app_Kopru_yayinKare(env: JNIEnv, _: JClass, b: JByteBuffer, bas: jint, n: jint, bayrak: jint, ms: jint) {
+    // Güvenli: MediaCodec'in arabelleği bu çağrı bitene kadar bırakılmaz.
+    if let Some(d) = unsafe { dilim(&env, &b, bas, n) } {
+        ekran::kare(d, bayrak & 1 != 0, bayrak & 2 != 0, ms as u32);
+    }
+}
+
+#[no_mangle]
+extern "system" fn Java_com_mokoko_app_Kopru_yayinBoyut(_: JNIEnv, _: JClass, en: jint, boy: jint, fps: jint) {
+    ekran::boyut(en as u32, boy as u32, fps as u32);
+}
+
+#[no_mangle]
+extern "system" fn Java_com_mokoko_app_Kopru_yayinDurdu(mut env: JNIEnv, _: JClass, neden: JString) {
+    ekran::durdu(env.get_string(&neden).map(String::from).unwrap_or_default());
+}
+
+#[no_mangle]
+extern "system" fn Java_com_mokoko_app_Kopru_yayinSes(env: JNIEnv, _: JClass, b: JByteBuffer, n: jint) {
+    if let Some(d) = unsafe { dilim(&env, &b, 0, n) } {
+        let pcm: Vec<i16> = d.chunks_exact(2).map(|x| i16::from_ne_bytes([x[0], x[1]])).collect();
+        mokoko::video::ses::ver(&pcm);
+    }
+}
+
+struct Telefon;
+
+impl ekran::Telefon for Telefon {
+    fn ekran(&self) -> Result<(u32, u32, u32), String> {
+        let v = cagir("ekran", json!({}))?;
+        let s = |k: &str| v[k].as_u64().unwrap_or(0) as u32;
+        Ok((s("en"), s("boy"), s("hz")))
+    }
+
+    fn kodlayicilar(&self) -> Result<Vec<(Bicim, String)>, String> {
+        let v = cagir("kodlayicilar", json!({}))?;
+        Ok(Bicim::HEPSI.into_iter().filter_map(|b| Some((b, v[b.kimlik()].as_str()?.to_string()))).collect())
+    }
+
+    fn yayin_baslat(&self, kisa: u32, fps: u32, kbps: u32, bicim: Bicim) -> Result<PipeInfo, String> {
+        let v = cagir("yayin_baslat", json!({ "kisa": kisa, "fps": fps, "kbps": kbps, "bicim": bicim.kimlik() }))?;
+        let s = |k: &str| v[k].as_u64().unwrap_or(0) as u32;
+        Ok(PipeInfo { width: s("en"), height: s("boy"), fps: s("fps"), encoder: v["kodlayici"].as_str().unwrap_or_default().into(), adapter: String::new() })
+    }
+
+    fn yayin_durdur(&self) {
+        iste("yayin_durdur", json!({}));
+    }
+
+    fn yayin_sesi(&self, acik: bool) -> Result<(), String> {
+        cagir("yayin_ses", json!({ "acik": acik })).map(drop)
+    }
 }
 
 /// Kotlin'den bir iş ister.
@@ -86,6 +219,7 @@ fn olay(app: &AppHandle, ad: &str, veri: &Value) {
             let _ = app.emit_to("main", "pencere-gorunur", acik);
             if acik {
                 iste("bildirim_sil", json!({ "no": 0 }));
+                crate::anlik::gorundu();
                 hizmeti_uydur(); // arka plandayken başlatılamadıysa
             } else {
                 // Android süreci haber vermeden kapatabilir.
@@ -110,6 +244,11 @@ fn olay(app: &AppHandle, ad: &str, veri: &Value) {
             let _ = app.emit_to("main", "gorusme-bitti", ());
         }
         "cik" => crate::cik(app),
+        "yayin_dur" => crate::yayin::durdur(app),
+        "kayit_dur" => drop(crate::anlik::kayit_durdur()),
+        "kayit_bitti" => crate::anlik::kayit_bitti(veri),
+        "goruntu" => crate::anlik::goruntu_geldi(veri),
+        "anlik_gonder" | "anlik_sil" => crate::anlik::sec(veri["no"].as_u64().unwrap_or(0) as u32, ad == "anlik_gonder"),
         "ses_yolu" => {
             let yol = veri["yol"].as_str().unwrap_or("hoparlor").to_string();
             *SES_YOLU.lock().unwrap() = yol.clone();
@@ -123,10 +262,17 @@ fn olay(app: &AppHandle, ad: &str, veri: &Value) {
 /// Uygulama başlarken
 pub fn baslat(app: &AppHandle) {
     let _ = APP.set(app.clone());
+    ekran::bagla(Box::new(Telefon));
+    crate::anlik::baslat(app);
     ARKA.store(crate::veri::ayar_sayi("arka-bagli") != Some(0.0), Ordering::SeqCst);
     let _ = mokoko::chat::INDI.set(|p| iste("tara", json!({ "yol": p.to_string_lossy() })));
     metinler();
     hizmeti_uydur();
+}
+
+/// Tauri; ekran hiç açılmadıysa yok
+pub fn app() -> Option<&'static AppHandle> {
+    APP.get()
 }
 
 pub fn gorunur() -> bool {
@@ -155,6 +301,15 @@ pub fn metinler() {
         "bagli": metin(["Çağrı bekleniyor", "Waiting for calls", "Wartet auf Anrufe", "Ожидание вызовов", "等待来电"]),
         "bagli_alt": metin(["Arkadaşların seni arayabilir", "Your friends can call you", "Deine Freunde können dich anrufen", "Друзья могут вам позвонить", "你的朋友可以呼叫你"]),
         "cik": metin(["Çıkış", "Quit", "Beenden", "Выход", "退出"]),
+        "k_anlik": metin(["Ekran görüntüsü ve kayıt", "Screenshots and recordings", "Bildschirmfotos und Aufnahmen", "Снимки и записи экрана", "截图和录屏"]),
+        "goruntu_al": metin(["Ekran görüntüsü", "Screenshot", "Bildschirmfoto", "Снимок", "截图"]),
+        "ekran_yayin": metin(["Ekranın paylaşılıyor", "Your screen is being shared", "Dein Bildschirm wird geteilt", "Ваш экран транслируется", "正在共享你的屏幕"]),
+        "ekran_kayit": metin(["Ekran kaydediliyor", "Recording the screen", "Bildschirm wird aufgenommen", "Идёт запись экрана", "正在录屏"]),
+        "ekran_ikisi": metin(["Ekranın paylaşılıyor ve kaydediliyor", "Sharing and recording your screen", "Bildschirm wird geteilt und aufgenommen", "Экран транслируется и записывается", "正在共享并录制屏幕"]),
+        "yayini_durdur": metin(["Paylaşımı durdur", "Stop sharing", "Teilen beenden", "Остановить показ", "停止共享"]),
+        "kaydi_bitir": metin(["Kaydı bitir", "Stop recording", "Aufnahme beenden", "Остановить запись", "停止录制"]),
+        "anlik_gonder": metin(["Sohbete gönder", "Send to chat", "In den Chat", "В чат", "发送到聊天"]),
+        "sil": metin(["Sil", "Delete", "Löschen", "Удалить", "删除"]),
         "cevapsiz": metin(["Cevapsız çağrı", "Missed call", "Verpasster Anruf", "Пропущенный вызов", "未接来电"]),
         "cevapla": metin(["Cevapla", "Answer", "Annehmen", "Ответить", "接听"]),
         "baglaniyor": metin(["Bağlanıyor…", "Connecting…", "Verbinde …", "Подключение…", "正在连接…"]),

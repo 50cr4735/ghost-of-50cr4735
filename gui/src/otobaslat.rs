@@ -1,5 +1,5 @@
 //! Windows ile başlama: kullanıcının "Run" kayıt anahtarı. Uygulama `--arka` ile, pencere göstermeden tepside açılır.
-//! Linux'ta oturum açılınca başlama: `~/.config/autostart` klasöründeki masaüstü dosyası (freedesktop).
+//! Android'de telefon açılınca (ayrıntısı `android::ekransiz`). Linux'ta oturum açılınca başlama: `~/.config/autostart` klasöründeki masaüstü dosyası (freedesktop).
 
 use serde::Serialize;
 
@@ -25,8 +25,9 @@ pub fn otomatik_baslat(acik: bool, kullanici: bool) -> Result<Hal, String> {
     return lin::uygula(acik, kullanici);
     #[cfg(target_os = "android")]
     {
-        let _ = (acik, kullanici);
-        Ok(Hal::Yok)
+        // Ayarın kendisi yeter: Android GOS'u hep uyandırır, bağlanıp bağlanmayacağına `android::ekransiz` bakar.
+        let _ = kullanici;
+        Ok(if acik { Hal::Acik } else { Hal::Kapali })
     }
 }
 

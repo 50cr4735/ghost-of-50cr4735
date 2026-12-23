@@ -146,7 +146,7 @@
       <p class="ua-not">Telefon pil tasarrufu için GOS'u uykuya alabilir; o zaman çağrılar gecikir ya da gelmez.</p>
       <button id="pil-ac" class="btn soft" type="button"><span>Pil kısıtlamasını kaldır</span></button>
     </div>
-    <label class="toggle yalniz-pc"><input type="checkbox" id="oto-baslat" checked><span class="sw"></span><span class="t"><span class="yalniz-win">Windows ile başla</span><span class="yalniz-linux">Oturum açılınca başla</span><small id="oto-baslat-not">Bilgisayar açılınca GOS pencere açmadan, saatin yanındaki simgede başlar</small></span></label>
+    <label class="toggle"><input type="checkbox" id="oto-baslat" checked><span class="sw"></span><span class="t"><span class="yalniz-tel">Telefon açılınca başla</span><span class="yalniz-win">Windows ile başla</span><span class="yalniz-linux">Oturum açılınca başla</span><small id="oto-baslat-not">Bilgisayar açılınca GOS pencere açmadan, saatin yanındaki simgede başlar</small></span></label>
 
     <div class="yalniz-pc">
       <h3>Kısayollar</h3>
@@ -265,6 +265,15 @@
       <button id="dm-gonder" class="icon-btn send" type="button" title="Gönder (Enter)"><svg><use href="#i-send"/></svg></button>
     </div>
     <div class="dm-alt"><span>Uçtan uca şifreli; sunucuda saklanmaz. Karşındaki GOS'u açınca ulaşır, o zamana kadar seninki açık kalmalı.</span><button id="dm-sil" class="btn link" type="button">Yazışmayı sil</button></div>
+  </dialog>
+
+  <!-- Telefonda alınan ekran görüntüsü / biten kayıt (telefon.js) -->
+  <dialog id="anlik" class="uyg-ayar anlik koyu" aria-labelledby="anlik-baslik">
+    <div class="ua-ust"><h2 id="anlik-baslik"></h2><button id="anlik-kapat" class="ua-kapat" type="button" title="Kapat" aria-label="Kapat"><svg><use href="#i-x"/></svg></button></div>
+    <img id="anlik-resim" alt="" hidden>
+    <p id="anlik-bilgi" class="ua-not mono" translate="no"></p>
+    <p id="anlik-not" class="ua-not"></p>
+    <div class="ua-ikili"><button id="anlik-sil" class="btn soft" type="button">Sil</button><button id="anlik-gonder" class="btn primary" type="button"><svg><use href="#i-send"/></svg><span>Sohbete gönder</span></button></div>
   </dialog>
 
   <dialog id="onay" class="uyg-ayar koyu" aria-labelledby="onay-baslik">
@@ -609,9 +618,9 @@
       <div id="yayin-kart" class="card share in-call">
         <div class="share-head"><svg><use href="#i-screen"/></svg><span>Ekran paylaşımı</span></div>
         <ul id="yayinlar" class="streams" aria-label="Ekranını paylaşanlar" hidden></ul>
-        <button id="paylas" class="btn soft yalniz-pc" type="button"><svg><use href="#i-screen"/></svg><span>Ekranını paylaş</span></button>
+        <button id="paylas" class="btn soft" type="button"><svg><use href="#i-screen"/></svg><span>Ekranını paylaş</span></button>
         <div id="paylas-form" class="share-form" hidden>
-          <div class="share-src">
+          <div class="share-src yalniz-pc">
             <label class="field"><span>Ne paylaşılsın</span><select id="y-ekran"></select></label>
             <button id="y-yenile" class="icon-btn" type="button" title="Listeyi yenile" aria-label="Listeyi yenile"><svg><use href="#i-refresh"/></svg></button>
           </div>
@@ -631,9 +640,12 @@
           <div class="live-row"><span class="rec"></span><b id="y-ne">Ekranını paylaşıyorsun</b><span id="y-izleyici" class="muted"></span></div>
           <div id="y-bilgi" class="muted mono">—</div>
           <div class="bar slim"><i id="m-yayin-ses"></i></div>
-          <button id="y-gor" class="btn soft" type="button"><svg><use href="#i-eye"/></svg><span>Yayınını gör</span></button>
+          <button id="y-gor" class="btn soft yalniz-pc" type="button"><svg><use href="#i-eye"/></svg><span>Yayınını gör</span></button>
           <button id="y-durdur" class="btn danger stop" type="button"><span>Paylaşımı durdur</span></button>
         </div>
+        <button id="tel-kayit" class="btn soft yalniz-tel" type="button"><span class="rec"></span><span id="tel-kayit-ad">Ekranı kaydet</span><b id="tel-kayit-sure" class="mono" hidden></b></button>
+        <button id="tel-bekleyen" class="btn soft yalniz-tel" type="button" hidden><svg><use href="#i-image"/></svg><span id="tel-bekleyen-ad"></span></button>
+        <p class="fx-note yalniz-tel">Kayda telefonda çalan ses de girer; görüşmedekilerin sesi girmez. Ekran görüntüsü almak için bildirim panelini aç ve görüşme bildirimindeki “Ekran görüntüsü”ne dokun: hangi uygulama açıksa onun görüntüsü alınır.</p>
       </div>
 
       <div class="card meters in-call">

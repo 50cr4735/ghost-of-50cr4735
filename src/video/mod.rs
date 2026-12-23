@@ -47,12 +47,11 @@ sisteme_ozgu! {
     pub mod pipeline = "pipeline.rs", "linux/pipeline.rs";
     pub(crate) mod ses = "ses_win.rs", "linux/ses.rs";
 }
-#[cfg(any(windows, target_os = "linux"))]
 pub mod loopback;
 #[cfg(target_os = "android")]
-mod android;
+pub mod android;
 #[cfg(target_os = "android")]
-pub use android::{encoder, gpu, loopback, pencere, pipeline};
+pub use android::{encoder, gpu, pencere, pipeline, ses};
 
 use crate::engine::Net;
 use std::collections::HashMap;
@@ -234,6 +233,26 @@ mod tests {
         let mut d = n.to_be_bytes().to_vec();
         d.extend((0..len).map(|i| (i as u32 ^ n.wrapping_mul(31)) as u8));
         EncodedFrame { data: d, key, ts_ms: n * 16 }
+    }
+
+    /// Telefonun kodlayıcısının ayar bilgisi her anahtar karenin başında olmalı, iki kez olmamalı.
+    #[test]
+    fn ayar_bilgisi_anahtar_karede() {
+        use transport::ayar_ekle;
+        let (sps, idr) = ([0, 0, 0, 1, 0x67, 100, 0, 40, 0, 0, 0, 1, 0x68, 9], [0, 0, 0, 1, 0x65, 1, 2, 3]);
+        let tam = ayar_ekle(&sps, &idr);
+        assert_eq!(tam, [&sps[..], &idr[..]].concat());
+        assert_eq!(ayar_ekle(&sps, &tam), tam);
+        assert_eq!((ayar_ekle(&[], &idr), Bicim::kareden(&tam)), (idr.to_vec(), Bicim::H264));
+        let (vps, irap) = ([0, 0, 0, 1, 0x40, 1, 0, 0, 0, 1, 0x42, 1, 0, 0, 0, 1, 0x44, 1], [0, 0, 0, 1, 0x26, 1, 7]);
+        let tam = ayar_ekle(&vps, &irap);
+        assert_eq!((Bicim::kareden(&tam), ayar_ekle(&vps, &tam)), (Bicim::Hevc, tam));
+        // AV1: av1C kutusunun içindeki dizi başlığı zaman ayırıcıdan sonra gelir
+        let (av1c, kare) = ([0x81, 0, 0, 0, 0x0a, 1, 5], [0x12, 0, 0x32, 1, 9]);
+        let tam = ayar_ekle(&av1c, &kare);
+        assert_eq!(tam, [0x12, 0, 0x0a, 1, 5, 0x32, 1, 9]);
+        assert_eq!(ayar_ekle(&av1c, &tam), tam);
+        assert_eq!(ayar_ekle(&av1c, &kare[2..]), tam[2..]);
     }
 
     /// Biçimi çözemeyen izleyiciler sayılır; kendi önizlememiz izleyici sayılmaz, kareyi ağa uğramadan alır ve

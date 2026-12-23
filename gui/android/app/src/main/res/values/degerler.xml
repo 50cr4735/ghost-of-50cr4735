@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="ad" translatable="false">Ghost of 50cr4735</string>
+    <string name="ad" translatable="false">GOS</string>
     <color name="zemin">#0C121E</color>
     <color name="simge_zemin">#0C121E</color>
     <style name="Gos" parent="Theme.AppCompat.NoActionBar">
@@ -16,4 +16,7 @@
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
     <style name="Gos.Cagri" />
+    <style name="Gos.Yakala" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

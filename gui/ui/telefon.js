@@ -8,8 +8,8 @@ const telefon = ANDROID && (() => {
   const el = (id) => document.getElementById(id);
   document.documentElement.classList.add("android");
   el("ekip-tanit").textContent = "Ekiptekiler birbirinin çevrimiçi olduğunu görür ve birbirini çaldırır; oda adı ve parola yazılmaz. GOS arka plandayken de çalar. En fazla 8 kişi.";
+  el("oto-baslat-not").textContent = "Telefonu yeniden başlatıp kilidini açınca GOS arka planda bağlanır; açman gerekmez";
   el("mik-uyari").textContent = "Mikrofonun çok kısık. Telefonu ağzına yaklaştır; mikrofon deliği kapalı olmasın.";
-  el("yayin-kart").hidden = true;
 
   // ── Sesin çıktığı yer: hoparlör ↔ kulak. Kulaklık takılıysa ses ondadır, düğme bunu gösterir. ──
   const dugme = el("hoparlor");
@@ -39,6 +39,7 @@ const telefon = ANDROID && (() => {
     if (!d) return;
     arka.checked = d.arka;
     el("pil-kutu").hidden = d.pil || !d.arka;
+    el("oto-baslat").closest("label").hidden = !d.arka; // arka planda bağlı kalmıyorsa başlaması bir işe yaramaz
     yolYaz(d.ses_yolu);
   }
   arka.addEventListener("change", () => {
@@ -46,6 +47,68 @@ const telefon = ANDROID && (() => {
     cagir("android_arka", { acik: arka.checked }).then(durum, durum);
   });
   el("pil-ac").addEventListener("click", () => cagir("android_pil").catch((e) => toast(String(e), "warn")));
+
+  // ── Ekran kaydı ve bekleyen görüntüler (gui/src/anlik_android.rs) ──
+  const kayit = { bas: 0, sayac: 0 };
+  const pencere = el("anlik");
+  let bekleyen = [], gosterilen = 0, ertelenen = 0;
+  const sureYaz = (ms) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+  function kayitCiz() {
+    const surer = kayit.bas > 0;
+    el("tel-kayit").classList.toggle("danger", surer);
+    put(el("tel-kayit-ad"), surer ? "Kaydı bitir" : "Ekranı kaydet");
+    el("tel-kayit-sure").hidden = !surer;
+    if (surer) el("tel-kayit-sure").textContent = sureYaz(performance.now() - kayit.bas);
+  }
+  async function anlikDurum() {
+    const d = await cagir("anlik_durum").catch(() => null);
+    if (!d) return;
+    clearInterval(kayit.sayac);
+    kayit.bas = d.kayit === null ? 0 : performance.now() - d.kayit;
+    if (kayit.bas) kayit.sayac = setInterval(kayitCiz, 1000);
+    kayitCiz();
+    bekleyen = d.bekleyen;
+    el("tel-bekleyen").hidden = !bekleyen.length;
+    if (bekleyen.length) put(el("tel-bekleyen-ad"), t("Gönderilmeyi bekleyen: {0}", bekleyen.length));
+    const b = bekleyen.find((x) => x.no > ertelenen);
+    if (b) anlikGoster(b);
+    else if (pencere.open) pencere.close();
+  }
+  async function anlikGoster(b) {
+    if (gosterilen === b.no && pencere.open) return;
+    gosterilen = b.no;
+    put(el("anlik-baslik"), b.video ? "Ekran kaydı" : "Ekran görüntüsü");
+    put(el("anlik-not"), ghost ? "Ghost modunda telefonda kalmaz: göndersen de göndermesen de görüşme bitince silinir." : "Gönderirsen telefonunda da kalır. Seçim yapmazsan görüşme bitince silinir.");
+    const mb = b.boyut / (1 << 20);
+    el("anlik-bilgi").textContent = (b.video ? sureYaz(b.sure_ms) + " · " : "") + `${mb.toLocaleString(i18n.locale(), { maximumFractionDigits: 1 })} MB`;
+    const resim = el("anlik-resim");
+    URL.revokeObjectURL(resim.src);
+    resim.hidden = true;
+    if (!pencere.open) pencere.showModal();
+    if (!b.onizleme) return;
+    const v = await cagir("anlik_onizleme", { no: b.no }).catch(() => null);
+    if (!v || gosterilen !== b.no) return;
+    resim.src = URL.createObjectURL(new Blob([v], { type: "image/jpeg" }));
+    resim.hidden = false;
+  }
+  const anlikSec = (paylas) => cagir("anlik_sec", { no: gosterilen, paylas }).catch((e) => toast(String(e), "warn")).then(anlikDurum);
+  el("anlik-gonder").addEventListener("click", () => anlikSec(true));
+  el("anlik-sil").addEventListener("click", () => anlikSec(false));
+  // Kapatmak (geri tuşu da) silmek değildir: sonra bakılabilir
+  el("anlik-kapat").addEventListener("click", () => pencere.close());
+  pencere.addEventListener("close", () => { ertelenen = Math.max(ertelenen, ...bekleyen.map((b) => b.no)); });
+  el("tel-bekleyen").addEventListener("click", () => { ertelenen = 0; anlikDurum(); });
+  el("tel-kayit").addEventListener("click", async () => {
+    const d = el("tel-kayit");
+    d.disabled = true;
+    try {
+      await cagir("anlik_kayit", { ac: !kayit.bas });
+    } catch (e) {
+      toast(kayit.bas ? String(e) : "Kayıt başlatılamadı: " + e, "warn");
+    }
+    d.disabled = false;
+    anlikDurum();
+  });
 
   // ── Geri tuşu: açık olan en üstteki şeyi kapatır. false: Android uygulamayı arkaya alır. ──
   window.GOS_GERI = () => {
@@ -71,8 +134,10 @@ const telefon = ANDROID && (() => {
     dinle("sessiz", (s) => syncMute(s));
     dinle("gorusme-bitti", () => { if (inCall) leaveCall(); });
     dinle("ag-degisti", () => { if (!inCall && !baglaniyor && !testing) prepare(); });
-    dinle("pencere-gorunur", (g) => { if (g) durum(); }); // izin ekranından dönülmüş olabilir
+    dinle("anlik", anlikDurum);
+    dinle("pencere-gorunur", (g) => { if (g) { durum(); anlikDurum(); } }); // izin ekranından dönülmüş olabilir
     durum();
+    anlikDurum();
     const g = await cagir("android_gorusme").catch(() => null);
     if (g) {
       if (g.ghost) setPrivacy(true);
@@ -87,7 +152,10 @@ const telefon = ANDROID && (() => {
   return {
     basla,
     /** Görüşmeye girildi: sayfa yeniden açılırsa dönebilsin (yalnızca bellekte tutulur). */
-    gorusme: (b) => cagir("android_gorusme_yaz", { veri: { b, room, ghost } }).catch(() => {}),
+    gorusme(b) {
+      cagir("android_gorusme_yaz", { veri: { b, room, ghost } }).catch(() => {});
+      anlikDurum();
+    },
     /** Giriş ekranı geçildi: gelen çağrılar için bildirim izni istenir. */
     girildi: () => cagir("android_hazir").then(durum, () => {}),
   };

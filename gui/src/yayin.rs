@@ -375,21 +375,25 @@ pub async fn yayin_baslat(app: AppHandle, ekran: usize, pencere: Option<String>,
 #[tauri::command]
 pub async fn yayin_durdur(app: AppHandle) -> Result<(), String> {
     blocking(move || {
-        let st = app.state::<AppState>();
-        let (y, hub) = {
-            let mut g = st.yayin.lock().unwrap();
-            (g.benim.take(), g.hub.clone())
-        };
-        // Kendi yayınımızı izlediğimiz pencere de kapanır.
-        if let Some(w) = hub.as_ref().and_then(|h| app.get_webview_window(&etiket(h.net().my_id()))) {
-            let _ = w.destroy();
-        }
-        if let Some(y) = y {
-            y.stop(hub.as_deref());
-        }
+        durdur(&app);
         Ok(())
     })
     .await
+}
+
+pub fn durdur(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let (y, hub) = {
+        let mut g = st.yayin.lock().unwrap();
+        (g.benim.take(), g.hub.clone())
+    };
+    // Kendi yayınımızı izlediğimiz pencere de kapanır.
+    if let Some(w) = hub.as_ref().and_then(|h| app.get_webview_window(&etiket(h.net().my_id()))) {
+        let _ = w.destroy();
+    }
+    if let Some(y) = y {
+        y.stop(hub.as_deref());
+    }
 }
 
 /// `durum` içinde: kendi yayınımız

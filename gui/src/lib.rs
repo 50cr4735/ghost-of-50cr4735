@@ -59,9 +59,8 @@ pub(crate) fn dil_kodu() -> &'static str {
     metin(["tr", "en", "de", "ru", "zh"])
 }
 
-#[tauri::command]
-fn dil_ayarla(app: AppHandle, dil: String) {
-    let n = match dil.as_str() {
+pub(crate) fn dil_sec(dil: &str) {
+    let n = match dil {
         "en" => 1,
         "de" => 2,
         "ru" => 3,
@@ -69,6 +68,11 @@ fn dil_ayarla(app: AppHandle, dil: String) {
         _ => 0,
     };
     DIL.store(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn dil_ayarla(app: AppHandle, dil: String) {
+    dil_sec(&dil);
     #[cfg(desktop)]
     if let Some(t) = app.try_state::<Tepsi>() {
         let _ = t.goster.set_text(metin(T_GOSTER));
@@ -1609,13 +1613,17 @@ fn ag_degisti(app: &AppHandle) {
     }
 }
 
+fn baglam() -> tauri::Context {
+    tauri::generate_context!()
+}
+
 /// Uygulama: bilgisayarda `main`, Android'de Kotlin çağırır; kapanana kadar dönmez.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn calis() {
     // Her şeyden önce: RVC kitaplıkları veri göndermesin (henüz başka iş parçacığı yok).
     #[cfg(desktop)]
     mokoko::rvc::telemetri_kapat();
-    let baglam = tauri::generate_context!();
+    let baglam = baglam();
     let kimlik = baglam.config().identifier.clone();
     #[cfg(desktop)]
     {
@@ -1793,6 +1801,10 @@ pub fn calis() {
             anlik::kisayollar,
             anlik::anlik_onizleme,
             anlik::anlik_sec,
+            #[cfg(target_os = "android")]
+            anlik::anlik_durum,
+            #[cfg(target_os = "android")]
+            anlik::anlik_kayit,
             yayin::yayin_ses,
             ekip_gir,
             hat_ara,

@@ -56,9 +56,11 @@ Support" eklentisi).
 kurmasına izin verip vermediğini sorar; uygulama Play Store'dan gelmediği için Play Protect de uyarabilir. Odalar, ekipler, doğrudan arama, sohbet, dosyalar, Ghost modu, ses efektleri ve
 Beatrice 2 sesleri çalışır; bilgisayarların paylaştığı ekranları izleyebilirsin. Görüşme ekran kapalıyken sürer, aramaları kilidi açmadan yanıtlayabilirsin. Farkları:
 
-- Telefon şimdilik kendi ekranını paylaşamaz; ekran görüntüsü ve kayıt kısayolları ile RVC sesleri yoktur.
-- Aranabilmen için GOS arka planda bağlı kalır, Android bunun için sessiz bir bildirim gösterir (*⚙ Ayarlar* → *Arka planda bağlı kal*). Telefon yeniden başlayınca kendiliğinden açılmaz:
-  bir kez aç. Aramalar geç geliyorsa ayarlardaki *Pil kısıtlamasını kaldır* düğmesine bas.
+- Telefon görüşmede kendi ekranını, üzerinde çalan sesle birlikte paylaşabilir (ses Android 10 ve üstünde; bazı müzik ve film uygulamaları sesinin yakalanmasına izin vermez). Android her seferinde izin sorar.
+- *Ekranı kaydet* paylaşma düğmesinin altındadır. Ekran görüntüsü için görüşme sırasında bildirim panelini açıp görüşme bildirimindeki *Ekran görüntüsü*ne dokun. GOS sonra sohbete gönderilsin mi diye sorar; gönderdiklerin `Download/Ghost of 50cr4735/Kayıtlar` klasöründe de kalır (Ghost modunda kalmaz).
+- Telefonda RVC sesleri yoktur.
+- Aranabilmen için GOS arka planda bağlı kalır, Android bunun için sessiz bir bildirim gösterir (*⚙ Ayarlar* → *Arka planda bağlı kal*). Telefon yeniden başlayınca
+  kilidini açtığında GOS kendiliğinden bağlanır (*Telefon açılınca başla*); bazı telefonlarda Android ayarlarından GOS'a *Otomatik başlatma* izni vermek de gerekir. Aramalar geç geliyorsa ayarlardaki *Pil kısıtlamasını kaldır* düğmesine bas.
 - Gelen dosyalar `Download/Ghost of 50cr4735` klasöründedir. Güncellemeler bilgisayardaki gibi geliştiricinin imzasıyla denetlenir, sonra Android kurulumu onaylamanı ister.
 - Uygulamayı kaldırmak bilgilerini siler; önce dışa aktar (*⚙ Ayarlar* → *Dışa aktar*).
 
@@ -708,7 +710,7 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/main.rs`: komut satırı sürümü
 - `gui/`: Tauri arayüzü (`src/lib.rs` komutlar, `src/guncelle.rs` güncelleme, `src/sponsor.rs` imzalı sponsor listesi, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/ekip.rs` çalma penceresi, `src/veri.rs` kullanıcının veri dosyası, `src/gecmis.rs` sohbet geçmişinin yazılması, `src/otobaslat.rs` Windows ile başlama, `src/yayin.rs` ekran paylaşımı komutları, `src/anlik.rs` ekran görüntüsü ve kayıt kısayolları, `ui/` HTML/CSS/JS;
   `ui/izle.*` yayın izleme penceresi, `ui/i18n.js` çeviriler)
-- `gui/android/`: Android projesi: Kotlin tarafı (`Kopru.kt` Rust ile köprü, arka plan hizmeti, bildirimler, gelen çağrı ekranı, ses yolu); öbür ucu `gui/src/android.rs`; APK'yı `derle.sh` derler
+- `gui/android/`: Android projesi: Kotlin tarafı (`Kopru.kt` Rust ile köprü, arka plan hizmeti, bildirimler, gelen çağrı ekranı, ses yolu, ekran yakalama ve kayıt); öbür ucu `gui/src/android.rs`; APK'yı `derle.sh` derler
 - `src/audio.rs`: mikrofon/hoparlör (cpal, WASAPI), mono mikrofon, stereo çıkış
 - `src/codec.rs`: Opus kodlayıcı/çözücü ayarları
 - `src/jitter.rs`: uyarlanabilir jitter tamponu, yedekten kurtarma
