@@ -18,10 +18,13 @@ import java.util.concurrent.TimeoutException
 
 /**
  * GOS ekranda değilken yaşatan hizmet: görüşme sürerken (mikrofon ve ses) ve ayar açıksa çağrı beklerken. İkisi de
- * yoksa çalışmaz.
+ * yoksa çalışmaz. İşlemci yalnızca `uyanik` iken hep açık tutulur; çağrı beklerken `Nabiz` yeter.
  */
 class Hizmet : Service() {
-    data class Hal(val arka: Boolean = false, val gorusme: Boolean = false, val baslik: String = "", val sessiz: Boolean = false, val bas: Long = 0, val ekran: Boolean = false)
+    data class Hal(
+        val arka: Boolean = false, val gorusme: Boolean = false, val uyanik: Boolean = false, val baslik: String = "",
+        val sessiz: Boolean = false, val bas: Long = 0, val ekran: Boolean = false,
+    )
 
     private var uyanik: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
@@ -65,7 +68,10 @@ class Hizmet : Service() {
             if (!h.gorusme) return dur()
             oldu = false
         }
-        if (uyanik == null) {
+        if (!h.uyanik) {
+            uyanik?.release()
+            uyanik = null
+        } else if (uyanik == null) {
             uyanik = (getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "gos:bagli").apply {
                 setReferenceCounted(false)
                 acquire()
@@ -117,7 +123,10 @@ class Hizmet : Service() {
         fun ayarla(v: JSONObject) = Kopru.arayuzde {
             val once = hal
             val gorusme = v.getBoolean("gorusme")
-            hal = Hal(v.getBoolean("arka"), gorusme, v.optString("baslik"), v.optBoolean("sessiz"), if (once.gorusme && gorusme) once.bas else System.currentTimeMillis(), once.ekran)
+            hal = Hal(
+                v.getBoolean("arka"), gorusme, v.getBoolean("uyanik"), v.optString("baslik"), v.optBoolean("sessiz"),
+                if (once.gorusme && gorusme) once.bas else System.currentTimeMillis(), once.ekran,
+            )
             if (gorusme != once.gorusme) Ses.gorusme(gorusme)
             CagriActivity.hal(hal)
             tazele()

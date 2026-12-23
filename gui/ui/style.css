@@ -60,6 +60,11 @@ body.tema-normal .hint, body.tema-ghost .hint { color: var(--muted); }
 /* Ghost'un vurgu rengi kırmızı: "hazır" noktası hata gibi görünmesin */
 body.tema-ghost .chip[data-kind="ok"] i, body.tema-ghost .nat[data-kind="ok"] i { background: var(--ok); }
 body.tema-ghost::before { background-image: url("img/arka-ghost.svg"); }
+/* Android: sayfa görüşmeyle açılıyor (android.rs, sayfa_betigi). Görüşme ekranı gelene dek arayüz çizilmez: ilk çizim
+   ekran kartını epey çalıştırır, görüşmeye girmeyi geciktirirdi. */
+.cagriyla body { background: #0c121e; }
+.cagriyla body > * { display: none !important; }
+html.cagriyla body::before { content: attr(data-cagri); display: grid; place-items: center; background: none; color: #8a9cb2; font-size: 17px; }
 
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8;
       stroke-linecap: round; stroke-linejoin: round; flex: none; }
@@ -308,7 +313,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px 
 /* ── Bildirim ────────────────────────────────── */
 .toast {
   position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
-  max-width: calc(100% - 32px); padding: 10px 14px; border-radius: 12px;
+  width: max-content; max-width: min(560px, 100% - 32px); padding: 10px 14px; border-radius: 12px;
   z-index: 120;
   background: var(--toast); border: 1px solid var(--border-strong); color: var(--text);
   font-size: 13px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45);

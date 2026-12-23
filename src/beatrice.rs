@@ -257,9 +257,10 @@ fn has_fma() -> bool {
     *F.get_or_init(|| is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c"))
 }
 
+/// 64 bit ARM'da (telefonlar) bunların karşılığı hep vardır.
 #[cfg(not(target_arch = "x86_64"))]
 fn has_fma() -> bool {
-    false
+    cfg!(target_arch = "aarch64")
 }
 
 /// f32 → f16 (en yakına yuvarlama); ağırlıklar zaten f16'dan geldiği için kayıpsızdır.
@@ -433,6 +434,38 @@ unsafe fn matvec_f16(w: &[u16], b: Option<&[f32]>, x: &[f32], y: &mut [f32]) {
     }
 }
 
+/// Aynısı telefonda. Model (9 milyon ağırlık) saniyede 100 kez baştan sona okunur: yavaşlatan da pil harcayan da
+/// hesaptan çok bellektir.
+#[cfg(target_arch = "aarch64")]
+unsafe fn matvec_f16(w: &[u16], b: Option<&[f32]>, x: &[f32], y: &mut [f32]) {
+    use std::arch::aarch64::*;
+    let n = x.len();
+    let px = x.as_ptr();
+    for (o, yo) in y.iter_mut().enumerate() {
+        let pw = w[o * n..(o + 1) * n].as_ptr();
+        let mut s = [vdupq_n_f32(0.0); 4];
+        let mut i = 0;
+        while i + 16 <= n {
+            for j in 0..2 {
+                let (h, k) = (vreinterpretq_f16_u16(vld1q_u16(pw.add(i + j * 8))), px.add(i + j * 8));
+                s[j * 2] = vfmaq_f32(s[j * 2], vcvt_f32_f16(vget_low_f16(h)), vld1q_f32(k));
+                s[j * 2 + 1] = vfmaq_f32(s[j * 2 + 1], vcvt_high_f32_f16(h), vld1q_f32(k.add(4)));
+            }
+            i += 16;
+        }
+        while i + 4 <= n {
+            s[0] = vfmaq_f32(s[0], vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(pw.add(i)))), vld1q_f32(px.add(i)));
+            i += 4;
+        }
+        let mut r = vaddvq_f32(vaddq_f32(vaddq_f32(s[0], s[1]), vaddq_f32(s[2], s[3])));
+        while i < n {
+            r += f16_to_f32(*pw.add(i)) * *px.add(i);
+            i += 1;
+        }
+        *yo = r + b.map_or(0.0, |b| b[o]);
+    }
+}
+
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn matvec_fma(w: &[f32], b: Option<&[f32]>, x: &[f32], y: &mut [f32]) {
@@ -445,10 +478,9 @@ unsafe fn matvec_fma(w: &[f32], b: Option<&[f32]>, x: &[f32], y: &mut [f32]) {
 
 /// Doğrusal katman (ağırlıklar [çıkış][giriş] satır öncelikli)
 struct Lin {
-    /// f32 ağırlıklar (F16C yoksa) — aksi halde boş
+    /// f32 ağırlıklar (işlemci f16'yı çeviremiyorsa) — aksi halde boş
     w: Vec<f32>,
-    /// f16 ağırlıklar (AVX2+FMA+F16C varsa)
-    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    /// f16 ağırlıklar (`has_fma`)
     h: Vec<u16>,
     b: Option<Vec<f32>>,
     nin: usize,
@@ -472,7 +504,7 @@ impl Lin {
     fn apply(&self, x: &[f32], y: &mut [f32]) {
         debug_assert_eq!(x.len(), self.nin);
         let y = &mut y[..self.nout];
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         if !self.h.is_empty() {
             unsafe { matvec_f16(&self.h, self.b.as_deref(), x, y) };
             return;
@@ -1598,6 +1630,17 @@ mod tests {
         let b: Vec<f32> = (0..133).map(|i| (i as f32 * 0.11).cos()).collect();
         let r: f32 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
         assert!((dot(&a, &b) - r).abs() < 1e-4);
+        // fp16 ağırlıklı çekirdek, her satır boyunda düz hesapla aynı
+        for n in [1, 4, 7, 16, 21, 40, 128, 133] {
+            let w: Vec<f32> = a.iter().cycle().take(n * 2).map(|v| f16_to_f32(f32_to_f16(*v))).collect();
+            let l = Lin::new(w.clone(), Some(vec![0.5, -1.0]), 2, n);
+            let mut y = [0.0; 2];
+            l.apply(&b[..n], &mut y);
+            for (o, y) in y.iter().enumerate() {
+                let d: f32 = w[o * n..].iter().zip(&b[..n]).map(|(a, b)| a * b).sum::<f32>() + [0.5, -1.0][o];
+                assert!((y - d).abs() < 1e-4, "{n}: {y} {d}");
+            }
+        }
         assert!((dot_plain(&a, &b) - r).abs() < 1e-4);
     }
 

@@ -23,7 +23,8 @@ mod android;
 mod anlik;
 #[cfg(target_os = "linux")]
 mod cizim;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg_attr(target_os = "android", path = "sahne_android.rs")]
 mod sahne;
 #[cfg_attr(target_os = "android", path = "destek_android.rs")]
 mod destek;
@@ -1678,6 +1679,7 @@ pub fn calis() {
     #[cfg(target_os = "android")]
     {
         bas += "window.GOS_ANDROID=true;";
+        bas += &android::sayfa_betigi();
     }
     #[cfg(target_os = "linux")]
     cizim::kur();
@@ -1690,6 +1692,7 @@ pub fn calis() {
             {
                 let h = app.handle().clone();
                 std::thread::spawn(move || android::baslat(&h)); // Kotlin'i bekler
+                android::sayfa_aciliyor(app.handle());
                 ekip::baslat(app.handle());
                 anlik::baslat(app.handle());
             }
@@ -1909,8 +1912,10 @@ pub fn calis() {
                     if let Some(w) = _app.get_webview_window("main") {
                         let _ = w.destroy();
                     }
+                    android::sayfa_aciliyor(_app);
+                    let betik = veri::simdiki_betik() + &android::sayfa_betigi();
                     let r = tauri::WebviewWindowBuilder::from_config(_app, p)
-                        .and_then(|b| b.initialization_script(veri::simdiki_betik()).activity_id(activity_id).build());
+                        .and_then(|b| b.initialization_script(betik).activity_id(activity_id).build());
                     if let Err(e) = r {
                         eprintln!("Ekran yeniden açılamadı: {e}");
                     }

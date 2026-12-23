@@ -9,6 +9,7 @@ const ek = {
   cizilen: "", // son çizilenin özeti: aynı şeyi yeniden kurma
   gorsel: new Map(), // "<ekip>/<üye>" → { ozet, url }
   acik: store_ekip(), // listede açık duran ekip ("": hiçbiri, null: henüz seçilmedi)
+  giris: null, // kabul edilen çağrının görüşmesine giriş (söz)
   onay: null, // "Ayrıl"a bir kez basılan ekip
   onayZ: 0,
 };
@@ -33,8 +34,8 @@ async function ekipYenile() {
   }
   ekipCiz();
   hatCiz(d.hat);
-  if (d.girilecek) ekipGir(d.girilecek);
-  else if (d.hat_gir) hatGir();
+  if (d.girilecek) ek.giris = ekipGir(d.girilecek);
+  else if (d.hat_gir) ek.giris = hatGir();
 }
 
 /** Ekibin görüşmesine girer. Zaten oradaysak bir şey yapmaz; başka bir görüşmedeysek önce ondan çıkar. */

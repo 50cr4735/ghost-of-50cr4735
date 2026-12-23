@@ -48,6 +48,10 @@ pub struct JitterBuffer {
     packets: BTreeMap<u32, Entry>,
     next_seq: u32,
     playing: bool,
+    /// Karşı taraf sustu: bu kare ve sonrası yollanmıyor (kayıp değildir)
+    sus: Option<u32>,
+    /// Susmadan önceki her şey çalındı; yeniden konuşunca öğrenilmiş gecikmeyle başlanır
+    sustu: bool,
     /// Çalmaya başlamak için gereken kare sayısı
     baslangic: usize,
     /// Son saniyelerin en kısa beklemeleri (ms), en yenisi başta
@@ -77,6 +81,8 @@ impl JitterBuffer {
             packets: BTreeMap::new(),
             next_seq: 0,
             playing: false,
+            sus: None,
+            sustu: false,
             baslangic: (initial_ms / 20).clamp(1, 15) as usize,
             en_kisa: [f64::INFINITY; DILIM],
             dilim_an: 0.0,
@@ -133,6 +139,16 @@ impl JitterBuffer {
         self.duyulan_an
     }
 
+    /// Karşı taraf sustu: `ilk` ve sonrası için paket gelmeyecek; yeniden konuşunca sıra ileriden sürer.
+    /// Haber gecikmişse (yeniden konuşmaya başlamış bile) `false`.
+    pub fn sus(&mut self, ilk: u32) -> bool {
+        let gecerli = self.gelen == 0 || self.en_yeni < ilk;
+        if gecerli {
+            self.sus = Some(ilk);
+        }
+        gecerli
+    }
+
     /// Bu kare ilk kez mi geliyor? (Geldi sayar.)
     fn ilk_kez(&mut self, seq: u32) -> bool {
         if seq > self.en_yeni || self.gelen == 0 || self.en_yeni - seq > 1000 {
@@ -156,7 +172,7 @@ impl JitterBuffer {
             self.playing = false;
             self.packets.clear();
         }
-        if !self.ilk_kez(seq) {
+        if !self.ilk_kez(seq) || (self.sustu && seq < self.next_seq) {
             return;
         }
         if self.playing && seq < self.next_seq {
@@ -172,7 +188,7 @@ impl JitterBuffer {
 
     /// Bir sonraki paketin içinde gelen yedek kopya: yalnızca asıl paket yoksa kullanılır.
     pub fn insert_redundant(&mut self, seq: u32, data: Vec<u8>, now: f64) {
-        if !self.playing || seq < self.next_seq {
+        if !(self.playing || self.sustu) || seq < self.next_seq {
             return;
         }
         self.packets.entry(seq).or_insert(Entry { data, from_redundancy: true, an: now });
@@ -202,12 +218,29 @@ impl JitterBuffer {
     pub fn pop(&mut self, now: f64, uygulanan: f64) -> Frame {
         self.kaydir(-uygulanan);
         self.son_cekim = now;
-        let beklenen = self.next_seq;
+        if let Some(s) = self.sus {
+            if !self.playing {
+                self.sus = None;
+            } else if self.next_seq >= s || self.packets.keys().next().is_none_or(|ilk| *ilk >= s) {
+                // Susmadan önce gelen her şey çalındı.
+                self.sus = None;
+                self.sustu = true;
+                self.playing = false;
+                self.next_seq = s;
+                self.bekledi = 0.0;
+            }
+        }
+        let mut beklenen = self.next_seq;
         if !self.playing {
-            if self.packets.len() < self.baslangic {
+            let Some((&ilk, e)) = self.packets.first_key_value() else { return Frame::Silence };
+            let hazir = if self.sustu { now - e.an >= self.gereken(now) } else { self.packets.len() >= self.baslangic };
+            if !hazir {
                 return Frame::Silence;
             }
-            self.next_seq = *self.packets.keys().next().unwrap();
+            self.next_seq = ilk;
+            if std::mem::take(&mut self.sustu) {
+                beklenen = ilk; // aradaki kareler hiç yollanmadı
+            }
             self.playing = true;
             self.bekledi = 0.0;
             self.en_kisa = [f64::INFINITY; DILIM];
@@ -386,6 +419,62 @@ mod benzetim {
             s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (s >> 11) as f64 / (1u64 << 53) as f64
         }
+    }
+
+    /// Susan kişi paket yollamaz: kayıp sayılmaz, tahmin üretilmez; yeniden konuşunca sözün başı kesilmez ve gecikme
+    /// baştan büyümez. Susma haberi geç kalırsa ya da susmadan önceki son paketler yolda kaybolursa da öyle.
+    #[test]
+    fn susma() {
+        for (kayip, haber_gec) in [(0, 0), (3, 0), (0, 3), (2, 2)] {
+            let mut j = JitterBuffer::new(60);
+            // 4 sn konuş, 16 sn sus (sıra ilerler), yeniden konuş…
+            let konusur = |s: u32| s % 1000 < 200;
+            let (mut calinan, mut gecikme, mut tahmin) = (Vec::new(), Vec::new(), 0.0);
+            let mut hazir = 0.0; // bu ana dek yetecek ses var
+            for t in (0..100_000).step_by(5) {
+                let (s, t) = (t / 20, t as f64);
+                if t % 20.0 == 0.0 {
+                    let i = s % 1000;
+                    if konusur(s) && i < 200 - kayip {
+                        j.insert(s, vec![1], t);
+                        if i > 0 {
+                            j.insert_redundant(s - 1, vec![1], t);
+                        }
+                    }
+                    if i >= 200 + haber_gec && (i - 200 - haber_gec) % 50 < 3 {
+                        assert!(j.sus(s - i + 200));
+                    }
+                }
+                while hazir < t + 10.0 {
+                    hazir = f64::max(hazir, t);
+                    match j.pop(t, 0.0) {
+                        Frame::Packet { eksik, .. } => {
+                            assert!(!eksik);
+                            calinan.push(j.next_seq - 1);
+                            gecikme.push(hazir - (j.next_seq - 1) as f64 * 20.0);
+                            hazir += 20.0;
+                        }
+                        Frame::Lost(n) => {
+                            tahmin += n;
+                            hazir += n;
+                        }
+                        Frame::Silence => hazir += 5.0,
+                    }
+                }
+            }
+            let eksik = (0..4200).filter(|s| konusur(*s) && !calinan.contains(s)).count() as u32;
+            println!("kayıp {kayip}, haber {haber_gec} kare geç: çalınmayan {eksik}, tahmin {tahmin} ms, en uzun gecikme {:?}", gecikme.iter().cloned().fold(0.0, f64::max));
+            assert!(calinan.windows(2).all(|w| w[0] < w[1]) && j.late == 0);
+            assert_eq!(eksik, 5 * kayip);
+            // Haber gelene dek tahmin üretilir; susma boyunca üretilmez.
+            assert!(tahmin <= 5.0 * 20.0 * (kayip + haber_gec) as f64 && (kayip + haber_gec > 0 || tahmin == 0.0));
+            // İlk seferde 60 ms birikir, sonrakilerde öğrenilmiş gecikme (hat kötüyse 65 ms) kullanılır.
+            assert!(gecikme.iter().all(|g| *g <= 85.0));
+        }
+        // Geciken haber konuşmayı kesmez.
+        let mut j = JitterBuffer::new(20);
+        j.insert(7, vec![1], 0.0);
+        assert!(!j.sus(5) && j.sus(8));
     }
 
     /// Ölçüm: sakin hatta gecikme kısa kalmalı; tek takılmanın etkisi geçmeli; titrek hatta ses kopmamalı.

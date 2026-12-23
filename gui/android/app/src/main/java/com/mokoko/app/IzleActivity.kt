@@ -1,14 +1,21 @@
 package com.mokoko.app
 
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.webkit.WebView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 
-/** Paylaşılan bir ekranı izleme: tam ekran, telefon yan çevrilebilir, iki parmakla yakınlaştırılır. */
+/** Paylaşılan bir ekranı izleme: tam ekran, telefon yan çevrilebilir, görüntü (Goruntu.kt) iki parmakla yakınlaştırılır. */
 class IzleActivity : TauriActivity() {
+    private var sayfa: WebView? = null
+    @Volatile var goruntu: Goruntu? = null
+        private set
+    /** Süren dokunuş görüntüye ait, sayfaya gitmiyor */
+    private var bizim = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Kopru.izle = this
@@ -22,15 +29,28 @@ class IzleActivity : TauriActivity() {
 
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
-        webView.settings.apply {
-            setSupportZoom(true)
-            builtInZoomControls = true
-            displayZoomControls = false
+        sayfa = webView
+        webView.settings.setSupportZoom(false)
+        // Sayfayı ekrana wry bundan sonra koyar.
+        webView.post { if (!isDestroyed) goruntu = Goruntu(this, webView) }
+    }
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) bizim = false
+        if (goruntu?.dokun(e) == true && !bizim) {
+            bizim = true
+            val i = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+            super.dispatchTouchEvent(i)
+            i.recycle()
         }
+        return bizim || super.dispatchTouchEvent(e)
     }
 
     override fun onDestroy() {
         if (Kopru.izle === this) Kopru.izle = null
+        goruntu?.kapat()
         super.onDestroy()
+        sayfa?.let(::sayfayiYokEt)
+        sayfa = null
     }
 }

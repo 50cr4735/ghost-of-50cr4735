@@ -60,7 +60,7 @@ Beatrice 2 sesleri çalışır; bilgisayarların paylaştığı ekranları izley
 - *Ekranı kaydet* paylaşma düğmesinin altındadır. Ekran görüntüsü için görüşme sırasında bildirim panelini açıp görüşme bildirimindeki *Ekran görüntüsü*ne dokun. GOS sonra sohbete gönderilsin mi diye sorar; gönderdiklerin `Download/Ghost of 50cr4735/Kayıtlar` klasöründe de kalır (Ghost modunda kalmaz).
 - Telefonda RVC sesleri yoktur.
 - Aranabilmen için GOS arka planda bağlı kalır, Android bunun için sessiz bir bildirim gösterir (*⚙ Ayarlar* → *Arka planda bağlı kal*). Telefon yeniden başlayınca
-  kilidini açtığında GOS kendiliğinden bağlanır (*Telefon açılınca başla*); bazı telefonlarda Android ayarlarından GOS'a *Otomatik başlatma* izni vermek de gerekir. Aramalar geç geliyorsa ayarlardaki *Pil kısıtlamasını kaldır* düğmesine bas.
+  kilidini açtığında GOS kendiliğinden bağlanır (*Telefon açılınca başla*); bazı telefonlarda Android ayarlarından GOS'a *Otomatik başlatma* izni vermek de gerekir. GOS ilk girişte Android'in pil kısıtlamasını kaldırmak için onayını ister. İzin ver: aramalar gecikmez, telefon beklerken uyuyabildiği için GOS daha az pil harcar. (Bunu sonradan ayarlardaki *Pil kısıtlamasını kaldır* düğmesiyle de yapabilirsin.)
 - Gelen dosyalar `Download/Ghost of 50cr4735` klasöründedir. Güncellemeler bilgisayardaki gibi geliştiricinin imzasıyla denetlenir, sonra Android kurulumu onaylamanı ister.
 - Uygulamayı kaldırmak bilgilerini siler; önce dışa aktar (*⚙ Ayarlar* → *Dışa aktar*).
 
@@ -696,6 +696,7 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/portre.rs`: görüşmedekilerin kullanıcı görselleri (duyuru, parçaların istenmesi, denetim)
 - `src/room.rs`: oda — anahtar türetme, buluşma, "oda dolu" denetimi, adres duyurusu
 - `src/signal.rs`: elle yazılmış küçük MQTT 3.1.1 istemcisi (buluşma; üç sunucuya birden bağlanır)
+- `src/saat.rs`: beklerken kullanılan saat; cihaz uyurken de işler
 - `src/ekip.rs`: ekipler — davet kodu, imzalı üye listesi ve çevrimiçi durumu, çaldırma
 - `src/hat.rs`: doğrudan arama — GOS kimliği, şifreli çalma mesajları, arama geçmişi
 - `src/kasa.rs`: şifreli veri dosyası, dışa ve içe aktarma, üstüne yazarak silme
@@ -710,7 +711,7 @@ kullanılmıyor, eski sürümlerle yayın paylaşılamaz.) Eski sürümler bilme
 - `src/main.rs`: komut satırı sürümü
 - `gui/`: Tauri arayüzü (`src/lib.rs` komutlar, `src/guncelle.rs` güncelleme, `src/sponsor.rs` imzalı sponsor listesi, `src/imza.rs` güncelleme imzası, `src/uyku.rs` tepside uyutma, `src/ekip.rs` çalma penceresi, `src/veri.rs` kullanıcının veri dosyası, `src/gecmis.rs` sohbet geçmişinin yazılması, `src/otobaslat.rs` Windows ile başlama, `src/yayin.rs` ekran paylaşımı komutları, `src/anlik.rs` ekran görüntüsü ve kayıt kısayolları, `ui/` HTML/CSS/JS;
   `ui/izle.*` yayın izleme penceresi, `ui/i18n.js` çeviriler)
-- `gui/android/`: Android projesi: Kotlin tarafı (`Kopru.kt` Rust ile köprü, arka plan hizmeti, bildirimler, gelen çağrı ekranı, ses yolu, ekran yakalama ve kayıt); öbür ucu `gui/src/android.rs`; APK'yı `derle.sh` derler
+- `gui/android/`: Android projesi: Kotlin tarafı (`Kopru.kt` Rust ile köprü, arka plan hizmeti, bildirimler, gelen çağrı ekranı, ses yolu, ekran yakalama ve kayıt, yayın izleyicisi `Goruntu.kt`, beklerken telefonun uyumasını sağlayan nabız `Nabiz.kt`); öbür ucu `gui/src/android.rs` (izleyicininki `gui/src/sahne_android.rs`); APK'yı `derle.sh` derler
 - `src/audio.rs`: mikrofon/hoparlör (cpal, WASAPI), mono mikrofon, stereo çıkış
 - `src/codec.rs`: Opus kodlayıcı/çözücü ayarları
 - `src/jitter.rs`: uyarlanabilir jitter tamponu, yedekten kurtarma
@@ -756,7 +757,7 @@ Ses geri çağırmaları kilitsiz halka tamponlarla çalışır. Bu sayede ağ v
   yalnızca oda modu etkilenir.
 - Ekipler için de TCP 1883 gerekir. Çaldırılabilmen için GOS çalışıyor olmalı (simge alanında durması yeter). Davet kodunu bilen
   herkes ekibe girebilir ve üye çıkarma henüz yok: kod sızarsa yeni ekip kur. Bilgisayarın elektriği ya da bağlantısı
-  kesilirse 2,5 dakikaya kadar çevrimiçi görünmeye devam eder. Özel (exclusive) tam ekran oyunlar çalma penceresini
+  kesilirse 2,5 dakikaya kadar (arkada bekleyen bir telefon 9 dakikaya kadar) çevrimiçi görünmeye devam eder. Özel (exclusive) tam ekran oyunlar çalma penceresini
   örtebilir; zil yine duyulur.
 - `unsafe-libopus`'un (libopus'un C'den Rust'a otomatik çevirisi) **yerleşik PLC ve FEC'i hatalıdır**:
   kayıp karede sinyali tam ölçeğe fırlatıp hoparlörde patlamaya yol açıyordu (ölçüldü). Bu yüzden bu iki

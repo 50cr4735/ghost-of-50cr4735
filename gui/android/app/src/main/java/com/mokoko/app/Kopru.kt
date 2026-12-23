@@ -52,6 +52,11 @@ object Kopru {
     @JvmStatic private external fun kur(ortam: String)
     @JvmStatic private external fun olay(ad: String, veri: String)
     @JvmStatic private external fun ekransiz(dil: String, acilis: Boolean): Boolean
+    /** Ana ekran birazdan kurulacak: bir çağrı yanıtlandığı için mi? */
+    @JvmStatic external fun cagriyla(evet: Boolean)
+    /** Alarm çaldı (bkz. Nabiz). Sonraki alarma kalan süreyi döner; 0: kurulmasın. */
+    @JvmStatic external fun nabiz(gec: Long): Long
+    @JvmStatic fun uyanik(ms: Long) = Nabiz.uyanik(ms)
 
     // Ekran paylaşımı (Ekran.kt): kareler ve ses kopyalanmadan geçer
     /** Yayının istedikleri: kbps | izleniyor << 32 | anahtar kare << 33 | hatta yer var << 34. Yayın yoksa -1. */
@@ -61,6 +66,10 @@ object Kopru {
     @JvmStatic external fun yayinBoyut(en: Int, boy: Int, fps: Int)
     @JvmStatic external fun yayinDurdu(neden: String)
     @JvmStatic external fun yayinSes(b: ByteBuffer, n: Int)
+
+    // İzlenen yayın (Goruntu.kt). `b` yalnızca çağrı sürerken geçerlidir.
+    @JvmStatic fun goruntuKare(b: ByteBuffer, tur: Int, anahtar: Boolean, ms: Long, en: Int, boy: Int, fps: Int): Int =
+        izle?.goruntu?.kare(b, tur, anahtar, ms, en, boy, fps) ?: Goruntu.YUZEY_YOK
 
     fun hazirla(c: Context) {
         if (::uyg.isInitialized) return
@@ -102,8 +111,11 @@ object Kopru {
         "metinler" -> Bildirimler.metinler(v)
         "izin" -> izin(v.getString("ad"))
         "hizmet" -> Hizmet.ayarla(v)
+        "hizmet_tazele" -> Hizmet.tazele()
+        "nabiz" -> Nabiz.kur(v.getLong("ms"))
         "ekran" -> Ekran.bilgi()
         "kodlayicilar" -> JSONObject().apply { for ((ad, tur) in Kodlayici.TURLER) Kodlayici.bul(tur)?.let { put(ad, it.name) } }
+        "cozuculer" -> JSONObject().apply { for ((n, ad) in listOf("h264", "hevc", "av1").withIndex()) put(ad, Cozucu.bul(Cozucu.TURLER[n], 1920, 1080) != null) }
         "yayin_baslat" -> Ekran.yayinBaslat(v)
         "yayin_durdur" -> Ekran.yayinDurdur()
         "yayin_ses" -> EkranSes.yayin(v.getBoolean("acik"))
@@ -129,7 +141,7 @@ object Kopru {
         "izle_kapat" -> arayuzde { izle?.finish() }
         "bugun" -> java.time.LocalDate.now().toString()
         "simdi" -> java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", java.util.Locale.ROOT))
-        "pil" -> pil(v.getBoolean("iste"))
+        "pil" -> pil(v.optBoolean("iste"), v.optBoolean("ilk"))
         "yeniden_baslat" -> yenidenBaslat()
         "cik" -> cik()
         "her_seyi_sil" -> (uyg.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).clearApplicationUserData()
@@ -283,13 +295,16 @@ object Kopru {
         val c = uyg.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         try {
             c.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                private var onceki: Network? = null
+                private var onceki: Network? = c.activeNetwork
                 override fun onAvailable(n: Network) {
-                    val degisti = onceki != null && onceki != n
+                    if (n == onceki) return
                     onceki = n
-                    if (degisti) bildir("ag")
+                    if (Hizmet.hal.arka) Nabiz.uyanik(15_000)
+                    bildir("ag")
                 }
-                override fun onLost(n: Network) {}
+                override fun onLost(n: Network) {
+                    onceki = null
+                }
             })
         } catch (_: RuntimeException) {
         }
@@ -304,11 +319,20 @@ object Kopru {
 
     /** Pil kısıtlaması kalkmış mı? `iste`: kalkmamışsa Android'in sorusunu açar. */
     @SuppressLint("BatteryLife")
-    private fun pil(iste: Boolean): Boolean {
+    /**
+     * Pil kısıtlaması kaldırılmış mı? Uygulama bunu kendisi kaldıramaz: `iste` ise Android'in onay penceresi açılır ve
+     * yanıt beklenir. `ilk`: bu telefonda daha önce sorulduysa yeniden sorulmaz, null döner.
+     */
+    private fun pil(iste: Boolean, ilk: Boolean): Boolean? {
         val p = uyg.getSystemService(Context.POWER_SERVICE) as PowerManager
-        val serbest = p.isIgnoringBatteryOptimizations(uyg.packageName)
-        if (!serbest && iste) baslat(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${uyg.packageName}")))
-        return serbest
+        if (p.isIgnoringBatteryOptimizations(uyg.packageName)) return true
+        if (!iste) return false
+        val kayit = uyg.getSharedPreferences("telefon", Context.MODE_PRIVATE)
+        if (ilk && kayit.getBoolean("pil-soruldu", false)) return null
+        kayit.edit().putBoolean("pil-soruldu", true).apply()
+        val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${uyg.packageName}"))
+        bekle<Intent>(600) { a, son -> a.sonucIcin(i, son) }
+        return p.isIgnoringBatteryOptimizations(uyg.packageName)
     }
 
     private fun yenidenBaslat() {

@@ -89,12 +89,7 @@ pub async fn ai_ekle(app: AppHandle) -> Result<Vec<Ses>, String> {
             Some(p) => {
                 let m = aimodel::kur(p, &kok(&app)?);
                 secici::gecici_sil(p);
-                let m = m?;
-                if cfg!(mobile) && m.rvc {
-                    aimodel::sil(&kok(&app)?, &m.id)?;
-                    return Err("RVC sesleri telefonda çalışmaz. Beatrice 2 modeli ekle.".into());
-                }
-                Ok(sesler(m))
+                Ok(sesler(m?))
             }
             None => Ok(vec![]),
         }

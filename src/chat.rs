@@ -889,7 +889,7 @@ impl Inner {
             {
                 let st = self.st.lock().unwrap();
                 let bos = st.outgoing.is_empty() && st.downloads.is_empty() && self.running.load(Ordering::Relaxed);
-                let (mut st, _) = self.is_var.wait_timeout(st, Duration::from_millis(if bos { 1000 } else { 10 })).unwrap();
+                let (mut st, _) = self.is_var.wait_timeout(st, Duration::from_millis(if bos { 10_000 } else { 10 })).unwrap();
                 let now = Instant::now();
                 // Mesajları yeniden gönder (yalnızca onay vermeyenlere); ayrılanları bekleme.
                 let alive: HashSet<u64> = self.net.peers().iter().map(|p| p.id).collect();

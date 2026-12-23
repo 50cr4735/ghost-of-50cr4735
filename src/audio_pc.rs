@@ -1,9 +1,9 @@
 //! Bilgisayarın mikrofonu ve hoparlörü (cpal; Linux'ta önce ses sunucusu, bkz. `pulse`).
 
-use super::{Giris, Kaynak, Uc, UNDERRUNS};
+use super::{Giris, Kaynak, Koptu, Uc, UNDERRUNS};
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -154,7 +154,7 @@ fn tamponlar(rate: u32) -> impl Iterator<Item = cpal::BufferSize> {
 }
 
 /// Mikrofonu açar; mono örnekleri `giris`e yazar. (akış, örnekleme hızı, cihaz adı) döner.
-pub fn start_input(name: Option<&str>, giris: Uc<Giris>, koptu: Arc<AtomicBool>) -> Result<(Akis, u32, String), String> {
+pub fn start_input(name: Option<&str>, giris: Uc<Giris>, koptu: Arc<Koptu>) -> Result<(Akis, u32, String), String> {
     #[cfg(target_os = "linux")]
     if let Some(p) = crate::pulse::Pulse::baglan() {
         let (a, ad) = p.ac(name, crate::pulse::Isleyici::Mikrofon(Box::new(mikrofon_isle(1, giris))), koptu, super::Cikis::GECIKME)?;
@@ -204,7 +204,7 @@ fn build_in<T>(
     dev: &Device,
     cfg: &StreamConfig,
     giris: Uc<Giris>,
-    koptu: Arc<AtomicBool>,
+    koptu: Arc<Koptu>,
 ) -> Result<Stream, String>
 where
     T: SizedSample,
@@ -216,7 +216,7 @@ where
         move |data: &[T], _| isle(data),
         move |e| {
             eprintln!("Mikrofon hatası: {e}");
-            koptu.store(true, Ordering::Relaxed);
+            koptu.ver();
         },
         None,
     )
@@ -224,7 +224,7 @@ where
 }
 
 /// Hoparlörü açar; stereo örnekleri `cikis`tan okur. (akış, örnekleme hızı, cihaz adı) döner.
-pub fn start_output<K: Kaynak>(name: Option<&str>, cikis: Uc<K>, koptu: Arc<AtomicBool>) -> Result<(Akis, u32, String), String> {
+pub fn start_output<K: Kaynak>(name: Option<&str>, cikis: Uc<K>, koptu: Arc<Koptu>) -> Result<(Akis, u32, String), String> {
     #[cfg(target_os = "linux")]
     if let Some(p) = crate::pulse::Pulse::baglan() {
         let (a, ad) = p.ac(name, crate::pulse::Isleyici::Hoparlor(Box::new(hoparlor_isle(2, cikis))), koptu, K::GECIKME)?;
@@ -282,7 +282,7 @@ fn build_out<T, K: Kaynak>(
     dev: &Device,
     cfg: &StreamConfig,
     cikis: Uc<K>,
-    koptu: Arc<AtomicBool>,
+    koptu: Arc<Koptu>,
 ) -> Result<Stream, String>
 where
     T: SizedSample + FromSample<f32>,
@@ -293,7 +293,7 @@ where
         move |data: &mut [T], _| isle(data),
         move |e| {
             eprintln!("Hoparlör hatası: {e}");
-            koptu.store(true, Ordering::Relaxed);
+            koptu.ver();
         },
         None,
     )

@@ -108,6 +108,8 @@ impl Yonetici {
             self.ekipler.baglan();
             self.hat.normal(true);
         }
+        #[cfg(target_os = "android")]
+        crate::android::uydur();
     }
 
     /// Doğru: kabul edildi, arayüz görüşmeye girecek.
@@ -185,6 +187,37 @@ fn ekransiz_olay(y: &Yonetici, o: Olay) {
         Olay::Liste | Olay::Katildi { .. } | Olay::Ayrildi { .. } | Olay::Iletildi { .. } => {}
     }
     y.zil();
+    crate::android::uydur();
+}
+
+/// Android'in uyanıklığını belirleyenler (bkz. `android::uydur`)
+#[cfg(target_os = "android")]
+#[derive(Default)]
+pub struct Bekleme {
+    /// Çağrı ya da gönderilecek mesaj bekleniyor
+    pub var: bool,
+    pub caliyor: bool,
+    /// Ekipteki durumumuz en geç bu aralıkla yenilenmeli (eski sürüm kullanan üye varsa)
+    pub en_uzun: Option<std::time::Duration>,
+}
+
+#[cfg(target_os = "android")]
+pub fn bekleme() -> Bekleme {
+    let Some(y) = KURULU.get() else { return Bekleme::default() };
+    Bekleme {
+        var: !y.ghost.load(Ordering::SeqCst) && (y.ekipler.bekliyor() || y.hat.bekliyor()),
+        caliyor: y.ekipler.calisiyor() || y.hat.calisiyor(),
+        en_uzun: y.ekipler.en_uzun_aralik(),
+    }
+}
+
+/// Telefon arkada bekliyor: ekipler ve hat nabza uyar. `None`: ekrana dönüldü
+#[cfg(target_os = "android")]
+pub fn arkada(aralik: Option<std::time::Duration>) {
+    if let Some(y) = KURULU.get() {
+        y.ekipler.arkada(aralik);
+        y.hat.arkada(aralik);
+    }
 }
 
 fn kur(isle: impl Fn(&Yonetici, Olay) + Send + 'static) -> Arc<Yonetici> {
@@ -232,7 +265,12 @@ fn olay(app: &AppHandle, y: &Yonetici, o: Olay) {
         }
     };
     match o {
-        Olay::Kaydet => return y.kaydet(),
+        Olay::Kaydet => {
+            y.kaydet();
+            #[cfg(target_os = "android")]
+            crate::android::uydur(); // ekip kuruldu, kimlik paylaşıldı…
+            return;
+        }
         Olay::Liste => {}
         Olay::Katildi { ekip, ad } => bildir("katildi", ad, ekip),
         Olay::Ayrildi { ekip, ad } => bildir("ayrildi", ad, ekip),
@@ -271,6 +309,8 @@ fn olay(app: &AppHandle, y: &Yonetici, o: Olay) {
         }
     }
     y.zil();
+    #[cfg(target_os = "android")]
+    crate::android::uydur();
     haber_ver(app);
 }
 

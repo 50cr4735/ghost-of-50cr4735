@@ -442,12 +442,11 @@ const avatarBos = () => { ui.avatar.innerHTML = avatarSimge; };
 function renderPeople(d) {
   // Önce ben, sonra diğerleri (geliş sırasıyla).
   let me = rows.get("ben");
-  if (!me) { me = makeRow("ben", true); rows.set("ben", me); ui.kisiler.append(me.li); }
+  if (!me) { me = makeRow("ben", true); me.li.dataset.durum = "bagli"; rows.set("ben", me); ui.kisiler.append(me.li); }
   const benim = (room && room.benim) || t("Sen");
   setRowName(me, benim, t("{0} (sen)", benim));
   setAvatar(me.av, gorselim.url, () => putRaw(me.av, initials(me.ad)));
   put(me.state, d.sessiz ? "Mikrofonun kapalı" : "Sen");
-  me.li.dataset.durum = "bagli";
   me.meter = d.sessiz ? 0 : iner(level(d.mik_anlik), me.meter);
   me.av.classList.toggle("talking", me.meter > 0.45);
 
@@ -1067,6 +1066,7 @@ async function setTesting(on) {
 // ── Görüşme ──────────────────────────────────────────────────
 function enterCall(b) {
   inCall = true;
+  if (ANDROID) telefon.perdeKaldir();
   muzikGuncelle();
   setHidden($("ust-muzik"), true);
   gunKartGizle();
@@ -2192,7 +2192,7 @@ function chatGorunur() {
 const muzik = { acik: store.get("muzik", true), parca: null, gorunur: true };
 const introGorunur = () => !intro.el.hidden && !intro.el.classList.contains("leaving");
 function muzikHedef() {
-  if (!muzik.acik || inCall || testing) return null;
+  if (!muzik.acik || inCall || testing || window.GOS_CAGRI) return null; // GOS_CAGRI: telefon.js, basla()
   if (introGorunur() || secimGorunur()) return "giris";
   return ghost ? "ghost" : "normal";
 }

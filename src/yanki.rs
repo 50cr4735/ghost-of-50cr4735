@@ -525,6 +525,8 @@ struct Kestirici {
     mik: Vec<f32>,
     hop: Vec<f32>,
     yeni: usize,
+    /// Hoparlör kaç örnektir (48 kHz) sessiz
+    bos: usize,
     fft: Fft,
     g: Vec<C>,
     aday: Option<usize>,
@@ -538,6 +540,7 @@ impl Kestirici {
             mik: vec![0.0; KB],
             hop: vec![0.0; 2 * KB],
             yeni: 0,
+            bos: 0,
             fft: Fft::new(2 * KB),
             g: vec![C::default(); KB + 1],
             aday: None,
@@ -546,6 +549,19 @@ impl Kestirici {
 
     /// Gecikme hattı değişmeliyse yeni değerini (48 kHz örnek) döndürür.
     fn ekle(&mut self, mik: &[f32], hop: &[f32], simdiki: usize) -> Option<usize> {
+        // Hoparlör ölçüm penceresi boyunca sustuysa ölçülecek yankı da yok: hız çevirmek boşuna.
+        let bosta = self.bos > 2 * KB * (48_000 / KH);
+        self.bos = if enerji(hop) > SESSIZ { 0 } else { self.bos + hop.len() };
+        if self.bos > 2 * KB * (48_000 / KH) {
+            if !bosta {
+                for (x, n) in [(&mut self.mik, KB), (&mut self.hop, 2 * KB)] {
+                    x.clear();
+                    x.resize(n, 0.0);
+                }
+                (self.yeni, self.aday) = (0, None);
+            }
+            return None;
+        }
         let n = self.mik.len();
         self.rs[0].process(mik, &mut self.mik);
         self.rs[1].process(hop, &mut self.hop);
@@ -693,6 +709,26 @@ impl Esitleyici {
             s.say = (s.say as f64 * h as f64 / s.hiz) as u64;
             s.hiz = h as f64;
         }
+    }
+
+    /// Mikrofon bir süre kapalıydı: birikmiş hoparlör sesi atılır, iki cihazın yeri baştan ölçülür.
+    pub fn yeniden(&mut self) {
+        use ringbuf::traits::Consumer;
+        self.cons.clear();
+        self.buf.iter_mut().for_each(|b| b.clear());
+        let t0 = std::time::Instant::now();
+        for s in [&mut self.mik, &mut self.hop] {
+            s.cons.clear();
+            s.faz.clear();
+            (s.say, s.t0) = (0, t0);
+        }
+        (self.bas, self.mik_yer, self.pos, self.hiz) = (0, 0, 0.0, 1.0);
+        (self.kayma, self.fark, self.son, self.olcum, self.aykiri) = (0.0, 0.0, 0.0, 0, 0);
+    }
+
+    /// İki cihazın birbirine göre yeri ölçüldü mü?
+    pub fn belli(&self) -> bool {
+        self.olcum > 0
     }
 
     /// Sıradaki 10 ms'lik mikrofon bloğuyla aynı anda çalınan ses.

@@ -68,6 +68,10 @@ pub struct Keyring {
     rotate_every: Duration,
     /// Karşı tarafların gönderici anahtarları: anahtar no → (şifre, son kullanım)
     known: HashMap<[u8; 4], (ChaCha20Poly1305, Instant)>,
+    /// Duyurduğumuz anahtarın (numarası `sarili_no`) kişilere sarılmış hâli: kişi → (açık anahtarı, sarma).
+    /// Anahtar değişene dek aynı kalır; ping saniyede dört kez hazırlanır, X25519 her seferinde hesaplanmasın.
+    sarili: HashMap<u64, ([u8; 32], [u8; WRAP_LEN])>,
+    sarili_no: [u8; 4],
     allow_self: bool,
 }
 
@@ -93,6 +97,8 @@ impl Keyring {
             next: None,
             rotate_every: Duration::from_secs(if ghost { 120 } else { 30 * 60 }),
             known: HashMap::new(),
+            sarili: HashMap::new(),
+            sarili_no: [0; 4],
             allow_self,
         };
         if allow_self {
@@ -171,8 +177,15 @@ impl Keyring {
     /// Duyurduğumuz gönderici anahtarını `to` kişisine sarar (ping içine konur).
     pub fn wrap_for(&mut self, to: u64, to_pub: &[u8; 32]) -> Option<[u8; WRAP_LEN]> {
         self.rotate();
-        let c = self.wrap_cipher(&self.public, to_pub, to_pub)?;
         let own = self.next.as_ref().unwrap_or(&self.cur);
+        if self.sarili_no != own.id || self.sarili.len() >= 64 {
+            self.sarili_no = own.id;
+            self.sarili.clear();
+        }
+        if let Some((_, w)) = self.sarili.get(&to).filter(|(p, _)| p == to_pub) {
+            return Some(*w);
+        }
+        let c = self.wrap_cipher(&self.public, to_pub, to_pub)?;
         let mut nonce = [0u8; 12];
         nonce[..4].copy_from_slice(&own.id);
         let ct = c.encrypt(Nonce::from_slice(&nonce), Payload { msg: &own.key, aad: &to.to_be_bytes() }).ok()?;
@@ -180,6 +193,7 @@ impl Keyring {
         out[..8].copy_from_slice(&to.to_be_bytes());
         out[8..12].copy_from_slice(&own.id);
         out[12..].copy_from_slice(&ct);
+        self.sarili.insert(to, (*to_pub, out));
         Some(out)
     }
 
@@ -244,6 +258,10 @@ mod tests {
         let mut c = Keyring::new(&rk, false, false);
         assert!(!c.learn(2, &a.public(), &w));
         assert!(c.open(&p).is_none());
+        // Saklanan sarma aynıdır; kişinin açık anahtarı değişince yenisi yapılır
+        assert_eq!(a.wrap_for(2, &b.public()), Some(w));
+        let w2 = a.wrap_for(2, &c.public()).unwrap();
+        assert!(w2 != w && c.learn(2, &a.public(), &w2) && c.open(&p).is_some());
         // Kimliği tutmayan sarma reddedilir
         assert!(!c.learn(3, &a.public(), &w));
         // Güvenlik kodu iki tarafta aynı, üçüncü kişiyle farklı
@@ -256,9 +274,11 @@ mod tests {
         let rk = [1u8; 32];
         let mut a = Keyring::new(&rk, true, false);
         let mut b = Keyring::new(&rk, true, false);
-        a.rotate_every = Duration::from_millis(0);
         let first = a.cur.id;
+        assert_eq!(a.wrap_for(9, &b.public()).unwrap()[8..12], first);
+        a.rotate_every = Duration::from_millis(0);
         let w = a.wrap_for(9, &b.public()).unwrap(); // yeni anahtar duyurulur
+        assert_ne!(w[8..12], first);
         assert!(b.learn(9, &a.public(), &w));
         let mut p = Vec::new();
         a.seal(b"x", &mut p);

@@ -5,7 +5,7 @@
 use ringbuf::traits::{Consumer, Observer, Producer};
 use ringbuf::{HeapCons, HeapProd};
 use crate::yanki::Damga;
-use std::sync::atomic::{fence, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
@@ -23,6 +23,32 @@ pub fn uc<T>(x: T) -> Uc<T> {
     Arc::new(Mutex::new(x))
 }
 
+/// Ses akışının koptuğu haberi (kulaklık çıkarıldı, sürücü yeniden başladı…). Bekleyen iş parçacığı uyandırılır.
+#[derive(Default)]
+pub struct Koptu {
+    oldu: AtomicBool,
+    bekleyen: OnceLock<Thread>,
+}
+
+impl Koptu {
+    /// Haberi çağıran iş parçacığı bekler (`park`).
+    pub fn bekleyen() -> Arc<Koptu> {
+        Arc::new(Koptu { oldu: AtomicBool::new(false), bekleyen: thread::current().into() })
+    }
+    pub fn ver(&self) {
+        self.oldu.store(true, Ordering::SeqCst);
+        if let Some(t) = self.bekleyen.get() {
+            t.unpark();
+        }
+    }
+    pub fn var(&self) -> bool {
+        self.oldu.load(Ordering::SeqCst)
+    }
+    pub fn sil(&self) {
+        self.oldu.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Ses iş parçacığını uyandıran zil: tampondaki örnek sayısı eşiği geçince geri çağırma çalar.
 #[derive(Default)]
 pub struct Zil {
@@ -38,6 +64,12 @@ impl Zil {
         fence(Ordering::SeqCst); // eşik yazılırken gelen ses gözden kaçmasın
         if !hazir() {
             thread::park_timeout(Duration::from_millis(50));
+        }
+    }
+    /// Tampona bakılmaksızın uyandırır.
+    pub fn uyandir(&self) {
+        if let Some(t) = self.kim.get() {
+            t.unpark();
         }
     }
     fn cal(&self, gerek: impl Fn(usize) -> bool) {

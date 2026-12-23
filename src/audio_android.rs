@@ -1,7 +1,7 @@
 //! Telefonun mikrofonu ve hoparlörü (AAudio, Android 9+). Sesin nereden çıkacağını (hoparlör, ahize, kulaklık,
 //! Bluetooth) uygulama kabuğu seçer; burada aygıt seçilmez.
 
-use super::{Giris, Kaynak, Uc, UNDERRUNS};
+use super::{Giris, Kaynak, Koptu, Uc, UNDERRUNS};
 use ndk::audio::{
     AudioCallbackResult, AudioContentType, AudioDirection, AudioError, AudioFormat, AudioInputPreset, AudioPerformanceMode, AudioStream, AudioStreamBuilder,
     AudioUsage,
@@ -43,13 +43,13 @@ fn yol() -> AudioUsage {
     if GORUSME.load(Ordering::Relaxed) { AudioUsage::VoiceCommunication } else { AudioUsage::Media }
 }
 
-fn ac(b: AudioStreamBuilder, koptu: Arc<AtomicBool>) -> Result<Akis, String> {
+fn ac(b: AudioStreamBuilder, koptu: Arc<Koptu>) -> Result<Akis, String> {
     let s = b
         .format(AudioFormat::PCM_Float)
         .sample_rate(HIZ as i32)
         .error_callback(Box::new(move |_, e| {
             eprintln!("Ses akışı koptu: {e}");
-            koptu.store(true, Ordering::Relaxed);
+            koptu.ver();
         }))
         .open_stream()
         .map_err(hata)?;
@@ -60,7 +60,7 @@ fn ac(b: AudioStreamBuilder, koptu: Arc<AtomicBool>) -> Result<Akis, String> {
 }
 
 /// Mikrofonu açar; mono örnekleri `giris`e yazar. (akış, örnekleme hızı, cihaz adı) döner.
-pub fn start_input(_name: Option<&str>, giris: Uc<Giris>, koptu: Arc<AtomicBool>) -> Result<(Akis, u32, String), String> {
+pub fn start_input(_name: Option<&str>, giris: Uc<Giris>, koptu: Arc<Koptu>) -> Result<(Akis, u32, String), String> {
     let b = AudioStreamBuilder::new()
         .map_err(hata)?
         .direction(AudioDirection::Input)
@@ -81,13 +81,16 @@ pub fn start_input(_name: Option<&str>, giris: Uc<Giris>, koptu: Arc<AtomicBool>
 }
 
 /// Hoparlörü açar; stereo örnekleri `cikis`tan okur. (akış, örnekleme hızı, cihaz adı) döner.
-pub fn start_output<K: Kaynak>(_name: Option<&str>, cikis: Uc<K>, koptu: Arc<AtomicBool>) -> Result<(Akis, u32, String), String> {
+pub fn start_output<K: Kaynak>(_name: Option<&str>, cikis: Uc<K>, koptu: Arc<Koptu>) -> Result<(Akis, u32, String), String> {
     // Uzun tamponla yetinen (müzik) işlemciyi sık uyandırmaz.
     let sakin = K::GECIKME.0 > 100;
     let yol = yol();
     let mut takilma = 0;
-    let b = AudioStreamBuilder::new()
-        .map_err(hata)?
+    let mut b = AudioStreamBuilder::new().map_err(hata)?;
+    if sakin {
+        b = b.buffer_capacity_in_frames((K::GECIKME.0 * HIZ / 1000) as i32).frames_per_data_callback((K::GECIKME.1 * HIZ / 1000) as i32);
+    }
+    let b = b
         .direction(AudioDirection::Output)
         .channel_count(2)
         .usage(yol)

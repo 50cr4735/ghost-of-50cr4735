@@ -32,11 +32,17 @@ const VHDR: usize = 21;
 /// Gönderim anının başlıktaki yeri
 const STAMP_AT: usize = 17;
 const FEEDBACK_EVERY: Duration = Duration::from_millis(250);
-/// Gönderme kuyruğu boşken döngü en çok bu kadar bekler (bilgi paketi, izleyici zaman aşımı ve hız denetimi için)
-const BOS_BEKLE: Duration = Duration::from_millis(20);
+const INFO_EVERY: Duration = Duration::from_secs(1);
+/// Kuyruktaki paketler bu aralıklarla yola çıkar. Telefonda daha seyrek uyanılır: saniyede bin uyanma pili tüketir;
+/// birkaç paketin art arda çıkması (WebRTC de 5 ms'de bir yollar) Wi-Fi'da ayrıca hava süresi kazandırır.
+const ADIM: Duration = Duration::from_millis(if cfg!(target_os = "android") { 4 } else { 1 });
 /// Yayın bu hızla başlar, ağ elverdikçe en yüksek hıza çıkar.
 const START_KBPS: u32 = 8_000;
 const WATCH_TIMEOUT: Duration = Duration::from_millis(3500);
+/// "İzliyorum" bildirimi bu aralıkla yinelenir.
+const WATCH_EVERY: Duration = Duration::from_secs(1);
+/// Bu kadar süre paket gelmediyse yayın durağandır (ekranda değişen bir şey yok).
+const DURGUN: Duration = Duration::from_millis(100);
 /// Kareler yeniden gönderme için bu kadar (ms) saklanır: izleyici eksik kareyi en çok 2,5 sn bekler.
 const SAKLA_MS: u32 = 2_700;
 /// 2K ve üstünde HEVC bu oranda daha az veriyle H.264 kadar iyi: dar hatlar ve aynı hattan giden ses rahatlasın.
@@ -787,7 +793,7 @@ impl OutInner {
             let now = Instant::now();
             let dt = (now - last).as_secs_f64();
             last = now;
-            if now - last_info >= Duration::from_secs(1) {
+            if now - last_info >= INFO_EVERY {
                 last_info = now;
                 let info = {
                     let mut st = self.st.lock().unwrap();
@@ -899,19 +905,18 @@ impl OutInner {
                 };
                 self.sent_bytes.fetch_add(n, Ordering::Relaxed);
             }
-            // İzleyici yokken gönderilecek bir şey de yok: saniyede bin kez uyanma.
-            if watchers.is_empty() {
-                thread::sleep(Duration::from_millis(20));
-                continue;
-            }
-            // Kuyrukta paket varken 1 ms'lik adımlarla gönderilir (hız sınırı: kare ağa yayılarak gider). Kuyruk boşken
-            // yeni kare ya da yeniden gönderme isteği gelene dek beklenir: durağan ekranda saniyede bin kez boşuna uyanılmaz.
+            // Kuyrukta paket varken kısa adımlarla gönderilir (hız sınırı: kare ağa yayılarak gider). Kuyruk boşken yeni
+            // kare, yeniden gönderme isteği ya da sıradaki denetim beklenir: durağan ekranda ve izleyen yokken boşuna uyanılmaz.
             let st = self.st.lock().unwrap();
-            if st.queue.is_empty() && st.urgent.is_empty() && self.running.load(Ordering::Relaxed) {
-                let _ = self.uyandir.wait_timeout(st, BOS_BEKLE);
+            if !self.running.load(Ordering::Relaxed) {
+                break;
+            }
+            if st.queue.is_empty() && st.urgent.is_empty() {
+                let is = (last_ctl + FEEDBACK_EVERY).min(last_info + INFO_EVERY);
+                let _ = self.uyandir.wait_timeout(st, is.saturating_duration_since(Instant::now()));
             } else {
                 drop(st);
-                thread::sleep(Duration::from_millis(1));
+                thread::sleep(if watchers.is_empty() { Duration::from_millis(20) } else { ADIM });
             }
         }
     }
@@ -922,6 +927,8 @@ impl OutInner {
 struct Asm {
     count: u16,
     got: u16,
+    /// Gelen parçaların sıraca sonuncusu
+    son: u16,
     parts: Vec<Option<Vec<u8>>>,
     key: bool,
     ts: u32,
@@ -962,6 +969,14 @@ struct InState {
     son_paket: Instant,
 }
 
+impl InState {
+    /// Kayıp olabilir: bir parça, kendinden önceki bir parça (ya da kare) gelmeden geldi
+    fn bosluk(&self) -> bool {
+        let Some((&son, a)) = self.frames.iter().next_back() else { return false };
+        self.next.or_else(|| self.frames.keys().next().copied()) != Some(son) || a.got <= a.son
+    }
+}
+
 pub type FrameSink = Box<dyn FnMut(EncodedFrame) + Send>;
 
 pub(crate) struct InInner {
@@ -975,6 +990,9 @@ pub(crate) struct InInner {
     cozer: AtomicU8,
     /// İzleme penceresi görünmüyor: görüntü alınmaz
     gizli: AtomicBool,
+    /// Denetim döngüsünü (`run`) uyandırır: uzun aradan sonra ya da arada boşluk bırakarak paket geldi, pencere göründü,
+    /// izleme bitti
+    uyan: Condvar,
 }
 
 /// İzleyici tarafı taşıma: bir kişinin yayınını alır, kareleri sırayla `sink`'e verir.
@@ -1019,6 +1037,7 @@ impl StreamIn {
             start: Instant::now(),
             cozer: AtomicU8::new(cozer.bayrak()),
             gizli: AtomicBool::new(false),
+            uyan: Condvar::new(),
         });
         let i = inner.clone();
         let t = thread::Builder::new()
@@ -1067,6 +1086,7 @@ impl StreamIn {
                 InInner::reset(&mut st, id);
             }
         }
+        i.uyan.notify_all();
         i.izle();
         if !gizli {
             self.request_key();
@@ -1078,6 +1098,8 @@ impl StreamIn {
         if !i.running.swap(false, Ordering::Relaxed) {
             return;
         }
+        drop(i.st.lock().unwrap()); // döngü denetimle beklemenin arasındaysa uyandırma kaçmasın
+        i.uyan.notify_all();
         if let Some(t) = self.thread.lock().unwrap().take() {
             let _ = t.join();
         }
@@ -1133,6 +1155,9 @@ impl InInner {
             Some(s) if s == id => {}
             Some(_) | None => InInner::reset(&mut st, id),
         }
+        if st.son_paket.elapsed() >= DURGUN {
+            self.uyan.notify_all();
+        }
         st.son_paket = Instant::now();
         if let Some(n) = st.next {
             if frame.wrapping_sub(n) > u32::MAX / 2 {
@@ -1154,6 +1179,7 @@ impl InInner {
         let a = st.frames.entry(frame).or_insert_with(|| Asm {
             count,
             got: 0,
+            son: 0,
             parts: vec![None; count as usize],
             key,
             ts,
@@ -1167,10 +1193,14 @@ impl InInner {
         }
         a.parts[idx as usize] = Some(b[VHDR..].to_vec());
         a.got += 1;
+        a.son = a.son.max(idx);
         a.last_rx = Instant::now();
         st.got += 1;
         st.bytes = st.bytes.wrapping_add(b.len() as u32);
         let done = st.frames[&frame].complete();
+        if st.bosluk() {
+            self.uyan.notify_all();
+        }
         drop(st);
         if done {
             self.deliver(false);
@@ -1321,12 +1351,13 @@ impl InInner {
         let mut last_fb = Instant::now();
         while self.running.load(Ordering::Relaxed) && self.net.is_running() {
             let now = Instant::now();
-            if now - last_watch >= Duration::from_secs(1) {
+            if now - last_watch >= WATCH_EVERY {
                 last_watch = now;
                 self.izle();
             }
-            if self.gizli.load(Ordering::Relaxed) {
-                thread::sleep(Duration::from_millis(50));
+            let gizli = self.gizli.load(Ordering::Relaxed);
+            if gizli {
+                self.bekle(gizli, last_watch + WATCH_EVERY);
                 continue;
             }
             if now - last_fb >= FEEDBACK_EVERY {
@@ -1425,12 +1456,30 @@ impl InInner {
                 flush(&mut b, &mut n);
             }
             self.deliver(true);
-            // Eksik kare varken sık bakılır. Yokken yapılacak iş de yok: kayıp ancak yeni paket gelince anlaşılır.
-            let ara = {
-                let st = self.st.lock().unwrap();
-                if !st.frames.is_empty() { 4 } else if st.son_paket.elapsed() < Duration::from_millis(100) { 8 } else { 20 }
-            };
-            thread::sleep(Duration::from_millis(ara));
+            self.bekle(gizli, (last_watch + WATCH_EVERY).min(last_fb + FEEDBACK_EVERY));
         }
+    }
+
+    /// Sıradaki işe (`is`) dek bekle. Durağan ekranda ve pencere gizliyken kayıp ancak yeni paket gelince anlaşılır, o da
+    /// uyandırır. Görüntü akarken arada boşluk varsa sık bakılır; yoksa Windows dışında seyrek: boşluğu gösteren paket
+    /// uyandırır.
+    fn bekle(&self, gizli: bool, is: Instant) {
+        let st = self.st.lock().unwrap();
+        if !self.running.load(Ordering::Relaxed) || self.gizli.load(Ordering::Relaxed) != gizli {
+            return;
+        }
+        let durgun = st.son_paket.elapsed() >= DURGUN;
+        if gizli || (durgun && st.frames.is_empty() && !st.need_key) {
+            let _ = self.uyan.wait_timeout(st, is.saturating_duration_since(Instant::now()));
+            return;
+        }
+        // Koşul değişkeni Windows'ta 16 ms'ye varan gecikmeyle döner; orada kısa adımlar uyku ile atılır.
+        if cfg!(not(windows)) && !st.bosluk() {
+            let _ = self.uyan.wait_timeout(st, is.saturating_duration_since(Instant::now()).min(Duration::from_millis(20)));
+            return;
+        }
+        let ms = if !st.frames.is_empty() { 4 } else if durgun { 20 } else { 8 };
+        drop(st);
+        thread::sleep(Duration::from_millis(ms));
     }
 }

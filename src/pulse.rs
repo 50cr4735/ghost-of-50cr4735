@@ -4,6 +4,7 @@
 //! kartını açmaya çalışır, kartı ise sunucu tutar ve cihaz "meşgul" görünür. `libpulse` çalışma anında yüklenir;
 //! kitaplık ya da sunucu yoksa ALSA kullanılır (bkz. audio.rs).
 
+use crate::audio::Koptu;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -185,7 +186,7 @@ struct Geri {
     k: &'static Kitaplik,
     isle: Isleyici,
     tampon: Vec<f32>,
-    koptu: Arc<AtomicBool>,
+    koptu: Arc<Koptu>,
 }
 
 /// Sunucuya bağlantı; `ac` ile tek bir ses akışına dönüşür. Bırakılınca her şey kapanır.
@@ -364,7 +365,7 @@ impl Pulse {
 
     /// Akışı açar ve başlatır; cihazın adıyla birlikte döner. `ad` yoksa sistemin varsayılanı kullanılır. `gecikme`:
     /// hoparlörde önden tutulan ses ve geri çağırma aralığı (ms).
-    pub fn ac(mut self, ad: Option<&str>, isle: Isleyici, koptu: Arc<AtomicBool>, gecikme: (u32, u32)) -> Result<(Pulse, String), String> {
+    pub fn ac(mut self, ad: Option<&str>, isle: Isleyici, koptu: Arc<Koptu>, gecikme: (u32, u32)) -> Result<(Pulse, String), String> {
         let giris = matches!(isle, Isleyici::Mikrofon(_));
         let liste = self.cihazlar(giris);
         let kimlik = match ad {
@@ -480,7 +481,7 @@ unsafe extern "C" fn sunucu_geldi(_: P, b: *const SunucuBilgi, v: *mut [String; 
 /// Sunucu kapandı ya da akışı kesti
 unsafe extern "C" fn durum(akis: P, g: *mut Geri) {
     if ((*g).k.stream_get_state)(akis) >= 3 {
-        (*g).koptu.store(true, Ordering::Relaxed);
+        (*g).koptu.ver();
     }
 }
 
@@ -529,7 +530,7 @@ mod tests {
         println!("mikrofonlar {g:?} (varsayılan {vg:?}), hoparlörler {c:?} (varsayılan {vc:?})");
         let (mut op, oc) = ringbuf::HeapRb::<f32>::new(960_000).split();
         let (ip, mut ic) = ringbuf::HeapRb::<f32>::new(960_000).split();
-        let koptu: [Arc<AtomicBool>; 2] = Default::default();
+        let koptu: [Arc<Koptu>; 2] = Default::default();
         let cikis = |ses| audio::uc(audio::Cikis { ses, dinleme: None, zil: Default::default() });
         let (_os, oh, oad) = audio::start_output(c.first().map(String::as_str), cikis(oc), koptu[0].clone()).unwrap();
         let (_is, ih, iad) = audio::start_input(None, audio::uc(audio::Giris { ses: ip, damga: None, zil: Default::default() }), koptu[1].clone()).unwrap();
@@ -550,16 +551,16 @@ mod tests {
         let atlama = v[bas..son].windows(2).filter(|w| (w[1] - w[0]).abs() > 0.03).count();
         println!("gecikme {} ms, süre {sure:.3} sn, tepe {tepe:.3}, kopukluk {atlama}", bas * 1000 / HIZ as usize);
         assert!((sure - 4.0).abs() < 0.01 && (tepe - 0.3).abs() < 0.01 && atlama == 0);
-        assert!(!koptu[0].load(Ordering::Relaxed) && !koptu[1].load(Ordering::Relaxed));
+        assert!(!koptu[0].var() && !koptu[1].var());
         assert!(audio::start_output(Some("yok böyle bir cihaz"), cikis(ringbuf::HeapRb::new(8).split().1), Default::default()).is_err());
         // Sunucu kapanınca akışlar koptuğunu bildirmeli (motor yeniden açar)
         if let Ok(pid) = std::env::var("SUNUCU_PID") {
             std::process::Command::new("kill").arg(pid).status().unwrap();
             let son = Instant::now() + Duration::from_secs(3);
-            while Instant::now() < son && !koptu.iter().all(|k| k.load(Ordering::Relaxed)) {
+            while Instant::now() < son && !koptu.iter().all(|k| k.var()) {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            assert!(koptu.iter().all(|k| k.load(Ordering::Relaxed)), "kopuş bildirilmedi");
+            assert!(koptu.iter().all(|k| k.var()), "kopuş bildirilmedi");
             println!("kopuş bildirildi");
         }
     }

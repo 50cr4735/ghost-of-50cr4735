@@ -45,6 +45,19 @@ fn ekle<const F: bool>(y: &mut [f32], a: f32, x: &[f32]) {
     }
 }
 
+/// y += a₀·x₀ + a₁·x₁ + a₂·x₂ + a₃·x₃ (`x` art arda dört dizi). Dört ayrı `ekle`yle aynı sonuç; `y` bellekten dört kez
+/// yerine bir kez okunup yazılır.
+#[inline(always)]
+fn ekle4<const F: bool>(y: &mut [f32; C], a: &[f32; 4], x: &[f32]) {
+    let x: &[f32; 4 * C] = x.try_into().unwrap();
+    for i in 0..C {
+        let t = ca::<F>(a[0], x[i], y[i]);
+        let t = ca::<F>(a[1], x[C + i], t);
+        let t = ca::<F>(a[2], x[2 * C + i], t);
+        y[i] = ca::<F>(a[3], x[3 * C + i], t);
+    }
+}
+
 /// y += w·x (eleman eleman)
 #[inline(always)]
 fn ekle_w<const F: bool>(y: &mut [f32], w: &[f32], x: &[f32]) {
@@ -97,17 +110,25 @@ struct Tablo {
     olcek: Vec<f32>,
 }
 
+/// Girdinin 16 bite çevrilmiş en büyük değeri (0x7F7F). 512 × 127 × 32639 < 2³¹: toplam taşmaz; iki bayta ayrılınca üst
+/// bayt da işaretli 8 bite sığar (`ayir`).
+const EN_BUYUK: f32 = 32_639.0;
+
 impl Tablo {
     /// y[a] = tablo · x[a] (`x` ve `y` adım adım dizili; hepsi tek geçişte)
     fn carp(&self, x: &[f32], y: &mut [f32], q: &mut Vec<i16>) {
-        // Girdi her adımda kendi en büyüğüne göre 16 bite çevrilir. 512 × 127 × 32767 < 2³¹: toplam taşmaz.
+        // Girdi her adımda kendi en büyüğüne göre 16 bite çevrilir.
         q.clear();
         let mut carpan = [0f32; EN_COK];
         for (x, c) in x.chunks_exact(H).zip(&mut carpan) {
             let m = x.iter().fold(1e-9f32, |m, v| m.max(v.abs()));
-            let k = 32_767.0 / m;
+            let k = EN_BUYUK / m;
             q.extend(x.iter().map(|v| (v * k).round_ties_even() as i16));
-            *c = m / 32_767.0;
+            *c = m / EN_BUYUK;
+        }
+        #[cfg(target_arch = "aarch64")]
+        if dotprod() {
+            ayir(q);
         }
         let satir = self.olcek.len();
         let mut ara = [[0i32; 4]; EN_COK];
@@ -132,7 +153,30 @@ fn avx2() -> bool {
     *F.get_or_init(|| is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"))
 }
 
-/// Dört satırın (iç içe) her adımın girdisiyle çarpımı
+/// 8 bitlik çarpıp toplama komutu (`SDOT`): 2018'den beri çıkan telefonların neredeyse hepsinde var.
+#[cfg(target_arch = "aarch64")]
+fn dotprod() -> bool {
+    std::arch::is_aarch64_feature_detected!("dotprod")
+}
+
+/// 16 bitlik her sayıyı `üst·256 + alt` olarak iki işaretli bayta ayırır; 16 sayının önce alt, sonra üst baytları dizilir.
+/// `SDOT` böylece 16 bitlik girdiyle de tam sonuç verir.
+#[cfg(target_arch = "aarch64")]
+fn ayir(q: &mut [i16]) {
+    use std::arch::aarch64::*;
+    for q in q.chunks_exact_mut(16) {
+        let p = q.as_mut_ptr() as *mut i8;
+        // SAFETY: `q` 32 bayttır; NEON her 64 bit ARM'da vardır.
+        unsafe {
+            let (a, b) = (vld1q_s8(p), vld1q_s8(p.add(16)));
+            let (alt, ust) = (vuzp1q_s8(a, b), vuzp2q_s8(a, b));
+            vst1q_s8(p, alt);
+            vst1q_s8(p.add(16), vsubq_s8(ust, vshrq_n_s8::<7>(alt)));
+        }
+    }
+}
+
+/// Dört satırın (iç içe) her adımın girdisiyle çarpımı (`SDOT` varsa girdi `ayir`dan geçmiş olmalı)
 fn carp4(w: &[u8], q: &[i16], y: &mut [[i32; 4]]) {
     assert!(w.len() == 4 * H && q.len() == y.len() * H);
     #[cfg(target_arch = "x86_64")]
@@ -141,32 +185,75 @@ fn carp4(w: &[u8], q: &[i16], y: &mut [[i32; 4]]) {
         if avx2() { carp4_avx2(w, q, y) } else { carp4_sse2(w, q, y) }
     }
     #[cfg(target_arch = "aarch64")]
-    // SAFETY: boylar yukarıda denetlendi; NEON her 64 bit ARM'da vardır.
-    unsafe {
-        carp4_neon(w, q, y)
+    for (q, y) in q.chunks(2 * H).zip(y.chunks_mut(2)) {
+        // SAFETY: boylar yukarıda denetlendi; SDOT yalnızca işlemci biliyorsa kullanılır, NEON her 64 bit ARM'da vardır.
+        unsafe {
+            match (dotprod(), y.len()) {
+                (true, 2) => carp4_dot::<2>(w, q, y),
+                (true, _) => carp4_dot::<1>(w, q, y),
+                (false, 2) => carp4_neon::<2>(w, q, y),
+                (false, _) => carp4_neon::<1>(w, q, y),
+            }
+        }
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     carp4_duz(w, q, y)
 }
 
+/// `A` adım birlikte: ağırlıklar bir kez okunur.
 #[cfg(target_arch = "aarch64")]
-unsafe fn carp4_neon(w: &[u8], q: &[i16], y: &mut [[i32; 4]]) {
+#[target_feature(enable = "neon,dotprod")]
+unsafe fn carp4_dot<const A: usize>(w: &[u8], q: &[i16], y: &mut [[i32; 4]]) {
     use std::arch::aarch64::*;
-    for (a, y) in y.iter_mut().enumerate() {
-        let mut s = [vdupq_n_s32(0); 4];
-        for i in 0..H / 16 {
-            let x = vld1q_s16(q.as_ptr().add(a * H + i * 16));
-            let z = vld1q_s16(q.as_ptr().add(a * H + i * 16 + 8));
-            for (j, s) in s.iter_mut().enumerate() {
-                let v = vld1q_s8(w.as_ptr().add(i * 64 + j * 16) as *const i8);
-                let (alt, ust) = (vmovl_s8(vget_low_s8(v)), vmovl_high_s8(v));
-                *s = vmlal_s16(*s, vget_low_s16(alt), vget_low_s16(x));
-                *s = vmlal_high_s16(*s, alt, x);
-                *s = vmlal_s16(*s, vget_low_s16(ust), vget_low_s16(z));
-                *s = vmlal_high_s16(*s, ust, z);
+    let (w, q) = (w.as_ptr() as *const i8, q.as_ptr() as *const i8);
+    let (mut alt, mut ust) = ([[vdupq_n_s32(0); 4]; A], [[vdupq_n_s32(0); 4]; A]);
+    for i in 0..H / 16 {
+        let mut x = [[vdupq_n_s8(0); 2]; A];
+        for (a, x) in x.iter_mut().enumerate() {
+            let q = q.add((a * H + i * 16) * 2);
+            *x = [vld1q_s8(q), vld1q_s8(q.add(16))];
+        }
+        for j in 0..4 {
+            let v = vld1q_s8(w.add(i * 64 + j * 16));
+            for a in 0..A {
+                alt[a][j] = vdotq_s32(alt[a][j], v, x[a][0]);
+                ust[a][j] = vdotq_s32(ust[a][j], v, x[a][1]);
             }
         }
-        *y = s.map(|s| vaddvq_s32(s));
+    }
+    for a in 0..A {
+        for j in 0..4 {
+            y[a][j] = vaddvq_s32(vaddq_s32(alt[a][j], vshlq_n_s32::<8>(ust[a][j])));
+        }
+    }
+}
+
+/// `SDOT` bilmeyen işlemciler için; `A` adım birlikte: ağırlıklar bir kez okunup genişletilir.
+#[cfg(target_arch = "aarch64")]
+unsafe fn carp4_neon<const A: usize>(w: &[u8], q: &[i16], y: &mut [[i32; 4]]) {
+    use std::arch::aarch64::*;
+    let mut s = [[vdupq_n_s32(0); 4]; A];
+    for i in 0..H / 16 {
+        let mut x = [[vdupq_n_s16(0); 2]; A];
+        for (a, x) in x.iter_mut().enumerate() {
+            let q = q.as_ptr().add(a * H + i * 16);
+            *x = [vld1q_s16(q), vld1q_s16(q.add(8))];
+        }
+        for j in 0..4 {
+            let v = vld1q_s8(w.as_ptr().add(i * 64 + j * 16) as *const i8);
+            let v = [vmovl_s8(vget_low_s8(v)), vmovl_high_s8(v)];
+            for a in 0..A {
+                for (v, x) in v.into_iter().zip(x[a]) {
+                    s[a][j] = vmlal_s16(s[a][j], vget_low_s16(v), vget_low_s16(x));
+                    s[a][j] = vmlal_high_s16(s[a][j], v, x);
+                }
+            }
+        }
+    }
+    for a in 0..A {
+        for j in 0..4 {
+            y[a][j] = vaddvq_s32(s[a][j]);
+        }
     }
 }
 
@@ -329,8 +416,8 @@ fn karistir<const F: bool>(p: &[f32], b: &[f32], a: &[f32; C], y: &mut [f32]) {
     if p.is_empty() {
         s.iter_mut().zip(a).for_each(|(s, a)| *s += a);
     } else {
-        for (a, p) in a.iter().zip(p.chunks_exact(C)) {
-            ekle::<F>(&mut s, *a, p);
+        for (a, p) in a.chunks_exact(4).zip(p.chunks_exact(4 * C)) {
+            ekle4::<F>(&mut s, a.try_into().unwrap(), p);
         }
     }
     relu(&mut s);
@@ -937,7 +1024,7 @@ mod tests {
         assert!(b.windows(2).all(|p| p[0] <= p[1] + 1));
     }
 
-    /// Üç çekirdek de aynı tamsayıları vermeli (en uç değerlerde de taşmadan).
+    /// Bütün çekirdekler aynı tamsayıları vermeli (en uç değerlerde de taşmadan).
     #[test]
     fn cekirdekler_ayni() {
         let mut s = 7u32;
@@ -950,10 +1037,22 @@ mod tests {
         for adim in 1..=3 {
             for uc in [false, true] {
                 let w: Vec<u8> = (0..4 * H).map(|_| if uc { 127 } else { (r() % 255) as i32 as u8 ^ 0x80 }).collect();
-                let q: Vec<i16> = (0..adim * H).map(|_| if uc { i16::MAX } else { r() as i16 }).collect();
+                #[cfg_attr(not(target_arch = "aarch64"), allow(unused_mut))]
+                let mut q: Vec<i16> = (0..adim * H)
+                    .map(|i| if uc { [EN_BUYUK as i16, -EN_BUYUK as i16, 0x7F00, 0x7E80][i % 4 * (adim - 1).min(1)] } else { (r() as i16).clamp(-EN_BUYUK as i16, EN_BUYUK as i16) })
+                    .collect();
                 let mut dogru = vec![[0; 4]; adim];
                 carp4_duz(&w, &q, &mut dogru);
                 let mut y = vec![[9; 4]; adim];
+                #[cfg(target_arch = "aarch64")]
+                {
+                    unsafe { carp4_neon::<1>(&w, &q, &mut y[..1]) };
+                    assert_eq!(y[0], dogru[0]);
+                    println!("dotprod: {}", dotprod());
+                    if dotprod() {
+                        ayir(&mut q);
+                    }
+                }
                 carp4(&w, &q, &mut y);
                 assert_eq!(y, dogru);
                 #[cfg(target_arch = "x86_64")]

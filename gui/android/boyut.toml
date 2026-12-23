@@ -1,0 +1,68 @@
+# Telefonda boyut da önemli: sık çalışmayan bağımlılıklar (arayüz iskeleti, Tor, ayar ve ağ kitaplıkları) hız yerine
+# boyuta göre derlenir. Ses, şifreleme ve sıkıştırma tam hızda kalır. derle.sh kullanır; ölçülen: kitaplık 41,7 → 38,1 MB.
+[profile.release.package."*"]
+opt-level = "s"
+
+[profile.release.package]
+# Ses
+unsafe-libopus.opt-level = 3
+nnnoiseless.opt-level = 3
+easyfft.opt-level = 3
+realfft.opt-level = 3
+rustfft.opt-level = 3
+num-complex.opt-level = 3
+num-traits.opt-level = 3
+num-integer.opt-level = 3
+strength_reduce.opt-level = 3
+transpose.opt-level = 3
+primal-check.opt-level = 3
+ringbuf.opt-level = 3
+# Şifreleme
+aead.opt-level = 3
+aes.opt-level = 3
+argon2.opt-level = 3
+blake2.opt-level = 3
+block-buffer.opt-level = 3
+chacha20.opt-level = 3
+chacha20poly1305.opt-level = 3
+cipher.opt-level = 3
+cpufeatures.opt-level = 3
+crypto-common.opt-level = 3
+ctr.opt-level = 3
+curve25519-dalek.opt-level = 3
+digest.opt-level = 3
+ed25519-dalek.opt-level = 3
+generic-array.opt-level = 3
+hmac.opt-level = 3
+hybrid-array.opt-level = 3
+inout.opt-level = 3
+keccak.opt-level = 3
+num-bigint-dig.opt-level = 3
+poly1305.opt-level = 3
+polyval.opt-level = 3
+ring.opt-level = 3
+rsa.opt-level = 3
+sha1.opt-level = 3
+sha2.opt-level = 3
+sha3.opt-level = 3
+subtle.opt-level = 3
+typenum.opt-level = 3
+universal-hash.opt-level = 3
+x25519-dalek.opt-level = 3
+# Sıkıştırma ve resim
+adler2.opt-level = 3
+brotli-decompressor.opt-level = 3
+crc32fast.opt-level = 3
+fdeflate.opt-level = 3
+flate2.opt-level = 3
+miniz_oxide.opt-level = 3
+png.opt-level = 3
+simd-adler32.opt-level = 3
+zstd-sys.opt-level = 3
+# Her yerde kullanılan küçük kitaplıklar
+base64.opt-level = 3
+bytes.opt-level = 3
+foldhash.opt-level = 3
+hashbrown.opt-level = 3
+memchr.opt-level = 3
+serde_json.opt-level = 3

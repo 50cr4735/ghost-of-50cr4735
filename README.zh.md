@@ -55,7 +55,7 @@ Play 保护机制也可能发出警告。房间、团队、直接呼叫、聊天
 - 手机可以在通话中共享自己的屏幕，并附带手机播放的声音（声音需要 Android 10 或更高版本；部分音乐和影视应用不允许采集声音）。Android 每次都会请求许可。
 - *录制屏幕* 位于共享按钮下方。要截图，请在通话中打开通知栏，点按通话通知中的 *截图*。随后 GOS 会询问是否发送到聊天；发送的文件也会保存在 `Download/Ghost of 50cr4735/Kayıtlar`（Ghost 模式除外）。
 - 手机上没有 RVC 声音。
-- 为了能接到呼叫，GOS 会在后台保持连接，Android 会为此显示一条静音通知（可在 *⚙ 设置* 中关闭）。手机重启并解锁后，GOS 会自动连接（*手机开机时启动*）；部分手机还需要在 Android 设置中允许 GOS *自启动*。如果来电有延迟，请在设置中解除电池限制。
+- 为了能接到呼叫，GOS 会在后台保持连接，Android 会为此显示一条静音通知（可在 *⚙ 设置* 中关闭）。手机重启并解锁后，GOS 会自动连接（*手机开机时启动*）；部分手机还需要在 Android 设置中允许 GOS *自启动*。首次进入时，GOS 会请你解除 Android 的电池限制，请选择允许：来电不会延迟，而且等待时手机可以休眠，GOS 更省电。（以后也可以在设置中点击*解除电池限制*。）
 - 收到的文件保存在 `Download/Ghost of 50cr4735`。更新与电脑版一样会验证开发者签名，然后由 Android 请你确认安装。
 - 卸载应用会删除你的数据，请先在 *⚙ 设置* 中导出。
 
@@ -603,6 +603,7 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "shared-password"
 - `src/portre.rs`：通话中各人的头像（公告、请求数据块、校验）
 - `src/room.rs`：房间：密钥派生、会面、“房间已满” 检查、地址公告
 - `src/signal.rs`：一个手写的小型 MQTT 3.1.1 客户端（会面；同时连接三台服务器）
+- `src/saat.rs`：等待时使用的时钟；设备休眠时也继续计时
 - `src/ekip.rs`：团队：邀请码、签名的成员列表和在线状态、呼叫
 - `src/hat.rs`：直接呼叫：GOS ID、加密的来电消息、通话记录
 - `src/kasa.rs`：加密的数据文件、导出和导入、覆写删除
@@ -616,7 +617,7 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "shared-password"
 - `gui/`：Tauri 应用（`src/lib.rs` 命令，`src/guncelle.rs` 更新，`src/sponsor.rs` 签名的赞助者列表，`src/imza.rs` 更新签名，`src/uyku.rs` 在托盘中挂起，
   `src/ekip.rs` 来电窗口，`src/veri.rs` 用户数据文件，`src/gecmis.rs` 记录聊天记录，`src/otobaslat.rs` 随 Windows 启动，
   `src/yayin.rs` 屏幕共享命令，`src/anlik.rs` 截图和录制快捷键，`ui/` HTML/CSS/JS；`ui/izle.*` 直播观看窗口，`ui/i18n.js` 翻译）
-- `gui/android/`：Android 项目：Kotlin 部分（`Kopru.kt` 与 Rust 的桥接、后台服务、通知、来电界面、音频路由、屏幕采集与录制），另一半是 `gui/src/android.rs`；`derle.sh` 用来构建 APK
+- `gui/android/`：Android 项目：Kotlin 部分（`Kopru.kt` 与 Rust 的桥接、后台服务、通知、来电界面、音频路由、屏幕采集与录制、观看直播 `Goruntu.kt`、等待时让手机休眠的心跳 `Nabiz.kt`），另一半是 `gui/src/android.rs`（观看直播：`gui/src/sahne_android.rs`）；`derle.sh` 用来构建 APK
 - `src/audio.rs`：麦克风/扬声器（cpal，WASAPI），单声道麦克风，立体声输出
 - `src/codec.rs`：Opus 编码器/解码器设置
 - `src/jitter.rs`：自适应抖动缓冲，从冗余中恢复
@@ -653,7 +654,7 @@ mokoko-cli.exe --hedef 85.102.33.4:51234 --sifre "shared-password"
 - 在房间中会面需要出站 TCP 1883（MQTT）。一些公司/学校网络会屏蔽它；那时可以使用 *无服务器连接（使用 IP 码）*。会面服务器是
   免费的公共服务；如果它们关闭，只影响房间模式。
 - 团队和直接呼叫也需要 TCP 1883。只有 GOS 运行时你才能被呼叫（通知区域的图标就够了）。任何拥有邀请码的人都能加入团队，
-  而且目前还不能移除成员：如果邀请码泄露，请创建一个新团队。如果电脑断电或断网，它最多还会显示在线 2.5 分钟。独占全屏的游戏
+  而且目前还不能移除成员：如果邀请码泄露，请创建一个新团队。如果电脑断电或断网，它最多还会显示在线 2.5 分钟（在后台等待的手机最多 9 分钟）。独占全屏的游戏
   可能会盖住来电窗口；你仍然能听到铃声。
 - `unsafe-libopus`（libopus 从 C 到 Rust 的自动翻译）**内置的 PLC 和 FEC 有缺陷**：丢帧时它们会把信号推到满幅，导致扬声器爆音
   （已实测）。因此两者都被关闭，改用应用层的数据包冗余和 `src/plc.rs` 中我们自己的隐藏算法。

@@ -21,6 +21,7 @@ use crate::ekip::{AramaDurum, GelenBilgi, MesgulFn, Olay, OlayFn, Yanit, GORSEL_
 use crate::engine::clip_name;
 use crate::kasa::{self, hex, unhex};
 use crate::keyring::random_bytes;
+use crate::saat::An;
 use crate::signal::Signal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -28,7 +29,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use x25519_dalek::{PublicKey, StaticSecret};
 
 /// Kimliğin bayt uzunluğu (80 bit → 16 karakter)
@@ -37,6 +38,10 @@ pub type No = [u8; NO_BOY];
 
 /// Anahtar duyurusu en geç bu aralıkla yenilenir (silen ya da üstüne yazan olursa hemen).
 const K_HER: Duration = Duration::from_secs(300);
+/// Silen ya da üstüne yazan olsa da bundan sık yenilenmez.
+const K_EN_SIK: Duration = Duration::from_secs(2);
+/// Telefon arkada beklerken daha seyrek ve nabızlarda
+const K_HER_ARKADA: Duration = Duration::from_secs(1800);
 const CAL_ARA: Duration = Duration::from_secs(2);
 const CAL_SUS: Duration = Duration::from_secs(8);
 const CAL_SURE: Duration = Duration::from_secs(30);
@@ -62,6 +67,8 @@ const KUTU_EN_COK: usize = 300;
 const YAZI_SIK: Duration = Duration::from_secs(15);
 const YAZI_SEYREK: Duration = Duration::from_secs(120);
 const YAZI_SIK_KAC: u32 = 8;
+/// Alıcının geldiği görülünce bekleyen mesaj hemen gider; son gönderiş bundan yeniyse zaten yoldadır.
+const YAZI_EN_SIK: Duration = Duration::from_secs(5);
 /// Aynı mesaj iki kez gösterilmesin: son alınanlar
 const ALINAN_EN_COK: usize = 400;
 
@@ -213,7 +220,7 @@ struct Taslak {
     z: u64,
     metin: String,
     #[serde(skip)]
-    son: Option<Instant>,
+    son: Option<An>,
     #[serde(skip)]
     kac: u32,
 }
@@ -250,12 +257,12 @@ struct Giden {
     c: String,
     anahtar: [u8; 32],
     ad: String,
-    bas: Instant,
-    son: Option<Instant>,
-    ilk: Option<Instant>,
+    bas: An,
+    son: Option<An>,
+    ilk: Option<An>,
     kac: u32,
     durum: AramaDurum,
-    bitti: Option<Instant>,
+    bitti: Option<An>,
     sinyal: Arc<Signal>,
 }
 
@@ -266,9 +273,9 @@ struct Gelen {
     c: String,
     ad: String,
     anahtar: [u8; 32],
-    bas: Instant,
-    son: Instant,
-    yanit_son: Instant,
+    bas: An,
+    son: An,
+    yanit_son: An,
     gorsel: Option<Arc<Vec<u8>>>,
 }
 
@@ -286,6 +293,11 @@ struct Durum {
     gelen: Option<Gelen>,
     eski: VecDeque<(String, Yanit)>,
     k_yayinla: bool,
+    /// Döngü beklemeden yeniden baksın
+    bak: bool,
+    /// Telefon arkada çağrı bekliyor: aralıklı işler nabızlarda yapılır
+    arkada: Option<Duration>,
+    nabiz: bool,
     anahtarlar: HashMap<[u8; 32], [u8; 32]>,
     ozet: Vec<u8>,
     dis_mesgul: Option<MesgulFn>,
@@ -366,6 +378,9 @@ impl Hat {
             gelen: None,
             eski: VecDeque::new(),
             k_yayinla: true,
+            bak: false,
+            arkada: None,
+            nabiz: false,
             anahtarlar: HashMap::new(),
             ozet: Vec::new(),
             dis_mesgul: None,
@@ -375,7 +390,27 @@ impl Hat {
         let ic = Arc::new(Ic { st: Mutex::new(st), cv: Condvar::new(), sinyal: Mutex::new(None), olay, calisiyor: AtomicBool::new(true) });
         let i = ic.clone();
         let is = thread::Builder::new().name("gos-hat".into()).spawn(move || i.dongu()).ok();
+        let w = Arc::downgrade(&ic);
+        crate::signal::nabizda(move || w.upgrade().map(|ic| ic.nabiz()).is_some());
         Hat { ic, is: Mutex::new(is) }
+    }
+
+    /// Telefon arkada çağrı bekliyor (`None`: ekrana dönüldü)
+    pub fn arkada(&self, aralik: Option<Duration>) {
+        self.ic.st.lock().unwrap().arkada = aralik;
+        self.ic.uyandir();
+    }
+
+    /// Bir arama beklenebilir mi ya da gidecek mesaj var mı
+    pub fn bekliyor(&self) -> bool {
+        let st = self.ic.st.lock().unwrap();
+        (st.k.etkin && !st.k.kapali) || !st.k.kutu.is_empty()
+    }
+
+    /// Bir çağrı çalıyor: bizde ya da aradığımızda
+    pub fn calisiyor(&self) -> bool {
+        let st = self.ic.st.lock().unwrap();
+        st.gelen.is_some() || st.giden.as_ref().is_some_and(|g| g.bitti.is_none())
     }
 
     pub fn kayit(&self) -> Kayit {
@@ -408,8 +443,10 @@ impl Hat {
             if gelen.is_some() {
                 (self.ic.olay)(Olay::CalanBitti { cevapsiz: false });
             }
+        } else {
+            drop(st);
         }
-        self.ic.cv.notify_all();
+        self.ic.uyandir();
     }
 
     pub fn ben(&self, ad: &str, gorsel: Option<Arc<Vec<u8>>>) {
@@ -428,7 +465,7 @@ impl Hat {
     pub fn kapali(&self, k: bool) {
         self.ic.st.lock().unwrap().k.kapali = k;
         (self.ic.olay)(Olay::Kaydet);
-        self.ic.cv.notify_all();
+        self.ic.uyandir();
     }
 
     /// Kimlik paylaşıldı: bundan sonra aramalar için sunuculara bağlı durulur.
@@ -441,7 +478,7 @@ impl Hat {
         drop(st);
         (self.ic.olay)(Olay::Kaydet);
         (self.ic.olay)(Olay::Liste);
-        self.ic.cv.notify_all();
+        self.ic.uyandir();
     }
 
     pub fn mesgul_ayarla(&self, f: MesgulFn) {
@@ -472,18 +509,7 @@ impl Hat {
         let ilk = !st.k.etkin;
         st.k.etkin = true;
         let eski = st.giden.take();
-        let konu = konu_of(&no);
-        let w = Arc::downgrade(&self.ic);
-        let konular = vec![konu.clone(), st.konu.clone()];
-        let k2 = konular.clone();
-        let sinyal = Arc::new(Signal::coklu(
-            konular,
-            Arc::new(move |i, sub, p| {
-                if let Some(ic) = w.upgrade() {
-                    ic.gelen(&k2[i], sub, p);
-                }
-            }),
-        ));
+        let sinyal = self.ic.dinle(vec![konu_of(&no), st.konu.clone()]);
         let ad = st
             .kisi_adi(&no)
             .or_else(|| st.k.gecmis.iter().rev().find(|g| no_oku(&g.no) == Some(no)).map(|g| g.ad.clone()))
@@ -495,7 +521,7 @@ impl Hat {
             c: hex(&random_bytes::<8>()),
             anahtar,
             ad: ad.clone(),
-            bas: Instant::now(),
+            bas: An::simdi(),
             son: None,
             ilk: None,
             kac: 0,
@@ -512,7 +538,7 @@ impl Hat {
             (self.ic.olay)(Olay::Kaydet);
         }
         (self.ic.olay)(Olay::Liste);
-        self.ic.cv.notify_all();
+        self.ic.uyandir();
         Ok(Oda { no: no_yaz(&no), ad, keys: ekip_keys(&anahtar).oda })
     }
 
@@ -649,7 +675,7 @@ impl Hat {
         drop(st);
         (self.ic.olay)(Olay::Kaydet);
         (self.ic.olay)(Olay::Liste);
-        self.ic.cv.notify_all();
+        self.ic.uyandir();
         Ok((yaz, z))
     }
 
@@ -687,8 +713,8 @@ impl Hat {
         // Aramalar kapalıysa kalıcı bağlantı yoktur: silmek için kısa bir bağlantı açılır.
         let s = self.ic.sinyal.lock().unwrap().clone().unwrap_or_else(|| Arc::new(Signal::coklu(vec![konu.clone()], Arc::new(|_, _, _| {}))));
         {
-            let t = Instant::now();
-            while s.connected() == 0 && t.elapsed() < Duration::from_secs(4) {
+            let t = An::simdi();
+            while s.connected() == 0 && t.gecen() < Duration::from_secs(4) {
                 thread::sleep(Duration::from_millis(100));
             }
             s.yayinla(&format!("{konu}/k"), &[], true);
@@ -700,7 +726,7 @@ impl Hat {
 
     pub fn stop(&self) {
         if self.ic.calisiyor.swap(false, Ordering::SeqCst) {
-            self.ic.cv.notify_all();
+            self.ic.uyandir();
             if let Some(t) = self.is.lock().unwrap().take() {
                 let _ = t.join();
             }
@@ -708,7 +734,8 @@ impl Hat {
             if let Some(g) = g {
                 self.ic.bitir_giden(g);
             }
-            if let Some((_, p)) = self.ic.st.lock().unwrap().posta.take() {
+            let posta = self.ic.st.lock().unwrap().posta.take(); // kapanırken gelen mesajlar kilidi bekliyor olabilir
+            if let Some((_, p)) = posta {
                 p.stop();
             }
             if let Some(s) = s {
@@ -829,7 +856,7 @@ impl Durum {
             return;
         }
         let no = no_of(&pk);
-        let now = Instant::now();
+        let now = An::simdi();
         let benim = self.ad.clone();
         match m {
             Mesaj::Yazi { c, ad, metin, .. } => {
@@ -1015,6 +1042,11 @@ impl Ic {
                     // Konu kimlikten türer: duyurunun kendi konusuna ait olduğu böyle denetlenir
                     if konu_of(&no) == konu {
                         st.pkler.insert(no, pk);
+                        // Alıcı çevrimiçi (anahtarını şimdi duyurdu): bekleyen mesajlar hemen gitsin
+                        let yaz = no_yaz(&no);
+                        for t in st.k.kutu.iter_mut().filter(|t| t.no == yaz && t.son.is_some_and(|s| s.gecen() > YAZI_EN_SIK)) {
+                            t.son = None;
+                        }
                         if let Some(a) = st.giden.as_mut().filter(|a| a.no == no && a.pk.is_none()) {
                             a.pk = Some(pk);
                         }
@@ -1026,13 +1058,43 @@ impl Ic {
         for o in olaylar {
             (self.olay)(o);
         }
+        self.uyandir();
+    }
+
+    /// Telefon uyandı: zamanı gelen (ya da yaklaşan) işler şimdi yapılsın.
+    fn nabiz(&self) {
+        self.st.lock().unwrap().nabiz = true;
+        self.uyandir();
+    }
+
+    /// Döngü beklemeden yeniden baksın.
+    fn uyandir(&self) {
+        self.st.lock().unwrap().bak = true;
         self.cv.notify_all();
+    }
+
+    /// `konular`ı dinleyen bir bağlantı; mesajlar `gelen`e gider.
+    fn dinle(self: &Arc<Self>, konular: Vec<String>) -> Arc<Signal> {
+        let (w, w2, k2) = (Arc::downgrade(self), Arc::downgrade(self), konular.clone());
+        Arc::new(Signal::izlenen(
+            konular,
+            Arc::new(move |i, sub, p| {
+                if let Some(ic) = w.upgrade() {
+                    ic.gelen(&k2[i], sub, p);
+                }
+            }),
+            Arc::new(move || {
+                if let Some(ic) = w2.upgrade() {
+                    ic.uyandir();
+                }
+            }),
+        ))
     }
 
     /// Giden kutusu: bekleyen mesaj varsa alıcıların konularını dinleyen bir bağlantı açar (anahtarları ve
     /// "aldım" yanıtları için) ve zamanı gelenleri gönderir. `kalici`: kendi konumuzu kalıcı bağlantı dinliyor.
-    /// Bağlantı kuruluyorsa true.
-    fn posta(self: &Arc<Self>, kalici: bool) -> bool {
+    /// Sıradaki gönderimin anını verir.
+    fn posta(self: &Arc<Self>, kalici: bool, nabiz: bool) -> Option<An> {
         let mut st = self.st.lock().unwrap();
         let mut konular: Vec<String> =
             if st.normal { st.k.kutu.iter().filter_map(|t| no_oku(&t.no)).map(|n| konu_of(&n)).collect() } else { Vec::new() };
@@ -1044,17 +1106,8 @@ impl Ic {
         if st.posta.as_ref().map(|p| &p.0) != Some(&konular) {
             let eski = st.posta.take();
             if !konular.is_empty() {
-                let w = Arc::downgrade(self);
-                let k2 = konular.clone();
-                let s = Signal::coklu(
-                    konular.clone(),
-                    Arc::new(move |i, sub, p| {
-                        if let Some(ic) = w.upgrade() {
-                            ic.gelen(&k2[i], sub, p);
-                        }
-                    }),
-                );
-                st.posta = Some((konular, Arc::new(s)));
+                let s = self.dinle(konular.clone());
+                st.posta = Some((konular, s));
             }
             if let Some((_, s)) = eski {
                 drop(st); // durdururken gelen mesajlar kilidi bekliyor olabilir
@@ -1062,72 +1115,81 @@ impl Ic {
                 st = self.st.lock().unwrap();
             }
         }
-        let Some(s) = st.posta.as_ref().map(|p| p.1.clone()) else { return false };
+        let s = st.posta.as_ref().map(|p| p.1.clone())?;
         if s.connected() == 0 {
-            return true;
+            return None; // bağlanınca uyandırılırız
         }
-        let now = Instant::now();
+        let now = An::simdi();
         let ad = st.ad.clone();
+        let arkada = st.arkada;
+        let mut vade = None;
         let mut gidecek = Vec::new();
         for i in 0..st.k.kutu.len() {
             let t = &st.k.kutu[i];
+            // Alıcının anahtarı gelince uyandırılırız.
+            let Some(pk) = no_oku(&t.no).and_then(|n| st.pkler.get(&n).copied()) else { continue };
             let ara = if t.kac < YAZI_SIK_KAC { YAZI_SIK } else { YAZI_SEYREK };
-            if t.son.is_some_and(|s| now - s < ara) {
+            let bekle = match (t.son, arkada) {
+                (None, _) => Duration::ZERO,
+                (Some(s), None) => ara.saturating_sub(now - s),
+                // Telefon arkadayken yalnızca nabızlarda
+                (Some(s), Some(_)) => if nabiz { YAZI_SIK.saturating_sub(now - s) } else { Duration::MAX },
+            };
+            if !bekle.is_zero() {
+                if bekle < Duration::MAX {
+                    vade = Some(vade.map_or(now + bekle, |v: An| v.min(now + bekle)));
+                }
                 continue;
             }
-            let Some(pk) = no_oku(&t.no).and_then(|n| st.pkler.get(&n).copied()) else { continue };
             let m = Mesaj::Yazi { z: unix_ms(), c: t.z.to_string(), ad: ad.clone(), metin: t.metin.clone() };
             gidecek.push(st.muhurle(&pk, &m, None));
             let t = &mut st.k.kutu[i];
             t.son = Some(now);
             t.kac += 1;
+            if arkada.is_none() {
+                vade = Some(vade.map_or(now + YAZI_SIK, |v: An| v.min(now + YAZI_SIK)));
+            }
         }
         drop(st);
         for (konu, v) in gidecek {
             s.yayinla(&konu, &v, false);
         }
-        false
+        vade
     }
 
+    /// Zamanı gelen işleri yapar, bir sonrakine (ya da `uyandir`a) dek bekler.
     fn dongu(self: &Arc<Self>) {
-        let mut son_k = Instant::now();
+        let mut son_k = An::SIFIR;
         let mut bagliydi = 0;
         while self.calisiyor.load(Ordering::SeqCst) {
             // Kalıcı bağlantı: Normal modda ve aramalar açıkken
-            let (iste, konu) = {
-                let st = self.st.lock().unwrap();
-                (st.normal && !st.k.kapali && st.k.etkin, st.konu.clone())
+            let (iste, konu, nabiz) = {
+                let mut st = self.st.lock().unwrap();
+                st.bak = false;
+                (st.normal && !st.k.kapali && st.k.etkin, st.konu.clone(), std::mem::take(&mut st.nabiz))
             };
             let var = self.sinyal.lock().unwrap().is_some();
             if iste && !var {
-                let w = Arc::downgrade(self);
-                let k2 = konu.clone();
-                let s = Signal::coklu(
-                    vec![konu.clone()],
-                    Arc::new(move |_, sub, p| {
-                        if let Some(ic) = w.upgrade() {
-                            ic.gelen(&k2, sub, p);
-                        }
-                    }),
-                );
-                *self.sinyal.lock().unwrap() = Some(Arc::new(s));
+                let s = self.dinle(vec![konu.clone()]);
+                *self.sinyal.lock().unwrap() = Some(s);
                 bagliydi = 0;
             } else if !iste && var {
-                if let Some(s) = self.sinyal.lock().unwrap().take() {
+                let s = self.sinyal.lock().unwrap().take();
+                if let Some(s) = s {
                     s.stop();
                 }
             }
             let bagli = self.bagli();
-            let posta_var = self.posta(iste);
+            let mut vade: Vec<An> = self.posta(iste, nabiz).into_iter().collect();
 
             let mut biten = None;
             let mut olaylar = Vec::new();
-            let hizli;
             {
                 let mut g = self.st.lock().unwrap();
                 let st = &mut *g;
-                let now = Instant::now();
-                if bagli > 0 && (bagli > bagliydi || st.k_yayinla || now - son_k >= K_HER) {
+                let now = An::simdi();
+                let vakti = if st.arkada.is_some() { nabiz && now - son_k >= K_HER_ARKADA } else { now - son_k >= K_HER };
+                if bagli > 0 && (bagli > bagliydi || vakti || (st.k_yayinla && now - son_k >= K_EN_SIK)) {
                     let mut v = vec![1u8];
                     v.extend_from_slice(&st.pk);
                     if let Some(s) = self.sinyal.lock().unwrap().as_ref() {
@@ -1135,6 +1197,9 @@ impl Ic {
                     }
                     st.k_yayinla = false;
                     son_k = now;
+                }
+                if bagli > 0 && (st.k_yayinla || st.arkada.is_none()) {
+                    vade.push(son_k + if st.k_yayinla { K_EN_SIK } else { K_HER });
                 }
                 bagliydi = bagli;
 
@@ -1177,19 +1242,24 @@ impl Ic {
                     a.bitti = Some(now);
                     olaylar.push(Olay::Kaydet);
                 }
+                vade.extend(st.giden.as_ref().map(|a| match (a.bitti, a.pk) {
+                    (Some(b), _) => b + SONUC_SURE,
+                    (None, None) => a.bas + ANAHTAR_BEKLE,
+                    (None, Some(_)) => a.son.map_or(now, |s| s + CAL_ARA),
+                }));
 
                 // Bizi arayan sustu
                 if let Some(g) = st.gelen.take_if(|g| now - g.son > CAL_SUS || now - g.bas > CAL_SURE + CAL_SUS) {
                     st.gecmise(&g.no, &g.ad, Tur::Cevapsiz, true);
                     olaylar.extend([Olay::CalanBitti { cevapsiz: true }, Olay::Kaydet]);
                 }
+                vade.extend(st.gelen.as_ref().map(|g| (g.son + CAL_SUS).min(g.bas + CAL_SURE + CAL_SUS) + Duration::from_millis(1)));
 
                 let ozet = serde_json::to_vec(&st.durum(bagli)).unwrap_or_default();
                 if ozet != st.ozet {
                     st.ozet = ozet;
                     olaylar.push(Olay::Liste);
                 }
-                hizli = st.giden.is_some() || st.gelen.is_some() || (iste && bagli == 0) || posta_var;
             }
             if let Some(b) = biten {
                 b.sinyal.stop();
@@ -1198,7 +1268,12 @@ impl Ic {
                 (self.olay)(o);
             }
             let g = self.st.lock().unwrap();
-            let _ = self.cv.wait_timeout(g, Duration::from_millis(if hizli { 250 } else { 2000 }));
+            if !g.bak && self.calisiyor.load(Ordering::SeqCst) {
+                let _g = match vade.iter().min() {
+                    Some(v) => self.cv.wait_timeout(g, *v - An::simdi()).unwrap().0,
+                    None => self.cv.wait(g).unwrap(),
+                };
+            }
         }
     }
 }
@@ -1238,8 +1313,8 @@ mod tests {
     }
 
     fn bekle(n: u64, f: impl Fn() -> bool) -> bool {
-        let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(n) {
+        let t = An::simdi();
+        while t.gecen() < Duration::from_secs(n) {
             if f() {
                 return true;
             }
@@ -1296,6 +1371,59 @@ mod tests {
         h2.sohbet_sil(&baska);
         assert!(h2.durum().bekleyen.is_empty() && h2.durum().sohbetler.is_empty());
         h2.stop();
+    }
+
+    /// Yerel sunucularla: arkada bekleyen telefon aranır; çevrimdışıyken yazılan mesaj, alıcı bağlanır bağlanmaz ulaşır.
+    #[test]
+    fn yerel_arama_ve_mesaj() {
+        crate::signal::sahte::baslat();
+        let ((oa, va), (ob, vb)) = (olaylar(), olaylar());
+        let (a, b) = (Hat::new(Kayit::default(), oa), Hat::new(Kayit::default(), ob));
+        for (h, ad) in [(&a, "Ayla"), (&b, "Barış")] {
+            assert!(!h.bekliyor());
+            h.ben(ad, None);
+            h.normal(true);
+            assert!(!h.bekliyor(), "kimliği paylaşılmayan aranamaz");
+        }
+        b.etkinlestir();
+        assert!(b.bekliyor());
+        assert!(bekle(5, || b.ic.bagli() == 3));
+        b.arkada(Some(Duration::from_secs(240)));
+
+        a.ara(&b.no()).unwrap();
+        assert!(bekle(5, || b.gelen().is_some_and(|g| g.ad == "Ayla")), "çalmadı");
+        assert!(a.calisiyor() && b.calisiyor());
+        assert!(bekle(5, || a.durum().arama.is_some_and(|x| x.durum == AramaDurum::Caliyor)));
+        assert!(b.yanitla(&b.gelen().unwrap().cagri, false).is_none());
+        assert!(bekle(5, || a.durum().arama.is_some_and(|x| x.durum == AramaDurum::Red)));
+        assert!(!a.calisiyor() && !b.calisiyor());
+
+        // B çevrimdışı: mesaj bekler; B gelince beklemeden gider
+        b.normal(false);
+        assert!(bekle(5, || b.ic.bagli() == 0));
+        let (no, z) = a.yaz(&b.no(), "selam").unwrap();
+        assert!(bekle(5, || a.ic.st.lock().unwrap().k.kutu[0].kac == 1), "ilk gönderim");
+        a.ic.st.lock().unwrap().k.kutu[0].son = Some(An::simdi() - Duration::from_secs(6));
+        b.normal(true);
+        let ulasti = format!("{:?}", Olay::Iletildi { no, z });
+        assert!(bekle(3, || va.lock().unwrap().contains(&ulasti)), "alıcı gelince hemen ulaşmalı");
+        assert!(vb.lock().unwrap().iter().any(|o| o.contains("selam")));
+        assert!(a.durum().bekleyen.is_empty());
+
+        // Arkadayken bekleyen mesaj yalnızca nabızda yinelenir
+        b.normal(false);
+        a.arkada(Some(Duration::from_secs(240)));
+        a.yaz(&b.no(), "orada mısın").unwrap();
+        let kac = || a.ic.st.lock().unwrap().k.kutu[0].kac;
+        assert!(bekle(5, || kac() == 1));
+        a.ic.st.lock().unwrap().k.kutu[0].son = Some(An::simdi() - Duration::from_secs(200));
+        a.ic.uyandir();
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(kac(), 1);
+        a.ic.nabiz();
+        assert!(bekle(5, || kac() == 2));
+        a.stop();
+        b.stop();
     }
 
     /// Gerçek sunucularla: A, B'yi arar; B açar, ikisi aynı odanın anahtarlarını alır. Sonra reddetme,

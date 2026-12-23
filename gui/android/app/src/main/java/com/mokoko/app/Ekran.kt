@@ -184,7 +184,7 @@ object Ekran {
 
     // ── Döngü ────────────────────────────────────────────────────────────────
 
-    /** Yeni kare geldiğinde, sırası gelen hedefte ve en geç `NABIZ`da bir çalışır. */
+    /** Yeni kare geldiğinde, sırası gelen hedefte ve en geç `NABIZ`da (yayın izlenmiyorsa daha seyrek) bir çalışır. */
     private fun tur() {
         el.removeCallbacks(turIsi)
         if (!acik) return
@@ -212,7 +212,7 @@ object Ekran {
             sanal?.surface = null
             bagli = false
         }
-        var uyan = simdi + if (isteyen.isEmpty()) BOS_NABIZ else NABIZ
+        var uyan = simdi + if (yayin?.istiyor() == true) NABIZ else BOS_NABIZ
         val sirada = isteyen.filter { simdi >= it.sonra - 1_000_000 }
         if (gelen > 0 && (sirada.isNotEmpty() || resimler.isNotEmpty())) {
             c.yenile(min(gelen, 3))
@@ -358,8 +358,9 @@ object Ekran {
         b.recycle()
     }
 
+    /** İzleyicilerin anahtar kare isteği en geç bu sürede görülür */
     private const val NABIZ = 50_000_000L
-    private const val BOS_NABIZ = 100_000_000L
+    private const val BOS_NABIZ = 250_000_000L
     /** Ekran durağansa da saniyede bir kare gider (yeni izleyici, kayıp kurtarma) */
     private const val TAZELE = 1_000_000_000L
     private const val BOSTA_KAPAT = 2_000_000_000L

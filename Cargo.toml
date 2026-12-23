@@ -45,16 +45,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Beatrice 2 ses modellerinin bilgi dosyası (zaten arti'nin bağımlılığı)
 toml = "0.8"
-# RVC sesleri: ONNX Runtime çalışma anında yüklenir (DLL yoksa yalnızca RVC kapalıdır)
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-24"] }
 # RVC ses modellerinin (.pth, .zip) ve destek paketinin açılması
 flate2 = "1"
 # UDP soket tampon boyutları (görüntü/dosya aktarımı)
 socket2 = "0.6"
 
-# Bilgisayar: ses kartı ve Tor'un TLS'i (sistemin kendi kitaplığı)
+# Bilgisayar: ses kartı, RVC ve Tor'un TLS'i (sistemin kendi kitaplığı)
 [target.'cfg(not(target_os = "android"))'.dependencies]
 cpal = "0.15"
+# RVC sesleri: ONNX Runtime çalışma anında yüklenir (DLL yoksa yalnızca RVC kapalıdır)
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-24"] }
 arti-client = { version = "=0.49.0", default-features = false, features = ["native-tls"] }
 
 # Android: ses AAudio ile (ndk). Sistemde programlara açık bir TLS kitaplığı yoktur: Tor rustls kullanır.

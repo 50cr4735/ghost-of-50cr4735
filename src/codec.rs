@@ -14,6 +14,10 @@ pub fn sessiz(x: &[f32]) -> bool {
 /// Bu kadar sessiz kareden (200 ms) sonra kodlayıcı dinlenir
 const DINLEN: u32 = 10;
 
+/// Kodlayıcının ne kadar uğraşacağı (0–10). 5'te işlemci yükü %40 azalır; ses, bit hızı ~2 kbps düşmüş kadar değişir
+/// (`hiz::opus_ugrasma` ile ölçüldü). Telefonda pile değer.
+const UGRASMA: i32 = if cfg!(target_os = "android") { 5 } else { 10 };
+
 /// Opus sessizliği de konuşma kadar uğraşarak kodlar; oysa görüşmede çoğu zaman susulur. Sessizlik yerleşince
 /// kodlayıcı durur, son paketi yinelenir: gönderilen paketlerin sayısı ve (Ghost'ta) boyutu değişmez.
 pub struct Encoder {
@@ -44,7 +48,7 @@ impl Encoder {
         unsafe {
             opus::opus_encoder_ctl!(st, opus::OPUS_SET_BITRATE_REQUEST, bitrate_kbps * 1000);
             opus::opus_encoder_ctl!(st, opus::OPUS_SET_VBR_REQUEST, 1);
-            opus::opus_encoder_ctl!(st, opus::OPUS_SET_COMPLEXITY_REQUEST, 10);
+            opus::opus_encoder_ctl!(st, opus::OPUS_SET_COMPLEXITY_REQUEST, UGRASMA);
             opus::opus_encoder_ctl!(st, opus::OPUS_SET_SIGNAL_REQUEST, opus::OPUS_SIGNAL_VOICE);
             opus::opus_encoder_ctl!(
                 st,
@@ -70,6 +74,14 @@ impl Encoder {
             opus::opus_encoder_ctl!(e.st, opus::OPUS_SET_SIGNAL_REQUEST, opus::OPUS_SIGNAL_MUSIC);
         }
         Ok(e)
+    }
+
+    /// Ölçümler için: kodlayıcının ne kadar uğraşacağı (0–10)
+    #[cfg(test)]
+    pub fn set_karmasiklik(&mut self, k: i32) {
+        unsafe {
+            opus::opus_encoder_ctl!(self.st, opus::OPUS_SET_COMPLEXITY_REQUEST, k);
+        }
     }
 
     pub fn set_bitrate(&mut self, kbps: i32) {

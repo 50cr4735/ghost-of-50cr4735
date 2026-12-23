@@ -60,7 +60,7 @@ Beatrice 2 voices work, and you can watch the screens that computers share. Call
 - *Record the screen* is under the share button. For a screenshot, open the notification panel during a call and tap *Screenshot* in the call notification. GOS then asks whether to send it to the chat; what you send is also kept in `Download/Ghost of 50cr4735/Kayıtlar` (not in Ghost mode).
 - There are no RVC voices on the phone.
 - To be reachable, GOS stays connected in the background; Android shows a silent notification for that (*⚙ Settings* → *Stay connected in the background*). After the
-  phone restarts, GOS connects by itself once you unlock it (*Start when the phone starts*); some phones also ask you to allow *Autostart* for GOS in Android's settings. If calls arrive late, press *Remove battery restriction* in the settings.
+  phone restarts, GOS connects by itself once you unlock it (*Start when the phone starts*); some phones also ask you to allow *Autostart* for GOS in Android's settings. The first time you enter, GOS asks you to lift Android's battery restriction. Allow it: calls then arrive on time, and GOS uses less battery because the phone can sleep while it waits. (You can also do this later with *Remove battery restriction* in the settings.)
 - Received files are in `Download/Ghost of 50cr4735`. Updates are checked against the developer's signature like on the computer, then Android asks you to confirm the installation.
 - Uninstalling deletes your data, so export it first (*⚙ Settings* → *Export*).
 
@@ -762,6 +762,7 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/portre.rs`: pictures of the people in the call (announcing, requesting chunks, checking)
 - `src/room.rs`: rooms: key derivation, meeting, "room full" check, address announcements
 - `src/signal.rs`: a small hand-written MQTT 3.1.1 client (meeting; connects to three servers at once)
+- `src/saat.rs`: the clock used while waiting; it keeps counting while the device sleeps
 - `src/ekip.rs`: teams: invite codes, signed member list and online status, ringing
 - `src/hat.rs`: direct calls: GOS IDs, encrypted ringing messages, call history
 - `src/kasa.rs`: the encrypted data file, export and import, overwriting deletion
@@ -777,7 +778,7 @@ they're no longer used, and streams can't be shared with old versions.) Old vers
 - `src/main.rs`: the command-line version
 - `gui/`: the Tauri app (`src/lib.rs` commands, `src/guncelle.rs` updates, `src/sponsor.rs` signed sponsor list, `src/imza.rs` update signature, `src/uyku.rs` suspending in the tray, `src/ekip.rs` ringing window, `src/veri.rs` the user's data file, `src/gecmis.rs` recording chat history, `src/otobaslat.rs` starting with Windows, `src/kurulum.rs` the copy installed by GOS-Setup.exe, `src/yayin.rs` screen sharing commands (`src/halka.rs` hands the frames to the Windows viewer, `src/sahne.rs` decodes and draws them on Linux), `src/cizim.rs` drawing the Linux windows without OpenGL, `src/muzik.rs` background music, `src/anlik.rs` screenshot and recording shortcuts (`kisayol_win.rs` and `kisayol_linux.rs` for each system), `ui/` HTML/CSS/JS;
   `ui/izle.*` the stream viewer window, `ui/i18n.js` translations)
-- `gui/android/`: the Android project: Kotlin side (`Kopru.kt` bridge to Rust, background service, notifications, incoming call screen, audio routing, screen capture and recording), its other half is `gui/src/android.rs`; `derle.sh` builds the APK
+- `gui/android/`: the Android project: Kotlin side (`Kopru.kt` bridge to Rust, background service, notifications, incoming call screen, audio routing, screen capture and recording, stream viewer `Goruntu.kt`, the pulse that lets the phone sleep while waiting `Nabiz.kt`), its other half is `gui/src/android.rs` (for the viewer `gui/src/sahne_android.rs`); `derle.sh` builds the APK
 - `src/audio.rs`: microphone/speaker (cpal, WASAPI), mono microphone, stereo output
 - `src/codec.rs`: Opus encoder/decoder settings
 - `src/jitter.rs`: adaptive jitter buffer, recovery from redundancy
@@ -822,7 +823,7 @@ Audio callbacks use lock-free ring buffers, so the audio doesn't stutter even if
   (with IP code)* works then. The meeting servers are free public services; if they shut down, only room mode is affected.
 - Teams also need TCP 1883. You can only be rung while GOS is running (the notification area icon is enough). Anyone who has
   the invite code can join the team, and members can't be removed yet: if a code leaks, create a new team. If a computer
-  loses power or its connection, it still appears online for up to 2.5 minutes. Games in exclusive fullscreen may cover the
+  loses power or its connection, it still appears online for up to 2.5 minutes (a phone waiting in the background: up to 9 minutes). Games in exclusive fullscreen may cover the
   ringing window; you still hear the ringtone.
 - The **built-in PLC and FEC of `unsafe-libopus`** (an automatic C-to-Rust translation of libopus) **are buggy**:
   on a lost frame they threw the signal to full scale and caused pops in the speaker (measured). So both are

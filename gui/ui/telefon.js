@@ -42,11 +42,17 @@ const telefon = ANDROID && (() => {
     el("oto-baslat").closest("label").hidden = !d.arka; // arka planda bağlı kalmıyorsa başlaması bir işe yaramaz
     yolYaz(d.ses_yolu);
   }
+  /** Pil kısıtlamasını uygulama kendisi kaldıramaz: Android'in onay penceresi açılır. `ilk`: bu telefonda bir kez sorulur. */
+  async function pilSor(ilk) {
+    const serbest = arka.checked ? await cagir("android_pil", { ilk }).catch(() => null) : null;
+    if (ilk && serbest === false) toast("Pil kısıtlaması açık kaldı, çağrılar gecikebilir. Giriş ekranındaki ayarlardan kaldırabilirsin.", "warn");
+    durum();
+  }
   arka.addEventListener("change", () => {
     window.ayar.set("arka-bagli", arka.checked ? 1 : 0);
-    cagir("android_arka", { acik: arka.checked }).then(durum, durum);
+    cagir("android_arka", { acik: arka.checked }).catch(() => {}).then(() => pilSor(false));
   });
-  el("pil-ac").addEventListener("click", () => cagir("android_pil").catch((e) => toast(String(e), "warn")));
+  el("pil-ac").addEventListener("click", () => pilSor(false));
 
   // ── Ekran kaydı ve bekleyen görüntüler (gui/src/anlik_android.rs) ──
   const kayit = { bas: 0, sayac: 0 };
@@ -127,6 +133,12 @@ const telefon = ANDROID && (() => {
     return true;
   };
 
+  /** Sayfa görüşmeyle açılırken arayüzün yerinde duran "Bağlanıyor…" perdesini kaldırır (style.css, .cagriyla). */
+  function perdeKaldir() {
+    window.GOS_CAGRI = false;
+    document.documentElement.classList.remove("cagriyla");
+  }
+
   const dinle = (ad, f) => window.__TAURI__.event.listen(ad, (e) => f(e.payload));
   /** Uygulama açılırken (app.js'in sonunda). Süren bir görüşme varsa (ekran kapanmış, hizmet yaşatmış) ona döner. */
   async function basla() {
@@ -136,9 +148,21 @@ const telefon = ANDROID && (() => {
     dinle("ag-degisti", () => { if (!inCall && !baglaniyor && !testing) prepare(); });
     dinle("anlik", anlikDurum);
     dinle("pencere-gorunur", (g) => { if (g) { durum(); anlikDurum(); } }); // izin ekranından dönülmüş olabilir
+    // Bir çağrı yanıtlandı ya da görüşme sürüyor (bkz. android.rs, sayfa_betigi): karşılama ekranı hiç gösterilmez
+    if (window.GOS_CAGRI) {
+      ekranlariKapat();
+      document.body.dataset.cagri = t("Bağlanıyor…");
+    }
     durum();
     anlikDurum();
     const g = await cagir("android_gorusme").catch(() => null);
+    if (window.GOS_CAGRI && !g) {
+      // Görüşmeye ekipYenile() girer; çağrı bu arada bittiyse beklenmez
+      for (let i = 0; !ek.giris && i < 15; i++) await new Promise((r) => setTimeout(r, 100));
+      await ek.giris;
+    }
+    const girilmedi = window.GOS_CAGRI;
+    perdeKaldir();
     if (g) {
       if (g.ghost) setPrivacy(true);
       ekranlariKapat();
@@ -146,17 +170,20 @@ const telefon = ANDROID && (() => {
       return enterCall(g.b);
     }
     if (inCall || baglaniyor) return; // açılır açılmaz bir çağrı yanıtlandı
-    playIntro();
+    if (ek.giris) return muzikGuncelle(); // girilemedi: ekip ekranında kalınır, nedeni yazıyor
+    if (girilmedi) showIntro();
+    else playIntro();
     prepare();
   }
   return {
     basla,
+    perdeKaldir,
     /** Görüşmeye girildi: sayfa yeniden açılırsa dönebilsin (yalnızca bellekte tutulur). */
     gorusme(b) {
       cagir("android_gorusme_yaz", { veri: { b, room, ghost } }).catch(() => {});
       anlikDurum();
     },
-    /** Giriş ekranı geçildi: gelen çağrılar için bildirim izni istenir. */
-    girildi: () => cagir("android_hazir").then(durum, () => {}),
+    /** Giriş ekranı geçildi: gelen çağrılar için bildirim izni, ardından pil kısıtlamasını kaldırma onayı istenir. */
+    girildi: () => cagir("android_hazir").catch(() => {}).then(() => pilSor(true)),
   };
 })();

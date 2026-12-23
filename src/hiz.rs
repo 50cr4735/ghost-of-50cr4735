@@ -164,3 +164,64 @@ fn yanki_ogrenme() {
         10.0 * (en(&yakin[sn(10.0)..]) / fark).log10()
     );
 }
+
+/// Opus'un uğraşma düzeyi: işlemci yükü ve sesin aslından ne kadar uzaklaştığı. Bozulma, kulağın bandlarında (Bark) hatanın
+/// sese oranıyla (dB) ve band düzeylerinin sapmasıyla ölçülür; farklı bit hızları "kaç kbps'ye denk" demek içindir.
+/// `MOKOKO_TEMIZ=konusma48k.wav cargo test --release --lib hiz::opus_ugrasma -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn opus_ugrasma() {
+    let mut x = std::env::var("MOKOKO_TEMIZ").map(|p| wav(&p)).unwrap_or_else(|_| yapay(48_000 * 30, 7));
+    x.truncate(48_000 * 60);
+    x.truncate(x.len() / FRAME * FRAME);
+    let sn = x.len() as f64 / 48_000.0;
+    let sinir = [100, 200, 300, 400, 510, 630, 770, 920, 1080, 1270, 1480, 1720, 2000, 2320, 2700, 3150, 3700, 4400, 5300, 6400, 7700, 9500, 12000, 15500];
+    let mut fft = crate::yanki::Fft::new(FRAME * 2);
+    let mut band = |x: &[f32]| -> Vec<f32> {
+        let mut t: Vec<f32> = x.iter().enumerate().map(|(i, v)| v * (std::f32::consts::PI * i as f32 / x.len() as f32).sin()).collect();
+        let mut f = vec![Default::default(); FRAME + 1];
+        fft.ileri(&mut t, &mut f);
+        sinir.windows(2).map(|w| f[w[0] / 25..w[1] / 25].iter().map(|c: &realfft::num_complex::Complex32| c.norm_sqr()).sum::<f32>()).collect()
+    };
+    for (kbps, k) in [(40, 10), (40, 9), (40, 8), (40, 7), (40, 6), (40, 5), (40, 4), (40, 3), (36, 10), (32, 10), (48, 10), (64, 10), (64, 5), (24, 10), (24, 5)] {
+        let mut e = Encoder::new(kbps).unwrap();
+        e.set_karmasiklik(k);
+        let mut d = crate::codec::Decoder::new().unwrap();
+        let mut p = [0u8; 1500];
+        let mut y = Vec::with_capacity(x.len());
+        let mut o = [0f32; FRAME * 2];
+        let (mut sure, mut boy) = (0.0, 0);
+        for c in x.chunks_exact(FRAME) {
+            let t = Instant::now();
+            let n = e.encode(c, &mut p).unwrap();
+            sure += t.elapsed().as_secs_f64();
+            boy += n;
+            d.decode(&p[..n], &mut o);
+            y.extend_from_slice(&o[..FRAME]);
+        }
+        // Kodlayıcının gecikmesi
+        let g = (0..960).max_by(|a, b| {
+            let f = |g: usize| x[48_000..96_000].iter().zip(&y[48_000 + g..]).map(|(a, b)| a * b).sum::<f32>();
+            f(*a).total_cmp(&f(*b))
+        }).unwrap();
+        let (mut nmr, mut sapma, mut say) = (0.0, 0.0, 0);
+        for i in (0..x.len() - 2 * FRAME - g).step_by(FRAME) {
+            let (a, b) = (&x[i..i + 2 * FRAME], &y[i + g..i + g + 2 * FRAME]);
+            if a.iter().map(|v| v * v).sum::<f32>() < 1e-4 * a.len() as f32 {
+                continue;
+            }
+            let fark: Vec<f32> = a.iter().zip(b).map(|(a, b)| a - b).collect();
+            for ((s, c), h) in band(a).into_iter().zip(band(b)).zip(band(&fark)) {
+                if s > 1e-3 {
+                    nmr += 10.0 * ((h + 1e-9) / s).log10() as f64;
+                    sapma += (10.0 * ((c + 1e-9) / s).log10()).abs() as f64;
+                    say += 1;
+                }
+            }
+        }
+        println!(
+            "{kbps} kbps, uğraşma {k:2}: çekirdeğin %{:.2}'si, {:.1} kbps, gecikme {g}, hata/ses {:.2} dB, band sapması {:.2} dB",
+            sure / sn * 100.0, boy as f64 * 8.0 / sn / 1000.0, nmr / say as f64, sapma / say as f64
+        );
+    }
+}

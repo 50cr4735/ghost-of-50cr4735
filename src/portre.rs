@@ -12,7 +12,7 @@ use crate::engine::Net;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -101,11 +101,14 @@ struct Durum {
     sira: VecDeque<(u64, u8)>,
     sirada: HashSet<(u64, u8)>,
     hemen_duyur: bool,
+    /// Bir şey geldi ya da değişti: döngü beklemeden baksın
+    bak: bool,
 }
 
 struct Ic {
     net: Net,
     st: Mutex<Durum>,
+    cv: Condvar,
     calisiyor: AtomicBool,
 }
 
@@ -116,11 +119,12 @@ pub struct Portre {
 
 impl Portre {
     pub fn start(net: Net, benim: Option<Arc<Vec<u8>>>) -> Portre {
-        let ic = Arc::new(Ic { net: net.clone(), st: Mutex::new(Durum::default()), calisiyor: AtomicBool::new(true) });
+        let ic = Arc::new(Ic { net: net.clone(), st: Mutex::new(Durum::default()), cv: Condvar::new(), calisiyor: AtomicBool::new(true) });
         let w = Arc::downgrade(&ic);
         net.set_handler(KIND_PORTRE, Arc::new(move |from, b| {
             if let Some(i) = w.upgrade() {
                 i.gelen(from, b);
+                i.uyandir();
             }
         }));
         let i = ic.clone();
@@ -137,6 +141,8 @@ impl Portre {
         st.sira.clear();
         st.sirada.clear();
         st.hemen_duyur = true;
+        drop(st);
+        self.ic.uyandir();
     }
 
     /// Görseli hazır olan kişiler: kimlik → görselin özeti
@@ -154,6 +160,7 @@ impl Portre {
             return;
         }
         self.ic.net.remove_handler(KIND_PORTRE);
+        self.ic.uyandir();
         if let Some(t) = self.is.lock().unwrap().take() {
             let _ = t.join();
         }
@@ -167,6 +174,12 @@ impl Drop for Portre {
 }
 
 impl Ic {
+    /// Döngü beklemeden baksın.
+    fn uyandir(&self) {
+        self.st.lock().unwrap().bak = true;
+        self.cv.notify_one();
+    }
+
     fn gelen(&self, from: u64, b: &[u8]) {
         if b.len() < 9 || from == self.net.my_id() {
             return;
@@ -248,6 +261,7 @@ impl Ic {
         let mut taniyor: HashSet<u64> = HashSet::new();
         while self.calisiyor.load(Ordering::Relaxed) && self.net.is_running() {
             let now = Instant::now();
+            self.st.lock().unwrap().bak = false;
             let kisiler: HashSet<u64> = self.net.peers().iter().map(|p| p.id).filter(|id| *id != self.net.my_id()).collect();
             let yeni = kisiler.iter().any(|k| !taniyor.contains(k));
             let mut paketler: Vec<(Vec<u64>, Vec<u8>)> = Vec::new();
@@ -307,7 +321,16 @@ impl Ic {
             for (kime, p) in paketler {
                 self.net.send_many(&kime, KIND_PORTRE, &p);
             }
-            thread::sleep(if mesgul { ara } else { Duration::from_millis(160) });
+            if mesgul {
+                thread::sleep(ara); // parçalar aralıklı gider
+                continue;
+            }
+            let st = self.st.lock().unwrap();
+            if !st.bak && self.calisiyor.load(Ordering::Relaxed) {
+                // Yeni gelen biri en geç bu sürede görülür; inen görselin geciken parçaları yeniden istenir.
+                let sure = if st.inen.is_some() { yeniden.min(Duration::from_millis(400)) } else { Duration::from_secs(1) };
+                drop(self.cv.wait_timeout(st, sure));
+            }
         }
     }
 }

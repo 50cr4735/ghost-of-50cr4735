@@ -89,6 +89,8 @@ struct Playing {
 
 static QUEUE: Mutex<Vec<Playing>> = Mutex::new(Vec::new());
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+/// Sıraya ses girince çağrılır.
+static UYANDIR: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
 
 /// Şu an hoparlöre ses yazan bir görüşme (ya da ses denemesi) var mı?
 pub fn engine_active() -> bool {
@@ -104,17 +106,28 @@ pub fn enqueue(pcm: Arc<[f32]>) -> bool {
     if q.len() < 8 {
         q.push(Playing { pcm, pos: 0 });
     }
+    drop(q);
+    if let Some(f) = &*UYANDIR.lock().unwrap() {
+        f();
+    }
     true
+}
+
+/// Sırada çalınacak ya da çalan ses var mı?
+pub fn caliyor() -> bool {
+    !QUEUE.lock().unwrap().is_empty()
 }
 
 /// Hoparlör döngüsü yaşadığı sürece tutulur.
 pub struct ActiveGuard(());
 
 impl ActiveGuard {
-    pub fn new() -> ActiveGuard {
+    /// `uyandir`: sıraya ses girince çağrılır (hoparlör uyuyor olabilir).
+    pub fn new(uyandir: impl Fn() + Send + 'static) -> ActiveGuard {
         if ACTIVE.fetch_add(1, Ordering::Relaxed) == 0 {
             QUEUE.lock().unwrap().clear(); // önceki görüşmeden kalan yarım sesler çalmasın
         }
+        *UYANDIR.lock().unwrap() = Some(Box::new(uyandir));
         ActiveGuard(())
     }
 }
@@ -378,7 +391,7 @@ mod tests {
             return;
         }
         assert!(!enqueue(samples(Cue::Ac)));
-        let g = ActiveGuard::new();
+        let g = ActiveGuard::new(|| {});
         assert!(enqueue(samples(Cue::Ac)));
         let (mut sol, mut sag) = (vec![0f32; 960], vec![0f32; 960]);
         mix_into(&mut sol, &mut sag, 1.0);

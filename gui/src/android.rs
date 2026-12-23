@@ -6,13 +6,14 @@
 use crate::{metin, AppState};
 use jni::objects::{GlobalRef, JByteBuffer, JClass, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
-use jni::{JNIEnv, JavaVM};
+use jni::{AttachGuard, JNIEnv, JavaVM};
 use mokoko::video::android as ekran;
 use mokoko::video::pipeline::PipeInfo;
-use mokoko::video::Bicim;
+use mokoko::video::{Bicim, Cozebilen, EncodedFrame};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 static KOPRU: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
@@ -21,11 +22,19 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 static GORUNUR: AtomicBool = AtomicBool::new(false);
 /// Ayar: ekranda değilken de bağlı kal (aramalar ve ekip çağrıları gelsin)
 static ARKA: AtomicBool = AtomicBool::new(true);
+/// Ekrandan ayrılalı `GECIS` oldu: çağrı bekleyen telefon uyuyabilir
+static ARKADA: AtomicBool = AtomicBool::new(false);
+/// Pil kısıtlaması kaldırılmış: alarmlar vaktinde çalar
+static SERBEST: AtomicBool = AtomicBool::new(false);
+/// Art arda kaç alarm çok geç çaldı
+static GEC: AtomicU32 = AtomicU32::new(0);
 /// Süren görüşmenin adı
 static GORUSME: Mutex<Option<String>> = Mutex::new(None);
 static SESSIZ: AtomicBool = AtomicBool::new(false);
 /// Sayfanın süren görüşme hakkında bildikleri: ekran kapanıp yeniden açılınca sayfa görüşmeye dönebilsin (diske yazılmaz)
 static SAYFA: Mutex<Option<Value>> = Mutex::new(None);
+/// Ekran, bir çağrı yanıtlandığı için açılıyor
+static CAGRIYLA: AtomicBool = AtomicBool::new(false);
 /// Sesin çıktığı yer: "hoparlor" | "kulak" | "kulaklik" | "bluetooth"
 static SES_YOLU: Mutex<String> = Mutex::new(String::new());
 
@@ -42,6 +51,25 @@ extern "system" fn Java_com_mokoko_app_Kopru_kur(mut env: JNIEnv, sinif: JClass,
 }
 
 #[no_mangle]
+extern "system" fn Java_com_mokoko_app_Kopru_cagriyla(_: JNIEnv, _: JClass, evet: jboolean) {
+    CAGRIYLA.store(evet != 0, Ordering::SeqCst);
+}
+
+/// Açılan sayfanın ilk betiği: bir çağrı yanıtlandıysa ya da görüşme sürüyorsa karşılama ekranı (videosu, müziği) hiç
+/// başlamaz. Süreç yaşarken yeniden açılan sayfada önceki açılışın bıraktığını da geri alır.
+pub fn sayfa_betigi() -> String {
+    let c = CAGRIYLA.load(Ordering::SeqCst) || GORUSME.lock().unwrap().is_some();
+    format!("window.GOS_CAGRI={c};document.documentElement?.classList.toggle('cagriyla',{c});")
+}
+
+/// Sayfa kuruluyor. Bir çağrı yanıtlandıysa görüşmenin ağ hazırlığı sayfanın yüklenmesini beklemez.
+pub fn sayfa_aciliyor(app: &AppHandle) {
+    if CAGRIYLA.load(Ordering::SeqCst) {
+        tauri::async_runtime::spawn(crate::hazirla(app.clone()));
+    }
+}
+
+#[no_mangle]
 extern "system" fn Java_com_mokoko_app_Kopru_olay(mut env: JNIEnv, _: JClass, ad: JString, veri: JString) {
     let mut al = |s: &JString| env.get_string(s).map(|s| String::from(s)).unwrap_or_default();
     let (ad, veri) = (al(&ad), al(&veri));
@@ -49,10 +77,110 @@ extern "system" fn Java_com_mokoko_app_Kopru_olay(mut env: JNIEnv, _: JClass, ad
     if ad == "gorunur" {
         GORUNUR.store(veri["acik"] == true, Ordering::SeqCst); // sırası bozulmasın: hemen
     }
-    std::thread::spawn(move || match APP.get() {
-        Some(app) => olay(app, &ad, &veri),
-        None => ekransiz_olay(&ad, &veri),
+    std::thread::spawn(move || {
+        match APP.get() {
+            Some(app) => olay(app, &ad, &veri),
+            None => ekransiz_olay(&ad, &veri),
+        }
+        if ad == "gorunur" {
+            ekran_degisti(veri["acik"] == true);
+        }
     });
+}
+
+// ── Çağrı beklerken uyku ─────────────────────────────────────────────────────
+//
+// Görüşme sürerken ya da çağrı çalarken işlemci hep uyanık tutulur. Yalnızca çağrı beklenirken buna gerek yoktur: gelen
+// veri telefonu kendisi uyandırır, bağlantıları da birkaç dakikada bir çalan bir alarm yoklar (`Nabiz.kt`,
+// `mokoko::signal::nabiz`). Android alarmları yalnızca pil kısıtlaması kaldırılmış uygulamalar için vaktinde çalar;
+// kısıtlama varsa (ya da telefon alarmları yine de geciktiriyorsa) uyanık kalınır. Beklenecek bir şey yoksa (ekip yok,
+// kimlik paylaşılmamış, Ghost modu) arka plan hizmeti hiç çalışmaz.
+
+/// Ekrandan ayrılınca hemen değil, bu kadar sonra uyunur (kısa süreliğine başka uygulamaya bakılmış olabilir).
+const GECIS: Duration = Duration::from_secs(10);
+
+fn ekran_degisti(acik: bool) {
+    pil_serbest();
+    if acik {
+        ARKADA.store(false, Ordering::SeqCst);
+        return uydur();
+    }
+    uyanik(GECIS + Duration::from_secs(5));
+    uydur();
+    std::thread::sleep(GECIS);
+    if !gorunur() {
+        ARKADA.store(true, Ordering::SeqCst);
+        uydur();
+    }
+}
+
+/// Pil kısıtlaması kaldırılmış mı?
+fn pil_serbest() -> bool {
+    let s = cagir("pil", json!({})).is_ok_and(|v| v == true);
+    SERBEST.store(s, Ordering::SeqCst);
+    s
+}
+
+/// Hizmeti, uyanıklığı ve bağlantıların nabzını duruma uydurur. Durumu değiştirebilecek her şeyden sonra çağrılır;
+/// değişen bir şey yoksa bir şey yapmaz.
+pub fn uydur() {
+    static SON: Mutex<Option<(String, Option<Duration>, bool)>> = Mutex::new(None);
+    let mut son = SON.lock().unwrap_or_else(|e| e.into_inner());
+    let b = crate::ekip::bekleme();
+    let gorusme = GORUSME.lock().unwrap().clone();
+    let bekle = ARKA.load(Ordering::SeqCst) && b.var;
+    let uyanik = gorusme.is_some() || b.caliyor || !SERBEST.load(Ordering::SeqCst) || GEC.load(Ordering::SeqCst) >= 3;
+    let aralik = (ARKADA.load(Ordering::SeqCst) && !gorunur()).then(|| mokoko::signal::uygun_aralik().min(b.en_uzun.unwrap_or(Duration::MAX)));
+    let alarmli = aralik.is_some() && bekle && !uyanik;
+    let hizmet = json!({
+        "arka": bekle,
+        "gorusme": gorusme.is_some(),
+        "uyanik": uyanik,
+        "baslik": gorusme.unwrap_or_default(),
+        "sessiz": SESSIZ.load(Ordering::SeqCst),
+    });
+    let yeni = Some((hizmet.to_string(), aralik, alarmli));
+    if *son == yeni {
+        return;
+    }
+    // Uyanık kalmayı gerektiren şey önce: hizmet başlamadan alarma geçilmesin.
+    if son.as_ref().map(|s| &s.0) != yeni.as_ref().map(|y| &y.0) {
+        iste("hizmet", hizmet);
+    }
+    if son.as_ref().map(|s| (s.1, s.2)) != Some((aralik, alarmli)) {
+        crate::ekip::arkada(aralik);
+        mokoko::signal::arkada(aralik, alarmli);
+        iste("nabiz", json!({ "ms": aralik.filter(|_| alarmli).map_or(0, |a| a.as_millis() as u64) }));
+    }
+    *son = yeni;
+}
+
+/// Alarm çaldı (`gec` ms gecikmeyle): bağlantılar yoklanır, aralıklı işler yapılır. Sonraki alarma kalan süreyi döner
+/// (0: alarm kurulmasın). İşlemciyi bu sürede Kotlin uyanık tutar.
+#[no_mangle]
+extern "system" fn Java_com_mokoko_app_Kopru_nabiz(_: JNIEnv, _: JClass, gec: jlong) -> jlong {
+    std::panic::catch_unwind(|| {
+        let bas = mokoko::saat::An::simdi();
+        mokoko::signal::nabiz(Duration::from_secs(15));
+        if gec > 60_000 {
+            GEC.fetch_add(1, Ordering::SeqCst);
+        } else {
+            GEC.store(0, Ordering::SeqCst);
+        }
+        uydur(); // aralık bu ağa göre uzamış ya da kısalmış olabilir
+        mokoko::signal::alarm_araligi().map_or(0, |a| a.saturating_sub(bas.gecen()).as_millis().max(1000) as jlong)
+    })
+    .unwrap_or(60_000)
+}
+
+/// İşlemciyi en çok `sure` uyanık tutar.
+fn uyanik(sure: Duration) {
+    let Some((vm, sinif)) = KOPRU.get() else { return };
+    let Ok(mut env) = vm.attach_current_thread() else { return };
+    let sinif: &JClass = sinif.as_obj().into();
+    if env.call_static_method(sinif, "uyanik", "(J)V", &[JValue::Long(sure.as_millis() as jlong)]).is_err() {
+        let _ = env.exception_clear();
+    }
 }
 
 // ── Ekransız başlangıç: telefon açıldı, GOS güncellendi ya da Android kapattığı süreci yeniden başlattı ──
@@ -80,14 +208,18 @@ fn ekransiz(sistem_dili: &str, acilis: bool) -> bool {
         return false;
     }
     ARKA.store(true, Ordering::SeqCst);
+    ARKADA.store(true, Ordering::SeqCst);
     // Sayfanın seçtiği gibi: kayıtlı dil, yoksa telefonunki, o da yoksa İngilizce
     let dil = crate::veri::ayar("dil").and_then(|d| d.as_str().map(String::from)).unwrap_or_else(|| sistem_dili.into());
     crate::dil_sec(if ["tr", "en", "de", "ru", "zh"].contains(&dil.as_str()) { &dil } else { "en" });
     crate::sesler::acik_ayarla(!kapali("efektSes"));
     metinler();
+    mokoko::signal::uyanik_tutan(uyanik);
+    pil_serbest();
+    uyanik(Duration::from_secs(30)); // bağlanana dek
     crate::ekip::ekransiz_baslat();
-    hizmeti_uydur();
-    true
+    uydur();
+    crate::ekip::bekleme().var // beklenecek bir şey yoksa hizmet de gerekmez
 }
 
 fn ekransiz_olay(ad: &str, veri: &Value) {
@@ -151,6 +283,43 @@ extern "system" fn Java_com_mokoko_app_Kopru_yayinSes(env: JNIEnv, _: JClass, b:
         let pcm: Vec<i16> = d.chunks_exact(2).map(|x| i16::from_ne_bytes([x[0], x[1]])).collect();
         mokoko::video::ses::ver(&pcm);
     }
+}
+
+/// İzlenen yayının karelerini `Goruntu.kt`ye verir. Tek iş parçacığında kullanılır: her karede sanal makineye yeniden
+/// bağlanılmaz.
+pub struct Goruntu {
+    env: AttachGuard<'static>,
+    sinif: &'static GlobalRef,
+}
+
+impl Goruntu {
+    pub fn bagla() -> Option<Goruntu> {
+        let (vm, sinif) = KOPRU.get()?;
+        Some(Goruntu { env: vm.attach_current_thread().ok()?, sinif })
+    }
+
+    /// Yanıt: bkz. `Goruntu.kt`, `kare`. Hata olursa oradaki `HATA`.
+    pub fn kare(&mut self, f: &EncodedFrame, b: Bicim, en: u16, boy: u16, fps: u8) -> jint {
+        let sinif: &JClass = self.sinif.as_obj().into();
+        let tur = Bicim::HEPSI.iter().position(|x| *x == b).unwrap_or(0) as jint;
+        let r = self.env.with_local_frame(4, |env| -> jni::errors::Result<jint> {
+            // Güvenli: Kotlin baytları bu çağrı bitmeden kopyalar, yalnızca okur.
+            let d = unsafe { env.new_direct_byte_buffer(f.data.as_ptr() as *mut u8, f.data.len()) }?;
+            let v = [JValue::Object(&d), tur.into(), JValue::Bool(f.key as jboolean), JValue::Long(f.ts_ms as jlong), JValue::Int(en as jint), JValue::Int(boy as jint), JValue::Int(fps as jint)];
+            env.call_static_method(sinif, "goruntuKare", "(Ljava/nio/ByteBuffer;IZJIII)I", &v)?.i()
+        });
+        r.unwrap_or_else(|e| {
+            eprintln!("Kare çözücüye verilemedi: {e}");
+            let _ = self.env.exception_clear();
+            3
+        })
+    }
+}
+
+/// Telefonun çözebildiği biçimler (H.264'ü hepsi çözer)
+pub fn cozebilen() -> Cozebilen {
+    let v = cagir("cozuculer", json!({})).unwrap_or_default();
+    Cozebilen { hevc: v["hevc"] == true, av1: v["av1"] == true }
 }
 
 struct Telefon;
@@ -220,7 +389,7 @@ fn olay(app: &AppHandle, ad: &str, veri: &Value) {
             if acik {
                 iste("bildirim_sil", json!({ "no": 0 }));
                 crate::anlik::gorundu();
-                hizmeti_uydur(); // arka plandayken başlatılamadıysa
+                iste("hizmet_tazele", json!({})); // arka plandayken başlatılamadıysa
             } else {
                 // Android süreci haber vermeden kapatabilir.
                 let _ = crate::veri::kaydet_simdi();
@@ -255,6 +424,7 @@ fn olay(app: &AppHandle, ad: &str, veri: &Value) {
             let _ = app.emit_to("main", "ses-yolu", yol);
         }
         "ag" => crate::ag_degisti(app),
+        "goruntu_yuzey" => crate::yayin::yuzey_hazir(app),
         _ => {}
     }
 }
@@ -267,7 +437,8 @@ pub fn baslat(app: &AppHandle) {
     ARKA.store(crate::veri::ayar_sayi("arka-bagli") != Some(0.0), Ordering::SeqCst);
     let _ = mokoko::chat::INDI.set(|p| iste("tara", json!({ "yol": p.to_string_lossy() })));
     metinler();
-    hizmeti_uydur();
+    mokoko::signal::uyanik_tutan(uyanik);
+    uydur();
 }
 
 /// Tauri; ekran hiç açılmadıysa yok
@@ -281,7 +452,7 @@ pub fn gorunur() -> bool {
 
 /// Ekran kapatılınca süreç yaşasın mı (görüşme sürüyor ya da çağrı bekleniyor)?
 pub fn yasasin() -> bool {
-    ARKA.load(Ordering::SeqCst) || GORUSME.lock().unwrap().is_some()
+    GORUSME.lock().unwrap().is_some() || (ARKA.load(Ordering::SeqCst) && crate::ekip::bekleme().var)
 }
 
 /// Bildirimlerin yazıları (dil değişince yeniden verilir)
@@ -320,16 +491,6 @@ pub fn metinler() {
     }));
 }
 
-fn hizmeti_uydur() {
-    let g = GORUSME.lock().unwrap().clone();
-    iste("hizmet", json!({
-        "arka": ARKA.load(Ordering::SeqCst),
-        "gorusme": g.is_some(),
-        "baslik": g.unwrap_or_default(),
-        "sessiz": SESSIZ.load(Ordering::SeqCst),
-    }));
-}
-
 /// Görüşme (ya da "Sesimi dene") başlamadan: mikrofon izni ve görüşme ses yolu. Motor açılmadan önce çağrılır.
 pub fn gorusme_basliyor(ad: &str) -> Result<(), String> {
     if cagir("izin", json!({ "ad": "mikrofon" }))? != true {
@@ -338,7 +499,7 @@ pub fn gorusme_basliyor(ad: &str) -> Result<(), String> {
     *GORUSME.lock().unwrap() = Some(ad.to_string());
     SESSIZ.store(false, Ordering::SeqCst);
     mokoko::audio::GORUSME.store(true, Ordering::SeqCst);
-    hizmeti_uydur();
+    uydur();
     Ok(())
 }
 
@@ -347,13 +508,13 @@ pub fn gorusme_bitti() {
     *SAYFA.lock().unwrap() = None;
     if GORUSME.lock().unwrap().take().is_some() {
         mokoko::audio::GORUSME.store(false, Ordering::SeqCst);
-        hizmeti_uydur();
+        uydur();
     }
 }
 
 pub fn sessiz(s: bool) {
-    if SESSIZ.swap(s, Ordering::SeqCst) != s && GORUSME.lock().unwrap().is_some() {
-        hizmeti_uydur();
+    if SESSIZ.swap(s, Ordering::SeqCst) != s {
+        uydur();
     }
 }
 
@@ -453,7 +614,7 @@ pub struct Android {
 #[tauri::command]
 pub async fn android_durum() -> Result<Android, String> {
     crate::blocking(|| {
-        Ok(Android { arka: ARKA.load(Ordering::SeqCst), pil: cagir("pil", json!({ "iste": false }))? == true, ses_yolu: SES_YOLU.lock().unwrap().clone() })
+        Ok(Android { arka: ARKA.load(Ordering::SeqCst), pil: pil_serbest(), ses_yolu: SES_YOLU.lock().unwrap().clone() })
     })
     .await
 }
@@ -463,15 +624,23 @@ pub async fn android_durum() -> Result<Android, String> {
 pub async fn android_arka(acik: bool) -> Result<(), String> {
     crate::blocking(move || {
         ARKA.store(acik, Ordering::SeqCst);
-        hizmeti_uydur();
+        uydur();
         Ok(())
     })
     .await
 }
 
+/// Pil kısıtlamasını kaldırmak için Android'in onay penceresi. Yanıt: kaldırıldı mı (`ilk`: bu telefonda daha önce
+/// sorulduysa sorulmaz, `null`).
 #[tauri::command]
-pub async fn android_pil() -> Result<(), String> {
-    crate::blocking(|| cagir("pil", json!({ "iste": true })).map(drop)).await
+pub async fn android_pil(ilk: bool) -> Result<Option<bool>, String> {
+    crate::blocking(move || {
+        let v = cagir("pil", json!({ "iste": true, "ilk": ilk }))?.as_bool();
+        SERBEST.store(v == Some(true), Ordering::SeqCst);
+        uydur();
+        Ok(v)
+    })
+    .await
 }
 
 #[tauri::command]

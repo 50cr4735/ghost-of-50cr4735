@@ -42,6 +42,11 @@ function alanHata(id, msg) {
 // ── Saklanan mesajların çizimi ───────────────────────────────
 const gunAdi = (ms) => new Date(ms).toLocaleDateString(i18n.locale(), { day: "numeric", month: "long", year: "numeric" });
 
+// Saklanan görseller ekrana yaklaşınca okunur: uzun bir yazışma açılınca hepsi birden belleğe alınmaz.
+const gorselBekci = new IntersectionObserver((l) => {
+  for (const e of l) if (e.isIntersecting) { gorselBekci.unobserve(e.target); e.target.yukle(); }
+}, { rootMargin: "500px", scrollMargin: "500px" });
+
 function saklananDosya(m, urls) {
   const f = m.dosya, card = el("div", "file"), row = el("div", "file-row"), info = el("div", "fi"), btns = el("div", "fbtns");
   row.innerHTML = `<svg><use href="#i-file"/></svg>`;
@@ -60,7 +65,8 @@ function saklananDosya(m, urls) {
     const cerceve = el("div", "fimg");
     cerceve.innerHTML = `<svg><use href="#i-image"/></svg>`;
     card.prepend(cerceve);
-    invoke("gecmis_dosya_bayt", { kopya: m.kopya }).then((b) => {
+    cerceve.yukle = () => invoke("gecmis_dosya_bayt", { kopya: m.kopya }).then((b) => {
+      if (!cerceve.isConnected) return; // bu arada kapatıldı
       const url = URL.createObjectURL(new Blob([b], { type: f.mime }));
       urls.push(url);
       const img = new Image();
@@ -68,6 +74,7 @@ function saklananDosya(m, urls) {
       img.onload = () => cerceve.replaceChildren(img);
       img.src = url;
     }).catch(() => {});
+    gorselBekci.observe(cerceve);
   }
   return card;
 }

@@ -9,6 +9,11 @@
 //! - `<kimlik>`    kalıcı: ad ve durum (`HER`'de bir yenilenir; `BAYAT` kadar eskiyse üye çevrimdışıdır)
 //! - `g-<kimlik>`  kalıcı: küçük görsel (WebP)
 //! - `m-<kimlik>`  geçici: "çaldırıyorum", "vazgeçtim", yanıt
+//! - `a-<kimlik>`  geçici: "çaldırıyorum"un aynısı, bu kez alıcının adıyla
+//!
+//! Çağrı bekleyen telefon (`arkada`) yalnızca bildiği üyelerin `m-` konularını ve kendi `a-` konusunu dinler: üyelerin
+//! dakikada birkaç kez yenilenen durumları telefonu uyandırmaz. Kendi durumunu da seyrek yeniler ve ne kadar geçerli
+//! olduğunu duyurusunda söyler (`Duyuru::g`).
 //!
 //! Çaldıran taraf yanıt gelene kadar çağrıyı `CAL_ARA`'da bir yineler (QoS 0'da kaybolan mesaj sorun olmaz);
 //! çağrı kesilirse çalan taraf `CAL_SUS` sonra kendiliğinden susar.
@@ -16,6 +21,7 @@
 use crate::crypto::{ekip_keys, Crypto, RoomKeys};
 use crate::engine::{clip_name, MAX_PEOPLE};
 use crate::keyring::random_bytes;
+use crate::saat::An;
 use crate::signal::Signal;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -24,7 +30,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Ekip en fazla bu kadar kişidir: herkes aynı görüşmeye sığar.
 pub const MAX_UYE: usize = MAX_PEOPLE;
@@ -36,8 +42,17 @@ const KOD_BASI: &str = "GOS-EKIP-";
 
 /// Durum bu aralıkla yenilenir.
 const HER: Duration = Duration::from_secs(45);
-/// Son durumu bundan eski olan üye çevrimdışı sayılır.
+/// Son durumu bundan (ya da duyurusunda söylediği süreden) eski olan üye çevrimdışı sayılır.
 const BAYAT_MS: u64 = 150_000;
+const GECERLI_EN_COK: u32 = 900;
+/// Geçerlilik süresini bilmeyen eski sürümler (2.5.0'a kadar) varken durum en geç bu aralıkla yenilenmeli
+const HER_ESKI: Duration = Duration::from_secs(100);
+/// Bu kadar gündür görünmeyen üyenin sürümü önemsenmez.
+const ESKI_GUN: u64 = 14;
+/// Telefon arkadayken bilmediği yeni üyeleri bu aralıkla öğrenir.
+const TAZELE: Duration = Duration::from_secs(3 * 3600);
+/// Ekrana dönünce üyelerin yeni durumları gelene dek eskileri gösterilir.
+const HOSGORU: Duration = Duration::from_secs(4);
 /// Çağrı ve yanıtlar en fazla bu kadar eski olabilir (saat farklarına pay bırakılır, odalardaki gibi).
 const TAZE_MS: u64 = 120_000;
 const CAL_ARA: Duration = Duration::from_secs(2);
@@ -178,6 +193,9 @@ struct Duyuru {
     hal: Hal,
     /// Ekibin görüşme odasında
     oda: bool,
+    /// Bu duyurunun geçerli olduğu süre (sn). Eski sürümler göndermez (0) ve bilmez.
+    #[serde(default)]
+    g: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -213,19 +231,20 @@ fn muhurle(c: &mut Crypto, k: &SigningKey, konu: &str, sub: &str, govde: &[u8]) 
     o
 }
 
-/// Gövdeyi yalnızca `kimlik` gerçekten imzaladıysa verir.
-fn coz(c: &Crypto, konu: &str, sub: &str, kimlik: &str, veri: &[u8]) -> Option<Vec<u8>> {
+/// İmzalayanın kimliğini ve gövdeyi verir. `kimden` verildiyse yalnızca onun imzası kabul edilir.
+fn coz(c: &Crypto, konu: &str, sub: &str, kimden: Option<&str>, veri: &[u8]) -> Option<(String, Vec<u8>)> {
     let p = c.open(veri)?;
     if p.len() < 96 {
         return None;
     }
     let pk: [u8; 32] = p[..32].try_into().ok()?;
-    if kimlik_of(&pk) != kimlik {
+    let kimlik = kimlik_of(&pk);
+    if kimden.is_some_and(|k| k != kimlik) {
         return None;
     }
     let imza = Signature::from_bytes(p[32..96].try_into().ok()?);
     VerifyingKey::from_bytes(&pk).ok()?.verify_strict(&imzalanan(konu, sub, &p[96..]), &imza).ok()?;
-    Some(p[96..].to_vec())
+    Some((kimlik, p[96..].to_vec()))
 }
 
 fn kimlik_of(pk: &[u8; 32]) -> String {
@@ -240,6 +259,10 @@ struct Canli {
     z: u64,
     hal: Option<Hal>,
     oda: bool,
+    /// Duyurunun geçerlilik süresi (sn); 0: eski sürüm
+    g: u32,
+    /// Ekrana dönüldüğünden beri duyurusu geldi: bayatsa artık hoşgörülmez
+    teyit: bool,
     gorsel: Option<(String, Arc<Vec<u8>>)>,
 }
 
@@ -275,20 +298,50 @@ impl Ekip {
         let veri = muhurle(&mut self.crypto, &self.imza, &self.konu, &sub, govde);
         Giden { konu: format!("{}/{sub}", self.konu), veri, kalici }
     }
-    fn cagri(&mut self, c: &Cagri) -> Giden {
-        let sub = format!("m-{}", self.ben);
-        self.mesaj(sub, &serde_json::to_vec(c).unwrap_or_default(), false)
+    /// Çağrı mesajı kendi konumuza yazılır; çaldırma, bizi henüz tanımıyor olabilecek alıcının konusuna da
+    fn cagri(&mut self, c: &Cagri) -> Vec<Giden> {
+        let mut konular = vec![format!("m-{}", self.ben)];
+        if let Cagri::Cal { kime, .. } = c {
+            konular.push(format!("a-{kime}"));
+        }
+        let govde = serde_json::to_vec(c).unwrap_or_default();
+        konular.into_iter().map(|sub| self.mesaj(sub, &govde, false)).collect()
+    }
+    /// Dinlenecek konular. `arkada`: yalnızca çağrılar
+    fn konular(&self, arkada: bool) -> Vec<String> {
+        if !arkada {
+            return vec![format!("{}/+", self.konu)];
+        }
+        let uyeler = self.k.uyeler.iter().map(|u| format!("{}/m-{}", self.konu, u.id));
+        uyeler.chain([format!("{}/a-{}", self.konu, self.ben)]).collect()
     }
     fn ad_of(&self, uye: &str) -> String {
         self.k.uyeler.iter().find(|u| u.id == uye).map(|u| u.ad.clone()).unwrap_or_default()
     }
     /// Üyenin şu anki durumu (bayatsa `Yok`)
-    fn hal_of(&self, uye: &str, simdi: u64) -> Hal {
+    fn hal_of(&self, uye: &str, simdi: Simdi) -> Hal {
         match self.canli.get(uye) {
-            Some(c) if simdi.abs_diff(c.z) < BAYAT_MS => c.hal.unwrap_or(Hal::Yok),
+            Some(c) if (simdi.hosgoru && !c.teyit) || simdi.ms.abs_diff(c.z) < c.gecerli_ms() => c.hal.unwrap_or(Hal::Yok),
             _ => Hal::Yok,
         }
     }
+    /// Geçerlilik süresini bilmeyen bir sürüm kullanan üye var mı
+    fn eski_surum(&self, simdi: u64) -> bool {
+        self.canli.values().any(|c| c.hal.is_some() && c.g == 0 && simdi.saturating_sub(c.z) < ESKI_GUN * 86_400_000)
+    }
+}
+
+impl Canli {
+    fn gecerli_ms(&self) -> u64 {
+        BAYAT_MS.max(self.g.min(GECERLI_EN_COK) as u64 * 1000)
+    }
+}
+
+/// Üyelerin durumuna bakılan an. `hosgoru`: ekrana yeni dönüldü, durumlar henüz yenileniyor
+#[derive(Clone, Copy)]
+struct Simdi {
+    ms: u64,
+    hosgoru: bool,
 }
 
 struct Giden {
@@ -302,11 +355,11 @@ struct Arama {
     ekip: String,
     uye: String,
     c: String,
-    bas: Instant,
-    son: Instant,
+    bas: An,
+    son: An,
     durum: AramaDurum,
     /// Sonuçlandığı an
-    bitti: Option<Instant>,
+    bitti: Option<An>,
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -329,8 +382,8 @@ struct Gelen {
     ekip: String,
     uye: String,
     c: String,
-    bas: Instant,
-    son: Instant,
+    bas: An,
+    son: An,
 }
 
 /// Gelen çağrının gösterilecek bilgileri
@@ -384,6 +437,15 @@ struct Durum {
     eski: VecDeque<(String, Yanit)>,
     duyur: bool,
     gorsel_duyur: bool,
+    /// Döngü beklemeden yeniden baksın
+    bak: bool,
+    /// Telefon arkada bekliyor: durumumuz bu aralıkla, nabızlarda yenilenir
+    arkada: Option<Duration>,
+    /// Nabız vurdu: zamanı yaklaşan işler şimdi yapılır
+    nabiz: bool,
+    hosgoru: Option<An>,
+    /// Bilinmeyen biri çaldırdı: üyeler yeniden istenir
+    tazele: bool,
     /// Listenin son bildirilen özeti
     ozet: Vec<u8>,
     /// Başka bir yerden (doğrudan arama) çalan bir çağrı var mı
@@ -436,6 +498,8 @@ impl Ekipler {
         let ic = Arc::new(Ic { st: Mutex::new(st), cv: Condvar::new(), sinyal: Mutex::new(None), olay, calisiyor: AtomicBool::new(true) });
         let i = ic.clone();
         let is = thread::Builder::new().name("mokoko-ekip".into()).spawn(move || i.dongu()).ok();
+        let w = Arc::downgrade(&ic);
+        crate::signal::nabizda(move || w.upgrade().map(|ic| ic.nabiz()).is_some());
         Ekipler { ic, is: Mutex::new(is), baglanti: Mutex::new(false) }
     }
 
@@ -474,11 +538,17 @@ impl Ekipler {
         if ac && !konular.is_empty() {
             let w = Arc::downgrade(&self.ic);
             let idler: Vec<String> = konular.iter().map(|k| k.0.clone()).collect();
-            let s = Signal::coklu(
+            let w2 = w.clone();
+            let s = Signal::izlenen(
                 konular.into_iter().map(|k| k.1).collect(),
                 Arc::new(move |i, sub, p| {
                     if let Some(ic) = w.upgrade() {
                         ic.gelen(&idler[i], sub, p);
+                    }
+                }),
+                Arc::new(move || {
+                    if let Some(ic) = w2.upgrade() {
+                        ic.uyandir();
                     }
                 }),
             );
@@ -486,7 +556,36 @@ impl Ekipler {
         }
         self.ic.st.lock().unwrap().canlilari_unut(ac);
         (self.ic.olay)(Olay::Liste);
-        self.ic.cv.notify_all();
+        self.ic.uyandir();
+    }
+
+    /// Telefon arkada çağrı bekliyor: durumumuz `aralik`ta bir, nabızda yenilenir ve yalnızca çağrılar dinlenir.
+    /// `None`: ekrana dönüldü.
+    pub fn arkada(&self, aralik: Option<Duration>) {
+        let mut st = self.ic.st.lock().unwrap();
+        if st.arkada == aralik {
+            return;
+        }
+        st.arkaya_gec(aralik);
+        drop(st);
+        self.ic.uyandir();
+    }
+
+    /// Durumumuz arkadayken en geç hangi aralıkla yenilenmeli (`None`: fark etmez)
+    pub fn en_uzun_aralik(&self) -> Option<Duration> {
+        let (st, simdi) = (self.ic.st.lock().unwrap(), unix_ms());
+        st.ekipler.iter().any(|e| e.eski_surum(simdi)).then_some(HER_ESKI)
+    }
+
+    /// Çağrı beklenecek bir ekip var mı
+    pub fn bekliyor(&self) -> bool {
+        !self.ic.st.lock().unwrap().ekipler.is_empty()
+    }
+
+    /// Bir çağrı çalıyor: bizde ya da çaldırdığımız birinde
+    pub fn calisiyor(&self) -> bool {
+        let st = self.ic.st.lock().unwrap();
+        st.gelen.is_some() || st.aramalar.iter().any(|a| a.bitti.is_none())
     }
 
     /// Adımız, "rahatsız etme" ve görüşme durumumuz
@@ -496,7 +595,8 @@ impl Ekipler {
         if st.ben.ad != ad || st.ben.rahatsiz != rahatsiz {
             (st.ben.ad, st.ben.rahatsiz) = (ad, rahatsiz);
             st.duyur = true;
-            self.ic.cv.notify_all();
+            drop(st);
+            self.ic.uyandir();
         }
     }
 
@@ -510,7 +610,7 @@ impl Ekipler {
         if !gorusmede {
             self.iptal(None); // çıktık: boşuna çalmasın
         }
-        self.ic.cv.notify_all();
+        self.ic.uyandir();
     }
 
     /// Başka bir çağrı çalarken gelen ekip çağrısı "başka bir çağrıda" yanıtını alır.
@@ -525,7 +625,8 @@ impl Ekipler {
         if st.ben.gorsel != g {
             st.ben.gorsel = g;
             st.gorsel_duyur = true;
-            self.ic.cv.notify_all();
+            drop(st);
+            self.ic.uyandir();
         }
     }
 
@@ -566,8 +667,8 @@ impl Ekipler {
         }
         let id = self.ekle(anahtar, ad, true)?;
         self.yeniden_bagla(true);
-        let t = Instant::now();
-        while self.bagli() == 0 && t.elapsed() < Duration::from_secs(8) {
+        let t = An::simdi();
+        while self.bagli() == 0 && t.gecen() < Duration::from_secs(8) {
             thread::sleep(Duration::from_millis(50));
         }
         let hata = if self.bagli() == 0 {
@@ -592,7 +693,7 @@ impl Ekipler {
             self.yeniden_bagla(true);
             return Err(h);
         }
-        self.ic.cv.notify_all();
+        self.ic.uyandir();
         (self.ic.olay)(Olay::Kaydet);
         (self.ic.olay)(Olay::Liste);
         Ok(id)
@@ -605,7 +706,7 @@ impl Ekipler {
             let mut st = self.ic.st.lock().unwrap();
             let z = unix_ms();
             let Some(e) = st.ekipler.iter_mut().find(|e| e.id == id) else { return };
-            let d = Duyuru { z, ad: String::new(), hal: Hal::Ayrildi, oda: false };
+            let d = Duyuru { z, ad: String::new(), hal: Hal::Ayrildi, oda: false, g: 1 };
             let (ben, govde) = (e.ben.clone(), serde_json::to_vec(&d).unwrap_or_default());
             let duyuru = e.mesaj(ben, &govde, true);
             let gorsel = Giden { konu: format!("{}/g-{}", e.konu, e.ben), veri: vec![], kalici: true };
@@ -657,10 +758,10 @@ impl Ekipler {
         if self.bagli() == 0 {
             return Err("Ekip sunucularına bağlı değilsin.".into());
         }
-        let simdi = unix_ms();
         let n = {
             let mut st = self.ic.st.lock().unwrap();
             let st = &mut *st;
+            let simdi = st.simdi();
             let e = st.ekipler.iter().find(|e| e.id == id).ok_or("Ekip bulunamadı")?;
             let kimler: Vec<String> = e
                 .k
@@ -677,7 +778,7 @@ impl Ekipler {
             if kimler.is_empty() {
                 return Err(if uye.is_some() { "Bu kişi şu an çaldırılamıyor." } else { "Çaldırılacak çevrimiçi kimse yok." }.into());
             }
-            let now = Instant::now();
+            let now = An::simdi();
             let mut n = 0;
             for u in kimler {
                 if st.aramalar.iter().any(|a| a.ekip == id && a.uye == u && a.bitti.is_none()) {
@@ -697,7 +798,7 @@ impl Ekipler {
             }
             n
         };
-        self.ic.cv.notify_all();
+        self.ic.uyandir();
         Ok(n)
     }
 
@@ -708,10 +809,10 @@ impl Ekipler {
             let uyar = |a: &Arama| kim.is_none_or(|(e, u)| a.ekip == e && u.is_none_or(|u| a.uye == u));
             let (bizim, kalan): (Vec<_>, Vec<_>) = std::mem::take(&mut st.aramalar).into_iter().partition(uyar);
             st.aramalar = kalan;
-            bizim.iter().filter(|a| a.bitti.is_none()).filter_map(|a| st.iptal_mesaji(a)).collect()
+            bizim.iter().filter(|a| a.bitti.is_none()).flat_map(|a| st.iptal_mesaji(a)).collect()
         };
         self.ic.yolla(giden);
-        self.ic.cv.notify_all();
+        self.ic.uyandir();
     }
 
     /// Bizi çaldırana yanıt. Açılıyorsa girilecek ekibin kimliğini verir (çağrı bu arada bittiyse None).
@@ -720,7 +821,7 @@ impl Ekipler {
             let mut st = self.ic.st.lock().unwrap();
             let g = st.gelen.take_if(|g| g.c == cagri)?;
             let m = st.yanitla(&g.ekip, &g.uye, &g.c, if ac { Yanit::Acti } else { Yanit::Red });
-            (g.ekip, m.into_iter().collect())
+            (g.ekip, m)
         };
         self.ic.yolla(giden);
         (self.ic.olay)(Olay::CalanBitti { cevapsiz: false });
@@ -757,7 +858,7 @@ impl Ekipler {
     pub fn stop(&self) {
         if self.ic.calisiyor.swap(false, Ordering::SeqCst) {
             self.kes();
-            self.ic.cv.notify_all();
+            self.ic.uyandir();
             if let Some(t) = self.is.lock().unwrap().take() {
                 let _ = t.join();
             }
@@ -794,11 +895,13 @@ impl Durum {
             Hal::Acik
         };
         let oda = if hal.is_none() { ben.oda.clone() } else { None };
+        // Arkadaki telefonun bir nabzı kaçsa da çevrimdışı sayılmasın
+        let g = self.arkada.map_or(BAYAT_MS / 1000, |a| a.as_secs() * 2 + 60) as u32;
         self.ekipler
             .iter_mut()
             .filter(|e| !e.deneme)
             .map(|e| {
-                let d = Duyuru { z, ad: ad.clone(), hal: hal.unwrap_or(simdiki), oda: oda.as_deref() == Some(&e.id) };
+                let d = Duyuru { z, ad: ad.clone(), hal: hal.unwrap_or(simdiki), oda: oda.as_deref() == Some(&e.id), g };
                 let ben = e.ben.clone();
                 e.mesaj(ben, &serde_json::to_vec(&d).unwrap_or_default(), true)
             })
@@ -833,12 +936,42 @@ impl Durum {
         }
     }
 
-    fn iptal_mesaji(&mut self, a: &Arama) -> Option<Giden> {
-        let e = self.ekipler.iter_mut().find(|e| e.id == a.ekip)?;
-        Some(e.cagri(&Cagri::Iptal { z: unix_ms(), c: a.c.clone(), kime: a.uye.clone() }))
+    fn arkaya_gec(&mut self, aralik: Option<Duration>) {
+        if self.arkada.is_some() != aralik.is_some() {
+            self.duyur = true; // geçerlilik süresi değişti
+            self.hosgoru = aralik.is_none().then(|| An::simdi() + HOSGORU);
+            self.ekipler.iter_mut().flat_map(|e| e.canli.values_mut()).for_each(|c| c.teyit = false);
+        }
+        self.arkada = aralik;
     }
 
-    fn yanitla(&mut self, ekip: &str, kime: &str, c: &str, y: Yanit) -> Option<Giden> {
+    fn simdi(&self) -> Simdi {
+        Simdi { ms: unix_ms(), hosgoru: self.hosgoru.is_some_and(|h| An::simdi() < h) }
+    }
+
+    /// Ekrandaki listede birinin çevrimdışı sayılacağı ilk an
+    fn sonraki_bayat(&self, now: An) -> Option<An> {
+        if self.arkada.is_some() {
+            return None;
+        }
+        let simdi = self.simdi();
+        if simdi.hosgoru {
+            return self.hosgoru;
+        }
+        let kalan = |c: &Canli| (c.z + c.gecerli_ms()).checked_sub(simdi.ms).filter(|_| !matches!(c.hal, None | Some(Hal::Yok)));
+        let en_az = self.ekipler.iter().flat_map(|e| e.canli.values()).filter_map(kalan).min()?;
+        Some(now + Duration::from_millis(en_az + 1))
+    }
+
+    fn cagri(&mut self, ekip: &str, c: &Cagri) -> Vec<Giden> {
+        self.ekipler.iter_mut().find(|e| e.id == ekip).map(|e| e.cagri(c)).unwrap_or_default()
+    }
+
+    fn iptal_mesaji(&mut self, a: &Arama) -> Vec<Giden> {
+        self.cagri(&a.ekip, &Cagri::Iptal { z: unix_ms(), c: a.c.clone(), kime: a.uye.clone() })
+    }
+
+    fn yanitla(&mut self, ekip: &str, kime: &str, c: &str, y: Yanit) -> Vec<Giden> {
         if y != Yanit::Caliyor {
             self.eski.retain(|(x, _)| x != c);
             self.eski.push_back((c.into(), y));
@@ -846,8 +979,7 @@ impl Durum {
                 self.eski.pop_front();
             }
         }
-        let e = self.ekipler.iter_mut().find(|e| e.id == ekip)?;
-        Some(e.cagri(&Cagri::Yanit { z: unix_ms(), c: c.into(), kime: kime.into(), y }))
+        self.cagri(ekip, &Cagri::Yanit { z: unix_ms(), c: c.into(), kime: kime.into(), y })
     }
 
     fn cevapsiz(&mut self, ekip: &str, uye: &str) {
@@ -873,7 +1005,7 @@ impl Durum {
     }
 
     fn liste(&self, bagli: bool) -> Vec<EkipDurum> {
-        let simdi = unix_ms();
+        let simdi = self.simdi();
         self.ekipler
             .iter()
             .filter(|e| !e.deneme)
@@ -928,7 +1060,7 @@ impl Ic {
             return;
         }
         let (tur, kimlik) = match sub.split_once('-') {
-            Some((t @ ("g" | "m"), k)) => (t, k),
+            Some((t @ ("g" | "m" | "a"), k)) => (t, k),
             _ => ("", sub),
         };
         let mut olaylar = Vec::new();
@@ -937,10 +1069,15 @@ impl Ic {
             let mut g = self.st.lock().unwrap();
             let st = &mut *g;
             let Some(e) = st.ekipler.iter_mut().find(|e| e.id == ekip) else { return };
-            if kimlik == e.ben || kimlik.len() != 32 {
+            if kimlik.len() != 32 || (kimlik == e.ben) != (tur == "a") {
                 return;
             }
-            let Some(govde) = coz(&e.crypto, &e.konu, sub, kimlik, veri) else { return };
+            let kimden = if tur == "a" { None } else { Some(kimlik) };
+            let Some((kimden, govde)) = coz(&e.crypto, &e.konu, sub, kimden, veri) else { return };
+            let kimlik = kimden.as_str();
+            if kimlik == e.ben {
+                return;
+            }
             match tur {
                 "g" => {
                     if e.k.ayrilan.iter().any(|a| a == kimlik) || (e.canli.len() >= 4 * MAX_UYE && !e.canli.contains_key(kimlik)) {
@@ -957,17 +1094,21 @@ impl Ic {
                     }
                     c.gorsel = gecerli_gorsel(resim).then(|| (format!("{z:x}.{ozet}"), Arc::new(resim.to_vec())));
                 }
-                "m" => {
+                "m" | "a" => {
                     let Ok(c) = serde_json::from_slice::<Cagri>(&govde) else { return };
                     if e.k.uyeler.iter().any(|u| u.id == kimlik) {
                         let ben = e.ben.clone();
                         st.cagri_isle(ekip, kimlik, &ben, c, &mut giden, &mut olaylar);
+                    } else if tur == "a" && matches!(c, Cagri::Cal { .. }) {
+                        st.tazele = true; // biz arkadayken katılmış: durumu gelince bir sonraki çağrısı çalar
                     }
                 }
                 _ => {
                     let Ok(d) = serde_json::from_slice::<Duyuru>(&govde) else { return };
                     let deneme = e.deneme;
-                    uye_isle(e, kimlik, d, &mut olaylar);
+                    if !uye_isle(e, kimlik, d, &mut olaylar) {
+                        return; // öbür sunuculardan gelen kopyalar
+                    }
                     if deneme {
                         olaylar.clear(); // katılırken var olan üyeler "katıldı" sayılmaz
                     }
@@ -978,24 +1119,46 @@ impl Ic {
         for o in olaylar {
             (self.olay)(o);
         }
+        self.uyandir();
+    }
+
+    /// Telefon uyandı: zamanı gelen (ya da yaklaşan) işler şimdi yapılsın.
+    fn nabiz(&self) {
+        self.st.lock().unwrap().nabiz = true;
+        self.uyandir();
+    }
+
+    /// Döngü beklemeden yeniden baksın.
+    fn uyandir(&self) {
+        self.st.lock().unwrap().bak = true;
         self.cv.notify_all();
     }
 
+    /// Zamanı gelen işleri yapar, bir sonrakine (ya da `uyandir`a) dek bekler.
     fn dongu(&self) {
-        let mut son_duyuru = Instant::now() - HER;
+        let mut son_duyuru = An::SIFIR;
+        // Bütün duyuruların en son dinlendiği an
+        let mut son_tazele: Option<An> = None;
+        let mut tazeleniyor: Option<An> = None;
         let mut bagliydi = 0;
         while self.calisiyor.load(Ordering::SeqCst) {
-            let bagli = self.sinyal.lock().unwrap().as_ref().map_or(0, |s| s.connected());
+            let sinyal = self.sinyal.lock().unwrap().clone();
+            let bagli = sinyal.as_ref().map_or(0, |s| s.connected());
             let mut giden = Vec::new();
             let mut olaylar = Vec::new();
-            let hizli;
+            let (dinle, hepsi, iste, birak);
+            let mut vade: Vec<An> = Vec::new();
             {
                 let mut g = self.st.lock().unwrap();
                 let st = &mut *g;
-                let now = Instant::now();
+                st.bak = false;
+                let nabiz = std::mem::take(&mut st.nabiz);
+                let now = An::simdi();
+                let her = st.arkada.unwrap_or(HER);
                 if bagli > 0 {
-                    // Yeni bağlanan sunucuda duyurumuz yok: hepsini yeniden gönder.
-                    if st.duyur || bagli > bagliydi || now - son_duyuru >= HER {
+                    let gecen = now - son_duyuru;
+                    // Yeni bağlanan sunucuda duyurumuz yok: hepsini yeniden gönder. Nabızda biraz erken de olsa gider.
+                    if st.duyur || bagli > bagliydi || gecen >= her || (nabiz && gecen + her / 4 >= her) {
                         son_duyuru = now;
                         st.duyur = false;
                         giden.extend(st.duyurular(None));
@@ -1004,41 +1167,75 @@ impl Ic {
                         st.gorsel_duyur = false;
                         giden.extend(st.gorsel_duyurulari());
                     }
+                    // Arkadayken nabız beklenir; bu yalnızca yedektir.
+                    vade.push(son_duyuru + her + if st.arkada.is_some() { her / 8 } else { Duration::ZERO });
                 }
                 bagliydi = bagli;
+
+                // Telefon arkadayken bilinmeyen üyeler: ekransız başladıysak ya da biri çaldırdıysa hemen, yoksa seyrek
+                if bagli > 0 && st.arkada.is_none() {
+                    son_tazele = Some(now);
+                }
+                let gecen = son_tazele.map_or(TAZELE, |t| now - t);
+                iste = st.arkada.is_some()
+                    && bagli > 0
+                    && (son_tazele.is_none() || (st.tazele && gecen >= HOSGORU) || (nabiz && gecen >= TAZELE));
+                st.tazele = false;
+                birak = tazeleniyor.is_some_and(|t| now >= t);
+                if iste {
+                    son_tazele = Some(now);
+                    tazeleniyor = Some(now + HOSGORU);
+                } else if birak {
+                    tazeleniyor = None;
+                }
+                vade.extend(tazeleniyor);
+                dinle = st.ekipler.iter().flat_map(|e| e.konular(st.arkada.is_some())).collect::<Vec<_>>();
+                hepsi = st.ekipler.iter().flat_map(|e| e.konular(false)).collect::<Vec<_>>();
+
                 st.aramalari_yurut(now, &mut giden);
+                vade.extend(st.aramalar.iter().map(|a| a.bitti.map_or(a.son + CAL_ARA, |b| b + SONUC_SURE)));
                 if let Some(g) = st.gelen.take_if(|g| now - g.son > CAL_SUS || now - g.bas > CAL_SURE + CAL_SUS) {
                     st.cevapsiz(&g.ekip, &g.uye);
                     olaylar.extend([Olay::CalanBitti { cevapsiz: true }, Olay::Kaydet]);
                 }
+                vade.extend(st.gelen.as_ref().map(|g| (g.son + CAL_SUS).min(g.bas + CAL_SURE + CAL_SUS) + Duration::from_millis(1)));
                 let ozet = serde_json::to_vec(&st.liste(bagli > 0)).unwrap_or_default();
                 if ozet != st.ozet {
                     st.ozet = ozet;
                     olaylar.push(Olay::Liste);
                 }
-                hizli = !st.aramalar.is_empty() || st.gelen.is_some() || (bagli == 0 && st.duyur);
+                vade.extend(st.sonraki_bayat(now));
+            }
+            if let Some(s) = &sinyal {
+                s.dinle(dinle);
+                if iste || birak {
+                    s.yeniden_iste(&hepsi, birak);
+                }
             }
             self.yolla(giden);
             for o in olaylar {
                 (self.olay)(o);
             }
             let g = self.st.lock().unwrap();
-            if !g.duyur || bagli == 0 {
-                let _ = self.cv.wait_timeout(g, Duration::from_millis(if hizli { 250 } else { 2000 }));
+            if !g.bak && self.calisiyor.load(Ordering::SeqCst) {
+                let _g = match vade.iter().min() {
+                    Some(v) => self.cv.wait_timeout(g, *v - An::simdi()).unwrap().0,
+                    None => self.cv.wait(g).unwrap(),
+                };
             }
         }
     }
 }
 
-/// Üyenin duyurusu: yeni üye eklenir, ayrılan çıkarılır, adı ve durumu güncellenir.
-fn uye_isle(e: &mut Ekip, kimlik: &str, d: Duyuru, olaylar: &mut Vec<Olay>) {
+/// Üyenin duyurusu: yeni üye eklenir, ayrılan çıkarılır, adı ve durumu güncellenir. Yeni bir şey yoksa yanlış döner.
+fn uye_isle(e: &mut Ekip, kimlik: &str, d: Duyuru, olaylar: &mut Vec<Olay>) -> bool {
     if e.k.ayrilan.iter().any(|a| a == kimlik) {
-        return;
+        return false;
     }
     let ekip = e.k.ad.clone();
     let var = e.k.uyeler.iter().position(|u| u.id == kimlik);
     if d.z > unix_ms() + TAZE_MS {
-        return; // geleceğe ait duyuru sonrakileri engellerdi
+        return false; // geleceğe ait duyuru sonrakileri engellerdi
     }
     if d.hal == Hal::Ayrildi {
         e.canli.remove(kimlik);
@@ -1051,7 +1248,7 @@ fn uye_isle(e: &mut Ekip, kimlik: &str, d: Duyuru, olaylar: &mut Vec<Olay>) {
             olaylar.push(Olay::Ayrildi { ekip, ad });
         }
         olaylar.push(Olay::Kaydet);
-        return;
+        return true;
     }
     let ad = match clip_name(&d.ad, 40) {
         a if a.is_empty() => "Misafir".to_string(),
@@ -1059,7 +1256,7 @@ fn uye_isle(e: &mut Ekip, kimlik: &str, d: Duyuru, olaylar: &mut Vec<Olay>) {
     };
     match var {
         // Aynı anda katılanlar sınırı az aşabilir; yine de sınırsız büyümez.
-        None if e.k.uyeler.len() >= 2 * MAX_UYE => return,
+        None if e.k.uyeler.len() >= 2 * MAX_UYE => return false,
         None => {
             e.k.uyeler.push(Uye { id: kimlik.into(), ad: ad.clone() });
             olaylar.extend([Olay::Katildi { ekip, ad: ad.clone() }, Olay::Kaydet]);
@@ -1067,15 +1264,20 @@ fn uye_isle(e: &mut Ekip, kimlik: &str, d: Duyuru, olaylar: &mut Vec<Olay>) {
         Some(_) => {}
     }
     let c = e.canli.entry(kimlik.into()).or_default();
-    // Bağlantıyı kesip yeniden kurunca aynı kalıcı duyuru yine gelir: durumu o zaman yeniden öğreniriz.
-    if d.z < c.z || (d.z == c.z && c.hal.is_some()) {
-        return;
+    if d.z < c.z {
+        return var.is_none();
     }
-    (c.z, c.hal, c.oda) = (d.z, Some(d.hal), d.oda);
+    let teyitli = std::mem::replace(&mut c.teyit, true);
+    // Bağlantıyı kesip yeniden kurunca aynı kalıcı duyuru yine gelir: durumu o zaman yeniden öğreniriz.
+    if d.z == c.z && c.hal.is_some() {
+        return var.is_none() || !teyitli;
+    }
+    (c.z, c.hal, c.oda, c.g) = (d.z, Some(d.hal), d.oda, d.g);
     if let Some(u) = e.k.uyeler.iter_mut().find(|u| u.id == kimlik && u.ad != ad) {
         u.ad = ad;
         olaylar.push(Olay::Kaydet);
     }
+    true
 }
 
 impl Durum {
@@ -1084,7 +1286,7 @@ impl Durum {
         if kime != ben || unix_ms().abs_diff(*z) > TAZE_MS {
             return;
         }
-        let now = Instant::now();
+        let now = An::simdi();
         match c {
             Cagri::Cal { c, .. } => {
                 if c.len() > 32 {
@@ -1153,7 +1355,7 @@ impl Durum {
         }
     }
 
-    fn aramalari_yurut(&mut self, now: Instant, giden: &mut Vec<Giden>) {
+    fn aramalari_yurut(&mut self, now: An, giden: &mut Vec<Giden>) {
         let mut aramalar = std::mem::take(&mut self.aramalar);
         for a in &mut aramalar {
             if a.bitti.is_some() {
@@ -1165,9 +1367,7 @@ impl Durum {
                 giden.extend(self.iptal_mesaji(a));
             } else if now - a.son >= CAL_ARA {
                 a.son = now;
-                if let Some(e) = self.ekipler.iter_mut().find(|e| e.id == a.ekip) {
-                    giden.push(e.cagri(&Cagri::Cal { z: unix_ms(), c: a.c.clone(), kime: a.uye.clone() }));
-                }
+                giden.extend(self.cagri(&a.ekip, &Cagri::Cal { z: unix_ms(), c: a.c.clone(), kime: a.uye.clone() }));
             }
         }
         aramalar.retain(|a| a.bitti.is_none_or(|b| now - b < SONUC_SURE));
@@ -1221,7 +1421,7 @@ mod tests {
             self.st().duyurular(hal).remove(0)
         }
         fn cagri(&self, c: Cagri) -> Giden {
-            self.st().ekipler[0].cagri(&c)
+            self.st().ekipler[0].cagri(&c).remove(0)
         }
     }
 
@@ -1247,11 +1447,13 @@ mod tests {
         let (mut x, y, mut baska) = (ekip(a), ekip(a), ekip(random_bytes::<32>()));
         let sub = x.ben.clone();
         let g = x.mesaj(sub.clone(), b"{}", true);
-        assert_eq!(coz(&y.crypto, &y.konu, &sub, &sub, &g.veri).as_deref(), Some(&b"{}"[..]));
-        assert_eq!(coz(&y.crypto, &y.konu, &format!("m-{sub}"), &sub, &g.veri), None, "başka konuda yinelendi");
-        assert_eq!(coz(&y.crypto, &y.konu, &y.ben, &y.ben, &g.veri), None, "başkasının kimliği");
+        assert_eq!(coz(&y.crypto, &y.konu, &sub, Some(&sub), &g.veri), Some((sub.clone(), b"{}".to_vec())));
+        assert_eq!(coz(&y.crypto, &y.konu, &sub, None, &g.veri).unwrap().0, sub, "imzalayan");
+        assert_eq!(coz(&y.crypto, &y.konu, &format!("m-{sub}"), Some(&sub), &g.veri), None, "başka konuda yinelendi");
+        assert_eq!(coz(&y.crypto, &y.konu, &format!("a-{}", y.ben), None, &g.veri), None, "başka konuda yinelendi");
+        assert_eq!(coz(&y.crypto, &y.konu, &y.ben, Some(&y.ben), &g.veri), None, "başkasının kimliği");
         let g2 = baska.mesaj(sub.clone(), b"{}", true);
-        assert_eq!(coz(&y.crypto, &y.konu, &sub, &sub, &g2.veri), None, "başka ekip");
+        assert_eq!(coz(&y.crypto, &y.konu, &sub, Some(&sub), &g2.veri), None, "başka ekip");
     }
 
     #[test]
@@ -1309,28 +1511,140 @@ mod tests {
         assert!(y.st().gelen.is_none());
     }
 
+    /// Durumun geçerlilik süresi: eski sürümün duyurusu 150 sn, telefonunki söylediği kadar yaşar.
+    #[test]
+    fn gecerlilik() {
+        let a = random_bytes::<32>();
+        let (x, y) = (Sahte::yeni(a, "Ayla"), Sahte::yeni(a, "Barış"));
+        let duyuru = |yas_sn: u64, g: u32| {
+            let d = Duyuru { z: unix_ms() - yas_sn * 1000, ad: "Barış".into(), hal: Hal::Acik, oda: false, g };
+            let mut st = y.st();
+            let ben = st.ekipler[0].ben.clone();
+            st.ekipler[0].mesaj(ben, &serde_json::to_vec(&d).unwrap(), true)
+        };
+        let duyur = |yas_sn: u64, g: u32| {
+            x.st().ekipler[0].canli.clear();
+            x.al(&duyuru(yas_sn, g));
+            let st = x.st();
+            (st.liste(true)[0].uyeler[1].hal, st.ekipler[0].eski_surum(unix_ms()))
+        };
+        assert_eq!(duyur(100, 0), (Hal::Acik, true));
+        assert_eq!(duyur(200, 0), (Hal::Yok, true));
+        assert_eq!(duyur(200, 540), (Hal::Acik, false));
+        assert_eq!(duyur(600, 540), (Hal::Yok, false));
+        assert_eq!(duyur(1000, u32::MAX), (Hal::Yok, false), "süre sınırsız olamaz");
+        assert_eq!(duyur(15 * 86_400, 0), (Hal::Yok, false), "çoktandır görünmeyenin sürümü önemsiz");
+        // Eski sürümün gönderdiği biçim
+        let d: Duyuru = serde_json::from_str(r#"{"z":5,"ad":"X","hal":"acik","oda":false}"#).unwrap();
+        assert_eq!(d.g, 0);
+        // Arkadaki telefon ne kadar geçerli olduğunu söyler
+        y.st().arkada = Some(Duration::from_secs(240));
+        x.st().ekipler[0].canli.clear();
+        x.al(&y.duyuru(None));
+        assert_eq!(x.st().ekipler[0].canli.values().next().unwrap().g, 540);
+        // Ekranda biri bayatlayınca döngü kendiliğinden bakar; arkadayken bakmaz
+        let kalan = x.st().sonraki_bayat(An::simdi()).unwrap() - An::simdi();
+        assert!(kalan > Duration::from_secs(530) && kalan <= Duration::from_secs(541), "{kalan:?}");
+        x.st().arkada = Some(Duration::from_secs(120));
+        assert_eq!(x.st().sonraki_bayat(An::simdi()), None);
+        // Ekrana dönünce bayat durum, üyenin duyurusu yeniden gelene dek gösterilir
+        let hal = || x.st().liste(true)[0].uyeler[1].hal;
+        let eski = duyuru(200, 0);
+        x.st().ekipler[0].canli.clear();
+        x.al(&eski);
+        assert_eq!(hal(), Hal::Yok);
+        x.st().arkaya_gec(None);
+        assert_eq!(hal(), Hal::Acik);
+        x.al(&eski);
+        assert_eq!(hal(), Hal::Yok);
+    }
+
+    fn kisi(ad: &str) -> Ekipler {
+        let e = Ekipler::new(vec![], Arc::new(|_| {}));
+        e.ben(ad, false);
+        e.baglan();
+        e
+    }
+
+    fn bekle(ad: &str, f: &dyn Fn() -> bool) {
+        let t = An::simdi();
+        while !f() {
+            assert!(t.gecen() < Duration::from_secs(20), "{ad}");
+            thread::sleep(Duration::from_millis(20));
+        }
+        println!("{ad}: {:?}", t.gecen());
+    }
+
+    fn hal(e: &Ekipler, ad: &str) -> Option<Hal> {
+        e.liste().first()?.uyeler.iter().find(|u| u.ad == ad && !u.ben).map(|u| u.hal)
+    }
+
+    /// Yerel sunucularla: arkada bekleyen telefon durum duyurularını dinlemez, yine de aranabilir; arkadayken katılan
+    /// yeni üye de onu çaldırabilir; durumunu nabızda yeniler; ekrana dönünce herkesi yeniden görür.
+    #[test]
+    fn arkada_bekleyen_telefon() {
+        let sunucular = crate::signal::sahte::baslat();
+        let (tel, pc) = (kisi("Telefon"), kisi("Bilgisayar"));
+        let id = tel.kur("Yerel").unwrap();
+        let kod = tel.kod(&id).unwrap();
+        bekle("telefon bağlandı", &|| tel.bagli() == 3);
+        pc.katil(&kod).unwrap();
+        bekle("görüştüler", &|| hal(&tel, "Bilgisayar") == Some(Hal::Acik) && hal(&pc, "Telefon") == Some(Hal::Acik));
+        assert_eq!(tel.en_uzun_aralik(), None, "ikisi de yeni sürüm");
+        let (konu, tel_id, pc_id) = {
+            let st = tel.ic.st.lock().unwrap();
+            (st.ekipler[0].konu.clone(), st.ekipler[0].ben.clone(), st.ekipler[0].k.uyeler[0].id.clone())
+        };
+        let durum_dinleyen = || sunucular.iter().map(|s| s.dinleyen(&format!("{konu}/{pc_id}"))).sum::<usize>();
+        assert_eq!(durum_dinleyen(), 6);
+
+        tel.arkada(Some(Duration::from_secs(240)));
+        bekle("durumlar bırakıldı", &|| durum_dinleyen() == 3);
+        bekle("süresini söyledi", &|| pc.ic.st.lock().unwrap().ekipler[0].canli[&tel_id].g == 540);
+        // Bildiği üye çaldırır, telefon reddeder
+        assert_eq!(pc.cal(&id, None), Ok(1));
+        bekle("telefon çalıyor", &|| tel.gelen().is_some_and(|g| g.ad == "Bilgisayar"));
+        assert!(tel.calisiyor());
+        tel.yanitla(&tel.gelen().unwrap().cagri, false);
+        bekle("reddedildi", &|| pc.liste()[0].uyeler[1].arama == Some(AramaDurum::Red));
+        // Arkadayken katılan biri: telefon onu ilk çağrısından tanır, sonraki yinelemede çalar
+        let yeni = kisi("Yeni");
+        yeni.katil(&kod).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(hal(&tel, "Yeni"), None, "arkadayken durum duyurusu geldi");
+        tel.ic.st.lock().unwrap().tazele = false;
+        assert_eq!(yeni.cal(&id, Some(&tel_id)), Ok(1));
+        bekle("yeni üye çaldırdı", &|| tel.gelen().is_some_and(|g| g.ad == "Yeni"));
+        yeni.iptal(None);
+        bekle("sustu", &|| tel.gelen().is_none());
+        assert_eq!(tel.liste()[0].cevapsiz.len(), 1);
+        // Nabız vakti gelmediyse durum yenilenmez, geldiyse yenilenir
+        let z = || pc.ic.st.lock().unwrap().ekipler[0].canli[&tel_id].z;
+        let once = z();
+        tel.ic.nabiz();
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(z(), once);
+        tel.arkada(Some(Duration::from_millis(400)));
+        tel.ic.nabiz();
+        bekle("nabızda yenilendi", &|| z() > once);
+        // Ekrana dönünce
+        pc.ben("Bilgisayar", true);
+        tel.arkada(None);
+        bekle("durumlar geldi", &|| hal(&tel, "Bilgisayar") == Some(Hal::Rahatsiz) && hal(&tel, "Yeni") == Some(Hal::Acik));
+        assert_eq!(durum_dinleyen(), 9);
+        tel.kes();
+        bekle("çevrimdışı", &|| hal(&pc, "Telefon") == Some(Hal::Yok));
+        assert!(tel.bekliyor() && !kisi("Ekipsiz").bekliyor());
+        for e in [tel, pc, yeni] {
+            e.stop();
+        }
+    }
+
     /// Gerçek sunucularla: kur, katıl, gör, çaldır, aç, reddet, çevrimdışı ol. İnternet gerekir.
     #[test]
     #[ignore]
     fn gercek_ekip() {
-        let kisi = |ad: &str| {
-            let o = Arc::new(Mutex::new(Vec::<Olay>::new()));
-            let o2 = o.clone();
-            let e = Ekipler::new(vec![], Arc::new(move |x| o2.lock().unwrap().push(x)));
-            e.ben(ad, false);
-            e.baglan();
-            (e, o)
-        };
-        let bekle = |ad: &str, f: &dyn Fn() -> bool| {
-            let t = Instant::now();
-            while !f() {
-                assert!(t.elapsed() < Duration::from_secs(20), "{ad}");
-                thread::sleep(Duration::from_millis(50));
-            }
-            println!("{ad}: {:?}", t.elapsed());
-        };
-        let (a, _) = kisi("Ayla");
-        let (b, _) = kisi("Barış");
+        let (a, b) = (kisi("Ayla"), kisi("Barış"));
         let id = a.kur("Deneme Ekibi").unwrap();
         bekle("A bağlandı", &|| a.bagli() > 0);
         assert_eq!(b.katil(&a.kod(&id).unwrap()).unwrap(), id);

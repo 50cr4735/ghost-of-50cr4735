@@ -62,7 +62,7 @@ Beatrice-2-Stimmen funktionieren, und du kannst Bildschirme ansehen, die Compute
 - *Bildschirm aufnehmen* steht unter dem Teilen-Knopf. Für ein Bildschirmfoto öffne im Gespräch die Benachrichtigungen und tippe in der Gesprächsbenachrichtigung auf *Bildschirmfoto*. GOS fragt dann, ob es in den Chat gesendet werden soll; Gesendetes bleibt auch in `Download/Ghost of 50cr4735/Kayıtlar` (nicht im Ghost-Modus).
 - RVC-Stimmen gibt es auf dem Handy nicht.
 - Damit du erreichbar bist, bleibt GOS im Hintergrund verbunden; Android zeigt dafür eine stumme Benachrichtigung (abschaltbar in *⚙ Einstellungen*). Nach einem Neustart des Handys
-  verbindet sich GOS von selbst, sobald du es entsperrst (*Beim Einschalten des Telefons starten*); manche Handys verlangen dafür zusätzlich die Erlaubnis *Autostart* in den Android-Einstellungen. Kommen Anrufe verspätet an, hebe in den Einstellungen die Akku-Beschränkung auf.
+  verbindet sich GOS von selbst, sobald du es entsperrst (*Beim Einschalten des Telefons starten*); manche Handys verlangen dafür zusätzlich die Erlaubnis *Autostart* in den Android-Einstellungen. Beim ersten Öffnen bittet GOS dich, die Akku-Beschränkung von Android aufzuheben. Erlaube es: Anrufe kommen dann pünktlich an, und GOS braucht weniger Akku, weil das Handy beim Warten schlafen kann. (Später geht das auch in den Einstellungen mit *Akku-Beschränkung aufheben*.)
 - Empfangene Dateien liegen in `Download/Ghost of 50cr4735`. Updates werden wie am Computer anhand der Signatur des Entwicklers geprüft, danach bittet Android dich, die Installation zu bestätigen.
 - Beim Deinstallieren werden deine Daten gelöscht; exportiere sie vorher in *⚙ Einstellungen*.
 
@@ -766,6 +766,7 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/portre.rs`: Bilder der Personen im Anruf (Ankündigung, Anforderung der Teile, Prüfung)
 - `src/room.rs`: Räume: Schlüsselableitung, Treffen, Prüfung „Raum voll“, Adressankündigungen
 - `src/signal.rs`: ein kleiner, selbst geschriebener MQTT-3.1.1-Client (Treffen; verbindet sich gleichzeitig mit drei Servern)
+- `src/saat.rs`: die Uhr fürs Warten; sie läuft weiter, während das Gerät schläft
 - `src/ekip.rs`: Teams: Einladungscodes, signierte Mitgliederliste und Online-Status, Anrufen
 - `src/hat.rs`: direkte Anrufe: GOS-IDs, verschlüsselte Klingelnachrichten, Anrufliste
 - `src/kasa.rs`: die verschlüsselte Datendatei, Export und Import, überschreibendes Löschen
@@ -779,7 +780,7 @@ geteilt werden.) Alte Versionen ignorieren Typen, die sie nicht kennen.
 - `src/main.rs`: die Kommandozeilenversion
 - `gui/`: die Tauri-App (`src/lib.rs` Befehle, `src/guncelle.rs` Aktualisierung, `src/sponsor.rs` signierte Sponsorenliste, `src/ekip.rs` Anruffenster, `src/veri.rs` die Datendatei des Nutzers, `src/gecmis.rs` Aufzeichnen des Chatverlaufs, `src/otobaslat.rs` Start mit Windows, `src/yayin.rs` Befehle der
   Bildschirmfreigabe, `src/anlik.rs` Tastenkürzel für Bildschirmfotos und Aufnahmen, `ui/` HTML/CSS/JS; `ui/izle.*` das Zuschauerfenster, `ui/i18n.js` Übersetzungen)
-- `gui/android/`: das Android-Projekt: Kotlin-Seite (`Kopru.kt` Brücke zu Rust, Hintergrunddienst, Benachrichtigungen, Anrufbildschirm, Audioausgabe, Bildschirmaufnahme), das Gegenstück ist `gui/src/android.rs`; `derle.sh` baut das APK
+- `gui/android/`: das Android-Projekt: Kotlin-Seite (`Kopru.kt` Brücke zu Rust, Hintergrunddienst, Benachrichtigungen, Anrufbildschirm, Audioausgabe, Bildschirmaufnahme, Zuschaueransicht `Goruntu.kt`, der Puls `Nabiz.kt`, der das Handy beim Warten schlafen lässt), das Gegenstück ist `gui/src/android.rs` (für die Zuschaueransicht `gui/src/sahne_android.rs`); `derle.sh` baut das APK
 - `src/audio.rs`: Mikrofon/Lautsprecher (cpal, WASAPI), Mono-Mikrofon, Stereo-Ausgabe
 - `src/codec.rs`: Einstellungen des Opus-Encoders/-Decoders
 - `src/jitter.rs`: adaptiver Jitter-Puffer, Wiederherstellung aus der Redundanz
@@ -827,7 +828,7 @@ langsamer werden.
   abgeschaltet, ist nur der Raummodus betroffen.
 - Auch Teams brauchen TCP 1883. Du kannst nur angerufen werden, solange GOS läuft (das Symbol im Infobereich genügt). Jeder
   mit dem Einladungscode kann dem Team beitreten, und Mitglieder lassen sich noch nicht entfernen: Gerät ein Code in falsche
-  Hände, gründe ein neues Team. Verliert ein Computer Strom oder Verbindung, erscheint er noch bis zu 2,5 Minuten online.
+  Hände, gründe ein neues Team. Verliert ein Computer Strom oder Verbindung, erscheint er noch bis zu 2,5 Minuten online (ein Handy, das im Hintergrund wartet: bis zu 9 Minuten).
   Spiele im exklusiven Vollbild können das Anruffenster verdecken; den Klingelton hörst du trotzdem.
 - **Die eingebaute PLC und FEC von `unsafe-libopus`** (eine automatische C-nach-Rust-Übersetzung von libopus) **sind
   fehlerhaft**: Bei einem verlorenen Frame trieben sie das Signal auf Vollaussteuerung und verursachten Knacken im

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
@@ -21,6 +22,12 @@ fun kenarBoslugu(v: View) {
     }
 }
 
+/** wry kapanan ekranın sayfasını yok etmez: arka plan hizmeti yaşadıkça tarayıcı süreciyle birlikte bellekte kalırdı. */
+fun sayfayiYokEt(s: WebView) {
+    (s.parent as? ViewGroup)?.removeView(s)
+    s.destroy()
+}
+
 class MainActivity : TauriActivity() {
     private lateinit var izinler: ActivityResultLauncher<String>
     private lateinit var secici: ActivityResultLauncher<Intent>
@@ -29,6 +36,8 @@ class MainActivity : TauriActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
         Kopru.hazirla(this)
+        Kopru.cagriyla(intent.hasExtra("cagri"))
+        niyet(intent) // yanıt, sayfanın yüklenmesini beklemeden gitsin
         izinler = registerForActivityResult(ActivityResultContracts.RequestPermission()) { v -> bekleyenIzin.also { bekleyenIzin = null }?.invoke(v) }
         secici = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
             bekleyenSonuc.also { bekleyenSonuc = null }?.invoke(if (r.resultCode == RESULT_OK) r.data else null)
@@ -39,7 +48,6 @@ class MainActivity : TauriActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = geri()
         })
-        niyet(intent)
     }
 
     override fun onWebViewCreate(webView: WebView) {
@@ -84,6 +92,8 @@ class MainActivity : TauriActivity() {
     override fun onDestroy() {
         if (Kopru.ana === this) Kopru.ana = null
         super.onDestroy()
+        sayfa?.let(::sayfayiYokEt)
+        sayfa = null
     }
 
     fun izinIste(izin: String, son: (Boolean?) -> Unit) {

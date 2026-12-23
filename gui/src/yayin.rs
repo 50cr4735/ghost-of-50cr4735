@@ -3,8 +3,8 @@
 //! Yayıncı: ekran → donanım H.264, HEVC ya da AV1 (yayıncının seçimi) → yalnızca izleyenlere. İzleyici: her yayın ayrı bir pencerede
 //! (`yayin-<kimlik>`) açılır. Windows'ta o pencere ekran kartı açık ayrı bir WebView2 ortamında çalışır ve kareleri
 //! WebCodecs ile donanımda çözer; kareler sayfaya paylaşılan bellekten verilir (`halka`), eski WebView2'de sayfa
-//! onları `yayin_kare` ile ister. Linux'ta kareleri `sahne` çözer ve sayfanın altına çizer. Kendi yayınımız da aynı
-//! pencerede açılır (kimlik bizimki): kareler kodlayıcıdan doğrudan gelir, ağa uğramaz.
+//! onları `yayin_kare` ile ister. Linux'ta ve Android'de kareler `sahne` ile çözülüp sayfanın altında gösterilir. Kendi
+//! yayınımız da aynı pencerede açılır (kimlik bizimki): kareler kodlayıcıdan doğrudan gelir, ağa uğramaz.
 
 use crate::{blocking, AppState};
 use mokoko::engine::Engine;
@@ -90,11 +90,11 @@ impl Kuyruk {
         self.cv.notify_all();
     }
 
-    /// Bekleyen kareler (yoksa 250 ms'ye kadar beklenir) ve yayıncıdan anahtar kare istenmesi gerekip gerekmediği
-    pub fn al(&self) -> (VecDeque<EncodedFrame>, bool) {
+    /// Bekleyen kareler (yoksa en çok `sure` beklenir) ve yayıncıdan anahtar kare istenmesi gerekip gerekmediği
+    pub fn al(&self, sure: Duration) -> (VecDeque<EncodedFrame>, bool) {
         let mut q = self.q.lock().unwrap();
-        if q.frames.is_empty() {
-            q = self.cv.wait_timeout(q, Duration::from_millis(250)).unwrap().0;
+        if q.frames.is_empty() && !sure.is_zero() {
+            q = self.cv.wait_timeout(q, sure).unwrap().0;
         }
         q.bytes = 0;
         (std::mem::take(&mut q.frames), std::mem::take(&mut q.key_req))
@@ -142,7 +142,7 @@ impl Alici {
 pub struct Izleme {
     rx: Alici,
     kuyruk: Arc<Kuyruk>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     sahne: Arc<crate::sahne::Sahne>,
 }
 
@@ -591,14 +591,17 @@ fn from_label(label: &str) -> Result<u64, String> {
 pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow, hevc: bool, av1: Option<bool>) -> Result<IzlemeBilgi, String> {
     let from = from_label(window.label())?;
     blocking(move || {
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
         let cozer = Cozebilen { hevc, av1: av1.unwrap_or(false) };
+        #[cfg(not(windows))]
+        let _ = (hevc, av1);
         #[cfg(target_os = "linux")]
         let cozer = {
-            let _ = (hevc, av1);
             use mokoko::video::cozucu::cozulebilir;
             Cozebilen { hevc: cozulebilir(Bicim::Hevc), av1: cozulebilir(Bicim::Av1) }
         };
+        #[cfg(target_os = "android")]
+        let cozer = crate::android::cozebilen();
         // Ana iş parçacığını bekler: kilitten önce
         #[cfg(windows)]
         let halka = crate::halka::Halka::kur(&window);
@@ -606,7 +609,7 @@ pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow, hevc: bool
         let halka_var = halka.is_some();
         #[cfg(not(windows))]
         let halka_var = false;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         let sahne = crate::sahne::Sahne::kur(&window)?;
         let st = app.state::<AppState>();
         let mut y = st.yayin.lock().unwrap();
@@ -620,7 +623,7 @@ pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow, hevc: bool
             #[cfg(windows)]
             halka,
         });
-        // Kuyruğu izleme tutar: pencere kapanınca kareler bırakılır (Linux'ta çözücü de onunla biter).
+        // Kuyruğu izleme tutar: pencere kapanınca kareler bırakılır (Linux ve Android'de çözücü de onunla biter).
         let k = Arc::downgrade(&kuyruk);
         let sink = Box::new(move |f: EncodedFrame| {
             if let Some(k) = k.upgrade() {
@@ -638,12 +641,21 @@ pub async fn yayin_izle(app: AppHandle, window: tauri::WebviewWindow, hevc: bool
         };
         #[cfg(target_os = "linux")]
         crate::sahne::baslat(sahne.clone(), Arc::downgrade(&kuyruk), rx.clone(), info.clone());
+        #[cfg(target_os = "android")]
+        {
+            let (hub, a) = (hub.clone(), rx.clone());
+            let bilgi = move || match &a {
+                Alici::Ben(o) => Some(o.info()),
+                Alici::Ag(_) => hub.stream_of(from),
+            };
+            crate::sahne::baslat(sahne.clone(), Arc::downgrade(&kuyruk), rx.clone(), bilgi);
+        }
         y.izlemeler.insert(
             from,
             Izleme {
                 rx,
                 kuyruk,
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "android"))]
                 sahne,
             },
         );
@@ -670,9 +682,23 @@ pub struct IzlenenBilgi {
     yukseklik: u16,
     fps: u8,
     ses: bool,
-    /// Linux: çözücünün durumu ve ölçümler
-    #[cfg(target_os = "linux")]
-    cozum: Option<crate::sahne::Cozum>,
+    /// Linux, Android: çözücünün durumu ve ölçümler
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    cozum: Option<Cozum>,
+}
+
+/// Kareleri arka uç çözerken (`sahne`: Linux, Android) sayfanın saniyede bir sorduğu ölçümler
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[derive(Clone, Default, Serialize)]
+pub struct Cozum {
+    pub kare: u32,
+    pub bayt: u64,
+    /// "H.264", "HEVC" ya da "AV1" (henüz görüntü gelmediyse boş)
+    pub bicim: &'static str,
+    /// Ekran kartında çözülüyor
+    pub kart: bool,
+    /// Bu biçimi çözebilen çözücü yok: "h264", "hevc" ya da "av1"
+    pub yok: Option<&'static str>,
 }
 
 /// İzlenen yayının durumu, güncel kare hızı ve sesi (yayıncı yayını yeni ayarlarla yeniden başlatmış olabilir).
@@ -688,7 +714,7 @@ pub async fn yayin_bilgi(app: AppHandle, window: tauri::WebviewWindow) -> Result
         yukseklik: i.as_ref().map_or(0, |i| i.height),
         fps: i.as_ref().map_or(0, |i| i.fps),
         ses: i.is_some_and(|i| i.audio),
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         cozum: y.izlemeler.get(&from).map(|i| i.sahne.olcum()),
     };
     let (Some(hub), true) = (&y.hub, y.izlemeler.contains_key(&from)) else { return Ok(bilgi("bitti", None)) };
@@ -710,7 +736,7 @@ pub async fn yayin_kare(app: AppHandle, window: tauri::WebviewWindow) -> Result<
             let y = st.yayin.lock().unwrap();
             y.izlemeler.get(&from).map(|i| (i.kuyruk.clone(), i.rx.clone())).ok_or("Yayın izlenmiyor")?
         };
-        let (frames, key_req) = kuyruk.al();
+        let (frames, key_req) = kuyruk.al(Duration::from_millis(250));
         if key_req {
             rx.anahtar();
         }
@@ -737,6 +763,15 @@ pub async fn yayin_gizli(app: AppHandle, window: tauri::WebviewWindow, gizli: bo
     Ok(())
 }
 
+/// İzleme ekranının görüntü yüzeyi hazır (uygulamaya dönüldü): çözmeye anahtar kareden başlanır.
+#[cfg(target_os = "android")]
+pub fn yuzey_hazir(app: &AppHandle) {
+    for i in app.state::<AppState>().yayin.lock().unwrap().izlemeler.values() {
+        i.kuyruk.anahtar_bekle();
+        i.rx.anahtar();
+    }
+}
+
 /// Çözücü hata verdi ya da geride kaldı: anahtar kareden yeniden başla.
 #[tauri::command]
 pub async fn yayin_anahtar(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
@@ -750,8 +785,8 @@ pub async fn yayin_anahtar(app: AppHandle, window: tauri::WebviewWindow) -> Resu
     Ok(())
 }
 
-/// Linux: sayfanın görüntünün üstünde çizilecek bölümü (yukarıdan nokta; -1: tamamı, 0: hiç). Diğer sistemlerde
-/// görüntüyü sayfa çizer.
+/// Linux: sayfanın görüntünün üstünde çizilecek bölümü (yukarıdan nokta; -1: tamamı, 0: hiç). Windows'ta görüntüyü
+/// sayfa çizer, Android'de ikisini sistem birleştirir.
 #[tauri::command]
 pub async fn yayin_ust(app: AppHandle, window: tauri::WebviewWindow, boy: i32) -> Result<(), String> {
     #[cfg(target_os = "linux")]

@@ -52,13 +52,18 @@ pub const KIND_STREAM_AUDIO: u8 = 21;
 pub const KIND_EXT_MIN: u8 = 7;
 /// Ekran görüntüsü parçaları (video::transport): başkası üzerinden aktarılmaz.
 pub const KIND_VIDEO_DATA: u8 = 24;
-/// [bayrak:1] b0 = bana sesin yedek kopyasını da yolla, b1 = yedek yetmiyor: aynı sesi başka üye üzerinden ve biraz
-/// sonra bir daha da yolla. Saniyede bir ve durum kötüleşince hemen gönderilir.
+/// `[bayrak:1][sustuğum sıra:4]` b0 = bana sesin yedek kopyasını da yolla, b1 = yedek yetmiyor: aynı sesi başka üye
+/// üzerinden ve biraz sonra bir daha da yolla, b2 = uzun sessizlikte ses paketi yollaman gerekmez. Sıra yalnızca
+/// susarken vardır: bu ve sonraki kareleri yollamıyorum. Saniyede bir ve durum değişince hemen gönderilir.
 const KIND_SES_RAPOR: u8 = 27;
 /// Ek kopya bu kadar kare sonra gider (yedeğiyle birlikte 3 paketlik patlamaları örter)
 const EK_KOPYA: usize = 3;
 const RAPOR_YEDEK: u8 = 1;
 const RAPOR_EK: u8 = 2;
+const RAPOR_SUS: u8 = 4;
+/// Bu kadar kare (10 sn) sessizlikten sonra ses paketi yollanmaz: işlemci ve radyo dinlenir. Konuşmanın içindeki kısa
+/// aralarda akış sürer; telefonun radyosu uyuyup sıradaki sözü geciktirmesin.
+const SUS_SONRA: u32 = if cfg!(test) { 25 } else { 500 };
 /// Bu kadar süre kayıp görülmezse yedek kopya istenmez
 const YEDEK_SURE_MS: u64 = if cfg!(test) { 3_000 } else { 30_000 };
 
@@ -113,6 +118,8 @@ pub struct Config {
     pub virtual_net: Option<SanalAg>,
     /// Ghost modu: anahtarlar 2 dakikada bir yenilenir, parola daha ağır türetilir.
     pub ghost: bool,
+    /// Testler için: uzun sessizliği anlamayan eski sürüm gibi davran
+    pub surekli: bool,
 }
 
 impl Default for Config {
@@ -136,6 +143,7 @@ impl Default for Config {
             shaper_queue_ms: 0,
             virtual_net: None,
             ghost: false,
+            surekli: false,
         }
     }
 }
@@ -307,6 +315,12 @@ struct Peer {
     rapor: Option<(u64, u8)>,
     /// Bu kişiye yolladığımız son rapor
     raporum: u8,
+    /// Uzun sessizlikte paket beklemiyor (raporundan; eski sürümler kesintisiz akış bekler)
+    susulur: bool,
+    /// Bu kişiye ses yollamıyoruz: yollanmayan ilk kare ve o andan beri geçen kare sayısı
+    sustum: Option<(u32, u32)>,
+    /// Bu kişi sustu: bu kare ve sonrasını yollamıyor
+    sustu: Option<u32>,
     /// Bize ulaşamadığını (doğrudan paketlerimizin ona varmadığını) bildiren ardışık ping sayısı
     ulasmayan: u8,
     /// Geçici X25519 açık anahtarı (ping'den) ve güvenlik kodu
@@ -339,6 +353,9 @@ impl Peer {
             kayip_an: now,
             rapor: None,
             raporum: 0,
+            susulur: false,
+            sustum: None,
+            sustu: None,
             ulasmayan: 0,
             dh_pub: None,
             safety: None,
@@ -355,8 +372,12 @@ impl Peer {
     }
     /// Gelen ses sırasını izler; arada boşluk varsa (kayıp) true.
     fn sira_geldi(&mut self, akis: usize, seq: u32) -> bool {
+        let susmus = akis == 0 && self.sustu.is_some_and(|s| seq >= s);
+        if susmus {
+            self.sustu = None;
+        }
         let son = &mut self.son_sira[akis];
-        let bosluk = son.is_some_and(|s| seq > s + 1 && seq - s < 500);
+        let bosluk = !susmus && son.is_some_and(|s| seq > s + 1 && seq - s < 500);
         if son.is_none_or(|s| seq > s || s - seq > 500) {
             *son = Some(seq);
         }
@@ -406,8 +427,10 @@ struct Shared {
     /// Şifre doğrulandığı için kimliği bilinmeyenlerden de paket kabul edilir
     room_mode: bool,
     echo_test: bool,
-    /// Ghost: ses paketleri hep aynı boyda olmalı; yedek kopya hiç kesilmez, rapor da yollanmaz
+    /// Ghost: ses paketleri hep aynı boyda ve aralıkta olmalı; yedek kopya hiç kesilmez, rapor da yollanmaz
     ghost: bool,
+    /// Test: uzun sessizliği anlamayan eski sürüm gibi davran
+    surekli: bool,
     jitter_ms: u32,
     peers: Mutex<Vec<Peer>>,
     /// Henüz yanıt vermemiş doğrudan hedefler (ping gönderilir)
@@ -422,6 +445,17 @@ struct Shared {
     ag_degisti: AtomicBool,
     full_warned: AtomicBool,
     muted: AtomicBool,
+    /// Susturulduğu an (ms)
+    muted_an: AtomicU64,
+    /// Görüşmede en son ne zaman ses olduğu (ms): gelen ses paketi, uygulama sesi ya da kendi konuşmamız
+    ses_an: AtomicU64,
+    /// En son ne zaman görüntü yolladığımız (ms)
+    goruntu_an: AtomicU64,
+    /// Telefonda uzun süre işi olmayan ses cihazı ([MIK, HOP]) tümüyle kapanır: istenen ve şu anki durum
+    uyusun: [AtomicBool; 2],
+    uyuyor: [AtomicBool; 2],
+    /// Ses cihazlarını tutan iş parçacığı: yapılacak iş çıkınca uyandırılır
+    cihaz_is: std::sync::OnceLock<thread::Thread>,
     running: AtomicBool,
     first_rx_ms: AtomicU64,
     loss_pct: u8,
@@ -558,6 +592,46 @@ impl Shared {
             .and_then(|q| q.addr.map(|a| (q.id, a)))
     }
 
+    fn cihaz_uyandir(&self) {
+        if let Some(t) = self.cihaz_is.get() {
+            t.unpark();
+        }
+    }
+
+    fn uyusun(&self, cihaz: usize, uyusun: bool) {
+        if self.uyusun[cihaz].swap(uyusun, Ordering::SeqCst) != uyusun {
+            self.cihaz_uyandir();
+        }
+    }
+
+    /// Hoparlöre iş düştü (ses paketi, uygulama sesi): uyuyorsa uyansın.
+    fn hoparlor_gerek(&self) {
+        self.ses_an.store(self.now_ms(), Ordering::Relaxed);
+        if self.uyusun[HOP].load(Ordering::Relaxed) {
+            self.uyusun(HOP, false);
+        }
+    }
+
+    /// Uzun sessizlikte ses paketi yollanmasa olur mu? Ghost'ta paket akışı hiç değişmez. Yayın yaparken de sürer: yayının
+    /// hızı, sesimizin karşıya bozulmadan ulaşıp ulaşmadığına da bakılarak ayarlanır.
+    fn susulabilir(&self, now: u64) -> bool {
+        let g = self.goruntu_an.load(Ordering::Relaxed);
+        !self.ghost && (g == 0 || now.saturating_sub(g) > 10_000)
+    }
+
+    /// Hangi ses cihazı uyuyabilir? İkisi birden uyumaz: ne çalan ne kaydeden uygulamanın arama modunu (sesin yolu, ses
+    /// tuşları) Android birkaç saniyede kaldırır.
+    fn uyku_denetimi(&self, peers: &[Peer], now: u64) {
+        let mik = self.muted.load(Ordering::Relaxed)
+            && now.saturating_sub(self.muted_an.load(Ordering::Relaxed)) >= MIK_UYKU_MS
+            && self.susulabilir(now)
+            // Eski sürüm kullanan biri kesintisiz akış bekler (yeni gelenin sürümü birkaç saniyede anlaşılır).
+            && peers.iter().all(|p| p.sustum.is_some() || p.susulur || now.saturating_sub(p.created) < 5000);
+        let hop = !mik && !self.echo_test && now.saturating_sub(self.ses_an.load(Ordering::Relaxed)) >= HOP_UYKU_MS && !crate::cue::caliyor();
+        self.uyusun(HOP, hop);
+        self.uyusun(MIK, mik);
+    }
+
     /// Aktarıcıya verilecek paket
     fn aktarma(&self, to: u64, plain: &[u8]) -> Vec<u8> {
         let mut w = header(KIND_RELAY, self.my_id);
@@ -590,8 +664,11 @@ impl Shared {
         let r = peers[i].rapor_yaz(now);
         peers[i].raporum = r;
         let mut v = header(KIND_SES_RAPOR, self.my_id);
-        v.push(r);
+        v.push(if self.surekli { r } else { r | RAPOR_SUS });
         let p = &peers[i];
+        if let Some((ilk, _)) = p.sustum {
+            v.extend_from_slice(&ilk.to_be_bytes());
+        }
         self.send_peer(peers, p, &v, now);
         if r & RAPOR_EK != 0 {
             if let Some((_, a)) = Self::ara_uye(peers, p, now) {
@@ -600,10 +677,32 @@ impl Shared {
         }
     }
 
-    /// Ses paketini odadaki herkese yollar (doğrudan gidenler için tek şifreleme yeterli); yedek kopya istemeyenlere
-    /// yalnızca ilk `kisa` bayt gider. Sesi yedeğe rağmen bozulanlara aynı paket başka bir üye üzerinden, `eski`
-    /// (birkaç kare önceki paket) de doğrudan bir kez daha gider: kablosuz ağdaki toplu kayıplar ve yalnızca iki kişi
-    /// arasındaki bozuk yol böyle örtülür.
+    /// `seq` numaralı ses karesi birine gidecek mi? `sus`: uzun süredir ses yok. Sessizlikte paket beklemeyenlere
+    /// sustuğumuz bildirilir (kayba karşı ilk karelerde birkaç kez, sonra saniyelik raporla).
+    fn kare_gerek(&self, seq: u32, sus: bool) -> bool {
+        let now = self.now_ms();
+        let mut peers = self.peers.lock().unwrap();
+        let mut gerek = false;
+        for i in 0..peers.len() {
+            let p = &mut peers[i];
+            if !(sus && p.susulur) {
+                p.sustum = None;
+                gerek = true;
+                continue;
+            }
+            let (_, n) = p.sustum.get_or_insert((seq, 0));
+            *n += 1;
+            if matches!(*n, 1 | 2 | 4) {
+                self.rapor_yolla(&mut peers, i, now);
+            }
+        }
+        gerek
+    }
+
+    /// Ses paketini odadaki herkese (susulanlar dışında) yollar; doğrudan gidenler için tek şifreleme yeterlidir. Yedek
+    /// kopya istemeyenlere yalnızca ilk `kisa` bayt gider. Sesi yedeğe rağmen bozulanlara aynı paket başka bir üye
+    /// üzerinden, `eski` (birkaç kare önceki paket) de doğrudan bir kez daha gider: kablosuz ağdaki toplu kayıplar ve
+    /// yalnızca iki kişi arasındaki bozuk yol böyle örtülür.
     fn broadcast(&self, plain: &[u8], kisa: usize, eski: Option<&[u8]>) {
         if self.loss_pct > 0 && self.rand_pct() < self.loss_pct {
             return; // yapay kayıp
@@ -614,7 +713,7 @@ impl Shared {
         let mut ek = Vec::new();
         {
             let peers = self.peers.lock().unwrap();
-            for p in peers.iter() {
+            for p in peers.iter().filter(|p| p.sustum.is_none()) {
                 let yol = Self::route(&peers, p, now);
                 if !self.ghost && p.ek_gerek(now) {
                     let ara = Self::ara_uye(&peers, p, now).map(|(_, a)| (a, p.id));
@@ -772,6 +871,7 @@ impl Shared {
         let Some(i) = self.find_or_add(&mut peers, from, src, via.is_none(), now) else { return };
         match kind {
             KIND_AUDIO if plain.len() > HDR + 6 => {
+                self.hoparlor_gerek();
                 self.touch(&mut peers[i], src, via, now);
                 let seq = u32::from_be_bytes(plain[HDR..HDR + 4].try_into().unwrap());
                 let len = u16::from_be_bytes([plain[HDR + 4], plain[HDR + 5]]) as usize;
@@ -868,6 +968,7 @@ impl Shared {
                 }
             }
             KIND_STREAM_AUDIO if plain.len() > HDR + 6 => {
+                self.hoparlor_gerek();
                 self.touch(&mut peers[i], src, via, now);
                 let seq = u32::from_be_bytes(plain[HDR..HDR + 4].try_into().unwrap());
                 let len = u16::from_be_bytes([plain[HDR + 4], plain[HDR + 5]]) as usize;
@@ -890,7 +991,15 @@ impl Shared {
             }
             KIND_SES_RAPOR if plain.len() > HDR => {
                 self.touch(&mut peers[i], src, via, now);
-                peers[i].rapor = Some((now, plain[HDR]));
+                let p = &mut peers[i];
+                p.rapor = Some((now, plain[HDR]));
+                p.susulur = plain[HDR] & RAPOR_SUS != 0;
+                if let Some(ilk) = plain.get(HDR + 1..HDR + 5) {
+                    let ilk = u32::from_be_bytes(ilk.try_into().unwrap());
+                    if p.jitter.sus(ilk) {
+                        p.sustu = Some(ilk);
+                    }
+                }
             }
             k if k >= KIND_EXT_MIN => {
                 self.touch(&mut peers[i], src, via, now);
@@ -1203,11 +1312,12 @@ impl Net {
         }
         self.0.send_ids(to, &self.packet(kind, body), false)
     }
-    /// Yalnızca doğrudan yolu olan kişilere gönderir (aktarıcı üzerinden değil). Gönderilen kişi sayısı.
+    /// Görüntüyü yalnızca doğrudan yolu olan kişilere gönderir (aktarıcı üzerinden değil). Gönderilen kişi sayısı.
     pub fn send_many_direct(&self, to: &[u64], kind: u8, body: &[u8]) -> usize {
         if to.is_empty() {
             return 0;
         }
+        self.0.goruntu_an.store(self.0.now_ms().max(1), Ordering::Relaxed);
         self.0.send_ids(to, &self.packet(kind, body), true)
     }
     /// Bu kişiyle doğrudan (aktarıcısız) bağlı mıyız?
@@ -1278,6 +1388,7 @@ impl Engine {
             room_mode,
             echo_test: cfg.echo_test,
             ghost: cfg.ghost,
+            surekli: cfg.surekli,
             jitter_ms: cfg.jitter_ms,
             peers: Mutex::new(Vec::new()),
             targets: Mutex::new(session.targets.clone()),
@@ -1287,6 +1398,12 @@ impl Engine {
             ag_degisti: AtomicBool::new(false),
             full_warned: AtomicBool::new(false),
             muted: AtomicBool::new(false),
+            muted_an: AtomicU64::new(0),
+            ses_an: AtomicU64::new(0),
+            goruntu_an: AtomicU64::new(0),
+            uyusun: Default::default(),
+            uyuyor: Default::default(),
+            cihaz_is: Default::default(),
             running: AtomicBool::new(true),
             first_rx_ms: AtomicU64::new(0),
             loss_pct: cfg.loss_pct.min(90),
@@ -1485,7 +1602,13 @@ impl Engine {
     }
 
     pub fn set_muted(&self, m: bool) {
-        self.shared.muted.store(m, Ordering::Relaxed);
+        let s = &self.shared;
+        if s.muted.swap(m, Ordering::Relaxed) != m {
+            s.muted_an.store(s.now_ms(), Ordering::Relaxed);
+            if !m {
+                s.uyusun(MIK, false);
+            }
+        }
     }
     pub fn muted(&self) -> bool {
         self.shared.muted.load(Ordering::Relaxed)
@@ -1508,6 +1631,7 @@ impl Engine {
             c.1 = Some(cikis.clone());
         }
         *secili = (giris, cikis);
+        self.shared.cihaz_uyandir();
     }
     /// Açık mikrofon ve hoparlörün adı
     pub fn cihaz_adlari(&self) -> (String, String) {
@@ -1632,6 +1756,14 @@ impl Engine {
         let s = &self.shared;
         let was_running = s.running.swap(false, Ordering::Relaxed);
         let handles: Vec<_> = self.handles.lock().unwrap().drain(..).collect();
+        for h in &handles {
+            h.thread().unpark();
+        }
+        // Paket bekleyen iş parçacığı da hemen çıksın.
+        if let Ok(mut a) = self.shared.socket.local_addr() {
+            a.set_ip(if a.is_ipv4() { std::net::Ipv4Addr::LOCALHOST.into() } else { std::net::Ipv6Addr::LOCALHOST.into() });
+            let _ = self.shared.socket.send_to(&[0], a);
+        }
         for h in handles {
             let _ = h.join();
         }
@@ -1682,6 +1814,16 @@ fn rms(x: &[f32]) -> f32 {
     (x.iter().map(|s| s * s).sum::<f32>() / x.len().max(1) as f32).sqrt()
 }
 
+/// Kopan ses cihazı bu aralıkla yeniden açılır.
+const YENIDEN_AC: Duration = Duration::from_millis(700);
+/// Telefonda bu kadar süre susturulan mikrofon kapatılır (`SUS_SONRA`dan uzun: o ana dek sessizlik yollanır)
+const MIK_UYKU_MS: u64 = 12_000;
+/// Telefonda bu kadar süre kimse konuşmazsa hoparlör kapatılır. (Karşıdakiler zaten 10 sn sustuktan sonra ses paketi
+/// yollamayı bırakır.) Gelen ilk paket onu açar. Biz konuşurken kapanmaz: açılışı kendi sesimizi bölmesin.
+const HOP_UYKU_MS: u64 = 5_000;
+const MIK: usize = 0;
+const HOP: usize = 1;
+
 /// Gerçek ses kartı: akışları aç, motor durana kadar tut.
 fn device_loop(
     s: Arc<Shared>,
@@ -1691,17 +1833,19 @@ fn device_loop(
     cikis: audio::Cikis,
     tx: mpsc::SyncSender<Result<DeviceInfo, String>>,
 ) {
+    let _ = s.cihaz_is.set(thread::current());
+    let ziller = [giris.zil.clone(), cikis.zil.clone()];
     let (giris_uc, cikis_uc) = (audio::uc(giris), audio::uc(cikis));
-    let koptu: [Arc<AtomicBool>; 2] = Default::default();
+    let koptu = [audio::Koptu::bekleyen(), audio::Koptu::bekleyen()];
     let giris = |ad: Option<&str>| {
-        koptu[0].store(false, Ordering::Relaxed);
+        koptu[0].sil();
         let (is, r, ad) = audio::start_input(ad, giris_uc.clone(), koptu[0].clone())?;
         is.play()?;
         s.hizlar[0].store(r, Ordering::Relaxed);
         Ok::<_, String>((is, r, ad))
     };
     let cikis = |ad: Option<&str>| {
-        koptu[1].store(false, Ordering::Relaxed);
+        koptu[1].sil();
         let (os, r, ad) = audio::start_output(ad, cikis_uc.clone(), koptu[1].clone())?;
         os.play()?;
         s.hizlar[1].store(r, Ordering::Relaxed);
@@ -1718,8 +1862,39 @@ fn device_loop(
             let _ = tx.send(Ok(info));
             let (mut is, mut os) = (Some(is), Some(os));
             let mut dene = Instant::now();
-            while s.running.load(Ordering::Relaxed) {
-                thread::sleep(Duration::from_millis(100));
+            loop {
+                // İş çıkınca uyandırılır: başka cihaz seçildi, cihaz koptu, uyuyacak ya da uyanacak, görüşme bitti.
+                if koptu.iter().any(|k| k.var()) {
+                    thread::park_timeout(YENIDEN_AC.saturating_sub(dene.elapsed()));
+                } else {
+                    thread::park();
+                }
+                if !s.running.load(Ordering::Relaxed) {
+                    break;
+                }
+                for i in [HOP, MIK] {
+                    let uyusun = s.uyusun[i].load(Ordering::SeqCst);
+                    if uyusun == s.uyuyor[i].load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    let akis = if i == MIK { &mut is } else { &mut os };
+                    *akis = None;
+                    koptu[i].sil();
+                    if !uyusun {
+                        let ac = || if i == MIK { giris(inp.as_deref()).or_else(|_| giris(None)) } else { cikis(outp.as_deref()).or_else(|_| cikis(None)) };
+                        match ac() {
+                            Ok(x) => *akis = Some(x.0),
+                            Err(e) => {
+                                if i == MIK {
+                                    (s.events)(Event::Warning(format!("Mikrofon açılamadı: {e}")));
+                                }
+                                koptu[i].ver(); // birazdan yeniden denenir
+                            }
+                        }
+                    }
+                    s.uyuyor[i].store(uyusun, Ordering::SeqCst);
+                    ziller[i].uyandir();
+                }
                 // Kullanıcı görüşmede başka cihaz seçti: yenisi açılırsa eskisi kapanır, açılamazsa eskisi kalır.
                 let (yeni_g, yeni_c) = std::mem::take(&mut *s.cihaz_iste.lock().unwrap());
                 if let Some(ad) = yeni_g {
@@ -1753,20 +1928,20 @@ fn device_loop(
                 }
                 // Cihaz koptu (kulaklık çıkarıldı, sürücü yeniden başladı, Bluetooth kesildi): görüşme susup kalmasın.
                 // Aynı cihaz dönmediyse Windows'un varsayılanı açılır.
-                if koptu.iter().any(|k| k.load(Ordering::Relaxed)) && dene.elapsed() > Duration::from_millis(700) {
+                if koptu.iter().any(|k| k.var()) && dene.elapsed() >= YENIDEN_AC {
                     dene = Instant::now();
-                    if koptu[0].load(Ordering::Relaxed) {
+                    if koptu[0].var() {
                         is = None;
                         match giris(inp.as_deref()).or_else(|_| giris(None)) {
                             Ok(x) => is = Some(x.0),
-                            Err(_) => koptu[0].store(true, Ordering::Relaxed),
+                            Err(_) => koptu[0].ver(),
                         }
                     }
-                    if koptu[1].load(Ordering::Relaxed) {
+                    if koptu[1].var() {
                         os = None;
                         match cikis(outp.as_deref()).or_else(|_| cikis(None)) {
                             Ok(x) => os = Some(x.0),
-                            Err(_) => koptu[1].store(true, Ordering::Relaxed),
+                            Err(_) => koptu[1].ver(),
                         }
                     }
                 }
@@ -1847,6 +2022,10 @@ fn capture_loop(
     let mut prev: Vec<u8> = Vec::with_capacity(1500);
     // Son birkaç paket (ek kopya için)
     let mut eskiler: std::collections::VecDeque<Vec<u8>> = Default::default();
+    // Art arda sessiz kare sayısı
+    let mut sessiz = 0u32;
+    // Mikrofon ya da hoparlör kapalıydı: yankı için ikisinin zamanı baştan eşlenmeli
+    let mut uyudu = false;
     let mut hizlar = [in_rate, 0];
 
     while s.running.load(Ordering::Relaxed) {
@@ -1862,6 +2041,11 @@ fn capture_loop(
         }
         let n = cons.pop_slice(&mut raw);
         if n == 0 {
+            if s.uyuyor[MIK].load(Ordering::SeqCst) {
+                uyudu = true;
+                thread::park(); // mikrofon yeniden açılınca ya da görüşme bitince uyandırılır
+                continue;
+            }
             // Bir kareyi tamamlayacak kadar ses birikene dek uyu.
             let eksik = ((FRAME - pcm48.len()) * hizlar[0] as usize).div_ceil(SAMPLE_RATE as usize);
             zil.bekle(eksik, || cons.occupied_len() >= eksik);
@@ -1876,8 +2060,20 @@ fn capture_loop(
             // Mikrofon kapalıyken de sürer: açılınca yankı yolu öğrenilmiş olsun.
             let mut yankili = [false; FRAME / yanki::ADIM];
             if let Some(es) = es.as_mut() {
+                let kapali = s.uyuyor[HOP].load(Ordering::SeqCst);
+                if kapali {
+                    hop = [[0.0; yanki::ADIM]; 2];
+                } else if uyudu {
+                    es.yeniden();
+                }
+                uyudu = kapali;
                 for (b, y) in frame.chunks_exact_mut(yanki::ADIM).zip(yankili.iter_mut()) {
-                    es.al(&mut hop);
+                    if !kapali {
+                        es.al(&mut hop);
+                        if !es.belli() && sessiz > SUS_SONRA {
+                            b.fill(0.0); // hoparlör yeni açıldı, yankının yeri 0,2 sn'de bulunur: o ana dek sızmasın
+                        }
+                    }
                     aec.isle(b.try_into().unwrap(), &hop);
                     *y = aec.yanki_baskin();
                 }
@@ -1951,6 +2147,17 @@ fn capture_loop(
             }
             store_f32(&s.mic_now, rms(&frame));
 
+            sessiz = if crate::codec::sessiz(&frame) { sessiz.saturating_add(1) } else { 0 };
+            if sessiz == 0 {
+                s.ses_an.store(s.now_ms(), Ordering::Relaxed);
+            }
+            if !s.kare_gerek(seq, sessiz > SUS_SONRA && s.susulabilir(s.now_ms())) {
+                // Odada kimse yok ya da herkes sustuğumuzu biliyor.
+                prev.clear();
+                eskiler.clear();
+                seq = seq.wrapping_add(1);
+                continue;
+            }
             match enc.encode(&frame, &mut opus_buf) {
                 Ok(len) => {
                     let mut pkt = header(KIND_AUDIO, s.my_id);
@@ -1976,6 +2183,7 @@ fn capture_loop(
 fn receiver_loop(s: Arc<Shared>) {
     // Aktarıcı olduğumuzda başkalarının sesi de buradan geçer: tepsideyken bile hemen işlensin.
     let _oncelik = crate::oncelik::ses();
+    let _ = s.socket.set_read_timeout(Some(Duration::from_secs(1)));
     let mut buf = [0u8; 2048];
     let mut warned = false;
     while s.running.load(Ordering::Relaxed) {
@@ -2065,7 +2273,12 @@ struct Calan {
 fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, zil: Arc<audio::Zil>, mut out_rate: u32) {
     let _oncelik = crate::oncelik::ses();
     // Bu döngü yaşadıkça uygulama sesleri (katılma, mesaj...) bu hoparlöre karışır.
-    let _cues = crate::cue::ActiveGuard::new();
+    let zayif = Arc::downgrade(&s);
+    let _cues = crate::cue::ActiveGuard::new(move || {
+        if let Some(s) = zayif.upgrade() {
+            s.hoparlor_gerek();
+        }
+    });
     let mut rs = [Resampler::new(SAMPLE_RATE, out_rate), Resampler::new(SAMPLE_RATE, out_rate)];
     // Konuşma: kişi → çözücü (mono). Yayın sesi: kişi → çözücü (stereo).
     let mut calanlar: HashMap<(u64, bool), Calan> = HashMap::new();
@@ -2085,6 +2298,11 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, zil: Arc<audio
     let mut kart = KartTampon { ms: KART_MS, bosalma: audio::UNDERRUNS.load(Ordering::Relaxed), an: Instant::now() };
 
     while s.running.load(Ordering::Relaxed) {
+        if s.uyuyor[HOP].load(Ordering::SeqCst) {
+            thread::park(); // hoparlör yeniden açılınca ya da görüşme bitince uyandırılır
+            kart.an = Instant::now(); // açılırken boşalırsa sayılmasın
+            continue;
+        }
         kart.guncelle(audio::UNDERRUNS.load(Ordering::Relaxed));
         let h = s.hizlar[1].load(Ordering::Relaxed);
         if h > 0 && h != out_rate {
@@ -2208,7 +2426,7 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, zil: Arc<audio
 }
 
 /// Ping: NAT delme, gecikme ölçümü, kimin kime ulaştığını paylaşma, aktarıcı seçimi, ayrılanları silme.
-/// Her 250 ms'de bir döner.
+/// 250 ms'de bir döner.
 fn ping_loop(s: Arc<Shared>) {
     let mut tick: u64 = 0;
     while s.running.load(Ordering::Relaxed) {
@@ -2277,17 +2495,17 @@ fn ping_loop(s: Arc<Shared>) {
                     s.send_peer(&peers, p, &ping, now);
                 }
             }
+            if cfg!(target_os = "android") && tick % 4 == 0 {
+                s.uyku_denetimi(&peers, now);
+            }
             drop(peers);
             for a in s.targets.lock().unwrap().iter() {
                 s.send_to(&ping, *a);
             }
         }
         tick += 1;
-        for _ in 0..3 {
-            if !s.running.load(Ordering::Relaxed) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(83));
+        if s.running.load(Ordering::Relaxed) {
+            thread::park_timeout(Duration::from_millis(250));
         }
     }
 }
@@ -2295,6 +2513,15 @@ fn ping_loop(s: Arc<Shared>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hisirti(mut s: u32) -> impl FnMut(&mut [f32]) + Send {
+        move |b| {
+            for x in b {
+                s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *x = (s >> 16) as f32 / 65_536.0 * 0.04 - 0.02;
+            }
+        }
+    }
 
     /// Yedek kopya: temiz hatta bir süre sonra kesilir; kayıplı hatta ve Ghost'ta hep gider.
     #[test]
@@ -2307,7 +2534,8 @@ mod tests {
                 agc: false,
                 loss_pct: kayip,
                 ghost,
-                virtual_io: Some(VirtualIo { input: Arc::new(Mutex::new(|b: &mut [f32]| b.fill(0.0))), output: Arc::new(Mutex::new(Vec::new())) }),
+                // Hışırtı: uzun sessizlikte paket yollanmaz, kayıp da görülmez
+                virtual_io: Some(VirtualIo { input: Arc::new(Mutex::new(hisirti(targets.len() as u32 + 1))), output: Arc::new(Mutex::new(Vec::new())) }),
                 ..Config::default()
             };
             (Engine::start(sock, Session { name: "x".into(), security: Security::RoomKey([1; 32]), targets }, cfg, Arc::new(|_| {})).unwrap(), port)
@@ -2323,6 +2551,98 @@ mod tests {
             assert!(!b.net().yedek_gerek(a.my_id()) || ghost, "b'nin yolunda kayıp yok");
             a.stop();
             b.stop();
+        }
+    }
+
+    /// Uzun sessizlikte ses paketi yollanmaz, karşı taraf bunu kayıp saymaz ve yeniden konuşunca ses kesintisiz gelir.
+    /// Eski sürüm kullanan (`surekli`) biri kesintisiz akış almayı sürdürür.
+    #[test]
+    fn sessizlikte_paket_yollanmaz() {
+        for eski in [false, true] {
+            let konus = Arc::new(AtomicBool::new(true));
+            let sayac = Arc::new(AtomicU64::new(0));
+            let duyulan = Arc::new(Mutex::new(Vec::new()));
+            let mk = |targets: Vec<SocketAddr>, ben: bool| {
+                let sock = bind_socket(Some(0), false).unwrap();
+                let port = sock.local_addr().unwrap().port();
+                let (k, n, mut ses) = (konus.clone(), sayac.clone(), hisirti(7));
+                let giris = move |b: &mut [f32]| if ben && k.load(Ordering::Relaxed) { ses(b) } else { b.fill(0.0) };
+                let cfg = Config {
+                    denoise: false,
+                    agc: false,
+                    aec: false,
+                    surekli: eski && !ben,
+                    virtual_io: Some(VirtualIo { input: Arc::new(Mutex::new(giris)), output: if ben { Default::default() } else { duyulan.clone() } }),
+                    // Yalnızca ses paketleri sayılır: ping ve raporlar daha küçük ya da seyrektir.
+                    virtual_net: ben.then(|| SanalAg(Arc::new(Mutex::new(move |_, _| {
+                        n.fetch_add(1, Ordering::Relaxed);
+                        Some(Duration::ZERO)
+                    })))),
+                    ..Config::default()
+                };
+                let e = Engine::start(sock, Session { name: "x".into(), security: Security::RoomKey([3; 32]), targets }, cfg, Arc::new(|_| {})).unwrap();
+                (e, SocketAddr::from(([127, 0, 0, 1], port)))
+            };
+            let (b, pb) = mk(vec![], false);
+            let (a, _) = mk(vec![pb], true);
+            thread::sleep(Duration::from_millis(2500));
+            for tur in 0..2 {
+                konus.store(false, Ordering::Relaxed);
+                thread::sleep(Duration::from_millis(1000));
+                sayac.store(0, Ordering::Relaxed);
+                thread::sleep(Duration::from_millis(2000));
+                let n = sayac.load(Ordering::Relaxed);
+                println!("eski {eski}, tur {tur}: 2 sn sessizlikte {n} paket");
+                assert!(if eski { n > 80 } else { n < 20 }, "{n}");
+                assert!(a.stats().connected && b.stats().connected);
+                duyulan.lock().unwrap().clear();
+                konus.store(true, Ordering::Relaxed);
+                thread::sleep(Duration::from_millis(1500));
+                let d = duyulan.lock().unwrap().clone();
+                // İlk sesten sonra 20 ms'lik hiçbir dilim sessiz değil
+                let dilim: Vec<f32> = d.chunks_exact(960).map(rms).collect();
+                let bas = dilim.iter().position(|r| *r > 0.003).expect("ses gelmedi");
+                println!("  {} ms sonra duyuldu", bas * 20);
+                assert!(bas < 15 && dilim[bas + 1..].iter().all(|r| *r > 0.003), "{dilim:?}");
+            }
+            let st = b.stats();
+            assert_eq!((st.concealed, st.late), (0, 0));
+            assert!(!a.net().sesim_bozuk());
+            a.stop();
+            b.stop();
+        }
+    }
+
+    /// Telefonda kullanılmayan ses cihazı uyur; ikisi birden asla (Android arama modunu kaldırırdı).
+    #[test]
+    fn ses_cihazi_uykusu() {
+        let kur = |ghost: bool| {
+            let cfg = Config { ghost, virtual_io: Some(VirtualIo { input: Arc::new(Mutex::new(|b: &mut [f32]| b.fill(0.0))), output: Default::default() }), ..Config::default() };
+            Engine::start(bind_socket(Some(0), false).unwrap(), Session { name: "x".into(), security: Security::RoomKey([3; 32]), targets: vec![] }, cfg, Arc::new(|_| {})).unwrap()
+        };
+        const T: u64 = 1_000_000;
+        for ghost in [false, true] {
+            let e = kur(ghost);
+            let s = &e.shared;
+            // (susturulalı, son sesten beri geçen ms) → uyuyan (mikrofon, hoparlör)
+            let uyuyan = |susturulali: Option<u64>, sessiz: u64| {
+                s.muted.store(susturulali.is_some(), Ordering::Relaxed);
+                s.muted_an.store(T - susturulali.unwrap_or(0), Ordering::Relaxed);
+                s.ses_an.store(T - sessiz, Ordering::Relaxed);
+                s.uyku_denetimi(&s.peers.lock().unwrap(), T);
+                (s.uyusun[MIK].load(Ordering::SeqCst), s.uyusun[HOP].load(Ordering::SeqCst))
+            };
+            assert_eq!(uyuyan(None, 0), (false, false), "konuşuluyor");
+            assert_eq!(uyuyan(None, HOP_UYKU_MS), (false, true), "herkes susuyor");
+            assert_eq!(uyuyan(Some(1000), HOP_UYKU_MS), (false, true), "yeni susturuldu");
+            // Ghost'ta paket akışı hiç değişmez: mikrofon uyumaz
+            assert_eq!(uyuyan(Some(MIK_UYKU_MS), HOP_UYKU_MS), (!ghost, ghost), "çoktan susturulmuş");
+            assert_eq!(uyuyan(Some(MIK_UYKU_MS), 0), (!ghost, false), "susturulmuş, başkası konuşuyor");
+            // Ses gelince hoparlör beklemeden uyanır
+            assert!(uyuyan(None, HOP_UYKU_MS).1);
+            s.hoparlor_gerek();
+            assert!(!s.uyusun[HOP].load(Ordering::SeqCst));
+            e.stop();
         }
     }
 
@@ -2352,6 +2672,13 @@ mod tests {
         let sess = Session { name: ad.into(), security: Security::RoomKey(key), targets };
         let e = Engine::start(sock, sess, cfg, Arc::new(|_| {})).unwrap();
         (e, out, port)
+    }
+
+    /// Sinyalin belirli frekanstaki gücü. Kısa dilimlerin ortalamasıdır: yüklü bilgisayarda çalma hızı ayarlanırken sesin
+    /// evresi kayar, bütün kayıtta ölçülen güç kendi kendini söndürürdü.
+    fn duyulan_guc(x: &[f32], hz: f32) -> f32 {
+        let d: Vec<f32> = x.chunks_exact(4800).map(|c| guc(c, hz)).collect();
+        d.iter().sum::<f32>() / d.len().max(1) as f32
     }
 
     /// Sinyalin belirli frekanstaki gücü (Goertzel).
@@ -2393,7 +2720,7 @@ mod tests {
             assert!(st.peers.iter().all(|p| p.state == PeerState::Direct), "{i}: {names:?}");
             let x = outs[i].lock().unwrap().clone();
             for (j, h) in hz.iter().enumerate() {
-                let g = guc(&x, *h);
+                let g = duyulan_guc(&x, *h);
                 println!("  {i} ← {h} Hz: {g:.4}");
                 if i == j {
                     assert!(g < 0.005, "{i} kendini duymamalı");
@@ -2629,9 +2956,10 @@ mod tests {
         assert_eq!(pc.via.as_deref(), Some("Bora"));
         let xa = oa.lock().unwrap().clone();
         let xc = oc.lock().unwrap().clone();
-        println!("A ← C {:.4}, C ← A {:.4}", guc(&xa, 880.0), guc(&xc, 440.0));
-        assert!(guc(&xa, 880.0) > 0.02, "A, C'yi aktarmayla duymalı");
-        assert!(guc(&xc, 440.0) > 0.02, "C, A'yı aktarmayla duymalı");
+        let (a_c, c_a) = (duyulan_guc(&xa, 880.0), duyulan_guc(&xc, 440.0));
+        println!("A ← C {a_c:.4}, C ← A {c_a:.4}");
+        assert!(a_c > 0.02, "A, C'yi aktarmayla duymalı");
+        assert!(c_a > 0.02, "C, A'yı aktarmayla duymalı");
         let _ = ob;
     }
 }

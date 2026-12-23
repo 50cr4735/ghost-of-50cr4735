@@ -3,14 +3,13 @@
 //! görünürken çizilir. Kareleri WebKitGTK'nın WebCodecs'ine çözdürüp tuvale çizdirmek iki katından fazla işlemci
 //! harcıyor, 1080p60'ta kare de atlıyordu (ölçüldü).
 
-use crate::yayin::{Alici, Kuyruk};
+use crate::yayin::{Alici, Cozum, Kuyruk};
 use gtk::gio::{self, BusType, Cancellable, DBusCallFlags, DBusConnection};
 use gtk::prelude::*;
 use gtk::{cairo, glib};
 use mokoko::video::cozucu::{cozulebilir, Cozucu};
 use mokoko::video::gst::Kare;
 use mokoko::video::{Bicim, Cozebilen, StreamInfo};
-use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -42,19 +41,6 @@ pub struct Sahne {
     kare: AtomicU32,
     bayt: AtomicU64,
     cozum: Mutex<Cozum>,
-}
-
-/// Sayfanın saniyede bir sorduğu ölçümler (`yayin_bilgi`)
-#[derive(Clone, Default, Serialize)]
-pub struct Cozum {
-    pub kare: u32,
-    pub bayt: u64,
-    /// "H.264", "HEVC" ya da "AV1" (henüz görüntü gelmediyse boş)
-    pub bicim: &'static str,
-    /// Ekran kartında çözülüyor
-    pub kart: bool,
-    /// Bu biçimi çözebilen çözücü yok: "h264", "hevc" ya da "av1"
-    pub yok: Option<&'static str>,
 }
 
 impl Sahne {
@@ -262,7 +248,7 @@ fn calis(sahne: &Arc<Sahne>, kuyruk: &Weak<Kuyruk>, alici: &Alici, bilgi: Option
     let mut son_kare: Option<Instant> = None;
     let mut _uyanik: Option<Uyanik> = None;
     while let Some(q) = kuyruk.upgrade() {
-        let (kareler, anahtar) = q.al();
+        let (kareler, anahtar) = q.al(Duration::from_millis(250));
         if !kareler.is_empty() {
             if son_kare.replace(Instant::now()).is_none() {
                 _uyanik = Uyanik::al();

@@ -23,18 +23,23 @@ rm -rf ./tauri-android
 cp -r "$tauri/mobile/android" ./tauri-android
 rm -rf ./tauri-android/src/test ./tauri-android/src/androidTest
 
+# Kitaplıktaki 50 bin adres düzeltmesi sıkıştırılır (Android 9+): 1,2 MB küçülür
+baglama=(-Clink-arg=-Wl,--pack-dyn-relocs=android+relr,--use-android-relr-tags)
+
 for h in "${hedefler[@]}"; do
   case "$h" in
     arm64) ucluk=aarch64-linux-android abi=arm64-v8a ;;
     x86_64) ucluk=x86_64-linux-android abi=x86_64 ;;
     *) echo "Bilinmeyen hedef: $h (arm64, x86_64)" >&2; exit 1 ;;
   esac
-  (cd "$kok" && cargo rustc ${CARGO_EK:-} --release -p mokoko-gui --lib --crate-type cdylib --target "$ucluk")
+  (cd "$kok" && cargo rustc ${CARGO_EK:-} --config "$burasi/boyut.toml" --release -p mokoko-gui --lib --crate-type cdylib --target "$ucluk" -- "${baglama[@]}")
   mkdir -p "app/src/main/jniLibs/$abi"
   "$arac/llvm-strip$ek" -o "app/src/main/jniLibs/$abi/libgos.so" "${CARGO_TARGET_DIR:-$kok/target}/$ucluk/release/libmokoko_gui.so"
 done
 # İstenmeyen işlemci türünün eski kitaplığı APK'ya girmesin
 [[ " ${hedefler[*]} " == *" arm64 "* ]] || rm -f app/src/main/jniLibs/arm64-v8a/libgos.so
 [[ " ${hedefler[*]} " == *" x86_64 "* ]] || rm -f app/src/main/jniLibs/x86_64/libgos.so
+# Gradle eski APK'nın üstüne yazarken arada boşluk bırakabilir (APK iki katına çıkar): baştan paketlensin
+rm -f app/build/outputs/apk/release/app-release.apk
 bash ./gradlew --console=plain ${GRADLE_EK:-} :app:assembleRelease
 ls -l app/build/outputs/apk/release/*.apk

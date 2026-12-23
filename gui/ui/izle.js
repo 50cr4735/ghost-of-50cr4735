@@ -1,17 +1,18 @@
 "use strict";
 // Ekran paylaşımı izleme penceresi. Windows: kareleri arka uçtan alır, WebCodecs ile (ekran kartında) çözer ve en yenisini
-// gösterir; gecikme için tampon yok, geride kalınırsa anahtar kareye atlanır. Linux: kareleri arka uç çözüp sayfanın
-// altına çizer (gui/src/sahne.rs); saydam sayfa yalnızca denetimleri ve durumu gösterir.
+// gösterir; gecikme için tampon yok, geride kalınırsa anahtar kareye atlanır. Linux ve Android: kareleri arka uç çözüp
+// sayfanın altında gösterir (gui/src/sahne.rs, sahne_android.rs); saydam sayfa yalnızca denetimleri ve durumu gösterir.
 
 const invoke = window.__TAURI__.core.invoke;
 const win = window.__TAURI__.window.getCurrentWindow();
 const $ = (id) => document.getElementById(id);
-/** Linux: görüntüyü arka uç çizer */
 const LINUX = !!window.GOS_LINUX;
-const video = $("ekran");
-if (LINUX) document.documentElement.classList.add("yerel");
 /** Android: ayrı bir tam ekran; bitince ya da geri tuşuyla kapanır */
 const ANDROID = !!window.GOS_ANDROID;
+/** Görüntüyü arka uç çözüp gösterir */
+const YEREL = LINUX || ANDROID;
+const video = $("ekran");
+if (YEREL) document.documentElement.classList.add("yerel");
 if (ANDROID) document.documentElement.classList.add("android");
 
 let dec = null;
@@ -52,7 +53,7 @@ function ustBildir() {
   if (boy === 0 && sonUst) ustZaman = setTimeout(gonder, 300, 0);
   else gonder(boy);
 }
-// Linux: durum yazısı görünürken ilk kare çizilince arka uç haber verir.
+// Linux, Android: durum yazısı görünürken ilk kare çizilince arka uç haber verir.
 window.goruntuGeldi = () => {
   if (shown) return;
   shown = true;
@@ -176,6 +177,7 @@ if (LINUX) {
   TURLER.hevc.yok = "Bu yayın HEVC ile gönderiliyor ama bu bilgisayar HEVC'yi çözemiyor. GStreamer'ın libav eklentisi (gstreamer1.0-libav) kurulursa ya da yayıncı sıkıştırmayı H.264 yaparsa izlenebilir.";
   TURLER.av1.yok = "Bu yayın AV1 ile gönderiliyor ama bu bilgisayar AV1'i çözemiyor. Yayıncı sıkıştırmayı H.264 yaparsa izlenebilir.";
 }
+if (ANDROID) for (const x of Object.values(TURLER)) x.yok = t("Bu yayın {0} ile gönderiliyor ama telefonun bu biçimi çözemiyor. Yayıncı sıkıştırmayı H.264 yaparsa izlenebilir.", x.ad);
 const turOf = (c) => (c.startsWith("hev1") ? "hevc" : c.startsWith("av01") ? "av1" : "");
 
 /** Bu bilgisayar `tur` biçimini (4K) çözebiliyor mu? Çözemeyenler yayıncıya gösterilir. */
@@ -252,7 +254,7 @@ function newDecoder() {
 
 // Çözücü hata verdi: baştan kur, yayıncıdan anahtar kare iste.
 function resync() {
-  if (LINUX) return;
+  if (YEREL) return;
   waitKey = true;
   newDecoder();
   invoke("yayin_anahtar").catch(() => {});
@@ -264,7 +266,7 @@ let kareBoy = [0, 0]; // son karenin [en, boy]u
 let iz = null;
 let tuval = null;
 let bekleyen = null; // tuvale çizilmek üzere
-if (!LINUX && window.MediaStreamTrackGenerator) {
+if (!YEREL && window.MediaStreamTrackGenerator) {
   const uretec = new MediaStreamTrackGenerator({ kind: "video" });
   iz = uretec.writable.getWriter();
   video.srcObject = new MediaStream([uretec]);
@@ -412,23 +414,35 @@ async function loop() {
   }
 }
 
-// Linux: arka ucun çözücüsünün durumu ve ölçümleri (gui/src/sahne.rs)
-let linuxBicim = "";
-function linuxCozum(c) {
+// Linux, Android: arka ucun çözücüsünün durumu ve ölçümleri
+let yerelBicim = "";
+function yerelCozum(c) {
   stat.frames = c.kare;
   stat.bytes = c.bayt;
   decodeOn = c.bicim ? (c.kart ? "gpu" : "cpu") : "";
-  linuxBicim = c.bicim;
+  yerelBicim = c.bicim;
   if (c.bayt && ended) {
     ended = false;
     document.body.classList.remove("bitti");
-    status("Görüntü bekleniyor…");
+    if (!shown) status("Görüntü bekleniyor…");
   }
+  if (c.kare && !ended) window.goruntuGeldi();
   const tur = c.yok === "h264" ? "" : c.yok;
   if (c.yok) {
-    status(info.ben && tur ? t("Yayının {0} ile gidiyor ama bu bilgisayar bu biçimi çözemiyor. {0} çözebilen izleyiciler yayını görüyor.", TURLER[tur].ad)
-      : tur ? TURLER[tur].yok : "Bu bilgisayarda H.264 çözücü yok. GStreamer'ın libav eklentisini (gstreamer1.0-libav) kurup GOS'u yeniden aç.", true);
+    status(info.ben && tur ? t(ANDROID ? "Yayının {0} ile gidiyor ama telefonun bu biçimi çözemiyor. {0} çözebilen izleyiciler yayını görüyor." : "Yayının {0} ile gidiyor ama bu bilgisayar bu biçimi çözemiyor. {0} çözebilen izleyiciler yayını görüyor.", TURLER[tur].ad)
+      : tur ? TURLER[tur].yok
+        : ANDROID ? "Telefonun video çözücüsü açılamadı. Video kullanan başka uygulamaları kapatıp yeniden dene."
+          : "Bu bilgisayarda H.264 çözücü yok. GStreamer'ın libav eklentisini (gstreamer1.0-libav) kurup GOS'u yeniden aç.", true);
   }
+}
+
+// Ölçümler yalnızca denetimler görünürken yazılır: gizliyken sayfa boşuna çizilmez.
+let olcum = null;
+function olcumYaz() {
+  if (!olcum || document.body.classList.contains("gizli")) return;
+  $("olcum").textContent = olcum.yazi;
+  $("olcum").title = olcum.ipucu;
+  if (olcum.bicim) $("bicim").textContent = olcum.bicim;
 }
 
 // Saniyede bir: gelen kare hızı ve veri hızı, yayının durumu.
@@ -439,20 +453,21 @@ setInterval(async () => {
   const b = await invoke("yayin_bilgi").catch(() => null);
   tazeleniyor = false;
   if (turOf(codec) && verilen > 30 && cikan === 0 && performance.now() - ilkVerilen > 4000) bicimYok(turOf(codec));
-  if (b && b.cozum) linuxCozum(b.cozum);
+  if (b && b.cozum) yerelCozum(b.cozum);
   const now = performance.now();
   const s = (now - stat.t) / 1000;
   const fps = Math.round(stat.frames / s);
   const mbps = (stat.bytes * 8) / s / 1e6;
   const bosta = !stat.bytes;
   stat.frames = 0; stat.bytes = 0; stat.t = now;
-  const ad = LINUX ? linuxBicim : turOf(codec) ? TURLER[turOf(codec)].ad : codec ? "H.264" : "";
-  $("olcum").textContent = ended ? "" : `${fps} FPS · ${mbps.toFixed(1)} Mbps` + (decodeOn === "gpu" ? " · ekran kartı" : decodeOn === "cpu" ? " · işlemci" : "") + (ad ? ` · ${ad}` : "");
-  $("olcum").title = decodeOn === "cpu"
+  const ad = YEREL ? yerelBicim : turOf(codec) ? TURLER[turOf(codec)].ad : codec ? "H.264" : "";
+  const yazi = ended ? "" : `${fps} FPS · ${mbps.toFixed(1)} Mbps` + (decodeOn === "cpu" ? " · işlemci" : decodeOn && !ANDROID ? " · ekran kartı" : "") + (ad ? ` · ${ad}` : "");
+  const ipucu = decodeOn === "cpu"
     ? "Görüntü işlemciyle çözülüyor (ekran kartı bu biçimi çözemiyor). Yüksek çözünürlükte cihazı yorabilir; daha düşük kalite iste."
     : LINUX || ANDROID ? "Gelen kare hızı ve veri hızı" : "Gelen kare hızı ve veri hızı. Görüntü ekran kartıyla çözülüyor (Görev Yöneticisi'nde GPU → \"Video Decode\" grafiği).";
-  const [en, boy] = LINUX ? [b ? b.genislik : 0, b ? b.yukseklik : 0] : kareBoy;
-  if (en > 2) $("bicim").textContent = `${en}×${boy}` + (info.fps ? ` · en fazla ${info.fps} FPS` : "");
+  const [en, boy] = YEREL ? [b ? b.genislik : 0, b ? b.yukseklik : 0] : kareBoy;
+  olcum = { yazi, ipucu, bicim: en > 2 ? `${en}×${boy}` + (info.fps ? ` · en fazla ${info.fps} FPS` : "") : "" };
+  olcumYaz();
   if (b) durumIsle(b, bosta);
 }, 1000);
 
@@ -497,6 +512,7 @@ document.addEventListener("visibilitychange", () => {
 let hideTimer = 0;
 function wake() {
   document.body.classList.remove("gizli");
+  olcumYaz();
   ustBildir();
   clearTimeout(hideTimer);
   hideTimer = setTimeout(() => {
@@ -557,14 +573,14 @@ document.addEventListener("keydown", async (e) => {
 });
 
 (async () => {
-  if (!LINUX && typeof VideoDecoder === "undefined") {
-    status(ANDROID ? "Telefonundaki Android System WebView video çözmeyi desteklemiyor. Google Play'den güncelle." : "Bu bilgisayardaki WebView2 sürümü video çözmeyi desteklemiyor. Microsoft Edge WebView2'yi güncelle.", true);
+  if (!YEREL && typeof VideoDecoder === "undefined") {
+    status("Bu bilgisayardaki WebView2 sürümü video çözmeyi desteklemiyor. Microsoft Edge WebView2'yi güncelle.", true);
     return;
   }
   try {
-    if (!LINUX) [cozer.hevc, cozer.av1] = await Promise.all([cozebilir("hevc"), cozebilir("av1")]);
+    if (!YEREL) [cozer.hevc, cozer.av1] = await Promise.all([cozebilir("hevc"), cozebilir("av1")]);
     info = await invoke("yayin_izle", { hevc: cozer.hevc, av1: cozer.av1 });
-    if (!LINUX) for (const tur of Object.keys(cozer)) if (!cozer[tur]) yenidenSor(tur);
+    if (!YEREL) for (const tur of Object.keys(cozer)) if (!cozer[tur]) yenidenSor(tur);
   } catch (e) {
     status(String(e), true);
     return;
@@ -574,9 +590,9 @@ document.addEventListener("keydown", async (e) => {
   if (info.genislik) $("bicim").textContent = `${info.genislik}×${info.yukseklik} · ${info.fps} FPS`;
   $("ses-kutu").hidden = !info.ses;
   if (info.ses) applyVol();
-  status(info.genislik ? "Görüntü bekleniyor…" : "Yayın bekleniyor…");
+  if (!shown) status(info.genislik ? "Görüntü bekleniyor…" : "Yayın bekleniyor…");
   wake();
-  if (LINUX) return;
+  if (YEREL) return;
   newDecoder();
   if (info.halka) halkaOku();
   else loop();

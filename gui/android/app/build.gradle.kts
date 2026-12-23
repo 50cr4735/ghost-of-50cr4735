@@ -44,6 +44,8 @@ android {
         jniLibs.useLegacyPackaging = true
         resources.excludes += setOf("META-INF/*.version", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/*.kotlin_module", "kotlin/**", "DebugProbesKt.bin")
     }
+    // Kitaplıkların 80 dildeki yazılarından yalnızca uygulamanın dilleri
+    androidResources.localeFilters += setOf("tr", "en", "de", "ru", "zh")
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
@@ -62,7 +64,8 @@ android {
 kotlin.compilerOptions.jvmTarget = JvmTarget.JVM_17
 
 dependencies {
-    implementation(project(":tauri-android"))
+    // Tauri, kullanmadığı Material kitaplığını da ister
+    implementation(project(":tauri-android")) { exclude(group = "com.google.android.material") }
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.lifecycle:lifecycle-process:2.9.2")

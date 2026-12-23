@@ -77,11 +77,10 @@ pub fn cal(mut f: impl FnMut(&mut [f32], usize) -> bool + Send + 'static) -> Res
 
 #[cfg(not(windows))]
 pub fn cal(f: impl FnMut(&mut [f32], usize) -> bool + Send + 'static) -> Result<(), String> {
-    use crate::audio::{start_output, uc, Kaynak};
+    use crate::audio::{start_output, uc, Kaynak, Koptu};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::thread::{self, Thread};
-    use std::time::Duration;
 
     struct Fon<F> {
         f: F,
@@ -100,18 +99,18 @@ pub fn cal(f: impl FnMut(&mut [f32], usize) -> bool + Send + 'static) -> Result<
             true
         }
     }
-    let (bitti, koptu) = (Arc::<AtomicBool>::default(), Arc::<AtomicBool>::default());
+    let (bitti, koptu) = (Arc::<AtomicBool>::default(), Koptu::bekleyen());
     let (akis, hiz, _) = start_output(None, uc(Fon { f, bitti: bitti.clone(), bekleyen: thread::current() }), koptu.clone())?;
     if hiz != 48_000 {
         return Err(format!("Hoparlör 48 kHz yerine {hiz} Hz istiyor"));
     }
     akis.play()?;
     while !bitti.load(Ordering::Relaxed) {
-        if koptu.load(Ordering::Relaxed) {
+        if koptu.var() {
             return Err("Ses cihazının bağlantısı kesildi".into());
         }
-        thread::park_timeout(Duration::from_secs(1));
+        thread::park();
     }
-    thread::sleep(Duration::from_millis(GECIKME.0 as u64));
+    thread::sleep(std::time::Duration::from_millis(GECIKME.0 as u64));
     Ok(())
 }

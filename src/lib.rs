@@ -32,7 +32,9 @@ pub mod pulse;
 pub mod portre;
 pub mod resample;
 pub mod room;
+#[cfg_attr(target_os = "android", path = "rvc/yok.rs")]
 pub mod rvc;
+pub mod saat;
 pub mod signal;
 pub mod stun;
 pub mod tor;
