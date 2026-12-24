@@ -100,7 +100,7 @@ class CagriActivity : Activity() {
             }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(28) })
             kok.addView(LinearLayout(this).apply {
                 addView(dugme(R.drawable.mikrofon, GRI, Bildirimler.metin("mikrofon")) { Kopru.bildir("sustur") }.also { mik = resim(it) }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(dugme(R.drawable.telefon_kapat, 0xFFC53A49.toInt(), Bildirimler.metin("bitir")) { Kopru.bildir("bitir"); finish() }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(dugme(R.drawable.telefon_kapat, 0xFFC53A49.toInt(), Bildirimler.metin("bitir")) { bitir() }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(dugme(R.drawable.hoparlor, GRI, Bildirimler.metin("hoparlor")) { Ses.degistir() }.also { hop = resim(it) }, LinearLayout.LayoutParams(0, -2, 1f))
             }, LinearLayout.LayoutParams(-1, -2))
             return kok
@@ -157,9 +157,16 @@ class CagriActivity : Activity() {
         // Görüşmeyi ana ekrandaki sayfa kurar; ekran yoksa ya da mikrofon izni sorulacaksa önce kilit açılmalı.
         if (!k.isKeyguardLocked || Kopru.ana == null || !Kopru.mikrofonVar()) return kilidiAc { anaEkran(cagri) }
         suren = true
+        vazgecis = 0
         setContentView(ekran())
         Bildirimler.yanitla(cagri, true)
         Kopru.arayuz.postDelayed({ if (!basladi) finish() }, 20_000)
+    }
+
+    /** Görüşmeye arkadaki sayfa girer. Daha girmediyse istek boşa gider, görüşme (ve mikrofon) sonradan açılırdı. */
+    private fun bitir() {
+        if (basladi) Kopru.bildir("bitir") else vazgecis = SystemClock.elapsedRealtime() + 20_000
+        finish()
     }
 
     private fun anaEkran(cagri: String?) {
@@ -180,10 +187,19 @@ class CagriActivity : Activity() {
         private var acik: CagriActivity? = null
         private const val GRI = 0xFF2A3A4E.toInt()
 
+        /** Yanıtlanan görüşme başlamadan "Bitir" dendi: bu ana dek başlarsa hemen kapatılır */
+        private var vazgecis = 0L
+
         /** Çalan çağrı bitti; yanıtlanıp süren görüşmenin ekranı kalır. */
         fun kapat() = Kopru.arayuzde { acik?.let { if (!it.suren) it.finish() } }
 
         /** Arayüz iş parçacığında: görüşme başladı, bitti, susturuldu ya da ses yolu değişti */
-        fun hal(h: Hizmet.Hal) { acik?.yenile(h) }
+        fun hal(h: Hizmet.Hal) {
+            if (h.gorusme) {
+                if (SystemClock.elapsedRealtime() < vazgecis) Kopru.bildir("bitir")
+                vazgecis = 0
+            }
+            acik?.yenile(h)
+        }
     }
 }

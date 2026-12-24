@@ -518,6 +518,11 @@ pub fn hat_arama(app: &AppHandle) -> Option<AramaDurum> {
     yonetici(app).ok()?.hat.arama()
 }
 
+/// Açtığımız doğrudan aramadan arayan vazgeçti mi
+pub fn hat_vazgecildi(app: &AppHandle) -> bool {
+    yonetici(app).is_ok_and(|y| y.hat.arayan_vazgecti())
+}
+
 pub fn hat_iptal(app: &AppHandle) {
     if let Ok(y) = yonetici(app) {
         y.hat.iptal();

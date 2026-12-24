@@ -1622,7 +1622,7 @@ mod tests {
             (st.ekipler[0].konu.clone(), st.ekipler[0].ben.clone(), st.ekipler[0].k.uyeler[0].id.clone())
         };
         let durum_dinleyen = || sunucular.iter().map(|s| s.dinleyen(&format!("{konu}/{pc_id}"))).sum::<usize>();
-        assert_eq!(durum_dinleyen(), 6);
+        bekle("durumlar dinleniyor", &|| durum_dinleyen() == 6);
 
         tel.arkada(Some(Duration::from_secs(240)));
         bekle("durumlar bırakıldı", &|| durum_dinleyen() == 3);
@@ -1657,7 +1657,7 @@ mod tests {
         pc.ben("Bilgisayar", true);
         tel.arkada(None);
         bekle("durumlar geldi", &|| hal(&tel, "Bilgisayar") == Some(Hal::Rahatsiz) && hal(&tel, "Yeni") == Some(Hal::Acik));
-        assert_eq!(durum_dinleyen(), 9);
+        bekle("durumlar yeniden dinleniyor", &|| durum_dinleyen() == 9);
         tel.kes();
         bekle("çevrimdışı", &|| hal(&pc, "Telefon") == Some(Hal::Yok));
         assert!(tel.bekliyor() && !kisi("Ekipsiz").bekliyor());

@@ -251,6 +251,10 @@ pub struct Stats {
     pub connected: bool,
     /// Hiç kimseden paket gelmedi mi?
     pub never_connected: bool,
+    /// Başka biri geldi mi (daha bağlanmamış ya da çoktan çıkmış olabilir)
+    pub biri_geldi: bool,
+    /// Biri, bağlanamadan çıktığını bildirdi mi
+    pub biri_cikti: bool,
     /// İlk bağlı kişinin adresi (bire bir görüşme için)
     pub peer: Option<SocketAddr>,
     /// Bağlı kişilerin ortalama gidiş-dönüş süresi
@@ -457,6 +461,10 @@ struct Shared {
     /// Ses cihazlarını tutan iş parçacığı: yapılacak iş çıkınca uyandırılır
     cihaz_is: std::sync::OnceLock<thread::Thread>,
     running: AtomicBool,
+    /// Başka biri geldi: hemen çıksa da, hiç bağlanamasa da geri alınmaz
+    biri_geldi: AtomicBool,
+    /// Biri, bağlanamadan çıktığını bildirdi
+    biri_cikti: AtomicBool,
     first_rx_ms: AtomicU64,
     loss_pct: u8,
     rng: AtomicU64,
@@ -789,6 +797,9 @@ impl Shared {
             p.candidates.push(src);
         }
         peers.push(p);
+        if id != self.my_id {
+            self.biri_geldi.store(true, Ordering::Relaxed);
+        }
         if direct {
             self.targets.lock().unwrap().retain(|a| *a != src);
         }
@@ -1405,6 +1416,8 @@ impl Engine {
             uyuyor: Default::default(),
             cihaz_is: Default::default(),
             running: AtomicBool::new(true),
+            biri_geldi: AtomicBool::new(false),
+            biri_cikti: AtomicBool::new(false),
             first_rx_ms: AtomicU64::new(0),
             loss_pct: cfg.loss_pct.min(90),
             rng: AtomicU64::new(0x9E37_79B9_7F4A_7C15 ^ my_id),
@@ -1529,6 +1542,7 @@ impl Engine {
                     return;
                 }
                 peers.push(Peer::new(id, now, s.jitter_ms));
+                s.biri_geldi.store(true, Ordering::Relaxed);
                 peers.len() - 1
             }
         };
@@ -1576,11 +1590,26 @@ impl Engine {
         self.shared.targets.lock().unwrap().retain(|a| *a != addr);
     }
 
+    /// Kişi çıktığını kendisi bildirdi (şifreli duyurusuyla; `drop_hint`'i buluşma sunucusu uydurabilir).
+    pub fn cikti(&self, id: u64) {
+        let s = &self.shared;
+        if id != s.my_id {
+            s.biri_cikti.store(true, Ordering::Relaxed);
+            s.departed.lock().unwrap().push((id, s.now_ms()));
+            self.cikar(id, true);
+        }
+    }
+
     /// Buluşma sunucusu kişinin ayrıldığını bildirdi.
     pub fn drop_hint(&self, id: u64) {
+        self.cikar(id, false);
+    }
+
+    /// `kesin` değilse bağlı olan kişi kalır.
+    fn cikar(&self, id: u64, kesin: bool) {
         let s = &self.shared;
         let mut peers = s.peers.lock().unwrap();
-        if let Some(i) = peers.iter().position(|p| p.id == id && !p.alive(s.now_ms())) {
+        if let Some(i) = peers.iter().position(|p| p.id == id && (kesin || !p.alive(s.now_ms()))) {
             let p = peers.remove(i);
             if p.joined {
                 (s.events)(Event::PeerLeft { id: p.id, name: p.display() });
@@ -1685,6 +1714,8 @@ impl Engine {
         let peers = s.peers.lock().unwrap();
         let mut st = Stats {
             never_connected: first == 0,
+            biri_geldi: s.biri_geldi.load(Ordering::Relaxed),
+            biri_cikti: s.biri_cikti.load(Ordering::Relaxed),
             underruns: audio::UNDERRUNS.load(Ordering::Relaxed).saturating_sub(s.underruns_base),
             mic_level_db: (!mic.is_nan()).then_some(mic),
             agc_gain_db: load_f32(&s.agc_gain_db),
@@ -2926,6 +2957,33 @@ mod tests {
             assert!(sonuc[1][0] < 2.0 && sonuc[2][0] < 25.0 && sonuc[3][0] < 1.0, "C, A'yı bozuk duyuyor");
             assert!(sonuc.iter().all(|r| r[1..].iter().all(|x| *x < 1.5)), "sağlam yollar bozuldu");
         }
+    }
+
+    /// Gelip hemen çıkan kişi unutulmaz: doğrudan arama buna bakıp biter.
+    #[test]
+    fn gelip_cikan_unutulmaz() {
+        let key = [9u8; 32];
+        let (a, _, pa) = katilimci("Ayşe", 440.0, key, vec![]);
+        a.add_hint(7, "Cem", &[]);
+        a.drop_hint(7);
+        let s = a.stats();
+        assert!(s.peers.is_empty() && s.biri_geldi && !s.biri_cikti && s.never_connected);
+        a.add_hint(8, "Can", &[]);
+        a.cikti(8);
+        let s = a.stats();
+        assert!(s.peers.is_empty() && s.biri_cikti && s.never_connected);
+        // Bağlananlar: biri hemen kapatır; öbürü bizi hiç duyamadan çıktığını bildirir, yoldaki paketleri onu geri getirmez
+        let hedef = vec![SocketAddr::from(([127, 0, 0, 1], pa))];
+        let (b, c) = (katilimci("Bora", 660.0, key, hedef.clone()).0, katilimci("Cem", 880.0, key, hedef).0);
+        let t = Instant::now();
+        while a.stats().peers.len() < 2 && t.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        b.stop();
+        a.cikti(c.my_id());
+        thread::sleep(Duration::from_millis(400));
+        let s = a.stats();
+        assert!(s.peers.is_empty() && !s.never_connected);
     }
 
     /// A ile C arasında doğrudan yol yok (birbirlerinin adresini hiç öğrenmezler ve bilmedikleri

@@ -27,6 +27,9 @@ struct Ann {
     ad: String,
     adres: Vec<String>,
     zaman: u64,
+    /// Odadan çıkıyor
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    cikti: bool,
 }
 
 fn unix_ms() -> u64 {
@@ -102,6 +105,13 @@ impl Room {
                 }
                 let addrs: Vec<SocketAddr> = a.adres.iter().filter_map(|s| s.parse().ok()).take(6).collect();
                 let mut st = state.lock().unwrap();
+                if a.cikti {
+                    st.pending.remove(&id);
+                    if let Some(e) = &st.engine {
+                        e.cikti(id);
+                    }
+                    return;
+                }
                 match &st.engine {
                     Some(e) => e.add_hint(id, &a.ad, &addrs),
                     None => {
@@ -155,12 +165,17 @@ impl Room {
         let running = Arc::new(AtomicBool::new(true));
         let announcer = {
             let (signal, running, sub, engine) = (signal.clone(), running.clone(), my_sub.clone(), engine.clone());
-            let ann = Ann { v: 1, id: my_sub.clone(), ad: name, adres: vec![], zaman: 0 };
+            let ann = Ann { v: 1, id: my_sub.clone(), ad: name, adres: vec![], zaman: 0, cikti: false };
             let ilk = p.public;
             thread::Builder::new()
                 .name("mokoko-duyuru".into())
                 .spawn(move || {
                     let mut c = Crypto::from_key(&keys.signal);
+                    let mut duyur = |a: &Ann, kalici: bool| {
+                        let mut pkt = Vec::new();
+                        c.seal(&serde_json::to_vec(a).unwrap_or_default(), &mut pkt);
+                        signal.publish(&sub, &pkt, kalici);
+                    };
                     while running.load(Ordering::Relaxed) {
                         let mut a = ann.clone();
                         a.zaman = unix_ms();
@@ -168,10 +183,12 @@ impl Room {
                         let yerel = engine::local_ip().map(|ip| SocketAddr::new(ip, local_port));
                         let kendi = SocketAddr::from(([127, 0, 0, 1], local_port));
                         a.adres = [engine.dis_adres().or(ilk), yerel, Some(kendi)].iter().flatten().map(|a| a.to_string()).collect();
-                        let mut pkt = Vec::new();
-                        c.seal(&serde_json::to_vec(&a).unwrap_or_default(), &mut pkt);
-                        signal.publish(&sub, &pkt, true);
+                        duyur(&a, true);
                         engine::uyu(ANNOUNCE_EVERY, || running.load(Ordering::Relaxed));
+                    }
+                    // Kimseyle bağlanamadan çıkıyoruz (ör. çağrıyı açıp hemen kapatmak): karşı taraf boşuna beklemesin
+                    if engine.stats().never_connected {
+                        duyur(&Ann { zaman: unix_ms(), cikti: true, ..ann }, false);
                     }
                 })
                 .map_err(|e| e.to_string())?
@@ -232,6 +249,29 @@ mod tests {
             }),
             ..Config::default()
         }
+    }
+
+    /// Girer girmez çıkan da fark edilir (yerel sunucularla).
+    #[test]
+    fn girip_hemen_cikan() {
+        crate::signal::sahte::baslat();
+        let katil = |ad: &str| {
+            let sock = engine::bind_socket(Some(0), false).unwrap();
+            let p = JoinParams { room: "kısa ziyaret", password: "p", name: ad, public: None, keepalive_server: None, keys: None };
+            Room::join(sock, p, sanal(), Arc::new(|_| {})).unwrap()
+        };
+        let a = katil("Ayla");
+        katil("Barış").leave();
+        let bildi = || {
+            let s = a.engine().stats();
+            s.peers.is_empty() && (s.biri_cikti || !s.never_connected)
+        };
+        let t = Instant::now();
+        while !bildi() && t.elapsed() < Duration::from_secs(3) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(bildi());
+        a.leave();
     }
 
     /// 8 kişi dolunca 9. kişi kabul edilmez. İnternet gerekir.

@@ -292,6 +292,8 @@ struct Durum {
     giden: Option<Giden>,
     gelen: Option<Gelen>,
     eski: VecDeque<(String, Yanit)>,
+    /// En son açtığımız çağrı (kimliği ve arayan); arayan vazgeçerse boşalır
+    acilan: Option<(String, [u8; 32])>,
     k_yayinla: bool,
     /// Döngü beklemeden yeniden baksın
     bak: bool,
@@ -377,6 +379,7 @@ impl Hat {
             giden: None,
             gelen: None,
             eski: VecDeque::new(),
+            acilan: None,
             k_yayinla: true,
             bak: false,
             arkada: None,
@@ -571,12 +574,20 @@ impl Hat {
             let ad = st.ad.clone();
             let m = st.yanit_mesaji(&g.pk, &g.c, if ac { Yanit::Acti } else { Yanit::Red }, &ad);
             st.gecmise(&g.no, &g.ad, if ac { Tur::Gelen } else { Tur::Cevapsiz }, false);
+            if ac {
+                st.acilan = Some((g.c.clone(), g.pk));
+            }
             (ac.then(|| Oda { no: no_yaz(&g.no), ad: g.ad.clone(), keys: ekip_keys(&g.anahtar).oda }), m)
         };
         self.ic.yolla(&[giden]);
         (self.ic.olay)(Olay::CalanBitti { cevapsiz: false });
         (self.ic.olay)(Olay::Kaydet);
         oda
+    }
+
+    /// Son açtığımız çağrıdan arayan vazgeçti mi (biz odaya girerken kapatmış olabilir)
+    pub fn arayan_vazgecti(&self) -> bool {
+        self.ic.st.lock().unwrap().acilan.is_none()
     }
 
     pub fn gelen(&self) -> Option<GelenBilgi> {
@@ -947,6 +958,7 @@ impl Durum {
                 }
             }
             Mesaj::Iptal { c, .. } => {
+                self.acilan.take_if(|(x, kim)| *x == c && *kim == pk);
                 if let Some(g) = self.gelen.take_if(|g| g.c == c && g.pk == pk) {
                     self.eski.push_back((g.c, Yanit::Red)); // geç kalan bir çağrı yeniden çaldırmasın
                     self.gecmise(&no, &g.ad, Tur::Cevapsiz, true);
@@ -1012,7 +1024,9 @@ impl Ic {
             if g.bitti.is_none() {
                 st.gecmise(&g.no, &g.ad, Tur::Giden, false);
             }
-            g.pk.filter(|_| g.bitti.is_none() && g.ilk.is_some()).map(|pk| st.muhurle(&pk, &Mesaj::Iptal { z: unix_ms(), c: g.c.clone() }, None))
+            // Az önce açıldıysa da gider: karşı taraf daha odaya girmemiş olabilir, boş odada beklemesin
+            let suren = g.bitti.is_none() || g.durum == AramaDurum::Acti;
+            g.pk.filter(|_| suren && g.ilk.is_some()).map(|pk| st.muhurle(&pk, &Mesaj::Iptal { z: unix_ms(), c: g.c.clone() }, None))
         };
         if let Some((konu, v)) = iptal {
             g.sinyal.yayinla(&konu, &v, false);
@@ -1308,11 +1322,21 @@ pub enum Karar {
     Bitir(Bitis),
 }
 
+/// Karşı tarafla şimdiye dek ne oldu. Geri dönmez: iki bakışın arasına sığan da kaçmaz.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Temas {
+    Yok,
+    /// Odaya geldi ama ondan hiç paket alınmadı
+    Geldi,
+    /// Bağlanıldı ya da kapattığını kendisi bildirdi: odada kimse kalmadıysa arama bitmiştir
+    Kesin,
+}
+
 /// Doğrudan aramanın ne zaman biteceğine karar verir: telefon gibi, karşı taraf kapatınca, açmayınca ya da hiç
 /// bağlanılamayınca. Görüşme odasındaki kişilere ve aramanın durumuna bakar.
 pub struct Bekci {
-    /// Karşı tarafla konuşuldu
-    gordu: bool,
+    /// Karşı taraf odaya geldi (daha bağlanmamış olabilir)
+    geldi: bool,
     /// Çağrı açıldı: karşı taraf odada olmalı
     acildi: Option<An>,
     /// Odada en son biri görüldü
@@ -1325,23 +1349,25 @@ impl Bekci {
     const SONUC: Duration = Duration::from_millis(2500);
     /// Çağrı açıldı ama karşı taraf odaya hiç gelmedi (tam o anda vazgeçmiş olabilir)
     const GELMEDI: Duration = Duration::from_secs(30);
+    /// Geldi ama bağlanamadan çıktı (eski sürümler bunu bildirmez). Odadaki biri 5 saniyede bir duyurulur: çıkmadıysa bu sürede yeniden görünür.
+    const CIKTI: Duration = Duration::from_secs(6);
     /// İki taraf da odada ama aralarında bağlantı kurulamıyor
     const BAGLANAMADI: Duration = Duration::from_secs(90);
 
     /// `giden`: arayan biziz (değilsek çağrıyı açmış durumdayız)
     pub fn new(giden: bool) -> Bekci {
         let an = An::simdi();
-        Bekci { gordu: false, acildi: (!giden).then_some(an), kisi: an, sonuc: None }
+        Bekci { geldi: false, acildi: (!giden).then_some(an), kisi: an, sonuc: None }
     }
 
-    /// `kisi`: odadaki öbür kişiler; `bagli`: biriyle ses alışverişi var; `arama`: aramamızın durumu
-    pub fn bak(&mut self, an: An, kisi: usize, bagli: bool, arama: Option<AramaDurum>) -> Karar {
-        self.gordu |= bagli;
-        if kisi > 0 {
+    /// `kisi`: odada şu anda olan öbür kişiler; `temas`: karşı tarafla şimdiye dek ne oldu; `arama`: aramamızın durumu
+    pub fn bak(&mut self, an: An, kisi: usize, temas: Temas, arama: Option<AramaDurum>) -> Karar {
+        if kisi > 0 || (temas != Temas::Yok && !self.geldi) {
+            self.geldi = true;
             self.kisi = an;
             self.acildi.get_or_insert(an); // yanıtı kaybolmuş olsa da odaya yalnızca aranan kişi gelebilir
         }
-        if self.gordu {
+        if temas == Temas::Kesin {
             return if kisi == 0 { Karar::Bitir(Bitis::Ayrildi) } else { Karar::Surer };
         }
         if self.acildi.is_none() {
@@ -1362,6 +1388,9 @@ impl Bekci {
                 return Karar::Sonuclandi;
             };
             return if an - t >= Self::SONUC { Karar::Bitir(s) } else { Karar::Surer };
+        }
+        if self.geldi && an - self.kisi >= Self::CIKTI {
+            return Karar::Bitir(Bitis::Ayrildi);
         }
         let acildi = self.acildi.unwrap_or(an);
         if an - self.kisi >= Self::GELMEDI || an - acildi >= Self::BAGLANAMADI {
@@ -1393,45 +1422,62 @@ mod tests {
 
     #[test]
     fn gorusme_kendiliginden_biter() {
+        use Temas::{Geldi, Kesin, Yok};
         let sn = Duration::from_secs;
         let bas = An::simdi();
         // Aradık, açtı, konuşuldu, kapattı
         let mut b = Bekci::new(true);
-        assert_eq!(b.bak(bas, 0, false, Some(AramaDurum::Araniyor)), Karar::Surer);
-        assert_eq!(b.bak(bas + sn(20), 0, false, Some(AramaDurum::Caliyor)), Karar::Surer);
-        assert_eq!(b.bak(bas + sn(21), 0, false, Some(AramaDurum::Acti)), Karar::Surer);
-        assert_eq!(b.bak(bas + sn(22), 1, false, Some(AramaDurum::Acti)), Karar::Surer);
-        assert_eq!(b.bak(bas + sn(24), 1, true, Some(AramaDurum::Acti)), Karar::Surer);
-        assert_eq!(b.bak(bas + sn(3600), 1, false, None), Karar::Surer, "kopan ama listeden düşmeyen beklenir");
-        assert_eq!(b.bak(bas + sn(3601), 0, false, None), Karar::Bitir(Bitis::Ayrildi));
+        assert_eq!(b.bak(bas, 0, Yok, Some(AramaDurum::Araniyor)), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(20), 0, Yok, Some(AramaDurum::Caliyor)), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(21), 0, Yok, Some(AramaDurum::Acti)), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(22), 1, Geldi, Some(AramaDurum::Acti)), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(24), 1, Kesin, Some(AramaDurum::Acti)), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(3600), 1, Kesin, None), Karar::Surer, "kopan ama listeden düşmeyen beklenir");
+        assert_eq!(b.bak(bas + sn(3601), 0, Kesin, None), Karar::Bitir(Bitis::Ayrildi));
         // Olumsuz sonuç: önce gösterilir, sonra biter
         for (d, s) in [(AramaDurum::Red, Bitis::Red), (AramaDurum::Mesgul, Bitis::Mesgul), (AramaDurum::Cevapsiz, Bitis::Cevapsiz)] {
             let mut b = Bekci::new(true);
-            assert_eq!(b.bak(bas, 0, false, Some(d)), Karar::Sonuclandi);
-            assert_eq!(b.bak(bas + sn(1), 0, false, Some(d)), Karar::Surer);
-            assert_eq!(b.bak(bas + sn(3), 0, false, None), Karar::Bitir(s), "sonuç bu arada silinmiş olabilir");
+            assert_eq!(b.bak(bas, 0, Yok, Some(d)), Karar::Sonuclandi);
+            assert_eq!(b.bak(bas + sn(1), 0, Yok, Some(d)), Karar::Surer);
+            assert_eq!(b.bak(bas + sn(3), 0, Yok, None), Karar::Bitir(s), "sonuç bu arada silinmiş olabilir");
         }
         // Sonuç hiç görülmedi (cihaz uyudu)
         let mut b = Bekci::new(true);
-        assert_eq!(b.bak(bas, 0, false, None), Karar::Sonuclandi);
-        assert_eq!(b.bak(bas + sn(3), 0, false, None), Karar::Bitir(Bitis::Cevapsiz));
+        assert_eq!(b.bak(bas, 0, Yok, None), Karar::Sonuclandi);
+        assert_eq!(b.bak(bas + sn(3), 0, Yok, None), Karar::Bitir(Bitis::Cevapsiz));
         // Yanıtı kaybolan ama odaya gelen kişi beklenir
         let mut b = Bekci::new(true);
-        assert_eq!(b.bak(bas, 0, false, Some(AramaDurum::Cevapsiz)), Karar::Sonuclandi);
-        assert_eq!(b.bak(bas + sn(2), 1, false, Some(AramaDurum::Cevapsiz)), Karar::Surer);
-        assert_eq!(b.bak(bas + sn(9), 1, true, None), Karar::Surer);
+        assert_eq!(b.bak(bas, 0, Yok, Some(AramaDurum::Cevapsiz)), Karar::Sonuclandi);
+        assert_eq!(b.bak(bas + sn(2), 1, Geldi, Some(AramaDurum::Cevapsiz)), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(9), 1, Kesin, None), Karar::Surer);
+        // Bağlanır bağlanmaz kapattı: odada hiç görülmedi
+        let mut b = Bekci::new(true);
+        assert_eq!(b.bak(bas, 0, Yok, Some(AramaDurum::Acti)), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(1), 0, Kesin, Some(AramaDurum::Acti)), Karar::Bitir(Bitis::Ayrildi));
+        // Geldi, bağlanamadan çıktı; duyurusu yalnızca gecikmişse geri gelir
+        let mut b = Bekci::new(true);
+        assert_eq!(b.bak(bas, 1, Geldi, Some(AramaDurum::Acti)), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(5), 0, Geldi, None), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(6), 1, Geldi, None), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(11), 0, Geldi, None), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(12), 0, Geldi, None), Karar::Bitir(Bitis::Ayrildi));
+        // Çağrıyı açtıktan epey sonra odaya girip hemen çıktı: odada hiç görülmedi
+        let mut b = Bekci::new(true);
+        assert_eq!(b.bak(bas, 0, Yok, Some(AramaDurum::Acti)), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(9), 0, Geldi, Some(AramaDurum::Acti)), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(15), 0, Geldi, None), Karar::Bitir(Bitis::Ayrildi));
         // Biz açtık ama arayan o anda vazgeçmiş
         let mut b = Bekci::new(false);
         let bas = b.kisi;
-        assert_eq!(b.bak(bas + sn(29), 0, false, None), Karar::Surer);
-        assert_eq!(b.bak(bas + sn(30), 0, false, None), Karar::Bitir(Bitis::Baglanamadi));
+        assert_eq!(b.bak(bas + sn(29), 0, Yok, None), Karar::Surer);
+        assert_eq!(b.bak(bas + sn(30), 0, Yok, None), Karar::Bitir(Bitis::Baglanamadi));
         // İkisi de odada, bağlantı kurulamıyor
         let mut b = Bekci::new(false);
         let bas = b.kisi;
         for s in 0..90 {
-            assert_eq!(b.bak(bas + sn(s), 1, false, None), Karar::Surer);
+            assert_eq!(b.bak(bas + sn(s), 1, Geldi, None), Karar::Surer);
         }
-        assert_eq!(b.bak(bas + sn(90), 1, false, None), Karar::Bitir(Bitis::Baglanamadi));
+        assert_eq!(b.bak(bas + sn(90), 1, Geldi, None), Karar::Bitir(Bitis::Baglanamadi));
     }
 
     #[test]
@@ -1533,6 +1579,15 @@ mod tests {
         assert!(b.yanitla(&b.gelen().unwrap().cagri, false).is_none());
         assert!(bekle(5, || a.durum().arama.is_some_and(|x| x.durum == AramaDurum::Red)));
         assert!(!a.calisiyor() && !b.calisiyor());
+
+        // B açar; A, B daha odaya girmeden vazgeçer
+        a.ara(&b.no()).unwrap();
+        assert!(bekle(5, || b.gelen().is_some()));
+        assert!(b.yanitla(&b.gelen().unwrap().cagri, true).is_some());
+        assert!(bekle(5, || a.durum().arama.is_some_and(|x| x.durum == AramaDurum::Acti)));
+        assert!(!b.arayan_vazgecti());
+        a.gorusme(false);
+        assert!(bekle(5, || b.arayan_vazgecti()));
 
         // B çevrimdışı: mesaj bekler; B gelince beklemeden gider
         b.normal(false);

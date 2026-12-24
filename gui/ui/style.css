@@ -1131,7 +1131,8 @@ html:not(.android) .yalniz-tel, .android .yalniz-pc, .android .yalniz-win { disp
 .android .hat-kart .code { font-size: min(22px, 5.4vw); letter-spacing: .5px; }
 .android :is(.hat-kart .code, #kod) { white-space: normal; overflow-wrap: anywhere; }
 .android .sponsor-sekme { gap: 3px; padding: 0 6px; width: max-content; }
-.android .ss-yazi { font-size: 9.5px; letter-spacing: .3px; line-height: 1.15; white-space: normal; text-align: center; text-wrap: balance; }
+/* İç boşluk: yazı kutusunun dışı boyanmaz, "Ö" ile "Ü"nün noktaları kesilirdi */
+.android .ss-yazi { font-size: 9.5px; letter-spacing: .3px; line-height: 1.15; white-space: normal; text-align: center; text-wrap: balance; padding-block: .3em; margin-block: -.3em; }
 .android .ss-defne { width: 14px; height: 14px; }
 /* Telefonun yazı boyu büyütülünce de sığsın: sığmayan yazı kesilmez, alt satıra iner */
 .android .tabs.tur button { height: auto; min-height: 50px; padding: 5px 3px; }

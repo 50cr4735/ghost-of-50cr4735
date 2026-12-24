@@ -558,9 +558,16 @@ fn hat_bekcisi(app: &AppHandle, eng: &Arc<Engine>, giden: bool) {
         let mut b = hat::Bekci::new(giden);
         let neden = loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
-            let Some(kisiler) = eng.upgrade().map(|e| e.stats().peers) else { return };
-            let bagli = kisiler.iter().any(|k| matches!(k.state, PeerState::Direct | PeerState::Relayed));
-            match b.bak(An::simdi(), kisiler.len(), bagli, ekip::hat_arama(&app)) {
+            let Some(s) = eng.upgrade().map(|e| e.stats()) else { return };
+            // Biz odaya girerken arayan kapatmış olabilir
+            let temas = if !s.never_connected || s.biri_cikti || (!giden && ekip::hat_vazgecildi(&app)) {
+                hat::Temas::Kesin
+            } else if s.biri_geldi {
+                hat::Temas::Geldi
+            } else {
+                hat::Temas::Yok
+            };
+            match b.bak(An::simdi(), s.peers.len(), temas, ekip::hat_arama(&app)) {
                 hat::Karar::Surer => {}
                 hat::Karar::Sonuclandi => sesler::cal(Cue::Bitti),
                 hat::Karar::Bitir(n) => break n,
