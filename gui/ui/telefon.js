@@ -13,6 +13,15 @@ const telefon = ANDROID && (() => {
 
   // ── Sesin çıktığı yer: hoparlör ↔ kulak. Kulaklık takılıysa ses ondadır, düğme bunu gösterir. ──
   const dugme = el("hoparlor");
+  const cubuk = document.createElement("div");
+  cubuk.className = "tel-cubuk";
+  cubuk.append(el("mute"), dugme, el("bitir"));
+  el("gorusme").append(cubuk);
+  // Dar ekranda durum etiketine yer kalsın: müzik düğmesi üst çubukta sola, "Geri"nin yanına geçer
+  const geriDugme = el("profil"), sol = document.createElement("div");
+  sol.className = "tel-sol";
+  geriDugme.replaceWith(sol);
+  sol.append(geriDugme, el("ust-muzik"));
   let yol = "hoparlor", basildi = false;
   const YOL = {
     hoparlor: ["i-volume", "Hoparlör açık"], kulak: ["i-phone", "Hoparlör kapalı; telefonu kulağına tut"],
@@ -32,27 +41,83 @@ const telefon = ANDROID && (() => {
     cagir("android_hoparlor", { acik: yol !== "hoparlor" }).catch(() => { basildi = false; });
   });
 
-  // ── Ayarlar: arka planda bağlı kalma, pil kısıtlaması ──
-  const arka = el("arka-bagli");
+  // ── Ayarlar: arka planda bağlı kalma ve telefonun çağrıları engelleyebilen ayarları ──
+  const arka = el("arka-bagli"), oto = el("oto-baslat");
   async function durum() {
     const d = await cagir("android_durum").catch(() => null);
-    if (!d) return;
+    if (!d) return null;
     arka.checked = d.arka;
     el("pil-kutu").hidden = d.pil || !d.arka;
-    el("oto-baslat").closest("label").hidden = !d.arka; // arka planda bağlı kalmıyorsa başlaması bir işe yaramaz
+    el("bildirim-kutu").hidden = d.bildirim;
+    el("bildirim-uyari").hidden = d.bildirim || !d.arka;
+    el("baslatma-kutu").hidden = !d.baslatma || !d.arka || !oto.checked;
+    oto.closest("label").hidden = !d.arka; // arka planda bağlı kalmıyorsa başlaması bir işe yaramaz
     yolYaz(d.ses_yolu);
+    return d;
   }
+  const ayarAc = (ne) => cagir("android_ayar", { ne }).catch((e) => toast(String(e), "warn"));
+  const birKez = (ad) => cagir("android_bir_kez", { ad }).catch(() => false);
   /** Pil kısıtlamasını uygulama kendisi kaldıramaz: Android'in onay penceresi açılır. `ilk`: bu telefonda bir kez sorulur. */
   async function pilSor(ilk) {
-    const serbest = arka.checked ? await cagir("android_pil", { ilk }).catch(() => null) : null;
+    const d = await durum();
+    if (!d || !d.arka || d.pil) return;
+    if (!(await birKez("pil-soruldu")) && ilk) return;
+    if (ilk && d.baslatma) await onayla("Pil sorusu", "Telefon şimdi GOS'un pil ayarını soracak. “Yok say” ya da “İzin ver”e bas: kısıtlama kalkar, çağrılar gecikmeden gelir.", "Tamam", "bilgi");
+    const serbest = await cagir("android_pil").catch(() => null);
     if (ilk && serbest === false) toast("Pil kısıtlaması açık kaldı, çağrılar gecikebilir. Giriş ekranındaki ayarlardan kaldırabilirsin.", "warn");
     durum();
+  }
+  const BASLATMA = "Bu telefon, uygulamaların kendiliğinden başlamasını engeller: telefon yeniden başlayınca ya da GOS güncellenince sen GOS'u açana kadar çağrılar gelmez. Açılacak listede GOS'un anahtarını kapat, çıkan pencerede üç seçeneği de açık bırak.";
+  el("baslatma-not").textContent = BASLATMA;
+  /** Honor ve Huawei'nin ek ayarı. Açık mı diye bakılamaz; bu telefonda bir kez sorulur, sonra ayarlarda durur. */
+  async function baslatmaSor() {
+    const d = await durum();
+    if (!d || !d.baslatma || !d.arka || !oto.checked || !(await birKez("baslatma-soruldu"))) return;
+    if (await onayla("Bir ayar daha gerekiyor", BASLATMA, "Ayarı aç", "soru")) ayarAc("baslatma");
   }
   arka.addEventListener("change", () => {
     window.ayar.set("arka-bagli", arka.checked ? 1 : 0);
     cagir("android_arka", { acik: arka.checked }).catch(() => {}).then(() => pilSor(false));
   });
+  oto.addEventListener("change", durum);
   el("pil-ac").addEventListener("click", () => pilSor(false));
+  el("baslatma-ac").addEventListener("click", () => ayarAc("baslatma"));
+  for (const id of ["bildirim-ac", "bildirim-uyari"]) el(id).addEventListener("click", () => ayarAc("bildirim").then(durum));
+
+  // ── Gelen çağrı: bildirim izni yoksa Android göstermez; GOS ekrandaysa burada görünür (zili Bildirimler.kt çalar) ──
+  const cagri = el("gelen");
+  let calan = null;
+  function gelen(g) {
+    if (!g) {
+      calan = null;
+      if (cagri.open) cagri.close();
+      return;
+    }
+    if (calan === g.cagri) return;
+    calan = g.cagri;
+    put(el("gelen-alt"), g.ekip === "hat" ? "Seni arıyor" : "Seni çaldırıyor");
+    putRaw(el("gelen-ad"), g.ad);
+    putRaw(el("gelen-ekip"), g.ekip_ad);
+    const av = el("gelen-av");
+    av.style.setProperty("--h", hue(g.ad));
+    putRaw(av, initials(g.ad));
+    if (g.gorsel) {
+      cagir("ekip_gorsel", { id: g.ekip, uye: g.uye }).then((b) => {
+        const r = new Image();
+        r.alt = "";
+        r.onload = () => { if (calan === g.cagri) av.replaceChildren(r); URL.revokeObjectURL(r.src); };
+        r.src = URL.createObjectURL(new Blob([b], { type: "image/webp" }));
+      }).catch(() => {});
+    }
+    if (!cagri.open) cagri.showModal();
+  }
+  for (const ac of [true, false]) {
+    el(ac ? "gelen-ac" : "gelen-red").addEventListener("click", () => {
+      const c = calan;
+      gelen(null);
+      if (c) cagir("cagri_yanit", { cagri: c, ac }).catch((e) => toast(String(e), "warn"));
+    });
+  }
 
   // ── Ekran kaydı ve bekleyen görüntüler (gui/src/anlik_android.rs) ──
   const kayit = { bas: 0, sayac: 0 };
@@ -119,7 +184,7 @@ const telefon = ANDROID && (() => {
   // ── Geri tuşu: açık olan en üstteki şeyi kapatır. false: Android uygulamayı arkaya alır. ──
   window.GOS_GERI = () => {
     const d = [...document.querySelectorAll("dialog[open]")].pop();
-    if (d) { d.close(); return true; }
+    if (d) { if (d !== cagri) d.close(); return true; }
     if (ps.acik) { parsomenAc(false); return true; }
     if (!el("mod-not").hidden) { el("mod-simge").click(); return true; }
     if (!intro.el.hidden && !intro.el.classList.contains("leaving")) return false;
@@ -145,6 +210,9 @@ const telefon = ANDROID && (() => {
     dinle("ses-yolu", yolYaz);
     dinle("sessiz", (s) => syncMute(s));
     dinle("gorusme-bitti", () => { if (inCall) leaveCall(); });
+    dinle("mikrofon-izni", async () => {
+      if (await onayla("Mikrofon izni kapalı", "GOS'un sesini iletebilmesi için mikrofon izni gerekiyor. Android artık sormuyor: açılacak sayfada İzinler bölümünden mikrofona izin ver, sonra yeniden dene.", "Ayarları aç", "soru")) ayarAc("uygulama");
+    });
     dinle("ag-degisti", () => { if (!inCall && !baglaniyor && !testing) prepare(); });
     dinle("anlik", anlikDurum);
     dinle("pencere-gorunur", (g) => { if (g) { durum(); anlikDurum(); } }); // izin ekranından dönülmüş olabilir
@@ -183,7 +251,13 @@ const telefon = ANDROID && (() => {
       cagir("android_gorusme_yaz", { veri: { b, room, ghost } }).catch(() => {});
       anlikDurum();
     },
-    /** Giriş ekranı geçildi: gelen çağrılar için bildirim izni, ardından pil kısıtlamasını kaldırma onayı istenir. */
-    girildi: () => cagir("android_hazir").catch(() => {}).then(() => pilSor(true)),
+    gelen,
+    /** Giriş ekranı geçildi: gelen çağrılar için gerekenler sırayla istenir (bildirim izni, pil, uygulama başlatma). */
+    async girildi() {
+      const bildirim = await cagir("android_hazir").catch(() => true);
+      await pilSor(true);
+      if (!bildirim && (await birKez("bildirim-uyarildi"))) toast("Bildirim izni kapalı: GOS ekranda değilken gelen çağrıları duymazsın. İstersen ayarlardan açabilirsin.", "warn");
+      baslatmaSor();
+    },
   };
 })();

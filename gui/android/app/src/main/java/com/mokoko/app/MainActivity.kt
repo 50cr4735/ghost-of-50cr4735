@@ -55,6 +55,8 @@ class MainActivity : TauriActivity() {
         sayfa = webView
         webView.overScrollMode = View.OVER_SCROLL_NEVER
         webView.isVerticalScrollBarEnabled = false
+        // Telefon, GOS kimliği kutularında kayıtlı e-posta adreslerini öneriyordu
+        webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
     }
 
     /** Geri: önce sayfa (açık pencere, alt ekran); sayfanın yapacağı bir şey yoksa uygulama arkaya geçer. */

@@ -1852,8 +1852,8 @@ fn device_loop(
         Ok::<_, String>((os, r, ad))
     };
     let opened = (|| {
-        let (is, ir, iname) = giris(inp.as_deref())?;
-        let (os, or, oname) = cikis(outp.as_deref())?;
+        let (is, ir, iname) = audio::israrla(|| giris(inp.as_deref()))?;
+        let (os, or, oname) = audio::israrla(|| cikis(outp.as_deref()))?;
         Ok((is, os, DeviceInfo { input_name: iname, input_rate: ir, output_name: oname, output_rate: or }))
     })();
     let (mut inp, mut outp) = (inp, outp);

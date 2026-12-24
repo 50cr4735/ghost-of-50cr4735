@@ -20,17 +20,18 @@ function pencereKur(d) {
   });
 }
 
-/** Geri alınamayan işlerden önce sorar. `bilgi`: soru değil, tek düğmeli bir ileti. */
-function onayla(baslik, yazi, dugme, bilgi = false) {
-  const d = $("onay");
+/** Geri alınamayan işlerden önce sorar. `tur`: "soru" bir şey silmeyen soru, "bilgi" tek düğmeli ileti. */
+function onayla(baslik, yazi, dugme, tur = "sil") {
+  const d = $("onay"), bilgi = tur === "bilgi";
   put($("onay-baslik"), baslik);
   put($("onay-yazi"), yazi);
   put($("onay-evet"), dugme);
+  put($("onay-hayir"), tur === "soru" ? "Şimdi değil" : "Vazgeç");
   setHidden($("onay-hayir"), bilgi);
-  $("onay-evet").className = bilgi ? "btn soft tam" : "btn danger";
+  $("onay-evet").className = bilgi ? "btn soft tam" : tur === "soru" ? "btn primary" : "btn danger";
   d.returnValue = "";
   d.showModal();
-  $(bilgi ? "onay-evet" : "onay-hayir").focus();
+  $(tur === "sil" ? "onay-hayir" : "onay-evet").focus();
   return new Promise((r) => d.addEventListener("close", () => r(d.returnValue === "evet"), { once: true }));
 }
 
@@ -342,5 +343,5 @@ async function veriBasla() {
   $("yo-et").addEventListener("click", yokEt);
   document.addEventListener("dil", gecmisBoyutYaz);
   const d = await gecmisBoyutYaz();
-  if (d && d.uyari) onayla("Verilerin", d.uyari, "Tamam", true);
+  if (d && d.uyari) onayla("Verilerin", d.uyari, "Tamam", "bilgi");
 }

@@ -193,8 +193,10 @@ function setPrivacy(g) {
   invoke("ekip_ghost", { acik: g }).then(ekipYenile).catch(() => {});
   setHidden(ui.kur, !g);
   if (g && mode !== "oda") setMode("oda");
-  // Ghost'ta önceki normal oturumdan kalan oda adı alana gelmesin
+  // Bir modda yazılan oda adı ve parola öbürüne geçmesin
   ui.oda.value = g ? "" : store.get("oda", "");
+  ui.odaSifre.value = "";
+  sifreGoster(ui.odaSifre, ui.goz2, false);
 }
 
 function settings() {
@@ -288,9 +290,13 @@ function randomRoom() {
   // Oda adı büyük/küçük harf ayırmaz: 24 karakter ≈ 124 bit. Parola ayırır: 32 karakter ≈ 190 bit.
   ui.oda.value = rastgele(24);
   ui.odaSifre.value = rastgele(32);
-  ui.odaSifre.type = "text";
-  ui.goz2.querySelector("use").setAttribute("href", "#i-eye-off");
+  sifreGoster(ui.odaSifre, ui.goz2, true);
   showRoomError("");
+}
+function sifreGoster(kutu, goz, acik) {
+  kutu.type = acik ? "text" : "password";
+  goz.querySelector("use").setAttribute("href", acik ? "#i-eye-off" : "#i-eye");
+  goz.title = acik ? "Parolayı gizle" : "Parolayı göster";
 }
 
 async function copyText(text, btn, msg) {
@@ -1085,7 +1091,9 @@ function enterCall(b) {
   resetChat();
   gecmisGoster();
   resetShare();
-  ui.tGorusmeAd.textContent = $("oda-tur").textContent = inRoom ? (room.ekip ? "Ekip" : room.hat ? "Doğrudan arama" : "Oda") : "Görüşme";
+  const tur = inRoom ? (room.ekip ? "Ekip" : room.hat ? "Doğrudan arama" : "Oda") : "Görüşme";
+  $("oda-tur").textContent = tur;
+  ui.tGorusmeAd.textContent = ANDROID && inRoom && room.hat ? "Görüşme" : tur; // telefonda sekme dar
   if (!inRoom) room = null;
   ui.odaKart.hidden = !inRoom;
   ui.kisiKart.hidden = inRoom;
@@ -1128,14 +1136,15 @@ function enterCall(b) {
   if (ANDROID) telefon.gorusme(b);
 }
 
-/** `gecis` === true: hemen ardından başka bir görüşmeye giriliyor. */
-async function leaveCall(gecis) {
+/** `gecis` === true: hemen ardından başka bir görüşmeye giriliyor. `bitmis` === true: arka uç zaten bitirdi, sesini de çaldı. */
+async function leaveCall(gecis, bitmis) {
   inCall = false;
   $("profil").disabled = false;
   clearTimeout(pollTimer);
+  pollNo++; // yoldaki sorgunun yanıtı bir sonraki görüşmeyi bitirmesin
   ui.bitir.disabled = true;
   try { await invoke("bitir"); } catch {}
-  if (gecis !== true) sfx("bitti");
+  if (gecis !== true && bitmis !== true) sfx("bitti");
   chatGorunur();
   ui.bitir.disabled = false;
   room = null;
@@ -1224,9 +1233,13 @@ async function poll() {
     if (o.tur === "uyari") toast(o.mesaj, "warn");
     else if (o.tur === "bilgi") toast(o.mesaj);
     else if (room && o.tur === "katildi") toast(t("{0} bağlandı.", o.mesaj));
-    else if (room && o.tur === "ayrildi") toast(t("{0} odadan ayrıldı.", o.mesaj));
+    else if (room && !room.hat && o.tur === "ayrildi") toast(t("{0} odadan ayrıldı.", o.mesaj));
   }
   if (no !== pollNo) return; // bu arada yeni bir sorgu başladı (ör. pencere yeniden göründü)
+  if (!d.aktif) { // karşı taraf kapattı, açmadı ya da bildirimden bitirildi
+    if (d.bitis) hatBitti(d.bitis);
+    return leaveCall(false, !!d.bitis);
+  }
   imza = d.imza;
   oynuyor = false;
   aiDurumu(d.ai);
@@ -1236,11 +1249,11 @@ async function poll() {
     renderPeople(d);
     hatKisiler(d.kisiler);
     const n = d.kisiler.filter((k) => k.durum === "bagli" || k.durum === "aktarmali").length;
-    if (n > 0) setChip("live", `Odada · ${n + 1} kişi`);
+    if (n > 0) setChip("live", (ANDROID ? "" : "Odada · ") + `${n + 1} kişi`); // telefonda yer dar
     else if (d.kisiler.length) setChip("busy", "Bağlanıyor");
     else if (room.hat === "giden") setChip("busy", "Aranıyor…");
     else if (room.hat) setChip("busy", "Bağlanıyor");
-    else setChip("ok", "Odada yalnızsın");
+    else setChip("ok", ANDROID ? "Yalnızsın" : "Odada yalnızsın");
     meterMik = d.sessiz ? 0 : iner(level(d.mik_anlik), meterMik);
     meterHop = iner(level(d.hop_anlik), meterHop);
     meter(ui.mMik, meterMik);
@@ -1620,6 +1633,8 @@ async function toggleMute() {
 ui.tGorusme.addEventListener("click", () => setCallTab(false));
 ui.tSohbet.addEventListener("click", () => setCallTab(true));
 ui.gonder.addEventListener("click", sendMessage);
+// Düğmeye basmak odağı yazı kutusundan almasın: telefonda klavye her mesajda kapanıyordu.
+for (const id of ["gonder", "dm-gonder"]) $(id).addEventListener("mousedown", (e) => e.preventDefault());
 ui.yazi.addEventListener("input", growInput);
 ui.yazi.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !ANDROID && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
@@ -1660,12 +1675,9 @@ ui.kur.addEventListener("click", () => joinRoom(true));
 ui.zar.addEventListener("click", randomRoom);
 ui.davet.addEventListener("click", () => copyInvite(null));
 ui.davet2.addEventListener("click", () => copyInvite(ui.davet2));
-ui.goz2.addEventListener("click", () => {
-  const show = ui.odaSifre.type === "password";
-  ui.odaSifre.type = show ? "text" : "password";
-  ui.goz2.querySelector("use").setAttribute("href", show ? "#i-eye-off" : "#i-eye");
-  ui.goz2.title = show ? "Parolayı gizle" : "Parolayı göster";
-});
+for (const [kutu, goz] of [[ui.odaSifre, ui.goz2], [ui.sifre, ui.goz]]) {
+  goz.addEventListener("click", () => sifreGoster(kutu, goz, kutu.type === "password"));
+}
 for (const el of [ui.oda, ui.odaSifre]) {
   el.addEventListener("keydown", (e) => { if (e.key === "Enter" && !ui.katil.disabled) joinRoom(); });
   el.addEventListener("input", () => { el.removeAttribute("aria-invalid"); ui.odaHata.hidden = true; });
@@ -1676,12 +1688,6 @@ ui.baglan.addEventListener("click", () => connect(false));
 ui.bekle.addEventListener("click", () => connect(true));
 ui.bitir.addEventListener("click", leaveCall);
 ui.mute.addEventListener("click", toggleMute);
-ui.goz.addEventListener("click", () => {
-  const show = ui.sifre.type === "password";
-  ui.sifre.type = show ? "text" : "password";
-  ui.goz.querySelector("use").setAttribute("href", show ? "#i-eye-off" : "#i-eye");
-  ui.goz.title = show ? "Parolayı gizle" : "Parolayı göster";
-});
 for (const el of [ui.hedef, ui.sifre]) {
   el.addEventListener("keydown", (e) => { if (e.key === "Enter") connect(false); });
 }
@@ -1744,9 +1750,11 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "-" || e.key === "ArrowDown") setVolume(Math.max(0, Number(ui.vol.value) - 10));
 });
 
-// Uygulama hissi: metin kutuları dışında sağ tık menüsünü kapat.
+// Uygulama hissi: metin kutuları dışında sağ tık menüsünü kapat. Telefonda bu olay basılı tutunca gelir: engellenirse
+// mesajların metni seçilip kopyalanamaz.
 document.addEventListener("contextmenu", (e) => {
-  if (!e.target.closest("input, code")) e.preventDefault();
+  if (e.target.closest("input, textarea, code") || (ANDROID && getComputedStyle(e.target).userSelect === "text")) return;
+  e.preventDefault();
 });
 
 // Pencere gizlenince / simge durumuna küçülünce sorgulamayı tamamen durdur.
@@ -1890,6 +1898,7 @@ function gorselYaz(url) {
   return syncGorsel();
 }
 async function gorselSec(dosya) {
+  const eski = gorselim.url;
   try {
     const r = await createImageBitmap(dosya);
     const kenar = Math.min(r.width, r.height);
@@ -1905,6 +1914,7 @@ async function gorselSec(dosya) {
       if ((url.length - 23) * 0.75 <= GORSEL_EN_COK) return await gorselYaz(url);
     }
   } catch {}
+  if (gorselim.url !== eski) gorselYaz(eski).catch(() => {}); // arka uç almadı: başkalarının görmediği görsel burada da durmasın
   toast("Bu görsel açılamadı. PNG, JPG ya da WebP dene.", "warn");
 }
 $("g-gorsel").addEventListener("click", () => $("g-gorsel-dosya").click());
@@ -2266,8 +2276,8 @@ async function gunDenetle(oto = false) {
   gunYaz("Denetleniyor…");
   try {
     const d = await invoke("guncelleme_denetle");
-    if (!d.son) { gunYaz(`Henüz yayımlanmış sürüm yok (${d.simdiki})`); gunBtn("denetle", "Tekrar dene"); }
-    else if (!d.yeni) { gunYaz(`En son sürümü kullanıyorsun (${d.simdiki})`, "ok"); gunBtn("denetle", "Tekrar dene"); }
+    if (!d.son) { gunYaz(`Henüz yayımlanmış sürüm yok (${d.simdiki})`); gunBtn("denetle", "Yeniden denetle"); }
+    else if (!d.yeni) { gunYaz(`En son sürümü kullanıyorsun (${d.simdiki})`, "ok"); gunBtn("denetle", "Yeniden denetle"); }
     else {
       gunYaz(`Yeni sürüm var: ${d.son}`, "new");
       gunSayfa = d.sayfa || "";
@@ -2456,7 +2466,7 @@ ui.yanki.checked = store.get("yanki", true);
 setVolume(store.get("ses", 100), false);
 kullaniciAdi = String(store.get("ad", "") || "").trim();
 syncProfil();
-syncGorsel().catch(() => gorselYaz("").catch(() => {}));
+syncGorsel().catch((e) => { if (String(e) === "Bu görsel kullanılamadı") gorselYaz("").catch(() => {}); });
 ui.oda.value = store.get("oda", "");
 setPrivacy(false);
 setMode(mode);

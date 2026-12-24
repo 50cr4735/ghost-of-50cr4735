@@ -40,6 +40,7 @@ body.bitti .canli { background: #4b5263; }
 html.android #tam { display: none; }
 html.android .ust { flex-wrap: wrap; row-gap: 4px; padding-right: 64px; }
 html.android #kapat { position: absolute; top: 8px; right: 12px; }
-html.android #olcum { font-size: 11px; }
+html.android .sag { flex-wrap: wrap; flex-shrink: 1; }
+html.android :is(#olcum, #bicim) { font-size: 11px; white-space: nowrap; }
 html.android .ib { width: 44px; height: 44px; }
 .ses input { width: 96px; accent-color: #00f0ff; }

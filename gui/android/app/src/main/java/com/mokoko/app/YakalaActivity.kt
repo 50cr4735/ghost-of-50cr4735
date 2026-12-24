@@ -63,7 +63,8 @@ class YakalaActivity : Activity() {
         fun sor(): Intent? {
             val y = CompletableFuture<Intent?>().also { yanit = it }
             val a = Kopru.ana ?: return null
-            a.runOnUiThread { a.startActivity(Intent(a, YakalaActivity::class.java)) }
+            // Kendi görevinde: "tek uygulama" olarak GOS seçilirse Android ana ekranı öne getirip üstündekileri kapatır
+            a.runOnUiThread { a.startActivity(Intent(a, YakalaActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
             return try { y.get(180, TimeUnit.SECONDS) } catch (_: java.util.concurrent.TimeoutException) { null } finally { yanit = null }
         }
     }

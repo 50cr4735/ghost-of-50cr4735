@@ -275,10 +275,22 @@ struct Conn {
     sonraki: AtomicU64,
 }
 
+/// Bağlantıyı kapatır ve onu okuyan iş parçacığını uyandırır. Windows'ta `shutdown` bekleyen okumayı uyandırmaz: karşı taraf
+/// da kapatana dek sürerdi, ölü bir bağlantıda ise çok sonra.
+fn kes(st: &TcpStream) {
+    let _ = st.shutdown(Shutdown::Both);
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        use windows::Win32::{Foundation::HANDLE, System::IO::CancelIoEx};
+        let _ = unsafe { CancelIoEx(HANDLE(st.as_raw_socket() as _), None) };
+    }
+}
+
 impl Conn {
     fn kapat(&self) {
         if let Some(st) = self.stream.lock().unwrap().as_ref() {
-            let _ = st.shutdown(Shutdown::Both);
+            kes(st);
         }
     }
     fn uyandir(&self) {
@@ -513,7 +525,7 @@ impl Signal {
         for (c, h) in self.s.conns.iter().zip(hs) {
             let bagli = c.stream.lock().unwrap().as_mut().map(|st| {
                 let _ = st.write_all(&[0xE0, 0x00]); // DISCONNECT
-                let _ = st.shutdown(Shutdown::Both);
+                kes(st);
             });
             h.thread().unpark();
             // Henüz bağlanmaya çalışan (ör. çökmüş bir sunucuya) birkaç saniye takılabilir: beklenmez, kendisi biter.
@@ -598,16 +610,18 @@ fn baglan(sunucu: &str, surer: impl Fn() -> bool) -> Option<(TcpStream, Vec<u8>)
 /// Tek bir bağlantı oturumu. Bağlantı kurulduysa true (koptuğunda döner).
 fn session(s: &Shared, c: &Conn) -> bool {
     let surer = || s.running.load(Ordering::SeqCst);
-    let Some((mut st, mut buf)) = baglan(&c.name, surer) else { return false };
+    let Some((mut asil, mut buf)) = baglan(&c.name, surer) else { return false };
+    // Kopya yalnızca okur. Windows'ta yeni kurulmuş bağlantının kopyası kimi zaman kapatılamıyor (WSAENOTCONN).
+    let Ok(mut st) = asil.try_clone() else { return false };
+    let _ = st.set_read_timeout(None); // canlı tutma ve kopukluk denetimi: `nabiz`
     {
         // Abonelikler bu sırada değişmesin: `dinle` ya bizden önce biter ya da bağlantıyı görür.
         let suzgec = s.suzgec.lock().unwrap();
-        let Ok(w) = st.try_clone() else { return false };
-        if st.write_all(&abone_paketleri(true, &suzgec)).is_err() {
+        if asil.write_all(&abone_paketleri(true, &suzgec)).is_err() {
             return false;
         }
         c.nesil.fetch_add(1, Ordering::SeqCst);
-        *c.stream.lock().unwrap() = Some(w);
+        *c.stream.lock().unwrap() = Some(asil);
         if !surer() {
             *c.stream.lock().unwrap() = None;
             return false; // `stop` bağlantıyı görmeden geçmiş olabilir
@@ -616,7 +630,6 @@ fn session(s: &Shared, c: &Conn) -> bool {
     s.connected.fetch_add(1, Ordering::SeqCst);
     (s.on_bag)();
     haber();
-    let _ = st.set_read_timeout(None); // canlı tutma ve kopukluk denetimi: `nabiz`
     let mut tmp = [0u8; 4096];
     loop {
         while let Some((k, body)) = take_packet(&mut buf) {
@@ -842,6 +855,23 @@ mod tests {
 
     /// Yayınlar, kalıcı duyurular, dinlenen konuların değişmesi; yönlendiricinin unuttuğu bağlantının nabızla fark
     /// edilip yeniden kurulması. Yerel sunucularla.
+    /// Karşı taraf hiç kapatmasa da okuma hemen uyanır (internet sessizce kopunca odadan çıkmak beklemesin).
+    #[test]
+    fn kapatma_okumayi_uyandirir() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        for i in 0..40 {
+            let asil = TcpStream::connect_timeout(&l.local_addr().unwrap(), Duration::from_secs(5)).unwrap();
+            let mut okuyan = asil.try_clone().unwrap();
+            let _karsi = l.accept().unwrap();
+            let h = thread::spawn(move || okuyan.read(&mut [0u8; 8]));
+            thread::sleep(Duration::from_millis(i % 4));
+            let bas = Instant::now();
+            kes(&asil);
+            sahte::bekle("okuma bitsin", 2, || h.is_finished());
+            assert!(bas.elapsed() < Duration::from_millis(500), "{:?}", bas.elapsed());
+        }
+    }
+
     #[test]
     fn yerel_sunucu() {
         let sunucular = sahte::baslat();

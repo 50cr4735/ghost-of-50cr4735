@@ -34,6 +34,7 @@ async function ekipYenile() {
   }
   ekipCiz();
   hatCiz(d.hat);
+  if (ANDROID) telefon.gelen(d.gelen);
   if (d.girilecek) ek.giris = ekipGir(d.girilecek);
   else if (d.hat_gir) ek.giris = hatGir();
 }

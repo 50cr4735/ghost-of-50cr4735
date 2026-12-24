@@ -255,6 +255,7 @@ jobs:
 
           **Android 9 or newer (64-bit ARM):** open this page on the phone, download \`${apk}\` and tap it. Android asks once to allow installing apps from your browser.
           The first time you enter, the phone asks two questions: allow notifications, and allow GOS to always run in the background, so that calls arrive on time.
+          Honor and Huawei phones need one more setting, *App launch*: GOS asks for it and opens it. Without it no calls arrive after a restart until you open GOS.
           The Android version can do everything except RVC voices, including sharing the phone's own screen and sound.
 
           Built by GitHub Actions from commit ${GITHUB_SHA}.

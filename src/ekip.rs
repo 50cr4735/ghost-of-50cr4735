@@ -298,6 +298,29 @@ impl Ekip {
         let veri = muhurle(&mut self.crypto, &self.imza, &self.konu, &sub, govde);
         Giden { konu: format!("{}/{sub}", self.konu), veri, kalici }
     }
+    /// Ekipten ayrıldığımızı bildirir, görselimizi sunuculardan siler.
+    fn ayrilik(&mut self) -> [Giden; 2] {
+        let d = Duyuru { z: unix_ms(), ad: String::new(), hal: Hal::Ayrildi, oda: false, g: 1 };
+        let duyuru = self.mesaj(self.ben.clone(), &serde_json::to_vec(&d).unwrap_or_default(), true);
+        [duyuru, Giden { konu: format!("{}/g-{}", self.konu, self.ben), veri: vec![], kalici: true }]
+    }
+    fn ayrildi(&mut self, kimlik: &str) {
+        self.k.ayrilan.push(kimlik.into());
+        if self.k.ayrilan.len() > 64 {
+            self.k.ayrilan.remove(0);
+        }
+    }
+    /// Yedek, ekipten ayrıldıktan sonra geri yüklenmiş: ekiptekiler bu kimliği bir daha tanımaz. Yeni bir kimlikle
+    /// süreriz. Bağlanınca ayrılık duyurusunun üzerine yazmıştık; ekipte eski kimlikten iz kalmasın diye yinelenir.
+    fn yeni_kimlik(&mut self) -> [Giden; 2] {
+        let ayrilik = self.ayrilik();
+        let gizli = random_bytes::<32>();
+        self.imza = SigningKey::from_bytes(&gizli);
+        self.k.kimlik = hex(&gizli);
+        let eski = std::mem::replace(&mut self.ben, kimlik_of(&self.imza.verifying_key().to_bytes()));
+        self.ayrildi(&eski);
+        ayrilik
+    }
     /// Çağrı mesajı kendi konumuza yazılır; çaldırma, bizi henüz tanımıyor olabilecek alıcının konusuna da
     fn cagri(&mut self, c: &Cagri) -> Vec<Giden> {
         let mut konular = vec![format!("m-{}", self.ben)];
@@ -704,17 +727,13 @@ impl Ekipler {
         self.iptal(Some((id, None)));
         let giden = {
             let mut st = self.ic.st.lock().unwrap();
-            let z = unix_ms();
             let Some(e) = st.ekipler.iter_mut().find(|e| e.id == id) else { return };
-            let d = Duyuru { z, ad: String::new(), hal: Hal::Ayrildi, oda: false, g: 1 };
-            let (ben, govde) = (e.ben.clone(), serde_json::to_vec(&d).unwrap_or_default());
-            let duyuru = e.mesaj(ben, &govde, true);
-            let gorsel = Giden { konu: format!("{}/g-{}", e.konu, e.ben), veri: vec![], kalici: true };
+            let ayrilik = e.ayrilik();
             st.ekipler.retain(|e| e.id != id);
             if st.gelen.as_ref().is_some_and(|g| g.ekip == id) {
                 st.gelen = None;
             }
-            vec![duyuru, gorsel]
+            ayrilik.into()
         };
         let s = self.ic.sinyal.lock().unwrap().clone();
         if let Some(s) = s {
@@ -1069,16 +1088,26 @@ impl Ic {
             let mut g = self.st.lock().unwrap();
             let st = &mut *g;
             let Some(e) = st.ekipler.iter_mut().find(|e| e.id == ekip) else { return };
-            if kimlik.len() != 32 || (kimlik == e.ben) != (tur == "a") {
+            // Kendi konularımızdan yalnızca bize yazılan çağrılar ("a") ve son duyurumuz ("") okunur
+            let benim = kimlik == e.ben;
+            if kimlik.len() != 32 || (if benim { !matches!(tur, "a" | "") } else { tur == "a" }) {
                 return;
             }
             let kimden = if tur == "a" { None } else { Some(kimlik) };
             let Some((kimden, govde)) = coz(&e.crypto, &e.konu, sub, kimden, veri) else { return };
             let kimlik = kimden.as_str();
-            if kimlik == e.ben {
+            if kimlik == e.ben && !tur.is_empty() {
                 return;
             }
             match tur {
+                "" if benim => {
+                    if !serde_json::from_slice::<Duyuru>(&govde).is_ok_and(|d| d.hal == Hal::Ayrildi) {
+                        return;
+                    }
+                    giden.extend(e.yeni_kimlik());
+                    (st.duyur, st.gorsel_duyur) = (true, true);
+                    olaylar.push(Olay::Kaydet);
+                }
                 "g" => {
                     if e.k.ayrilan.iter().any(|a| a == kimlik) || (e.canli.len() >= 4 * MAX_UYE && !e.canli.contains_key(kimlik)) {
                         return;
@@ -1239,10 +1268,7 @@ fn uye_isle(e: &mut Ekip, kimlik: &str, d: Duyuru, olaylar: &mut Vec<Olay>) -> b
     }
     if d.hal == Hal::Ayrildi {
         e.canli.remove(kimlik);
-        e.k.ayrilan.push(kimlik.into());
-        if e.k.ayrilan.len() > 64 {
-            e.k.ayrilan.remove(0);
-        }
+        e.ayrildi(kimlik);
         if let Some(i) = var {
             let ad = e.k.uyeler.remove(i).ad;
             olaylar.push(Olay::Ayrildi { ekip, ad });
@@ -1636,6 +1662,52 @@ mod tests {
         bekle("çevrimdışı", &|| hal(&pc, "Telefon") == Some(Hal::Yok));
         assert!(tel.bekliyor() && !kisi("Ekipsiz").bekliyor());
         for e in [tel, pc, yeni] {
+            e.stop();
+        }
+    }
+
+    /// Ekipten ayrıldıktan sonra yedeğini geri yükleyen kişi yeniden görünür ve çaldırılabilir; iki kez görünmez.
+    #[test]
+    fn ayrildiktan_sonra_yedek() {
+        crate::signal::sahte::baslat();
+        let (a, b) = (kisi("Ayla"), kisi("Barış"));
+        let id = a.kur("Yedekli").unwrap();
+        bekle("A bağlandı", &|| a.bagli() == 3);
+        let goruyor = |x: &Ekipler, ad: &str| hal(x, ad) == Some(Hal::Acik);
+        b.katil(&a.kod(&id).unwrap()).unwrap();
+        bekle("görüştüler", &|| goruyor(&a, "Barış") && goruyor(&b, "Ayla"));
+        let yedek = b.kayitlar();
+        b.ayril(&id);
+        bekle("B ayrıldı", &|| hal(&a, "Barış").is_none());
+        b.stop();
+
+        let ac = |k: Vec<Kayit>| {
+            let e = Ekipler::new(k, Arc::new(|_| {}));
+            e.ben("Barış", false);
+            e.baglan();
+            e
+        };
+        let eski = yedek[0].kimlik.clone();
+        let b = ac(yedek);
+        bekle("B döndü", &|| goruyor(&a, "Barış") && goruyor(&b, "Ayla"));
+        assert_ne!(b.kayitlar()[0].kimlik, eski);
+        assert_eq!(a.cal(&id, None), Ok(1));
+        bekle("B'de çalıyor", &|| b.gelen().is_some_and(|g| g.ad == "Ayla"));
+        // Sonradan katılan da onu bir kez görür
+        let c = kisi("Cem");
+        c.katil(&a.kod(&id).unwrap()).unwrap();
+        bekle("C gördü", &|| goruyor(&c, "Barış") && goruyor(&c, "Ayla") && goruyor(&a, "Cem") && goruyor(&b, "Cem"));
+        for (e, ad) in [(&a, "a"), (&b, "b"), (&c, "c")] {
+            assert_eq!(e.liste()[0].uyeler.len(), 3, "{ad}: {:?}", e.kayitlar()[0].uyeler);
+        }
+        // Yeni kimliği kalıcıdır
+        let k = b.kayitlar();
+        b.stop();
+        let b = ac(k.clone());
+        bekle("B yeniden açıldı", &|| goruyor(&b, "Ayla") && goruyor(&a, "Barış"));
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(b.kayitlar()[0].kimlik, k[0].kimlik);
+        for e in [a, b, c] {
             e.stop();
         }
     }

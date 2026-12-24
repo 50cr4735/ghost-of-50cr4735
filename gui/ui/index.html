@@ -138,6 +138,10 @@
   <dialog id="uyg-ayar" class="uyg-ayar koyu" aria-labelledby="ua-baslik">
     <div class="ua-ust"><h2 id="ua-baslik">Ayarlar</h2><button class="ua-kapat" type="button" title="Kapat" aria-label="Kapat"><svg><use href="#i-x"/></svg></button></div>
     <label class="toggle"><input type="checkbox" id="efekt-ses" checked><span class="sw"></span><span class="t">Bildirim sesleri<small>Çağrı zili, katılma, ayrılma, mesaj, mikrofon ve mod sesleri</small></span></label>
+    <div id="bildirim-kutu" class="yalniz-tel" hidden>
+      <p class="ua-not uyari">Bildirim izni kapalı: GOS ekranda değilken gelen çağrıları ve mesajları duymazsın.</p>
+      <button id="bildirim-ac" class="btn soft" type="button"><svg><use href="#i-bell"/></svg><span>Bildirimleri aç</span></button>
+    </div>
     <label class="toggle"><input type="checkbox" id="muzik" checked><span class="sw"></span><span class="t">Fon müziği<small>Görüşme başlayana kadar çalar; her modun kendi müziği var</small></span></label>
     <label class="toggle"><input type="checkbox" id="oto-guncel" checked><span class="sw"></span><span class="t">Açılışta güncelleme denetimi<small>Uygulama açılınca GitHub'a yeni sürüm sorulur (Tor'dan geçmez)</small></span></label>
     <label class="toggle"><input type="checkbox" id="hat-al" checked><span class="sw"></span><span class="t">Doğrudan aramaları al<small>Kapalıyken GOS buluşma sunucularına yalnızca sen ararken bağlanır; seni kimse arayamaz</small></span></label>
@@ -147,6 +151,10 @@
       <button id="pil-ac" class="btn soft" type="button"><span>Pil kısıtlamasını kaldır</span></button>
     </div>
     <label class="toggle"><input type="checkbox" id="oto-baslat" checked><span class="sw"></span><span class="t"><span class="yalniz-tel">Telefon açılınca başla</span><span class="yalniz-win">Windows ile başla</span><span class="yalniz-linux">Oturum açılınca başla</span><small id="oto-baslat-not">Bilgisayar açılınca GOS pencere açmadan, saatin yanındaki simgede başlar</small></span></label>
+    <div id="baslatma-kutu" class="yalniz-tel" hidden>
+      <p id="baslatma-not" class="ua-not"></p>
+      <button id="baslatma-ac" class="btn soft" type="button"><span>Uygulama başlatma ayarını aç</span></button>
+    </div>
 
     <div class="yalniz-pc">
       <h3>Kısayollar</h3>
@@ -276,6 +284,15 @@
     <div class="ua-ikili"><button id="anlik-sil" class="btn soft" type="button">Sil</button><button id="anlik-gonder" class="btn primary" type="button"><svg><use href="#i-send"/></svg><span>Sohbete gönder</span></button></div>
   </dialog>
 
+  <!-- Telefonda gelen çağrı, bildirim izni yoksa (telefon.js) -->
+  <dialog id="gelen" class="uyg-ayar koyu" aria-labelledby="gelen-ad">
+    <div class="gelen-kim">
+      <div id="gelen-av" class="avatar" translate="no"></div>
+      <div><b id="gelen-ad" translate="no"></b><span id="gelen-alt"></span><small id="gelen-ekip" translate="no"></small></div>
+    </div>
+    <div class="ua-ikili"><button id="gelen-red" class="btn danger" type="button"><svg><use href="#i-x"/></svg><span>Reddet</span></button><button id="gelen-ac" class="btn primary" type="button"><svg><use href="#i-phone"/></svg><span>Yanıtla</span></button></div>
+  </dialog>
+
   <dialog id="onay" class="uyg-ayar koyu" aria-labelledby="onay-baslik">
     <div class="ua-ust"><h2 id="onay-baslik"></h2></div>
     <p id="onay-yazi" class="ua-not"></p>
@@ -341,6 +358,7 @@
               <li class="on">Tüm trafik Tor ağından geçer: IP adresini odadakiler dahil kimse görmez; buluşma sunucusu kullanılmaz</li>
               <li class="on">Ekip bağlantısı Ghost'a geçince kesilir: çevrimdışı görünürsün ve kimse seni çaldıramaz</li>
               <li class="on">Oda, ad ve paroladan türetilen gizli bir .onion adresidir; adres bilinmeden bulunamaz</li>
+              <li class="off">Konuşulmasa da veri akar: saatte yaklaşık 200 MB; odayı kuranda, katılan her kişi için bu kadar. Mobil veride kotana dikkat et</li>
             </ul>
             <p class="gn-small" data-i18n>Bir kişi <b>Odayı kur</b>'a basar, diğerleri aynı ad ve parolayla <b>Odaya katıl</b>'a. Oda, kuran kişi açık kaldıkça vardır. Tor yüzünden ses biraz gecikir (yaklaşık yarım saniye) ve ekran paylaşımı yavaştır. Ghost odaları normal odalardan ayrıdır.</p>
           </div>
@@ -382,6 +400,8 @@
         <button id="katil" class="btn primary" disabled><svg><use href="#i-users"/></svg><span>Odaya katıl</span></button>
         <button id="davet" class="btn link" type="button">Davet metnini kopyala (oda adı + parola)</button>
       </div>
+
+      <button id="bildirim-uyari" class="card yalniz-tel" type="button" hidden><svg><use href="#i-bell"/></svg><span>Bildirim izni kapalı: GOS ekranda değilken gelen çağrıları duymazsın.<b>Bildirimleri aç</b></span></button>
 
       <div id="ekip-bolum" class="stack" hidden>
         <div class="card form">

@@ -466,7 +466,7 @@ setInterval(async () => {
     ? "Görüntü işlemciyle çözülüyor (ekran kartı bu biçimi çözemiyor). Yüksek çözünürlükte cihazı yorabilir; daha düşük kalite iste."
     : LINUX || ANDROID ? "Gelen kare hızı ve veri hızı" : "Gelen kare hızı ve veri hızı. Görüntü ekran kartıyla çözülüyor (Görev Yöneticisi'nde GPU → \"Video Decode\" grafiği).";
   const [en, boy] = YEREL ? [b ? b.genislik : 0, b ? b.yukseklik : 0] : kareBoy;
-  olcum = { yazi, ipucu, bicim: en > 2 ? `${en}×${boy}` + (info.fps ? ` · en fazla ${info.fps} FPS` : "") : "" };
+  olcum = { yazi, ipucu, bicim: en > 2 ? `${en}×${boy}` + (info.fps && !ANDROID ? ` · en fazla ${info.fps} FPS` : "") : "" };
   olcumYaz();
   if (b) durumIsle(b, bosta);
 }, 1000);
@@ -587,7 +587,7 @@ document.addEventListener("keydown", async (e) => {
   }
   $("ad").textContent = info.ad;
   document.title = t("{0} — ekran paylaşımı · Ghost of 50cr4735", info.ad);
-  if (info.genislik) $("bicim").textContent = `${info.genislik}×${info.yukseklik} · ${info.fps} FPS`;
+  if (info.genislik) $("bicim").textContent = `${info.genislik}×${info.yukseklik}` + (ANDROID ? "" : ` · ${info.fps} FPS`);
   $("ses-kutu").hidden = !info.ses;
   if (info.ses) applyVol();
   if (!shown) status(info.genislik ? "Görüntü bekleniyor…" : "Yayın bekleniyor…");

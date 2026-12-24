@@ -20,6 +20,11 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- Honor ve Huawei'nin "Uygulama başlatma" ayarı (Kopru.baslatmaEkrani): bildirilmezse var olduğu görülemez -->
+    <queries>
+        <intent><action android:name="hihonor.intent.action.HSM_STARTUPAPP_MANAGER" /></intent>
+        <intent><action android:name="huawei.intent.action.HSM_STARTUPAPP_MANAGER" /></intent>
+    </queries>
 
     <application
         android:allowBackup="false"

@@ -388,6 +388,7 @@ fn olay(app: &AppHandle, ad: &str, veri: &Value) {
             let _ = app.emit_to("main", "pencere-gorunur", acik);
             if acik {
                 iste("bildirim_sil", json!({ "no": 0 }));
+                iste("bildirim_sil", json!({ "no": SOHBET }));
                 crate::anlik::gorundu();
                 iste("hizmet_tazele", json!({})); // arka plandayken başlatılamadıysa
             } else {
@@ -413,6 +414,7 @@ fn olay(app: &AppHandle, ad: &str, veri: &Value) {
             let _ = app.emit_to("main", "gorusme-bitti", ());
         }
         "cik" => crate::cik(app),
+        "izin_kapali" if veri["ad"] == "mikrofon" => drop(app.emit_to("main", "mikrofon-izni", ())),
         "yayin_dur" => crate::yayin::durdur(app),
         "kayit_dur" => drop(crate::anlik::kayit_durdur()),
         "kayit_bitti" => crate::anlik::kayit_bitti(veri),
@@ -482,7 +484,7 @@ pub fn metinler() {
         "anlik_gonder": metin(["Sohbete gönder", "Send to chat", "In den Chat", "В чат", "发送到聊天"]),
         "sil": metin(["Sil", "Delete", "Löschen", "Удалить", "删除"]),
         "cevapsiz": metin(["Cevapsız çağrı", "Missed call", "Verpasster Anruf", "Пропущенный вызов", "未接来电"]),
-        "cevapla": metin(["Cevapla", "Answer", "Annehmen", "Ответить", "接听"]),
+        "cevapla": metin(["Yanıtla", "Answer", "Annehmen", "Ответить", "接听"]),
         "baglaniyor": metin(["Bağlanıyor…", "Connecting…", "Verbinde …", "Подключение…", "正在连接…"]),
         "gos_ac": metin(["GOS'u aç", "Open GOS", "GOS öffnen", "Открыть GOS", "打开 GOS"]),
         "mikrofon": metin(["Mikrofon", "Microphone", "Mikrofon", "Микрофон", "麦克风"]),
@@ -507,6 +509,7 @@ pub fn gorusme_basliyor(ad: &str) -> Result<(), String> {
 pub fn gorusme_bitti() {
     *SAYFA.lock().unwrap() = None;
     if GORUSME.lock().unwrap().take().is_some() {
+        iste("bildirim_sil", json!({ "no": SOHBET }));
         mokoko::audio::GORUSME.store(false, Ordering::SeqCst);
         uydur();
     }
@@ -533,7 +536,13 @@ pub fn cagri(g: &mokoko::ekip::GelenBilgi, gorsel: Option<Vec<u8>>) {
         },
         "gorsel": gorsel.map(|g| base64(&g)),
         "sesli": crate::sesler::acik(),
+        "ekranda": gorunur(),
     }));
+}
+
+/// Bildirimlere izin var mı? Yoksa gelen çağrıyı Android göstermez; GOS ekrandaysa sayfa gösterir.
+pub fn bildirim_acik() -> bool {
+    cagir("izinler", json!({})).is_ok_and(|v| v["bildirim"] == true)
 }
 
 pub fn cagri_bitti(cevapsiz: Option<&str>) {
@@ -547,6 +556,20 @@ pub fn mesaj(no: &str, ad: &str) {
         "no": n,
         "baslik": if ad.is_empty() { no } else { ad },
         "metin": metin(["Sana mesaj gönderdi", "Sent you a message", "Hat dir geschrieben", "Отправляет вам сообщение", "给你发了消息"]),
+    }));
+}
+
+/// "Görüşmenin sohbetine mesaj geldi" bildiriminin numarası (1-4: Bildirimler.kt)
+const SOHBET: i32 = 5;
+
+/// Görüşme arkadayken sohbetine mesaj geldi. Sesi görüşmenin içinde çalar; bu yalnızca görünür.
+pub fn sohbet_mesaji() {
+    let Some(ad) = GORUSME.lock().unwrap().clone().filter(|_| !gorunur()) else { return };
+    iste("bildirim", json!({
+        "no": SOHBET,
+        "sessiz": true,
+        "baslik": if ad.is_empty() { metin(["Görüşme", "Call", "Gespräch", "Разговор", "通话"]).into() } else { ad },
+        "metin": metin(["Görüşmenin sohbetine mesaj geldi", "New message in the call's chat", "Neue Nachricht im Chat des Gesprächs", "Новое сообщение в чате разговора", "通话聊天中有新消息"]),
     }));
 }
 
@@ -608,13 +631,23 @@ pub struct Android {
     arka: bool,
     /// Pil kısıtlaması kaldırılmış
     pil: bool,
+    bildirim: bool,
+    /// Telefonun, uygulamaların kendiliğinden başlamasını engelleyen ayrı bir ayarı var (Honor, Huawei)
+    baslatma: bool,
     ses_yolu: String,
 }
 
 #[tauri::command]
 pub async fn android_durum() -> Result<Android, String> {
     crate::blocking(|| {
-        Ok(Android { arka: ARKA.load(Ordering::SeqCst), pil: pil_serbest(), ses_yolu: SES_YOLU.lock().unwrap().clone() })
+        let izin = cagir("izinler", json!({}))?;
+        Ok(Android {
+            arka: ARKA.load(Ordering::SeqCst),
+            pil: pil_serbest(),
+            bildirim: izin["bildirim"] == true,
+            baslatma: izin["baslatma"] == true,
+            ses_yolu: SES_YOLU.lock().unwrap().clone(),
+        })
     })
     .await
 }
@@ -630,17 +663,28 @@ pub async fn android_arka(acik: bool) -> Result<(), String> {
     .await
 }
 
-/// Pil kısıtlamasını kaldırmak için Android'in onay penceresi. Yanıt: kaldırıldı mı (`ilk`: bu telefonda daha önce
-/// sorulduysa sorulmaz, `null`).
+/// Pil kısıtlamasını kaldırmak için Android'in onay penceresi. Yanıt: kaldırıldı mı
 #[tauri::command]
-pub async fn android_pil(ilk: bool) -> Result<Option<bool>, String> {
-    crate::blocking(move || {
-        let v = cagir("pil", json!({ "iste": true, "ilk": ilk }))?.as_bool();
-        SERBEST.store(v == Some(true), Ordering::SeqCst);
+pub async fn android_pil() -> Result<bool, String> {
+    crate::blocking(|| {
+        let v = cagir("pil", json!({ "iste": true }))? == true;
+        SERBEST.store(v, Ordering::SeqCst);
         uydur();
         Ok(v)
     })
     .await
+}
+
+/// Sayfanın bir kez sorduğu şeyler: bu telefonda ilk kez mi soruluyor?
+#[tauri::command]
+pub async fn android_bir_kez(ad: String) -> Result<bool, String> {
+    crate::blocking(move || Ok(cagir("bir_kez", json!({ "ad": ad }))? == true)).await
+}
+
+/// Telefonun bir ayar sayfasını açar: "bildirim" | "baslatma" (`Android::baslatma`) | "uygulama"
+#[tauri::command]
+pub async fn android_ayar(ne: String) -> Result<(), String> {
+    crate::blocking(move || cagir("ayar_ac", json!({ "ne": ne })).map(drop)).await
 }
 
 #[tauri::command]

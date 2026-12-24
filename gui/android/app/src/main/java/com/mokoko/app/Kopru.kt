@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -141,7 +142,14 @@ object Kopru {
         "izle_kapat" -> arayuzde { izle?.finish() }
         "bugun" -> java.time.LocalDate.now().toString()
         "simdi" -> java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", java.util.Locale.ROOT))
-        "pil" -> pil(v.optBoolean("iste"), v.optBoolean("ilk"))
+        "pil" -> pil(v.optBoolean("iste"))
+        "izinler" -> JSONObject().put("bildirim", Bildirimler.acik()).put("baslatma", baslatmaEkrani != null)
+        "bir_kez" -> birKez(v.getString("ad"))
+        "ayar_ac" -> when (v.getString("ne")) {
+            "bildirim" -> bildirimAc()
+            "baslatma" -> baslatmaAc()
+            else -> uygulamaAyari()
+        }
         "yeniden_baslat" -> yenidenBaslat()
         "cik" -> cik()
         "her_seyi_sil" -> (uyg.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).clearApplicationUserData()
@@ -166,7 +174,52 @@ object Kopru {
             else -> throw IllegalArgumentException(ad)
         }
         if (uyg.checkSelfPermission(i) == android.content.pm.PackageManager.PERMISSION_GRANTED) return true
-        return bekle<Boolean>(180) { a, son -> a.izinIste(i, son) } ?: false
+        // İki kez reddedilen izni Android bir daha sormaz, hemen "hayır" der: artık yalnızca ayarlardan açılabilir. İlk ret
+        // `yineSorar`dan anlaşılır (hiç sorulmamışken ve ikinci retten sonra yanlıştır).
+        val yineSorar = { ana?.shouldShowRequestPermissionRationale(i) == true }
+        if (yineSorar()) birKez("$ad-reddedildi")
+        val bas = SystemClock.elapsedRealtime()
+        val tamam = bekle<Boolean>(180) { a, son -> a.izinIste(i, son) } ?: return false
+        val sorulmadi = SystemClock.elapsedRealtime() - bas < 700
+        if (!tamam && !yineSorar() && (sorulmadi || kayit.getBoolean("$ad-reddedildi", false))) bildir("izin_kapali", JSONObject().put("ad", ad))
+        return tamam
+    }
+
+    /** Bildirim iznini Android hâlâ soruyorsa sorar, yoksa GOS'un bildirim ayarlarını açar. */
+    private fun bildirimAc() {
+        if (Build.VERSION.SDK_INT >= 33 && ana?.shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS) == true) izin("bildirim")
+        else baslat(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, uyg.packageName))
+    }
+
+    private fun uygulamaAyari() = baslat(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${uyg.packageName}")))
+
+    /**
+     * Honor ve Huawei'nin "Uygulama başlatma" ayarı. Orada otomatik yönetilen uygulamaya telefonun açıldığı ve uygulamanın
+     * güncellendiği haber verilmez (`Acilis` hiç çalışmaz). Ayarın durumu okunamaz; kullanıcı kendisi değiştirir.
+     */
+    private val baslatmaEkrani: Intent? by lazy {
+        listOf("hihonor", "huawei").firstNotNullOfOrNull { marka ->
+            val i = Intent("$marka.intent.action.HSM_STARTUPAPP_MANAGER")
+            uyg.packageManager.queryIntentActivities(i, 0).firstOrNull()?.activityInfo?.let { i.setClassName(it.packageName, it.name) }
+        }
+    }
+
+    private fun baslatmaAc() {
+        try {
+            baslat(baslatmaEkrani!!)
+        } catch (_: RuntimeException) { // bazı sürümlerde başka uygulamalara kapalı
+            uygulamaAyari()
+        }
+    }
+
+    /** Bu telefona ait küçük notlar (ayarlar yedekle başka cihaza taşınabilir, bunlar taşınmaz) */
+    private val kayit get() = uyg.getSharedPreferences("telefon", Context.MODE_PRIVATE)
+
+    /** Bu telefonda ilk kez mi soruluyor? */
+    private fun birKez(ad: String): Boolean {
+        if (kayit.getBoolean(ad, false)) return false
+        kayit.edit().putBoolean(ad, true).apply()
+        return true
     }
 
     /** Ana ekrana bir iş yaptırıp sonucunu bekler. Ekran yoksa ya da süre dolarsa null. */
@@ -317,19 +370,15 @@ object Kopru {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     )
 
-    /** Pil kısıtlaması kalkmış mı? `iste`: kalkmamışsa Android'in sorusunu açar. */
-    @SuppressLint("BatteryLife")
     /**
      * Pil kısıtlaması kaldırılmış mı? Uygulama bunu kendisi kaldıramaz: `iste` ise Android'in onay penceresi açılır ve
-     * yanıt beklenir. `ilk`: bu telefonda daha önce sorulduysa yeniden sorulmaz, null döner.
+     * yanıt beklenir.
      */
-    private fun pil(iste: Boolean, ilk: Boolean): Boolean? {
+    @SuppressLint("BatteryLife")
+    private fun pil(iste: Boolean): Boolean {
         val p = uyg.getSystemService(Context.POWER_SERVICE) as PowerManager
         if (p.isIgnoringBatteryOptimizations(uyg.packageName)) return true
         if (!iste) return false
-        val kayit = uyg.getSharedPreferences("telefon", Context.MODE_PRIVATE)
-        if (ilk && kayit.getBoolean("pil-soruldu", false)) return null
-        kayit.edit().putBoolean("pil-soruldu", true).apply()
         val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${uyg.packageName}"))
         bekle<Intent>(600) { a, son -> a.sonucIcin(i, son) }
         return p.isIgnoringBatteryOptimizations(uyg.packageName)

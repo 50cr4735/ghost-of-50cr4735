@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.Ringtone
 import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -31,13 +32,35 @@ object Bildirimler {
     private const val K_MESAJ = "mesaj"
     private const val K_ANLIK = "anlik"
 
+    /** Telefonun zil sesi: sessiz moda ve zil düzeyine uyar */
+    private val ZIL: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+
     private var m = JSONObject()
     /** Şu an çalan çağrı */
     @Volatile var calan: JSONObject? = null
         private set
 
+    /** Bildirim gösterilemezken çalan zil (arayüz iş parçacığında) */
+    private var zil: Ringtone? = null
+
     private val yon get() = NotificationManagerCompat.from(Kopru.uyg)
     fun metin(ad: String): String = m.optString(ad, ad)
+
+    /** Gelen çağrı bildirimi gösterilebiliyor mu? Gösterilemiyorsa çağrı ancak GOS ekrandayken, sayfada görünür. */
+    fun acik(): Boolean {
+        val n = Kopru.uyg.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return yon.areNotificationsEnabled() && n.getNotificationChannel(K_CAGRI)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    private fun zilCal(ac: Boolean) = Kopru.arayuzde {
+        zil?.stop()
+        zil = if (!ac) null else RingtoneManager.getRingtone(Kopru.uyg, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
+            audioAttributes = ZIL
+            isLooping = true
+            play()
+        }
+    }
 
     /** Dil değişince de çağrılır: kanal adları ve açık hizmet bildirimi yenilenir. */
     fun metinler(v: JSONObject) {
@@ -55,10 +78,7 @@ object Bildirimler {
         kanal(K_MESAJ, NotificationManager.IMPORTANCE_HIGH)
         val titresim = longArrayOf(0, 900, 900, 900, 900)
         kanal(K_CAGRI, NotificationManager.IMPORTANCE_HIGH) {
-            setSound(
-                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
-                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-            )
+            setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), ZIL)
             enableVibration(true)
             vibrationPattern = titresim
         }
@@ -139,10 +159,12 @@ object Bildirimler {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).build()
         n.flags = n.flags or Notification.FLAG_INSISTENT // açılana kadar çalar
         yon.notify(CAGRI, n)
+        if (v.optBoolean("ekranda") && v.optBoolean("sesli", true) && !acik()) zilCal(true)
     }
 
     fun cagriBitti(v: JSONObject) {
         calan = null
+        zilCal(false)
         yon.cancel(CAGRI)
         CagriActivity.kapat()
         if (v.optBoolean("cevapsiz")) {
@@ -154,6 +176,7 @@ object Bildirimler {
     /** Kullanıcı çağrıyı yanıtladı: gerisi Rust'ta */
     fun yanitla(cagri: String, ac: Boolean) {
         calan = null
+        zilCal(false)
         yon.cancel(CAGRI)
         CagriActivity.kapat()
         Kopru.bildir("cagri", JSONObject().put("cagri", cagri).put("ac", ac))
@@ -162,7 +185,7 @@ object Bildirimler {
     fun goster(v: JSONObject) {
         val no = v.getInt("no")
         yon.notify(no, kur(K_MESAJ).setContentTitle(v.getString("baslik")).setContentText(v.getString("metin"))
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setContentIntent(ekran(24)).setAutoCancel(true).build())
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setContentIntent(ekran(24)).setAutoCancel(true).setSilent(v.optBoolean("sessiz")).build())
     }
 
     fun sil(no: Int) {

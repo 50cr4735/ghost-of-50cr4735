@@ -7,11 +7,14 @@ use serde::{Deserialize, Serialize};
 use mokoko::engine::{self, Config, Engine, Event, EventSink, Keepalive, PeerState, Security, Session, MAX_PEOPLE};
 use mokoko::room::{JoinParams, Room};
 use mokoko::chat::{self, Aktarim, Chat, Mesaj};
+use mokoko::cue::Cue;
+use mokoko::hat;
 use mokoko::portre::{self, Portre};
+use mokoko::saat::An;
 use mokoko::voice::{Preset, VoiceSettings};
 use mokoko::{audio, stun};
 use std::net::UdpSocket;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 #[cfg(desktop)]
 use tauri::Emitter;
 use tauri::{AppHandle, Manager, State};
@@ -118,6 +121,10 @@ struct Inner {
 #[derive(Default)]
 struct AppState {
     inner: Mutex<Inner>,
+    /// Görüşme başlatma ve bitirme sırayla yapılır: kendiliğinden biten aramanın kapanışı yenisine karışmasın
+    sira: Mutex<()>,
+    /// Son görüşme kendiliğinden bittiyse nedeni
+    bitis: Mutex<Option<(std::time::Instant, Bitis)>>,
     /// Aynı anda iki hazırlık (STUN) çalışmasın.
     prep_lock: Mutex<()>,
     events: Arc<Mutex<Vec<Olay>>>,
@@ -133,6 +140,20 @@ struct HazirBilgi {
     /// "uygun" | "simetrik" | "bilinmiyor" | "yok"
     nat: &'static str,
     port: u16,
+}
+
+impl AppState {
+    fn sirada(&self) -> MutexGuard<'_, ()> {
+        self.sira.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Kendiliğinden biten doğrudan arama
+#[derive(Serialize, Clone, Copy)]
+struct Bitis {
+    neden: hat::Bitis,
+    /// Çoktan bitmiş: pencere yeni gösterildi, artık haber verilmez
+    eski: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -266,6 +287,8 @@ struct Durum {
     imza: (u32, u32),
     /// Sohbetteki değişiklikler (istenirse ve değiştiyse)
     sohbet: Option<SohbetDurum>,
+    /// Görüşme yok ve sonuncusu kendiliğinden bitti
+    bitis: Option<Bitis>,
 }
 
 fn blocking<T: Send + 'static>(
@@ -286,6 +309,9 @@ pub(crate) fn yerel(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 /// Motoru açan işi çalıştırır. Android'de önce mikrofon izni alınır, ses görüşme yoluna geçer ve arka plan hizmeti
 /// başlar; iş başarısız olursa geri alınır.
 fn motor_ac<T>(app: &AppHandle, ad: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let st = app.state::<AppState>();
+    let _sira = st.sirada();
+    *st.bitis.lock().unwrap() = None;
     #[cfg(target_os = "android")]
     {
         let bos = |app: &AppHandle| app.state::<AppState>().inner.lock().unwrap().engine.is_none();
@@ -300,7 +326,7 @@ fn motor_ac<T>(app: &AppHandle, ad: &str, f: impl FnOnce() -> Result<T, String>)
     }
     #[cfg(desktop)]
     {
-        let _ = (app, ad);
+        let _ = ad;
         f()
     }
 }
@@ -482,7 +508,7 @@ async fn odaya_katil(
 async fn ekip_gir(app: AppHandle, id: String, ad: String, ayarlar: Ayarlar) -> Result<BaglantiBilgi, String> {
     blocking(move || {
         let (oda, keys) = ekip::oda(&app, &id)?;
-        motor_ac(&app, &oda, || odaya_gir(&app, &oda, "", &ad, ayarlar, Some(Ozel { tur: "ekip", id, keys })))
+        motor_ac(&app, &oda, || odaya_gir(&app, &oda, "", &ad, ayarlar, Some(Ozel { tur: "ekip", id, keys, giden: false })))
     })
     .await
 }
@@ -493,7 +519,7 @@ async fn hat_ara(app: AppHandle, no: String, ad: String, ayarlar: Ayarlar) -> Re
     blocking(move || {
         let oda = ekip::hat_ara(&app, &no)?;
         let baslik = if oda.ad.is_empty() { oda.no.clone() } else { oda.ad.clone() };
-        let sonuc = motor_ac(&app, &baslik, || odaya_gir(&app, &baslik, "", &ad, ayarlar, Some(Ozel { tur: "hat", id: oda.no, keys: oda.keys })));
+        let sonuc = motor_ac(&app, &baslik, || odaya_gir(&app, &baslik, "", &ad, ayarlar, Some(Ozel { tur: "hat", id: oda.no, keys: oda.keys, giden: true })));
         if sonuc.is_err() {
             ekip::hat_iptal(&app);
         }
@@ -508,7 +534,7 @@ async fn hat_gir(app: AppHandle, ad: String, ayarlar: Ayarlar) -> Result<Baglant
     blocking(move || {
         let oda = ekip::hat_oda(&app)?;
         gorusmeyi_bitir(&app); // başka bir görüşmedeysek
-        motor_ac(&app, &oda.ad, || odaya_gir(&app, &oda.ad, "", &ad, ayarlar, Some(Ozel { tur: "hat", id: oda.no.clone(), keys: oda.keys })))
+        motor_ac(&app, &oda.ad, || odaya_gir(&app, &oda.ad, "", &ad, ayarlar, Some(Ozel { tur: "hat", id: oda.no.clone(), keys: oda.keys, giden: false })))
     })
     .await
 }
@@ -520,6 +546,37 @@ struct Ozel {
     /// Ekibin kimliği ya da karşı tarafın GOS kimliği
     id: String,
     keys: mokoko::crypto::RoomKeys,
+    /// Doğrudan aramada arayan biziz
+    giden: bool,
+}
+
+/// Doğrudan arama karşı taraf kapatınca ya da açmayınca kendiliğinden biter. Bunu sayfa yapamaz: pencere gizliyken ve
+/// telefon kilitliyken uyur, görüşme (ve mikrofon) açık kalırdı.
+fn hat_bekcisi(app: &AppHandle, eng: &Arc<Engine>, giden: bool) {
+    let (app, eng) = (app.clone(), Arc::downgrade(eng));
+    std::thread::spawn(move || {
+        let mut b = hat::Bekci::new(giden);
+        let neden = loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let Some(kisiler) = eng.upgrade().map(|e| e.stats().peers) else { return };
+            let bagli = kisiler.iter().any(|k| matches!(k.state, PeerState::Direct | PeerState::Relayed));
+            match b.bak(An::simdi(), kisiler.len(), bagli, ekip::hat_arama(&app)) {
+                hat::Karar::Surer => {}
+                hat::Karar::Sonuclandi => sesler::cal(Cue::Bitti),
+                hat::Karar::Bitir(n) => break n,
+            }
+        };
+        let st = app.state::<AppState>();
+        let _sira = st.sirada();
+        if !st.inner.lock().unwrap().engine.as_ref().is_some_and(|e| std::ptr::eq(Arc::as_ptr(e), eng.as_ptr())) {
+            return; // kullanıcı bu arada kendisi bitirdi
+        }
+        *st.bitis.lock().unwrap() = Some((std::time::Instant::now(), Bitis { neden, eski: false }));
+        gorusmeyi_kapat(&app, &st);
+        if matches!(neden, hat::Bitis::Ayrildi | hat::Bitis::Baglanamadi) {
+            sesler::cal(Cue::Bitti);
+        }
+    });
 }
 
 fn deneme_bitir(app: &AppHandle) {
@@ -554,6 +611,7 @@ fn odaya_gir(app: &AppHandle, oda: &str, sifre: &str, ad: &str, ayarlar: Ayarlar
         (public, ka)
     };
     let sink = event_sink(&st.events, true);
+    let giden = ozel.as_ref().is_some_and(|o| o.giden);
     let (ozel, keys) = match ozel {
         Some(o) => (Some((o.tur, o.id)), Some(o.keys)),
         None => (None, None),
@@ -583,6 +641,9 @@ fn odaya_gir(app: &AppHandle, oda: &str, sifre: &str, ad: &str, ayarlar: Ayarlar
     g.chat = Some(Arc::new(c));
     g.portre = Some(Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone())));
     st.yayin.lock().unwrap().baslat(&eng);
+    if matches!(ozel, Some(("hat", _))) {
+        hat_bekcisi(app, &eng, giden);
+    }
     g.engine = Some(eng);
     g.room = Some(Arc::new(room));
     drop(g);
@@ -728,13 +789,17 @@ fn sohbet_imzasi(s: &SohbetDurum) -> u32 {
     })
 }
 
+/// Kendiliğinden biten görüşmenin haberi bu kadar süre sonra (pencere o zaman gösterildiyse) artık verilmez.
+const BITIS_TAZE: std::time::Duration = std::time::Duration::from_secs(120);
+
 fn durum_al(state: &AppState) -> Durum {
     let (eng, deneme, room, tor) = {
         let g = state.inner.lock().unwrap();
         (g.engine.clone(), g.deneme.clone(), g.room.clone(), g.tor.as_ref().map(|(ad, t)| (ad.clone(), t.status(), t.host)))
     };
     let Some(eng) = eng else {
-        let mut d = Durum::default();
+        let bitis = state.bitis.lock().unwrap().map(|(t, b)| Bitis { eski: t.elapsed() > BITIS_TAZE, ..b });
+        let mut d = Durum { bitis, ..Default::default() };
         if let Some(t) = deneme {
             let s = t.stats();
             d.deneme = true;
@@ -794,6 +859,7 @@ fn durum_al(state: &AppState) -> Durum {
         olaylar: vec![],
         imza: (0, 0),
         sohbet: None,
+        bitis: None,
         oda: room.as_ref().map(|r| r.name.clone()).or(tor.as_ref().map(|t| t.0.clone())),
         kisiler,
         sunucu: room.as_ref().map_or(if tor.is_some() { 1 } else { 0 }, |r| r.servers()),
@@ -839,6 +905,12 @@ async fn bitir(app: AppHandle) -> Result<(), String> {
 /// Görüşmeyi, sohbeti, yayınları ve izleme pencerelerini kapatır.
 fn gorusmeyi_bitir(app: &AppHandle) {
     let st = app.state::<AppState>();
+    let _sira = st.sirada();
+    gorusmeyi_kapat(app, &st);
+}
+
+/// `sirada()` tutulurken çağrılır.
+fn gorusmeyi_kapat(app: &AppHandle, st: &AppState) {
     ekip::gorusme(app, false, None);
     yayin::yayin_pencereleri_kapat(app);
     st.yayin.lock().unwrap().bitir();
@@ -968,16 +1040,23 @@ async fn dosya_gonder(state: State<'_, AppState>, yollar: Vec<String>) -> Result
     Ok(())
 }
 
+/// Sayfanın yolladığı görselin baytları. Tauri bunları Android'de ham gövdeyle değil, sayı dizisi olarak taşır.
+pub(crate) fn ham_veri(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, String> {
+    let b = match request.body() {
+        tauri::ipc::InvokeBody::Raw(b) => Some(b.clone()),
+        tauri::ipc::InvokeBody::Json(v) => Vec::deserialize(v).ok(),
+    };
+    b.ok_or_else(|| "Görsel verisi gelmedi".into())
+}
+
 /// Kullanıcının kendi görseli (ham WebP; boş: kaldır). Görüşme sürüyorsa odadakilere hemen duyurulur.
 #[tauri::command]
 async fn gorselim(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    let tauri::ipc::InvokeBody::Raw(b) = request.body() else {
-        return Err("Görsel verisi gelmedi".into());
-    };
-    if !b.is_empty() && portre::webp_boyut(b).is_none() {
+    let b = ham_veri(&request)?;
+    if !b.is_empty() && portre::webp_boyut(&b).is_none() {
         return Err("Bu görsel kullanılamadı".into());
     }
-    let g = (!b.is_empty()).then(|| Arc::new(b.clone()));
+    let g = (!b.is_empty()).then(|| Arc::new(b));
     *state.gorselim.lock().unwrap() = g.clone();
     let p = state.inner.lock().unwrap().portre.clone();
     if let Some(p) = p {
@@ -1004,9 +1083,7 @@ fn gonderilen(st: &AppState) -> std::path::PathBuf {
 #[tauri::command]
 async fn gorsel_yapistir(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let c = chat_of(&state)?;
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Görsel verisi gelmedi".into());
-    };
+    let bytes = ham_veri(&request)?;
     if bytes.len() as u64 > chat::MAX_FILE {
         return Err("Görsel çok büyük".into());
     }
@@ -1860,6 +1937,10 @@ pub fn calis() {
             android::android_arka,
             #[cfg(target_os = "android")]
             android::android_pil,
+            #[cfg(target_os = "android")]
+            android::android_bir_kez,
+            #[cfg(target_os = "android")]
+            android::android_ayar,
             #[cfg(target_os = "android")]
             android::android_hoparlor
         ])

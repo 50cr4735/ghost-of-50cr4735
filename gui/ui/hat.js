@@ -4,10 +4,10 @@
 
 const HAT_ARAMA = {
   araniyor: "Aranıyor…", caliyor: "Çalıyor…", acti: "Açtı, geliyor…", red: "Aramanı reddetti", rahatsiz: "Rahatsız etme açık",
-  mesgul: "Başka bir çağrıda", cevapsiz: "Cevap vermedi", ulasilamiyor: "Ulaşılamıyor",
+  mesgul: "Başka bir çağrıda", cevapsiz: "Cevap vermedi", ulasilamiyor: "Ulaşılamıyor", baglanamadi: "Bağlantı kurulamadı",
 };
 const HAT_TUR = { giden: "Giden arama", gelen: "Gelen arama", cevapsiz: "Cevapsız arama" };
-const hat = { d: null, cizilen: "", bitir: 0, sonDurum: "" };
+const hat = { d: null, cizilen: "" };
 
 function hatHata(m) {
   const h = $("hat-hata");
@@ -33,7 +33,6 @@ async function hatAra(no) {
     saveSettings();
     const r = await invoke("hat_ara", { no, ad: kullaniciAdi, ayarlar: settings() });
     room = { ad: r.oda, sifre: "", en_fazla: r.en_fazla, benim: kullaniciAdi, hat: "giden" };
-    hat.sonDurum = "";
     enterCall(r);
     $("hat-hedef").value = "";
   } catch (e) {
@@ -76,7 +75,8 @@ function hatSaat(ms) {
 function hatSatir(g) {
   const kayitli = kisiAdi(g.no);
   if (kayitli) g = { ...g, ad: kayitli };
-  const li = el("li", "person hat-oge" + (g.tur === "cevapsiz" ? " cevapsiz" : ""));
+  const kacan = g.tur === "cevapsiz";
+  const li = el("li", "person hat-oge" + (kacan ? " kacan" : ""));
   const av = el("div", "avatar");
   av.setAttribute("translate", "no");
   av.style.setProperty("--h", hue(g.ad || g.no));
@@ -85,7 +85,7 @@ function hatSatir(g) {
   const ad = el("div", "p-name", g.ad || g.no);
   ad.setAttribute("translate", "no");
   const alt = el("div", "p-state");
-  alt.innerHTML = `<svg class="yon ${g.tur}"><use href="#${g.tur === "cevapsiz" ? "i-x" : "i-arrow"}"/></svg>`;
+  alt.innerHTML = `<svg class="yon${kacan ? "" : " " + g.tur}"><use href="#${kacan ? "i-x" : "i-arrow"}"/></svg>`;
   alt.append(el("span", "", HAT_TUR[g.tur]), el("time", "mono", hatSaat(g.z)));
   const no = el("div", "p-no mono", g.ad ? g.no : "");
   no.setAttribute("translate", "no");
@@ -95,6 +95,7 @@ function hatSatir(g) {
   b.dataset.k = `ara/${g.no}/${g.z}`;
   b.innerHTML = `<svg><use href="#i-phone"/></svg>`;
   b.append(el("span", "", "Ara"));
+  b.setAttribute("aria-label", t("Ara")); // telefonda yalnız simge görünür
   b.disabled = inCall && !!room && !!room.hat;
   b.addEventListener("click", () => hatAra(g.no));
   const dug = el("div", "kisi-dugme");
@@ -149,7 +150,7 @@ function hatKutu(gorunsun, caliyor) {
   yanip($("hat-cagri").firstElementChild, Boolean(gorunsun && caliyor));
 }
 
-/** Görüşme ekranında aramanın durumu; sonuç olumsuzsa görüşme kendiliğinden kapanır. */
+/** Görüşme ekranında aramanın durumu. Sonuç olumsuzsa görüşmeyi biraz sonra arka uç bitirir (gui/src/lib.rs, hat_bekcisi). */
 function hatGorusme(d) {
   const a = d.arama;
   const giden = inCall && room && room.hat === "giden";
@@ -162,30 +163,20 @@ function hatGorusme(d) {
   }
   $("hat-cagri").dataset.durum = a.durum;
   put($("hat-cagri-yazi"), HAT_ARAMA[a.durum] || "");
-  if (a.durum === hat.sonDurum) return;
-  hat.sonDurum = a.durum;
-  if (["red", "rahatsiz", "mesgul", "cevapsiz", "ulasilamiyor"].includes(a.durum)) {
-    sfx("bitti");
-    clearTimeout(hat.bitir);
-    hat.bitir = setTimeout(() => {
-      if (inCall && room && room.hat === "giden" && !room.gordu) {
-        toast(t("{0}: {1}", a.ad || a.no, tx(HAT_ARAMA[a.durum])), "warn");
-        leaveCall();
-      }
-    }, 2500);
-  }
 }
 
-/** Görüşme sırasında: karşı taraf geldi mi, gittiyse görüşme biter (telefon gibi). */
+/** Karşı taraf geldi: "Aranıyor" kutusu kalkar. */
 function hatKisiler(kisiler) {
-  if (!room || !room.hat) return;
-  if (kisiler.some((k) => k.durum === "bagli" || k.durum === "aktarmali")) {
-    if (!room.gordu) { room.gordu = true; hatKutu(false); }
-  } else if (room.gordu && !kisiler.length && !room.bitiyor) {
-    room.bitiyor = true;
-    toast(t("{0} görüşmeden ayrıldı.", room.ad));
-    leaveCall();
-  }
+  if (!room || !room.hat || room.gordu || !kisiler.some((k) => k.durum === "bagli" || k.durum === "aktarmali")) return;
+  room.gordu = true;
+  hatKutu(false);
+}
+
+/** Doğrudan arama kendiliğinden bitti: nedeni */
+function hatBitti({ neden, eski }) {
+  if (eski || !room) return;
+  if (neden === "ayrildi") toast(t("{0} görüşmeden ayrıldı.", room.ad));
+  else toast(t("{0}: {1}", room.ad, tx(HAT_ARAMA[neden])), "warn");
 }
 
 function hatBasla() {

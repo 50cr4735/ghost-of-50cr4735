@@ -23,6 +23,19 @@ pub fn uc<T>(x: T) -> Uc<T> {
     Arc::new(Mutex::new(x))
 }
 
+/// Telefonda görüşme başlarken ve biterken ses yolu değişir; o anda açılan akış daha başlamadan kopabilir. Kısa aralarla
+/// yeniden denenir. Bilgisayarda denenmez: hata beklemeden söylenir.
+pub fn israrla<T>(ac: impl Fn() -> Result<T, String>) -> Result<T, String> {
+    const ARALAR: &[u64] = if cfg!(target_os = "android") { &[100, 200, 300, 400, 500] } else { &[] };
+    for ms in ARALAR {
+        if let Ok(x) = ac() {
+            return Ok(x);
+        }
+        thread::sleep(Duration::from_millis(*ms));
+    }
+    ac()
+}
+
 /// Ses akışının koptuğu haberi (kulaklık çıkarıldı, sürücü yeniden başladı…). Bekleyen iş parçacığı uyandırılır.
 #[derive(Default)]
 pub struct Koptu {

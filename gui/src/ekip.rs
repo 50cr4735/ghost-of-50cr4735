@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use tauri::ipc::{InvokeBody, Request, Response};
+use tauri::ipc::{Request, Response};
 use tauri::{AppHandle, Emitter, Manager};
 #[cfg(desktop)]
 use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -513,6 +513,11 @@ pub fn hat_ara(app: &AppHandle, no: &str) -> Result<hat::Oda, String> {
     y.hat.ara(no)
 }
 
+/// Aramamızın durumu (yoksa ya da sonucu çoktan gösterildiyse None)
+pub fn hat_arama(app: &AppHandle) -> Option<AramaDurum> {
+    yonetici(app).ok()?.hat.arama()
+}
+
 pub fn hat_iptal(app: &AppHandle) {
     if let Ok(y) = yonetici(app) {
         y.hat.iptal();
@@ -580,6 +585,8 @@ pub struct Durum {
     rahatsiz: bool,
     girilecek: Option<String>,
     bildirimler: Vec<Bildirim>,
+    /// Çalan çağrı, bildirim izni olmadığı için Android'in göstermediği
+    gelen: Option<GelenBilgi>,
 }
 
 #[tauri::command]
@@ -589,7 +596,11 @@ pub fn ekip_durum(app: AppHandle) -> Result<Durum, String> {
     let girilecek = y.girilecek.lock().unwrap().take();
     let bildirimler = std::mem::take(&mut *y.bildirim.lock().unwrap());
     let hat_gir = y.hat_oda.lock().unwrap().is_some();
-    Ok(Durum { ekipler: y.ekipler.liste(), hat: y.hat.durum(), hat_gir, rahatsiz, girilecek, bildirimler })
+    #[cfg(target_os = "android")]
+    let gelen = y.hat.gelen().or_else(|| y.ekipler.gelen()).filter(|_| !crate::android::bildirim_acik());
+    #[cfg(desktop)]
+    let gelen = None;
+    Ok(Durum { ekipler: y.ekipler.liste(), hat: y.hat.durum(), hat_gir, rahatsiz, girilecek, bildirimler, gelen })
 }
 
 #[tauri::command]
@@ -641,11 +652,10 @@ pub async fn ekip_ben(app: AppHandle, ad: Option<String>, rahatsiz: Option<bool>
 /// Ekipte görünen küçük görsel (ham WebP; boş: kaldır)
 #[tauri::command]
 pub async fn ekip_gorselim(app: AppHandle, request: Request<'_>) -> Result<(), String> {
-    let InvokeBody::Raw(b) = request.body() else { return Err("Görsel verisi gelmedi".into()) };
-    if !b.is_empty() && (b.len() > mokoko::ekip::GORSEL_EN_COK || mokoko::portre::webp_boyut(b).is_none()) {
+    let b = crate::ham_veri(&request)?;
+    if !b.is_empty() && (b.len() > mokoko::ekip::GORSEL_EN_COK || mokoko::portre::webp_boyut(&b).is_none()) {
         return Err("Bu görsel kullanılamadı".into());
     }
-    let b = b.clone();
     blocking(move || {
         let y = yonetici(&app)?;
         {

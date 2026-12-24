@@ -68,6 +68,8 @@ pub fn sohbet(c: Chat) -> Chat {
     c.set_on_incoming(Arc::new(|| {
         if !SOHBET_GORUNUYOR.load(Ordering::Relaxed) {
             cal(Cue::Mesaj);
+            #[cfg(target_os = "android")]
+            crate::android::sohbet_mesaji();
         }
     }));
     c

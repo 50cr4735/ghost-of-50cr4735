@@ -159,21 +159,23 @@ pub fn mix_into(sol: &mut [f32], sag: &mut [f32], gain: f32) {
 /// `device` seçili çıkış cihazının adı; bulunamazsa varsayılan cihaz kullanılır.
 pub fn play_standalone(pcm: &[f32], device: Option<&str>) -> Result<(), String> {
     use ringbuf::traits::{Producer, Split};
-    // Cihaz hızı akış açılınca belli olur: 192 kHz'e kadar yetecek yer ayır.
-    let (mut prod, cons) = ringbuf::HeapRb::<f32>::new(pcm.len() * 8 + 8192).split();
-    let cikis = crate::audio::uc(crate::audio::Cikis { ses: cons, dinleme: None, zil: Default::default() });
-    let (stream, rate, _) = match crate::audio::start_output(device, cikis.clone(), Default::default()) {
-        Err(e) if device.is_some() => crate::audio::start_output(None, cikis, Default::default()).map_err(|_| e)?,
-        v => v?,
-    };
-    let mut out = Vec::with_capacity(pcm.len() * rate as usize / 48_000 + 64);
-    crate::resample::Resampler::new(SR as u32, rate).process(pcm, &mut out);
-    // Hoparlör stereo bekler: iki kulağa da aynı ses
-    let iki: Vec<f32> = out.iter().flat_map(|v| [*v, *v]).collect();
-    prod.push_slice(&iki);
-    stream.play()?;
-    std::thread::sleep(std::time::Duration::from_millis(out.len() as u64 * 1000 / rate.max(1) as u64 + 150));
-    drop(stream);
+    let (_akis, ms) = crate::audio::israrla(|| {
+        // Cihaz hızı akış açılınca belli olur: 192 kHz'e kadar yetecek yer ayır.
+        let (mut prod, cons) = ringbuf::HeapRb::<f32>::new(pcm.len() * 8 + 8192).split();
+        let cikis = crate::audio::uc(crate::audio::Cikis { ses: cons, dinleme: None, zil: Default::default() });
+        let (stream, rate, _) = match crate::audio::start_output(device, cikis.clone(), Default::default()) {
+            Err(e) if device.is_some() => crate::audio::start_output(None, cikis, Default::default()).map_err(|_| e)?,
+            v => v?,
+        };
+        let mut out = Vec::with_capacity(pcm.len() * rate as usize / 48_000 + 64);
+        crate::resample::Resampler::new(SR as u32, rate).process(pcm, &mut out);
+        // Hoparlör stereo bekler: iki kulağa da aynı ses
+        let iki: Vec<f32> = out.iter().flat_map(|v| [*v, *v]).collect();
+        prod.push_slice(&iki);
+        stream.play()?;
+        Ok((stream, out.len() as u64 * 1000 / rate.max(1) as u64 + 150))
+    })?;
+    std::thread::sleep(std::time::Duration::from_millis(ms));
     Ok(())
 }
 
