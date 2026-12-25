@@ -41,6 +41,8 @@ struct HintState {
     engine: Option<Arc<Engine>>,
     /// Motor başlamadan gelen duyurular
     pending: HashMap<u64, (String, Vec<SocketAddr>)>,
+    /// Motor başlamadan çıktığını bildiren (en sonuncusu)
+    cikan: Option<u64>,
 }
 
 /// Odaya katılırken bilinmesi gerekenler.
@@ -107,8 +109,9 @@ impl Room {
                 let mut st = state.lock().unwrap();
                 if a.cikti {
                     st.pending.remove(&id);
-                    if let Some(e) = &st.engine {
-                        e.cikti(id);
+                    match &st.engine {
+                        Some(e) => e.cikti(id),
+                        None => st.cikan = Some(id),
                     }
                     return;
                 }
@@ -157,6 +160,9 @@ impl Room {
             let mut st = state.lock().unwrap();
             for (id, (ad, addrs)) in st.pending.drain() {
                 engine.add_hint(id, &ad, &addrs);
+            }
+            if let Some(id) = st.cikan.take() {
+                engine.cikti(id);
             }
             st.engine = Some(engine.clone());
         }
@@ -255,13 +261,22 @@ mod tests {
     #[test]
     fn girip_hemen_cikan() {
         crate::signal::sahte::baslat();
-        let katil = |ad: &str| {
+        fn katil(oda: &str, ad: &str) -> Room {
             let sock = engine::bind_socket(Some(0), false).unwrap();
-            let p = JoinParams { room: "kısa ziyaret", password: "p", name: ad, public: None, keepalive_server: None, keys: None };
+            let p = JoinParams { room: oda, password: "p", name: ad, public: None, keepalive_server: None, keys: None };
             Room::join(sock, p, sanal(), Arc::new(|_| {})).unwrap()
-        };
-        let a = katil("Ayla");
-        katil("Barış").leave();
+        }
+        // Biz daha girerken gelip gitti
+        let b = thread::spawn(|| katil("kısacık ziyaret", "Barış").leave());
+        thread::sleep(Duration::from_millis(600));
+        let a = katil("kısacık ziyaret", "Ayla");
+        b.join().unwrap();
+        let s = a.engine().stats();
+        assert!(s.peers.is_empty() && s.biri_cikti);
+        a.leave();
+        // Biz odadayken
+        let a = katil("kısa ziyaret", "Ayla");
+        katil("kısa ziyaret", "Barış").leave();
         let bildi = || {
             let s = a.engine().stats();
             s.peers.is_empty() && (s.biri_cikti || !s.never_connected)
