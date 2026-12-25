@@ -1,9 +1,9 @@
 <p align="center">
-<img src="../gui/ui/img/bayrak/en.svg" width="18" alt="">&nbsp;<a href="guide.md">English</a> &nbsp;·&nbsp;
-<img src="../gui/ui/img/bayrak/tr.svg" width="18" alt="">&nbsp;<a href="guide.tr.md">Türkçe</a> &nbsp;·&nbsp;
-<img src="../gui/ui/img/bayrak/de.svg" width="18" alt="">&nbsp;<a href="guide.de.md">Deutsch</a> &nbsp;·&nbsp;
-<img src="../gui/ui/img/bayrak/ru.svg" width="18" alt="">&nbsp;<b>Русский</b> &nbsp;·&nbsp;
-<img src="../gui/ui/img/bayrak/zh.svg" width="18" alt="">&nbsp;<a href="guide.zh.md">中文</a>
+<a href="guide.md"><img src="img/lang/en.webp" width="94" alt="English"></a>
+<a href="guide.tr.md"><img src="img/lang/tr.webp" width="94" alt="Türkçe"></a>
+<a href="guide.de.md"><img src="img/lang/de.webp" width="94" alt="Deutsch"></a>
+<a href="guide.ru.md"><img src="img/lang/ru-on.webp" width="94" alt="Русский"></a>
+<a href="guide.zh.md"><img src="img/lang/zh.webp" width="94" alt="中文"></a>
 </p>
 
 <p align="center">

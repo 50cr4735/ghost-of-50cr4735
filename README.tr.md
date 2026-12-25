@@ -1,9 +1,9 @@
 <p align="center">
-<img src="gui/ui/img/bayrak/en.svg" width="18" alt="">&nbsp;<a href="README.md">English</a> &nbsp;·&nbsp;
-<img src="gui/ui/img/bayrak/tr.svg" width="18" alt="">&nbsp;<b>Türkçe</b> &nbsp;·&nbsp;
-<img src="gui/ui/img/bayrak/de.svg" width="18" alt="">&nbsp;<a href="README.de.md">Deutsch</a> &nbsp;·&nbsp;
-<img src="gui/ui/img/bayrak/ru.svg" width="18" alt="">&nbsp;<a href="README.ru.md">Русский</a> &nbsp;·&nbsp;
-<img src="gui/ui/img/bayrak/zh.svg" width="18" alt="">&nbsp;<a href="README.zh.md">中文</a>
+<a href="README.md"><img src="docs/img/lang/en.webp" width="94" alt="English"></a>
+<a href="README.tr.md"><img src="docs/img/lang/tr-on.webp" width="94" alt="Türkçe"></a>
+<a href="README.de.md"><img src="docs/img/lang/de.webp" width="94" alt="Deutsch"></a>
+<a href="README.ru.md"><img src="docs/img/lang/ru.webp" width="94" alt="Русский"></a>
+<a href="README.zh.md"><img src="docs/img/lang/zh.webp" width="94" alt="中文"></a>
 </p>
 
 <p align="center">
