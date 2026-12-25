@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="gui/ui/img/marka.png" width="96" alt="">
+<a href="README.md"><img src="gui/ui/img/marka.png" width="96" alt="Ghost of 50cr4735"></a>
 
 # Those Who Set the Ghost Free
 
@@ -8,6 +8,8 @@
 
 GOS has no ads, no fees, no accounts and no servers of its own.<br>
 These people and businesses help keep it that way. Thank you!
+
+<a href="README.md">Overview</a> &nbsp;·&nbsp; <a href="docs/guide.md">User guide</a> &nbsp;·&nbsp; <b>Sponsors</b>
 
 </div>
 
@@ -57,6 +59,8 @@ The gold, silver and bronze sponsors also appear inside the app: open GOS and pr
 supported GOS stays listed in the table above.
 
 ## Become a sponsor
+
+<p align="center"><img src="docs/img/en/sponsor.webp" width="100%" alt="Three sponsor cards in silver, gold and bronze, with room for your name and your link"></p>
 
 [Open an issue](https://github.com/50cr4735/ghost-of-50cr4735/issues/new?title=Sponsorship) titled *Sponsorship*
 and tell us your name, a picture and the link you'd like to show. Sponsorship never buys access to user data:
