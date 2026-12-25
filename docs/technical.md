@@ -86,7 +86,7 @@ On a lossless network, mouth-to-ear latency is about **60–100 ms**.
 |---|---|---|
 | Password → key (Argon2id) | 64 MB, ~0.1 s | 256 MB, ~0.6 s |
 | Renewal of per-call keys | Every 30 minutes | Every 2 minutes |
-| Safety code | On hover over a person | Shown in the people list |
+| Safety code | On the computer when you hover over a person, on the phone when you tap them | Shown in the people list |
 | Room name, per-person volume | Saved on the computer | Not saved |
 | Chat history | On by default, can be turned off | Never saved |
 | Connection | Direct (UDP), relayed by a room member if needed | **Tor network** (hidden .onion address) |

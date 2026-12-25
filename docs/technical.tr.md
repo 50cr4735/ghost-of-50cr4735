@@ -86,7 +86,7 @@ Kayıp olmayan bir ağda ağızdan kulağa gecikme yaklaşık **60–100 ms** ol
 |---|---|---|
 | Parola → anahtar (Argon2id) | 64 MB, ~0,1 sn | 256 MB, ~0,6 sn |
 | Görüşmeye özel anahtarların yenilenmesi | 30 dakikada bir | 2 dakikada bir |
-| Güvenlik kodu | Kişinin üzerine gelince | Kişi listesinde görünür |
+| Güvenlik kodu | Bilgisayarda kişinin üzerine gelince, telefonda kişiye dokununca | Kişi listesinde görünür |
 | Oda adı, kişi ses ayarları | Bilgisayara kaydedilir | Kaydedilmez |
 | Sohbet geçmişi | Varsayılan açık, kapatılabilir | Asla kaydedilmez |
 | Bağlantı | Doğrudan (UDP), gerekirse odadaki biri aktarır | **Tor ağı** (gizli .onion adresi) |

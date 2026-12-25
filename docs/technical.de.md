@@ -86,7 +86,7 @@ In einem verlustfreien Netz liegt die Mund-zu-Ohr-Latenz bei etwa **60–100 ms*
 |---|---|---|
 | Passwort → Schlüssel (Argon2id) | 64 MB, ~0,1 s | 256 MB, ~0,6 s |
 | Erneuerung der anrufbezogenen Schlüssel | Alle 30 Minuten | Alle 2 Minuten |
-| Sicherheitscode | Beim Überfahren einer Person | In der Personenliste angezeigt |
+| Sicherheitscode | Am Computer beim Überfahren einer Person, auf dem Handy beim Antippen | In der Personenliste angezeigt |
 | Raumname, Lautstärke pro Person | Auf dem Computer gespeichert | Nicht gespeichert |
 | Chatverlauf | Standardmäßig an, abschaltbar | Nie gespeichert |
 | Verbindung | Direkt (UDP), bei Bedarf über ein Raummitglied weitergeleitet | **Tor-Netzwerk** (versteckte .onion-Adresse) |

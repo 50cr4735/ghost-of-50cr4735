@@ -135,7 +135,7 @@ Gut zu wissen:
 - Können sich zwei Personen nicht direkt verbinden, leitet jemand anderes im Raum ihren Ton weiter. In der Liste steht dann *über* und der Name dieser Person.
 - Mit Kopfhörern klingt es am saubersten. Nutzt jemand Lautsprecher, entfernt die Echounterdrückung, was GOS darüber abspielt.
 - In den *Audioeinstellungen* änderst du Mikrofon, Kopfhörer, Qualität, Rauschunterdrückung, Echounterdrückung und automatische Verstärkung, auch mitten im Gespräch.
-- **Sicherheitscode:** Fahre am Computer mit der Maus über eine Person, dann siehst du 12 Ziffern. Lest sie euch gegenseitig vor. Stimmen sie überein, sitzt niemand zwischen euch.
+- **Sicherheitscode:** Fahre am Computer mit der Maus über eine Person oder tippe sie auf dem Handy an, dann siehst du 12 Ziffern. Lest sie euch gegenseitig vor. Stimmen sie überein, sitzt niemand zwischen euch.
 
 ## <a id="teams"></a>Teams
 

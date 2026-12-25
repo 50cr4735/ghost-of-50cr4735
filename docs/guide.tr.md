@@ -135,7 +135,7 @@ Bilmekte fayda var:
 - İki kişi doğrudan bağlanamıyorsa seslerini odadaki başka biri aktarır. Listede o zaman *Barış üzerinden* gibi bir yazı görünür.
 - En temiz ses kulaklıkla olur. Biri hoparlör kullanıyorsa yankı engelleme, GOS'un hoparlörden çaldığını mikrofondan çıkarır.
 - *Ses ayarları*'nda mikrofonu, kulaklığı, kaliteyi, gürültü bastırmayı, yankı engellemeyi ve otomatik ses yükseltmeyi görüşmenin ortasında bile değiştirebilirsin.
-- **Güvenlik kodu:** bilgisayarda fareyi bir kişinin üzerine getir, 12 hane görürsün. Bunları birbirinize okuyun. Aynıysa aranıza giren kimse yoktur.
+- **Güvenlik kodu:** bilgisayarda fareyi bir kişinin üzerine getir, telefonda kişiye dokun; 12 hane görürsün. Bunları birbirinize okuyun. Aynıysa aranıza giren kimse yoktur.
 
 ## <a id="teams"></a>Ekipler
 

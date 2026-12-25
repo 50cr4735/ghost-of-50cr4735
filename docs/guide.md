@@ -135,7 +135,7 @@ Good to know:
 - If two people can't connect directly, someone else in the room passes their sound on. The list then says *via* and that person's name.
 - Headphones give the cleanest sound. If someone uses speakers, echo cancellation removes what GOS plays through them.
 - Under *Audio settings* you can change the microphone, headphones, quality, noise suppression, echo cancellation and automatic gain, even in the middle of a call.
-- **Safety code:** on the computer, hover over a person to see 12 digits. Read them out to each other. If they match, nobody is sitting between you.
+- **Safety code:** on the computer, hover over a person; on the phone, tap them. You will see 12 digits. Read them out to each other. If they match, nobody is sitting between you.
 
 ## <a id="teams"></a>Teams
 
