@@ -526,7 +526,7 @@ static SECILEN: Mutex<Option<PathBuf>> = Mutex::new(None);
 #[tauri::command]
 pub async fn veri_sec() -> Result<Option<String>, String> {
     blocking(|| {
-        let baslik = metin(["GOS yedeğini seç", "Choose a GOS backup", "GOS-Sicherung auswählen", "Выберите копию GOS", "选择 GOS 备份文件"]);
+        let baslik = metin(["GOS yedeğini seç", "Choose a GOS backup", "GOS-Sicherung auswählen", "Выбери копию GOS", "选择 GOS 备份文件"]);
         let istek = Istek { baslik, suzgec: Some(("GOS", &["gos"])), klasor: None };
         let p = secici::sec(istek, false, &std::env::temp_dir().join("secilen"))?.into_iter().next();
         let ad = p.as_ref().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
@@ -735,7 +735,7 @@ pub fn temizle_sonra(kimlik: &str, args: &[String]) {
                 "Bu bilgisayardaki GOS bilgilerin yok edildi. GOS da kaldırılsın mı? Hayır dersen yeniden açtığında boş başlar.",
                 "Your GOS data on this computer has been destroyed. Uninstall GOS too? If you choose No, it starts empty the next time you open it.",
                 "Deine GOS-Daten auf diesem Computer wurden vernichtet. GOS auch deinstallieren? Bei Nein startet es beim nächsten Öffnen leer.",
-                "Ваши данные GOS на этом компьютере уничтожены. Удалить и само приложение GOS? Если нет, при новом запуске оно начнёт с нуля.",
+                "Твои данные GOS на этом компьютере уничтожены. Удалить и само приложение GOS? Если нет, при новом запуске оно начнёт с нуля.",
                 "此电脑上的 GOS 数据已销毁。是否同时卸载 GOS？选择“否”，下次打开时将从零开始。",
             ]))
             .show();
@@ -752,7 +752,7 @@ pub fn temizle_sonra(kimlik: &str, args: &[String]) {
                 "Bu bilgisayardaki GOS bilgilerin yok edildi. İstersen GOS.exe'yi de silebilirsin; yeniden açarsan boş başlar.",
                 "Your GOS data on this computer has been destroyed. You can delete GOS.exe too; if you open it again, it starts empty.",
                 "Deine GOS-Daten auf diesem Computer wurden vernichtet. Du kannst auch GOS.exe löschen; öffnest du sie erneut, startet sie leer.",
-                "Ваши данные GOS на этом компьютере уничтожены. Можно удалить и GOS.exe; при новом запуске он начнёт с нуля.",
+                "Твои данные GOS на этом компьютере уничтожены. Можно удалить и GOS.exe; при новом запуске он начнёт с нуля.",
                 "此电脑上的 GOS 数据已销毁。你也可以删除 GOS.exe；再次打开时将从零开始。",
             ]);
             if cfg!(windows) { m.to_string() } else { m.replace("GOS.exe'yi", "GOS'u").replace("GOS.exe", "GOS") }

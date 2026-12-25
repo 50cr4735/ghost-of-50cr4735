@@ -352,13 +352,8 @@ async function joinRoom(kur) {
   }
 }
 
-// Adın baş harfleri ve addan türetilen sabit bir renk.
-function initials(name) {
-  // Harfle başlamayan parçalar ("(iş)", "-") baş harf olmasın
-  const w = name.trim().split(/\s+/).map((x) => x.replace(/^[^\p{L}\p{N}]+/u, "")).filter(Boolean);
-  const s = w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || "?").slice(0, 2);
-  return s.toLocaleUpperCase("tr");
-}
+const initials = i18n.basHarf;
+/** Addan türetilen sabit bir renk */
 function hue(name) {
   let h = 0;
   for (const c of name) h = (h * 31 + c.codePointAt(0)) >>> 0;
@@ -372,13 +367,13 @@ function makeRow(id, me) {
   const info = document.createElement("div"); info.className = "p-info";
   const name = document.createElement("div"); name.className = "p-name"; name.setAttribute("translate", "no");
   const state = document.createElement("div"); state.className = "p-state";
-  const code = document.createElement("div"); code.className = "p-code mono"; code.hidden = true;
-  info.append(name, state, code);
+  const code = document.createElement("div"); code.className = "p-code"; code.hidden = true;
+  info.append(name, state);
   const vol = document.createElement("input");
   vol.type = "range"; vol.min = "0"; vol.max = "300"; vol.step = "5"; vol.value = "100"; vol.className = "p-vol";
   vol.style.setProperty("--p", "33.3%");
-  li.append(av, info, vol);
-  const row = { li, av, name, state, code, vol, meter: 0, ad: "", sent: false };
+  li.append(av, info, vol, code);
+  const row = { li, av, name, state, code, vol, meter: 0, ad: "", sent: false, kod: "", acik: false };
   if (!me) {
     vol.addEventListener("input", () => {
       const v = Number(vol.value);
@@ -387,8 +382,19 @@ function makeRow(id, me) {
       if (!ghost) store.set("kisi-ses." + row.ad, v);
       invoke("kisi_ses", { id, deger: v / 100 }).catch(() => {});
     });
+    if (ANDROID) li.addEventListener("click", (e) => {
+      if (e.target === vol) return;
+      row.acik = !row.acik;
+      kodCiz(row);
+    });
   }
   return row;
+}
+
+/** Güvenlik kodu Ghost'ta hep görünür; normalde bilgisayarda fareyle üzerine gelince, telefonda kişiye dokununca. */
+function kodCiz(r) {
+  putRaw(r.code, r.acik ? r.li.title : r.kod);
+  setHidden(r.code, !r.kod || !(ghost || r.acik));
 }
 
 function setRowName(row, ad, etiket = ad) {
@@ -475,17 +481,16 @@ function renderPeople(d) {
     if (r.li.dataset.durum !== k.durum) r.li.dataset.durum = k.durum;
     let st = tx(DURUM_METNI[k.durum] || k.durum);
     if (k.durum === "bagli" || k.durum === "aktarmali") {
-      st += " · " + t("{0} ms", k.rtt);
+      st += " · " + t("{0} ms", k.rtt).replace(" ", "\u00a0");
       if (k.kayip >= 2) st += " · " + t("kayıp %{0}", k.kayip.toFixed(0));
       if (k.durum === "aktarmali") st += " · " + t("{0} üzerinden", k.uzerinden || t("başka üye"));
     }
     putRaw(r.state, st);
-    // Güvenlik kodu: Ghost'ta görünür, normalde fareyle üzerine gelince
-    const kod = k.guvenlik ? `Güvenlik kodu: ${k.guvenlik}` : "";
-    put(r.code, kod);
-    setHidden(r.code, !(ghost && k.guvenlik));
-    const ipucu = kod ? tx(kod + " — karşı tarafta da aynı olmalı") : "";
+    // Bölünmez boşluk: rakamlar satır sonunda ikiye ayrılmasın
+    r.kod = k.guvenlik ? t("Güvenlik kodu: {0}", k.guvenlik.replaceAll(" ", "\u00a0")) : "";
+    const ipucu = r.kod && t("{0} — karşı tarafta da aynı olmalı", r.kod);
     if (r.li.title !== ipucu) r.li.title = ipucu;
+    kodCiz(r);
     r.meter = iner(level(k.seviye), r.meter);
     r.av.classList.toggle("talking", (k.durum === "bagli" || k.durum === "aktarmali") && r.meter > 0.45);
   }
@@ -1781,7 +1786,10 @@ try {
 // Dil değişince JS'in kendisi kurduğu (çevrilmiş) yazıları yeniden kur.
 document.addEventListener("dil", () => {
   renderFx();
-  for (const r of rows.values()) if (r.ad && r.sent) r.vol.title = t("{0} ses düzeyi: %{1}", r.ad, Number(r.vol.value));
+  for (const r of rows.values()) {
+    if (r.ad && !r.av.querySelector("img")) putRaw(r.av, initials(r.ad));
+    if (r.ad && r.sent) r.vol.title = t("{0} ses düzeyi: %{1}", r.ad, Number(r.vol.value));
+  }
   if (share.list && !yui.form.hidden) qualityNote();
   setVolume(Number(ui.vol.value), false);
   syncMute(ui.mute.getAttribute("aria-pressed") === "true", true);

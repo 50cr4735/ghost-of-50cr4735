@@ -24,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
 import org.json.JSONObject
+import java.util.Locale
 
 /**
  * Gelen çağrı ekranı: kilit ekranının üstünde de açılır. Sayfa değil, yerel ekran: hemen görünmesi gerekir. Kilitli
@@ -147,9 +148,11 @@ class CagriActivity : Activity() {
         addView(TextView(context).apply { text = ad; textSize = 14f; setTextColor(0xFFE8F6FA.toInt()); gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) })
     }
 
+    /** Sayfadaki `i18n.basHarf` ile aynı sonucu verir. */
     private fun basHarfler(ad: String): String {
-        val k = ad.trim().split(Regex("\\s+"))
-        return (if (k.size > 1) "${k.first().take(1)}${k.last().take(1)}" else k[0].take(2)).uppercase()
+        val k = ad.trim().split(Regex("\\s+")).map { p -> p.trimStart { !it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
+        val s = if (k.size > 1) "${k.first().take(1)}${k.last().take(1)}" else k.firstOrNull()?.take(2) ?: "?"
+        return s.uppercase(Locale.forLanguageTag(Bildirimler.metin("dil")))
     }
 
     private fun cevapla(cagri: String) {

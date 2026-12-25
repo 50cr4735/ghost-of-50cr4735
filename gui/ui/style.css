@@ -346,6 +346,8 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
   transition: border-color .15s, color .15s, background-color .15s;
 }
 .fx .e { font-size: 20px; line-height: 1; }
+/* Sığmayan ad düğmeden taşmaz, alt satıra iner (Almanca "Streifenhörnchen": bölünme yeri i18n.js'te) */
+.fx > span:last-of-type { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .fx:hover { color: var(--text); border-color: var(--border-strong); }
 .fx[aria-checked="true"] {
   color: var(--text); border-color: rgb(var(--a1) / .7);
@@ -359,7 +361,7 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .ai-baslik { text-align: center; font-size: 13px; font-weight: 600; color: var(--text); }
 .ai-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
 .fx.ai { position: relative; }
-.fx.ai > span:last-of-type { max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
+.fx.ai > span:last-of-type { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
 .fx.ai img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
 .fx.ai.acik { color: var(--text); border-color: var(--border-strong); }
 .fx.ai i { position: absolute; top: 4px; right: 6px; font-style: normal; font-size: 11px; color: var(--accent); }
@@ -405,7 +407,7 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .tabs.tur button { position: relative; flex-wrap: wrap; align-content: center; gap: 1px 6px; height: 50px; padding: 0 4px; font-size: 13px; line-height: 1.25; }
 .tabs.tur small { flex-basis: 100%; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tabs.tur svg { display: none; } /* üç sekmede her dilde sığsın */
-.tabs.tur .unread { position: absolute; top: 4px; right: 6px; }
+.tabs.tur .unread { position: absolute; top: -5px; right: -3px; }
 
 .room { display: flex; flex-direction: column; gap: 12px; }
 .room-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -416,7 +418,7 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
          background: rgb(var(--a1) / .1); border: 1px solid rgb(var(--a1) / .28); }
 
 .people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.person { display: grid; grid-template-columns: 40px 1fr 110px; align-items: center; gap: 12px;
+.person { display: grid; grid-template-columns: 40px 1fr 110px; align-items: center; gap: 2px 12px;
           padding: 8px 10px; border-radius: var(--radius-sm); background: var(--field); border: 1px solid var(--border); }
 .person .avatar { width: 40px; height: 40px; font-weight: 700; font-size: 14px; color: #071311;
                   background: hsl(var(--h, 170) 55% 62%); border: 0; }
@@ -481,6 +483,7 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .uye .btn { height: 34px; padding: 0 12px; }
 .uye.caliyor { border-color: rgb(var(--a1) / .5); }
 .uye.caliyor .p-state { color: var(--accent); }
+.uye .p-state, .hat-oge .p-state { white-space: normal; } /* sığmayan durum kesilmez, alt satıra iner */
 
 /* ── Sohbet ──────────────────────────────────── */
 #gorusme.chat-mode .in-call, #gorusme.chat-mode #ses-kart, #gorusme.chat-mode #ayarlar { display: none !important; }
@@ -521,7 +524,7 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .file-row > svg { width: 26px; height: 26px; color: var(--accent-2); }
 .fname { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fi { min-width: 0; }
-.fsub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fsub { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
 .fsub.err { color: var(--danger-text); }
 .fbtns { display: flex; gap: 4px; min-width: 68px; justify-content: flex-end; }
 .fbtns .icon-btn { width: 32px; height: 32px; }
@@ -604,7 +607,7 @@ button.mod-simge { padding: 0; border: 0; cursor: pointer; transition: box-shado
 .gn-small { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 .tor-status { margin: 0 0 10px; padding: 8px 12px; border-radius: var(--radius-sm); font-size: 12.5px;
   background: rgb(var(--a1) / .07); border: 1px solid rgb(var(--a1) / .25); color: var(--tint); }
-.p-code { font-size: 11.5px; color: var(--tint); letter-spacing: .4px; }
+.p-code { grid-column: 2 / -1; font-size: 11.5px; color: var(--tint); letter-spacing: .4px; font-variant-numeric: tabular-nums; }
 
 /* ── Bayraklar ───────────────────────────────── */
 .flag { width: 20px; height: 14px; object-fit: cover; border-radius: 3px; flex: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, .16); }
@@ -850,7 +853,7 @@ body.intro-acik { overflow: hidden; }
 .hat-kart .ek-not { margin-top: 10px; font-size: 12.5px; }
 #kod-bolum > label.card.toggle { padding: 12px 16px; }
 .hat-liste .person { grid-template-columns: 40px minmax(0, 1fr) auto; }
-.hat-oge .p-state { display: flex; align-items: center; gap: 6px; }
+.hat-oge .p-state { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; }
 .hat-oge .p-state time { color: var(--faint); }
 .hat-oge .p-no { font-size: 11px; color: var(--faint); letter-spacing: .4px; }
 .hat-oge .p-no:empty { display: none; }
@@ -1122,6 +1125,7 @@ html:not(.android) .yalniz-tel, .android .yalniz-pc, .android .yalniz-win { disp
 .android :is(#davet, #bekle, #y-baslat, #ia-al, #bildirim-ac, #baslatma-ac, #gp-temizle .btn, .ua-ikili .btn, .ek-dugmeler .btn) { height: auto; min-height: 40px; padding-block: 4px; line-height: 1.25; }
 .android #gecmis-serit-sil { height: auto; line-height: 1.25; }
 .android #kisiler .p-state { white-space: normal; }
+.android .msg:has(.file) { max-width: 94%; } /* inen dosyanın hızı da sığsın */
 .tel-sol { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .tel-sol .profile-btn { gap: 4px; height: 38px; padding: 0 9px 0 7px; }
 .android .chip { gap: 5px; padding: 5px 7px 5px 6px; font-size: 12px; }
@@ -1139,12 +1143,10 @@ html:not(.android) .yalniz-tel, .android .yalniz-pc, .android .yalniz-win { disp
 .android .tabs.tur small { font-size: 10.5px; line-height: 1.2; white-space: normal; }
 .android .lang-grid { display: flex; flex-wrap: wrap; }
 .android .lang-grid button { flex: 1 0 auto; padding-inline: 1px; }
-.android .fx > span:last-of-type { max-width: 100%; overflow-wrap: anywhere; hyphens: auto; }
 .android .stats { display: flex; flex-wrap: wrap; }
 .android .stats div { flex: 1 1 auto; }
 .android .hat-oge .btn { width: 34px; padding: 0; }
 .android .hat-oge .btn span { display: none; }
-.android .hat-oge .p-state { flex-wrap: wrap; column-gap: 6px; row-gap: 0; }
 .android .ek-satir { flex-wrap: wrap; }
 .android .ek-satir input { flex: 1000 1 150px; }
 .android .ek-satir #hat-hedef { flex-basis: calc(19ch + 30px); }

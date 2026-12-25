@@ -460,6 +460,7 @@ pub fn yasasin() -> bool {
 /// Bildirimlerin yazıları (dil değişince yeniden verilir)
 pub fn metinler() {
     iste("metinler", json!({
+        "dil": crate::dil_kodu(),
         "k_arka": metin(["Arka plan bağlantısı", "Background connection", "Verbindung im Hintergrund", "Фоновое соединение", "后台连接"]),
         "k_gorusme": metin(["Süren görüşme", "Ongoing call", "Laufendes Gespräch", "Текущий разговор", "正在进行的通话"]),
         "k_cagri": metin(["Gelen çağrı", "Incoming call", "Eingehender Anruf", "Входящий вызов", "来电"]),
@@ -472,11 +473,11 @@ pub fn metinler() {
         "mikrofonu_ac": metin(["Sesi aç", "Unmute", "Ton an", "Включить", "取消静音"]),
         "bitir": metin(["Bitir", "Hang up", "Auflegen", "Завершить", "挂断"]),
         "bagli": metin(["Çağrı bekleniyor", "Waiting for calls", "Wartet auf Anrufe", "Ожидание вызовов", "等待来电"]),
-        "bagli_alt": metin(["Arkadaşların seni arayabilir", "Your friends can call you", "Deine Freunde können dich anrufen", "Друзья могут вам позвонить", "你的朋友可以呼叫你"]),
+        "bagli_alt": metin(["Arkadaşların seni arayabilir", "Your friends can call you", "Deine Freunde können dich anrufen", "Друзья могут тебе позвонить", "你的朋友可以呼叫你"]),
         "cik": metin(["Çıkış", "Quit", "Beenden", "Выход", "退出"]),
         "k_anlik": metin(["Ekran görüntüsü ve kayıt", "Screenshots and recordings", "Bildschirmfotos und Aufnahmen", "Снимки и записи экрана", "截图和录屏"]),
         "goruntu_al": metin(["Ekran görüntüsü", "Screenshot", "Bildschirmfoto", "Снимок", "截图"]),
-        "ekran_yayin": metin(["Ekranın paylaşılıyor", "Your screen is being shared", "Dein Bildschirm wird geteilt", "Ваш экран транслируется", "正在共享你的屏幕"]),
+        "ekran_yayin": metin(["Ekranın paylaşılıyor", "Your screen is being shared", "Dein Bildschirm wird geteilt", "Твой экран транслируется", "正在共享你的屏幕"]),
         "ekran_kayit": metin(["Ekran kaydediliyor", "Recording the screen", "Bildschirm wird aufgenommen", "Идёт запись экрана", "正在录屏"]),
         "ekran_ikisi": metin(["Ekranın paylaşılıyor ve kaydediliyor", "Sharing and recording your screen", "Bildschirm wird geteilt und aufgenommen", "Экран транслируется и записывается", "正在共享并录制屏幕"]),
         "yayini_durdur": metin(["Paylaşımı durdur", "Stop sharing", "Teilen beenden", "Остановить показ", "停止共享"]),
@@ -530,9 +531,9 @@ pub fn cagri(g: &mokoko::ekip::GelenBilgi, gorsel: Option<Vec<u8>>) {
         "ad": g.ad,
         "ekip": g.ekip_ad,
         "alt": if hat {
-            metin(["Seni arıyor", "Calling you", "Ruft dich an", "Звонит вам", "正在呼叫你"])
+            metin(["Seni arıyor", "Calling you", "Ruft dich an", "Звонит тебе", "正在呼叫你"])
         } else {
-            metin(["Seni çaldırıyor", "Ringing you", "Klingelt bei dir", "Вызывает вас", "正在呼叫你"])
+            metin(["Seni çaldırıyor", "Ringing you", "Klingelt bei dir", "Вызывает тебя", "正在呼叫你"])
         },
         "gorsel": gorsel.map(|g| base64(&g)),
         "sesli": crate::sesler::acik(),
@@ -555,7 +556,7 @@ pub fn mesaj(no: &str, ad: &str) {
     iste("bildirim", json!({
         "no": n,
         "baslik": if ad.is_empty() { no } else { ad },
-        "metin": metin(["Sana mesaj gönderdi", "Sent you a message", "Hat dir geschrieben", "Отправляет вам сообщение", "给你发了消息"]),
+        "metin": metin(["Sana mesaj gönderdi", "Sent you a message", "Hat dir geschrieben", "Отправляет тебе сообщение", "给你发了消息"]),
     }));
 }
 

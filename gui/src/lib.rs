@@ -1027,7 +1027,7 @@ async fn dosya_sec_gonder(app: AppHandle) -> Result<usize, String> {
     blocking(move || {
         let st = app.state::<AppState>();
         let c = chat_of(&st)?;
-        let baslik = metin(["Gönderilecek dosyaları seç", "Choose files to send", "Dateien zum Senden auswählen", "Выберите файлы для отправки", "选择要发送的文件"]);
+        let baslik = metin(["Gönderilecek dosyaları seç", "Choose files to send", "Dateien zum Senden auswählen", "Выбери файлы для отправки", "选择要发送的文件"]);
         let paths = secici::sec(secici::Istek { baslik, suzgec: None, klasor: None }, true, &gonderilen(&st))?;
         for p in &paths {
             c.send_file(p)?;

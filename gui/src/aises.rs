@@ -81,7 +81,7 @@ pub async fn ai_sesler(app: AppHandle) -> Result<Vec<Ses>, String> {
 #[tauri::command]
 pub async fn ai_ekle(app: AppHandle) -> Result<Vec<Ses>, String> {
     crate::blocking(move || {
-        let baslik = crate::metin(["Ses modelini seç (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Choose a voice model (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Stimmmodell auswählen (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Выберите модель голоса (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "选择语音模型（Beatrice 2：.zip、.toml · RVC：.pth、.zip）"]);
+        let baslik = crate::metin(["Ses modelini seç (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Choose a voice model (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Stimmmodell auswählen (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "Выбери модель голоса (Beatrice 2: .zip, .toml · RVC: .pth, .zip)", "选择语音模型（Beatrice 2：.zip、.toml · RVC：.pth、.zip）"]);
         // RVC modelleri (.pth) telefona ağır gelir; orada yalnızca Beatrice 2.
         let uzantilar: &[&str] = if cfg!(desktop) { &["zip", "toml", "pth"] } else { &["zip"] };
         let istek = Istek { baslik, suzgec: Some(("Beatrice 2 / RVC", uzantilar)), klasor: app.path().download_dir().ok() };

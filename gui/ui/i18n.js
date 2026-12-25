@@ -117,11 +117,11 @@
     "Mesaj gönder": ["Send message", "Nachricht senden", "Отправить сообщение", "发送消息"],
     "kayıtlı değil": ["not saved", "nicht gespeichert", "не сохранён", "未保存"],
     "Yeni mesaj": ["New message", "Neue Nachricht", "Новое сообщение", "新消息"],
-    "{0} yeni mesaj": ["{0} new messages", "{0} neue Nachrichten", "Новых сообщений: {0}", "{0} 条新消息"],
+    "{0} yeni mesaj": ["{0} new messages", "{0} neue Nachrichten", "Новых сообщений:\u00A0{0}", "{0} 条新消息"],
     "Son mesaj: {0}": ["Last message: {0}", "Letzte Nachricht: {0}", "Последнее сообщение: {0}", "最后一条消息：{0}"],
     "Kişi rehberden silinsin mi?": ["Remove this contact?", "Diesen Kontakt entfernen?", "Удалить этот контакт?", "删除此联系人？"],
     "{0} rehberden çıkar. Yazışmalarınız ve son aramalar silinmez.": ["{0} will be removed from your contacts. Your messages and recent calls are kept.", "{0} wird aus deinen Kontakten entfernt. Nachrichten und letzte Anrufe bleiben erhalten.", "{0} будет удалён из контактов. Переписка и последние звонки сохранятся.", "{0} 将从通讯录中删除。你们的消息和最近通话会保留。"],
-    "Henüz mesaj yok. İlk mesajı sen yaz.": ["No messages yet. Write the first one.", "Noch keine Nachrichten. Schreib die erste.", "Сообщений пока нет. Напиши первым.", "还没有消息。写下第一条吧。"],
+    "Henüz mesaj yok. İlk mesajı sen yaz.": ["No messages yet. Write the first one.", "Noch keine Nachrichten. Schreib die erste.", "Сообщений пока нет. Напиши первое.", "还没有消息。写下第一条吧。"],
     "ulaşmadı · bekliyor": ["not delivered · waiting", "nicht zugestellt · wartet", "не доставлено · ожидает", "未送达 · 等待中"],
     "Yazışma silinsin mi?": ["Delete this conversation?", "Diesen Chat löschen?", "Удалить переписку?", "删除此对话？"],
     "Bu kişiyle yazışmalar ve görüşmelerdeki sohbet bu cihazdan silinir; henüz ulaşmamış mesajların gönderilmez. Geri alınamaz; karşındakinin kayıtlarını etkilemez.": ["Your messages with this person and the chat from your calls are deleted from this device; messages not yet delivered won't be sent. This can't be undone and doesn't affect the other person's copy.", "Nachrichten mit dieser Person und der Chat aus euren Anrufen werden von diesem Gerät gelöscht; noch nicht zugestellte Nachrichten werden nicht gesendet. Das kann nicht rückgängig gemacht werden und betrifft nicht die Kopie der anderen Person.", "Переписка с этим человеком и чат из звонков будут удалены с этого устройства; недоставленные сообщения не будут отправлены. Отменить нельзя; копию собеседника это не затрагивает.", "与此人的消息及通话中的聊天将从此设备删除；尚未送达的消息不会发送。此操作无法撤销，也不影响对方的记录。"],
@@ -167,12 +167,12 @@
     "Sohbete gönder": ["Send to chat", "In den Chat senden", "Отправить в чат", "发送到聊天"],
     "Ghost modunda telefonda kalmaz: göndersen de göndermesen de görüşme bitince silinir.": ["In Ghost mode it does not stay on the phone: sent or not, it is deleted when the call ends.", "Im Ghost-Modus bleibt es nicht auf dem Handy: gesendet oder nicht, nach dem Gespräch wird es gelöscht.", "В режиме Ghost файл не остаётся на телефоне: отправлен он или нет, после разговора он удалится.", "Ghost 模式下不会保留在手机上：无论是否发送，通话结束后都会删除。"],
     "Gönderirsen telefonunda da kalır. Seçim yapmazsan görüşme bitince silinir.": ["If you send it, it also stays on your phone. If you choose nothing, it is deleted when the call ends.", "Wenn du es sendest, bleibt es auch auf deinem Handy. Wählst du nichts, wird es nach dem Gespräch gelöscht.", "Если отправить, файл останется и на телефоне. Если ничего не выбрать, он удалится после разговора.", "发送后也会保留在手机上。不作选择则通话结束后删除。"],
-    "Kayda telefonda çalan ses de girer; görüşmedekilerin sesi girmez. Ekran görüntüsü almak için bildirim panelini aç ve görüşme bildirimindeki “Ekran görüntüsü”ne dokun: hangi uygulama açıksa onun görüntüsü alınır.": ["The recording includes sound playing on the phone, but not the voices in the call. To take a screenshot, open the notification panel and tap “Screenshot” in the call notification: it captures whichever app is open.", "Die Aufnahme enthält den Ton des Handys, aber nicht die Stimmen im Gespräch. Für ein Bildschirmfoto öffne die Benachrichtigungen und tippe in der Gesprächsbenachrichtigung auf „Bildschirmfoto“: Aufgenommen wird die gerade offene App.", "В запись попадает звук телефона, но не голоса собеседников. Чтобы сделать снимок, откройте панель уведомлений и нажмите «Снимок» в уведомлении о разговоре: снимется открытое приложение.", "录制包含手机播放的声音，但不含通话中的人声。要截图，请打开通知栏，点按通话通知中的“截图”：会截取当前打开的应用。"],
+    "Kayda telefonda çalan ses de girer; görüşmedekilerin sesi girmez. Ekran görüntüsü almak için bildirim panelini aç ve görüşme bildirimindeki “Ekran görüntüsü”ne dokun: hangi uygulama açıksa onun görüntüsü alınır.": ["The recording includes sound playing on the phone, but not the voices in the call. To take a screenshot, open the notification panel and tap “Screenshot” in the call notification: it captures whichever app is open.", "Die Aufnahme enthält den Ton des Handys, aber nicht die Stimmen im Gespräch. Für ein Bildschirmfoto öffne die Benachrichtigungen und tippe in der Gesprächsbenachrichtigung auf „Bildschirmfoto“: Aufgenommen wird die gerade offene App.", "В запись попадает звук телефона, но не голоса собеседников. Чтобы сделать снимок, открой панель уведомлений и нажми «Снимок» в уведомлении о разговоре: снимется открытое приложение.", "录制包含手机播放的声音，但不含通话中的人声。要截图，请打开通知栏，点按通话通知中的“截图”：会截取当前打开的应用。"],
     "Telefonda çalan sesi de paylaş": ["Also share the phone's sound", "Auch den Ton des Handys teilen", "Передавать и звук телефона", "同时共享手机声音"],
     "Oyun, video, müzik… Görüşmedeki konuşmalar yayına girmez. Bazı müzik ve film uygulamaları sesini paylaştırmaz.": ["Games, videos, music… Voices in the call are not included. Some music and movie apps don't allow their sound to be shared.", "Spiele, Videos, Musik … Die Stimmen im Gespräch werden nicht übertragen. Manche Musik- und Film-Apps lassen ihren Ton nicht teilen.", "Игры, видео, музыка… Голоса собеседников не передаются. Некоторые приложения с музыкой и фильмами не разрешают передавать звук.", "游戏、视频、音乐……通话中的人声不会被共享。部分音乐和影视应用不允许共享声音。"],
     "bu telefon kodlayamıyor": ["this phone can't encode it", "dieses Handy kann es nicht kodieren", "этот телефон не поддерживает", "此手机不支持编码"],
     "Bu telefonda H.264 kodlayıcı bulunamadı.": ["No H.264 encoder was found on this phone.", "Auf diesem Handy wurde kein H.264-Encoder gefunden.", "На этом телефоне не найден кодировщик H.264.", "此手机上未找到 H.264 编码器。"],
-    "Android izin sorar; bazı telefonlarda ekranın tamamı yerine tek bir uygulama da seçilebilir. O uygulama ekranda değilken görüntü gitmez. Paylaşırken gelen bildirimler de görünebilir. Mobil verideysen kotandan gider.": ["Android asks for permission; on some phones you can pick a single app instead of the whole screen; nothing is sent while that app isn't on screen. Notifications that arrive while sharing may be visible. On mobile data it uses your quota.", "Android fragt nach der Erlaubnis; auf manchen Handys kannst du statt des ganzen Bildschirms eine einzelne App wählen; ist sie nicht zu sehen, wird kein Bild gesendet. Eingehende Benachrichtigungen können sichtbar sein. Über mobile Daten zählt es zu deinem Datenvolumen.", "Android спросит разрешение; на некоторых телефонах можно выбрать одно приложение вместо всего экрана; пока его нет на экране, изображение не передаётся. Приходящие уведомления могут быть видны. В мобильной сети расходуется ваш трафик.", "Android 会请求许可；部分手机可只选择单个应用而非整个屏幕；该应用不在屏幕上时不会发送画面。共享期间收到的通知可能会被看到。使用移动数据时会消耗流量。"],
+    "Android izin sorar; bazı telefonlarda ekranın tamamı yerine tek bir uygulama da seçilebilir. O uygulama ekranda değilken görüntü gitmez. Paylaşırken gelen bildirimler de görünebilir. Mobil verideysen kotandan gider.": ["Android asks for permission; on some phones you can pick a single app instead of the whole screen; nothing is sent while that app isn't on screen. Notifications that arrive while sharing may be visible. On mobile data it uses your quota.", "Android fragt nach der Erlaubnis; auf manchen Handys kannst du statt des ganzen Bildschirms eine einzelne App wählen; ist sie nicht zu sehen, wird kein Bild gesendet. Eingehende Benachrichtigungen können sichtbar sein. Über mobile Daten zählt es zu deinem Datenvolumen.", "Android спросит разрешение; на некоторых телефонах можно выбрать одно приложение вместо всего экрана; пока его нет на экране, изображение не передаётся. Приходящие уведомления могут быть видны. В мобильной сети расходуется твой трафик.", "Android 会请求许可；部分手机可只选择单个应用而非整个屏幕；该应用不在屏幕上时不会发送画面。共享期间收到的通知可能会被看到。使用移动数据时会消耗流量。"],
     "Telefonun {0} FPS kodlayamıyor; {1} FPS ile paylaşılıyor.": ["Your phone can't encode {0} FPS; sharing at {1} FPS.", "Dein Handy kann {0} FPS nicht kodieren; geteilt wird mit {1} FPS.", "Телефон не может кодировать {0} FPS; показ идёт с {1} FPS.", "你的手机无法编码 {0} FPS，正在以 {1} FPS 共享。"],
     "Telefonun sesi paylaşılamıyor: {0}": ["Can't share the phone's sound: {0}", "Der Ton des Handys kann nicht geteilt werden: {0}", "Не удаётся передать звук телефона: {0}", "无法共享手机声音：{0}"],
     "Telefonun sesi Android 10 ve üstünde paylaşılabilir.": ["The phone's sound can be shared on Android 10 and later.", "Der Ton des Handys lässt sich ab Android 10 teilen.", "Звук телефона можно передавать на Android 10 и новее.", "Android 10 及以上版本才能共享手机声音。"],
@@ -183,7 +183,7 @@
     "Ekran yakalanamadı": ["The screen couldn't be captured", "Der Bildschirm konnte nicht aufgenommen werden", "Не удалось захватить экран", "无法采集屏幕"],
     "Görüntü yakalanamadı": ["No picture was captured", "Es wurde kein Bild aufgenommen", "Изображение не получено", "未采集到画面"],
     "Zaten kayıt yapılıyor": ["A recording is already running", "Es läuft bereits eine Aufnahme", "Запись уже идёт", "已在录制"],
-    "Bu telefon bu biçimi kodlayamıyor. Sıkıştırmayı H.264 yap.": ["This phone can't encode this format. Set compression to H.264.", "Dieses Handy kann dieses Format nicht kodieren. Stelle die Komprimierung auf H.264.", "Этот телефон не поддерживает этот формат. Выберите сжатие H.264.", "此手机无法编码该格式。请将压缩设为 H.264。"],
+    "Bu telefon bu biçimi kodlayamıyor. Sıkıştırmayı H.264 yap.": ["This phone can't encode this format. Set compression to H.264.", "Dieses Handy kann dieses Format nicht kodieren. Stelle die Komprimierung auf H.264.", "Этот телефон не поддерживает этот формат. Выбери сжатие H.264.", "此手机无法编码该格式。请将压缩设为 H.264。"],
     "Görüntü kodlayıcı açılamadı: {0}": ["The video encoder couldn't be opened: {0}", "Der Video-Encoder konnte nicht geöffnet werden: {0}", "Не удалось открыть видеокодировщик: {0}", "无法打开视频编码器：{0}"],
     "Görüntü kodlayıcı bu ekran boyutunu kabul etmiyor": ["The video encoder doesn't accept this screen size", "Der Video-Encoder akzeptiert diese Bildschirmgröße nicht", "Видеокодировщик не поддерживает этот размер экрана", "视频编码器不支持此屏幕尺寸"],
     "Telefonda yer kalmadığı için ekran kaydı durdu.": ["Screen recording stopped because the phone is running out of space.", "Die Bildschirmaufnahme wurde beendet, weil das Handy kaum noch Speicher hat.", "Запись экрана остановлена: на телефоне заканчивается место.", "手机存储空间不足，屏幕录制已停止。"],
@@ -217,9 +217,9 @@
     "Aramanı reddetti": ["Declined your call", "Hat deinen Anruf abgelehnt", "Отклонил(а) твой звонок", "拒绝了你的呼叫"],
     "Ulaşılamıyor": ["Unreachable", "Nicht erreichbar", "Недоступен", "无法接通"],
     "Bağlantı kurulamadı": ["Couldn't connect", "Keine Verbindung möglich", "Не удалось соединиться", "无法建立连接"],
-    "Giden arama": ["Outgoing call", "Ausgehender Anruf", "Исходящий звонок", "呼出"],
-    "Gelen arama": ["Incoming call", "Eingehender Anruf", "Входящий звонок", "呼入"],
-    "Cevapsız arama": ["Missed call", "Verpasster Anruf", "Пропущенный звонок", "未接来电"],
+    "Giden arama": ["Outgoing call", "Ausgehender Anruf", "Исходящий", "呼出"],
+    "Gelen arama": ["Incoming call", "Eingehender Anruf", "Входящий", "呼入"],
+    "Cevapsız arama": ["Missed call", "Verpasster Anruf", "Пропущенный", "未接来电"],
     "Aramalar kapalı (Ayarlar): sen arayabilirsin, seni kimse arayamaz.": ["Calls are off (Settings): you can call others, but nobody can call you.", "Anrufe sind aus (Einstellungen): Du kannst anrufen, aber niemand kann dich anrufen.", "Звонки выключены (Настройки): ты можешь звонить, но тебе — никто.", "来电已关闭（设置）：你可以呼叫别人，但没有人能呼叫你。"],
     "Kimliğini birine verdiğinde aranabilir olursun.": ["You become callable once you give your ID to someone.", "Du wirst erreichbar, sobald du jemandem deine ID gibst.", "Тебе смогут звонить, когда ты дашь кому-нибудь свой ID.", "把 ID 告诉别人后，你就可以接听来电了。"],
     "Aranabilirsin": ["You can be called", "Du bist erreichbar", "Тебе можно позвонить", "你可以接听来电"],
@@ -281,7 +281,7 @@
     "Katıl": ["Join", "Beitreten", "Вступить", "加入"],
     "Ekipten çağır": ["Call from the team", "Aus dem Team rufen", "Позвать из команды", "从团队呼叫"],
     "Ekip: davet koduyla girilir; üyeler birbirinin çevrimiçi olduğunu görür ve çaldırır. Buluşma sunucuları ekip adını, üyeleri ve kimin kimi çaldırdığını göremez": ["Team: you join with an invite code; members see who is online and ring each other. The rendezvous servers can't see the team's name, its members or who rings whom", "Team: Beitritt mit Einladungscode; Mitglieder sehen, wer online ist, und rufen einander an. Die Vermittlungsserver sehen weder Teamname noch Mitglieder noch wer wen anruft", "Команда: вступление по коду приглашения; участники видят, кто в сети, и звонят друг другу. Серверы встречи не видят ни названия команды, ни участников, ни кто кому звонит", "团队：凭邀请码加入；成员可以看到彼此是否在线并互相呼叫。中转服务器看不到团队名称、成员以及谁在呼叫谁"],
-    "Ekip bağlantısı Ghost'a geçince kesilir: çevrimdışı görünürsün ve kimse seni çaldıramaz": ["The team connection is cut when you switch to Ghost: you appear offline and nobody can ring you", "Die Teamverbindung wird beim Wechsel zu Ghost getrennt: Du erscheinst offline und niemand kann dich anrufen", "При переходе в Ghost связь с командой разрывается: вы не в сети, и никто не может вам позвонить", "切换到 Ghost 后团队连接会断开：你显示为离线，没有人能呼叫你"],
+    "Ekip bağlantısı Ghost'a geçince kesilir: çevrimdışı görünürsün ve kimse seni çaldıramaz": ["The team connection is cut when you switch to Ghost: you appear offline and nobody can ring you", "Die Teamverbindung wird beim Wechsel zu Ghost getrennt: Du erscheinst offline und niemand kann dich anrufen", "При переходе в Ghost связь с командой разрывается: ты не в сети, и никто не может тебе позвонить", "切换到 Ghost 后团队连接会断开：你显示为离线，没有人能呼叫你"],
     "Çevrimiçi": ["Online", "Online", "В сети", "在线"],
     "Çevrimdışı": ["Offline", "Offline", "Не в сети", "离线"],
     "Görüşmede": ["In a call", "Im Gespräch", "В разговоре", "通话中"],
@@ -302,32 +302,32 @@
     "Cevapsız çağrı: {0}": ["Missed call: {0}", "Verpasster Anruf: {0}", "Пропущенный вызов: {0}", "未接来电：{0}"],
     "Cevapsız çağrı": ["Missed call", "Verpasster Anruf", "Пропущенный вызов", "未接来电"],
     "Cevapsız çağrıları temizle": ["Clear missed calls", "Verpasste Anrufe löschen", "Очистить пропущенные", "清除未接来电"],
-    "Ekipte şimdilik yalnızsın. Davet kodunu arkadaşlarına gönder; kodu bir kez yapıştıran üye olur.": ["You're alone in the team for now. Send the invite code to your friends; anyone who pastes it once becomes a member.", "Du bist noch allein im Team. Schick deinen Freunden den Einladungscode; wer ihn einmal einfügt, ist Mitglied.", "Пока вы одни в команде. Отправьте друзьям код приглашения: кто вставит его один раз, станет участником.", "团队里暂时只有你一个人。把邀请码发给朋友；粘贴一次即可成为成员。"],
+    "Ekipte şimdilik yalnızsın. Davet kodunu arkadaşlarına gönder; kodu bir kez yapıştıran üye olur.": ["You're alone in the team for now. Send the invite code to your friends; anyone who pastes it once becomes a member.", "Du bist noch allein im Team. Schick deinen Freunden den Einladungscode; wer ihn einmal einfügt, ist Mitglied.", "Пока в команде только ты. Отправь друзьям код приглашения: кто вставит его один раз, станет участником.", "团队里暂时只有你一个人。把邀请码发给朋友；粘贴一次即可成为成员。"],
     "Davet kodunu kopyala": ["Copy invite code", "Einladungscode kopieren", "Копировать код", "复制邀请码"],
     "Ayrıl": ["Leave", "Verlassen", "Выйти", "退出"],
     "Emin misin? Ekipten ayrıl": ["Sure? Leave the team", "Sicher? Team verlassen", "Точно? Выйти из команды", "确定吗？退出团队"],
-    "GOS'ta \"{0}\" ekibime katıl!\nDavet kodu:\n{1}\n(GOS'u aç → Normal → \"Ekip\" → \"Davet kodu\" kutusuna yapıştır → \"Katıl\". Kodu bilen herkes ekibe girebilir; yalnızca arkadaşlarına gönder.)": ["Join my team \"{0}\" on GOS!\nInvite code:\n{1}\n(Open GOS → Normal → \"Team\" → paste into \"Invite code\" → \"Join\". Anyone with the code can join the team; only send it to friends.)", "Komm in mein Team „{0}“ auf GOS!\nEinladungscode:\n{1}\n(GOS öffnen → Normal → „Team“ → bei „Einladungscode“ einfügen → „Beitreten“. Jeder mit dem Code kann dem Team beitreten; nur an Freunde schicken.)", "Вступай в мою команду «{0}» в GOS!\nКод приглашения:\n{1}\n(Открой GOS → Normal → «Команда» → вставь в поле «Код приглашения» → «Вступить». Вступить может любой, у кого есть код; отправляй только друзьям.)", "来 GOS 加入我的团队“{0}”！\n邀请码：\n{1}\n（打开 GOS → 普通 → “团队” → 粘贴到“邀请码”框 → “加入”。知道邀请码的人都能加入团队，请只发给朋友。）"],
-    "Davet kopyalandı — yalnızca ekibe alacağın kişilere gönder.": ["Invite copied — only send it to people you want in the team.", "Einladung kopiert — nur an Leute schicken, die ins Team sollen.", "Приглашение скопировано — отправляйте только тем, кого хотите видеть в команде.", "邀请已复制，请只发给你想加入团队的人。"],
-    "Ekip kuruldu. Davet kodunu arkadaşlarına gönder.": ["Team created. Send the invite code to your friends.", "Team gegründet. Schick deinen Freunden den Einladungscode.", "Команда создана. Отправьте друзьям код приглашения.", "团队已创建。把邀请码发给朋友吧。"],
-    "Ekibe katıldın.": ["You joined the team.", "Du bist dem Team beigetreten.", "Вы вступили в команду.", "你已加入团队。"],
+    "GOS'ta \"{0}\" ekibime katıl!\nDavet kodu:\n{1}\n(GOS'u aç → Normal → \"Ekip\" → \"Davet kodu\" kutusuna yapıştır → \"Katıl\". Kodu bilen herkes ekibe girebilir; yalnızca arkadaşlarına gönder.)": ["Join my team \"{0}\" on GOS!\nInvite code:\n{1}\n(Open GOS → Normal → \"Team\" → paste into \"Invite code\" → \"Join\". Anyone with the code can join the team; only send it to friends.)", "Komm in mein Team „{0}“ auf GOS!\nEinladungscode:\n{1}\n(GOS öffnen → Normal → „Team“ → bei „Einladungscode“ einfügen → „Beitreten“. Jeder mit dem Code kann dem Team beitreten; nur an Freunde schicken.)", "Вступай в мою команду «{0}» в GOS!\nКод приглашения:\n{1}\n(Открой GOS → Обычный → «Команда» → вставь в поле «Код приглашения» → «Вступить». Вступить может любой, у кого есть код; отправляй только друзьям.)", "来 GOS 加入我的团队“{0}”！\n邀请码：\n{1}\n（打开 GOS → 普通 → “团队” → 粘贴到“邀请码”框 → “加入”。知道邀请码的人都能加入团队，请只发给朋友。）"],
+    "Davet kopyalandı — yalnızca ekibe alacağın kişilere gönder.": ["Invite copied — only send it to people you want in the team.", "Einladung kopiert — nur an Leute schicken, die ins Team sollen.", "Приглашение скопировано — отправляй только тем, кого хочешь видеть в команде.", "邀请已复制，请只发给你想加入团队的人。"],
+    "Ekip kuruldu. Davet kodunu arkadaşlarına gönder.": ["Team created. Send the invite code to your friends.", "Team gegründet. Schick deinen Freunden den Einladungscode.", "Команда создана. Отправь друзьям код приглашения.", "团队已创建。把邀请码发给朋友吧。"],
+    "Ekibe katıldın.": ["You joined the team.", "Du bist dem Team beigetreten.", "Ты теперь в команде.", "你已加入团队。"],
     "{0}, {1} ekibine katıldı": ["{0} joined the team {1}", "{0} ist dem Team {1} beigetreten", "{0} вступает в команду {1}", "{0} 加入了团队 {1}"],
     "{0}, {1} ekibinden ayrıldı": ["{0} left the team {1}", "{0} hat das Team {1} verlassen", "{0} выходит из команды {1}", "{0} 退出了团队 {1}"],
-    "“{0}” ekibinin görüşmesindesin.": ["You're in the “{0}” team call.", "Du bist im Teamgespräch „{0}“.", "Вы в разговоре команды «{0}».", "你已进入团队“{0}”的通话。"],
+    "“{0}” ekibinin görüşmesindesin.": ["You're in the “{0}” team call.", "Du bist im Teamgespräch „{0}“.", "Ты в разговоре команды «{0}».", "你已进入团队“{0}”的通话。"],
     "Misafir": ["Guest", "Gast", "Гость", "访客"],
-    "Seni çaldırıyor": ["is calling you", "ruft dich an", "звонит вам", "正在呼叫你"],
+    "Seni çaldırıyor": ["is calling you", "ruft dich an", "звонит тебе", "正在呼叫你"],
     "Cevapla": ["Answer", "Annehmen", "Ответить", "接听"],
     "Yanıtla": ["Answer", "Annehmen", "Ответить", "接听"],
     "Reddet": ["Decline", "Ablehnen", "Отклонить", "拒绝"],
     "GOS'u aç": ["Open GOS", "GOS öffnen", "Открыть GOS", "打开 GOS"],
-    "Ekibin adını yaz.": ["Enter the team's name.", "Gib den Namen des Teams ein.", "Введите название команды.", "请输入团队名称。"],
+    "Ekibin adını yaz.": ["Enter the team's name.", "Gib den Namen des Teams ein.", "Введи название команды.", "请输入团队名称。"],
     "Ekip kurulamadı": ["Couldn't create the team", "Team konnte nicht gegründet werden", "Не удалось создать команду", "无法创建团队"],
     "Ekip bulunamadı": ["Team not found", "Team nicht gefunden", "Команда не найдена", "找不到团队"],
     "Ekipler açılamadı": ["Couldn't open the teams", "Teams konnten nicht geöffnet werden", "Не удалось открыть команды", "无法打开团队"],
-    "Bu ekiptesin zaten.": ["You're already in this team.", "Du bist bereits in diesem Team.", "Вы уже в этой команде.", "你已经在这个团队里了。"],
+    "Bu ekiptesin zaten.": ["You're already in this team.", "Du bist bereits in diesem Team.", "Ты уже в этой команде.", "你已经在这个团队里了。"],
     "En fazla {0} ekipte olabilirsin.": ["You can be in up to {0} teams.", "Du kannst in höchstens {0} Teams sein.", "Можно состоять не более чем в {0} командах.", "你最多可以加入 {0} 个团队。"],
-    "Davet kodu geçersiz. Kodun tamamını yapıştırdığından emin ol.": ["Invalid invite code. Make sure you pasted the whole code.", "Ungültiger Einladungscode. Hast du den ganzen Code eingefügt?", "Неверный код приглашения. Убедитесь, что вставлен весь код.", "邀请码无效。请确认已粘贴完整的邀请码。"],
+    "Davet kodu geçersiz. Kodun tamamını yapıştırdığından emin ol.": ["Invalid invite code. Make sure you pasted the whole code.", "Ungültiger Einladungscode. Hast du den ganzen Code eingefügt?", "Неверный код приглашения. Убедись, что вставлен весь код.", "邀请码无效。请确认已粘贴完整的邀请码。"],
     "Ekip bağlantısı kapalı.": ["The team connection is off.", "Die Teamverbindung ist aus.", "Связь с командой отключена.", "团队连接已关闭。"],
-    "Ekip sunucularına ulaşılamadı. İnternet bağlantını ya da güvenlik duvarını kontrol et (TCP 1883 portu açık olmalı).": ["Couldn't reach the team servers. Check your internet connection or firewall (TCP port 1883 must be open).", "Teamserver nicht erreichbar. Prüfe Internetverbindung oder Firewall (TCP-Port 1883 muss offen sein).", "Серверы команды недоступны. Проверьте интернет или брандмауэр (нужен открытый TCP-порт 1883).", "无法连接团队服务器。请检查网络连接或防火墙（需要开放 TCP 1883 端口）。"],
+    "Ekip sunucularına ulaşılamadı. İnternet bağlantını ya da güvenlik duvarını kontrol et (TCP 1883 portu açık olmalı).": ["Couldn't reach the team servers. Check your internet connection or firewall (TCP port 1883 must be open).", "Teamserver nicht erreichbar. Prüfe Internetverbindung oder Firewall (TCP-Port 1883 muss offen sein).", "Серверы команды недоступны. Проверь интернет или брандмауэр (нужен открытый TCP-порт 1883).", "无法连接团队服务器。请检查网络连接或防火墙（需要开放 TCP 1883 端口）。"],
     "Ekip dolu ({0}/{1} kişi).": ["The team is full ({0}/{1} people).", "Das Team ist voll ({0}/{1} Personen).", "Команда заполнена ({0}/{1}).", "团队已满（{0}/{1} 人）。"],
     "Ekip sunucularına bağlı değilsin.": ["You're not connected to the team servers.", "Du bist nicht mit den Teamservern verbunden.", "Нет связи с серверами команды.", "你未连接到团队服务器。"],
     "Bu kişi şu an çaldırılamıyor.": ["This person can't be rung right now.", "Diese Person kann gerade nicht angerufen werden.", "Сейчас этому человеку нельзя позвонить.", "现在无法呼叫此人。"],
@@ -407,6 +407,7 @@
     "Oda: aynı ad ve parolayı yazan herkes buluşur (8 kişiye kadar); odayı kuran biri yoktur, herkes istediği an girip çıkar": ["Room: everyone who enters the same name and password meets (up to 8 people); nobody hosts it, so anyone can come and go at any time", "Raum: Wer denselben Namen und dasselbe Passwort eingibt, trifft sich (bis zu 8 Personen); niemand ist Gastgeber, alle können jederzeit kommen und gehen", "Комната: встречаются все, кто ввёл одинаковые название и пароль (до 8 человек); хозяина у неё нет, каждый может войти и выйти в любой момент", "房间：输入相同名称和密码的人会相遇（最多 8 人）；没有房主，任何人都可以随时进出"],
     "Buluşma sunucuları yalnızca küçük şifreli mesajlar görür; oda adını, parolayı ve konuşmayı göremez": ["Meeting servers see only small encrypted messages; they can't see the room name, the password or the conversation", "Vermittlungsserver sehen nur kleine verschlüsselte Nachrichten; Raumname, Passwort und Gespräch sehen sie nicht", "Серверы-посредники видят только небольшие зашифрованные сообщения; название комнаты, пароль и разговор им не видны", "中转服务器只能看到很小的加密消息，看不到房间名、密码和通话内容"],
     "Her görüşmeye özel anahtarlar, 30 dakikada bir yenilenir; güvenlik kodu kişinin üzerine gelince görünür": ["Per-call keys, renewed every 30 minutes; hover over a person to see the safety code", "Eigene Schlüssel für jeden Anruf, alle 30 Minuten erneuert; den Sicherheitscode siehst du, wenn du auf eine Person zeigst", "Отдельные ключи для каждого звонка, обновляются каждые 30 минут; код безопасности виден при наведении на участника", "每次通话使用独立密钥，每 30 分钟更换一次；将鼠标悬停在某人上可查看安全码"],
+    "Her görüşmeye özel anahtarlar, 30 dakikada bir yenilenir; güvenlik kodu kişiye dokununca görünür": ["Per-call keys, renewed every 30 minutes; tap a person to see the safety code", "Eigene Schlüssel für jeden Anruf, alle 30 Minuten erneuert; den Sicherheitscode siehst du, wenn du auf eine Person tippst", "Отдельные ключи для каждого звонка, обновляются каждые 30 минут; коснись участника, чтобы увидеть код безопасности", "每次通话使用独立密钥，每 30 分钟更换一次；点按某人可查看安全码"],
     "IP adresini görüştüğün kişiler ve bağlantıya yardım eden sunucular görebilir": ["The people you talk to and the servers that help you connect can see your IP address", "Deine Gesprächspartner und die Server, die beim Verbinden helfen, können deine IP-Adresse sehen", "Твой IP-адрес видят собеседники и серверы, которые помогают установить соединение", "与你通话的人和协助建立连接的服务器可以看到你的 IP 地址"],
     "Ghost modu": ["Ghost mode", "Ghost-Modus", "Режим Ghost", "Ghost 模式"],
     "Parola Argon2id ile türetilir (256 MB, parola denemek çok pahalı)": [
@@ -586,7 +587,7 @@
     "Orijinal": ["Original", "Original", "Оригинал", "原声"],
     "Kadın": ["Woman", "Frau", "Женщина", "女声"],
     "Erkek": ["Man", "Mann", "Мужчина", "男声"],
-    "Sincap": ["Chipmunk", "Streifenhörnchen", "Бурундук", "花栗鼠"],
+    "Sincap": ["Chipmunk", "Streifen\u00ADhörnchen", "Бурундук", "花栗鼠"],
     "Dev": ["Giant", "Riese", "Великан", "巨人"],
     "İblis": ["Demon", "Dämon", "Демон", "恶魔"],
     "Cyborg": ["Cyborg", "Cyborg", "Киборг", "赛博格"],
@@ -619,17 +620,17 @@
     "{0} üzerinden": ["via {0}", "über {0}", "через {0}", "经由 {0}"],
     "başka üye": ["another member", "ein anderes Mitglied", "другого участника", "其他成员"],
     "Güvenlik kodu: {0}": ["Safety code: {0}", "Sicherheitscode: {0}", "Код безопасности: {0}", "安全码：{0}"],
-    "{0} — karşı tarafta da aynı olmalı": ["{0} — it must be the same on the other side", "{0} — muss auf der anderen Seite gleich sein", "{0} — у собеседника он должен быть таким же", "{0}，对方看到的应当相同"],
+    "{0} — karşı tarafta da aynı olmalı": ["{0} — it must be the same on the other side", "{0} — muss auf der anderen Seite gleich sein", "{0} — у собеседника должен быть такой же", "{0}，对方看到的应当相同"],
     "{0} ses düzeyi: %{1}": ["{0} volume: {1}%", "Lautstärke von {0}: {1} %", "Громкость {0}: {1}%", "{0} 的音量：{1}%"],
     "Odada": ["In the room", "Im Raum", "В комнате", "在房间中"],
-    "Odada · {0} kişi": ["In the room · {0} people", "Im Raum · {0} Personen", "В комнате · участников: {0}", "在房间中 · {0} 人"],
-    "{0} kişi": ["{0} people", "{0} Personen", "участников: {0}", "{0} 人"],
-    "Yalnızsın": ["Alone", "Allein", "Ты один", "只有你"],
-    "Odada yalnızsın": ["You're alone in the room", "Du bist allein im Raum", "Ты один в комнате", "房间里只有你"],
+    "Odada · {0} kişi": ["In the room · {0} people", "Im Raum · {0} Personen", "В комнате · {0} чел.", "在房间中 · {0} 人"],
+    "{0} kişi": ["{0} people", "{0} Personen", "{0} чел.", "{0} 人"],
+    "Yalnızsın": ["Alone", "Allein", "Только ты", "只有你"],
+    "Odada yalnızsın": ["Alone in the room", "Allein im Raum", "Только ты в комнате", "房间里只有你"],
     "Uçtan uca şifreli": ["End-to-end encrypted", "Ende-zu-Ende-verschlüsselt", "Сквозное шифрование", "端到端加密"],
     "Şifresiz": ["Not encrypted", "Unverschlüsselt", "Без шифрования", "未加密"],
     "Parola girmediğin için görüşme şifresiz.": ["The call isn't encrypted because you didn't enter a password.", "Der Anruf ist unverschlüsselt, weil du kein Passwort eingegeben hast.", "Звонок не зашифрован, потому что пароль не введён.", "由于没有输入密码，通话未加密。"],
-    "“{0}” odasına katıldın.": ["You joined the room “{0}”.", "Du bist dem Raum „{0}“ beigetreten.", "Ты вошёл в комнату «{0}».", "你已进入房间“{0}”。"],
+    "“{0}” odasına katıldın.": ["You joined the room “{0}”.", "Du bist dem Raum „{0}“ beigetreten.", "Ты в комнате «{0}».", "你已进入房间“{0}”。"],
     "{0} bağlandı.": ["{0} connected.", "{0} ist verbunden.", "{0} подключился.", "{0} 已连接。"],
     "{0} odadan ayrıldı.": ["{0} left the room.", "{0} hat den Raum verlassen.", "{0} покинул комнату.", "{0} 离开了房间。"],
     "Mikrofonu aç (M)": ["Unmute microphone (M)", "Mikrofon einschalten (M)", "Включить микрофон (M)", "打开麦克风 (M)"],
@@ -842,7 +843,7 @@
     "Odaya Tor üzerinden bağlanılıyor…": ["Joining the room via Tor…", "Raum wird über Tor betreten…", "Подключение к комнате через Tor…", "正在通过 Tor 连接房间…"],
     "Odayı kuran kişiyle bağlantı koptu. Yeniden deneniyor…": ["Lost connection to the room's creator. Retrying…", "Verbindung zum Ersteller des Raums unterbrochen. Neuer Versuch…", "Связь с создателем комнаты потеряна. Повторная попытка…", "与房间创建者的连接已断开。正在重试…"],
     "Oda bulunamadı: odayı kuran kişi henüz açmamış olabilir (ya da ad/parola farklı). 15 sn sonra yeniden denenecek…": ["Room not found: its creator may not have opened it yet (or the name/password differs). Retrying in 15 s…", "Raum nicht gefunden: Der Ersteller hat ihn vielleicht noch nicht geöffnet (oder Name/Passwort weichen ab). Neuer Versuch in 15 s…", "Комната не найдена: создатель, возможно, ещё не открыл её (или название/пароль другие). Повтор через 15 с…", "找不到房间：创建者可能尚未开启（或名称/密码不同）。15 秒后重试…"],
-    "Odaya Tor üzerinden bağlandın. IP adresin kimseye görünmüyor.": ["You joined the room via Tor. Your IP address is hidden from everyone.", "Du bist dem Raum über Tor beigetreten. Deine IP-Adresse sieht niemand.", "Ты вошёл в комнату через Tor. Твой IP-адрес никому не виден.", "你已通过 Tor 进入房间。没有人能看到你的 IP 地址。"],
+    "Odaya Tor üzerinden bağlandın. IP adresin kimseye görünmüyor.": ["You joined the room via Tor. Your IP address is hidden from everyone.", "Du bist dem Raum über Tor beigetreten. Deine IP-Adresse sieht niemand.", "Ты в комнате через Tor. Твой IP-адрес никому не виден.", "你已通过 Tor 进入房间。没有人能看到你的 IP 地址。"],
     // Ekran yakalama / kodlayıcı
     "Bu Windows sürümü ekran yakalamayı desteklemiyor (Windows 10 1903 ya da üstü gerekir).": ["This Windows version doesn't support screen capture (Windows 10 1903 or later is required).", "Diese Windows-Version unterstützt keine Bildschirmaufnahme (Windows 10 1903 oder neuer nötig).", "Эта версия Windows не поддерживает захват экрана (нужна Windows 10 1903 или новее).", "此 Windows 版本不支持屏幕捕获（需要 Windows 10 1903 或更高版本）。"],
     "Ekran seçilemedi": ["Couldn't select the screen", "Bildschirm konnte nicht ausgewählt werden", "Не удалось выбрать экран", "无法选择屏幕"],
@@ -974,7 +975,7 @@
     "Odada şimdilik yalnızsın. Arkadaşlarına <b>oda adını</b> ve <b>parolayı</b> gönder; aynısını yazan herkes buraya katılır.": [
       "You're alone in the room for now. Send your friends the <b>room name</b> and <b>password</b>; everyone who enters them joins here.",
       "Du bist vorerst allein im Raum. Schick deinen Freunden den <b>Raumnamen</b> und das <b>Passwort</b>; wer beides eingibt, kommt hierher.",
-      "Пока ты в комнате один. Отправь друзьям <b>название комнаты</b> и <b>пароль</b>; каждый, кто их введёт, окажется здесь.", "房间里暂时只有你。把<b>房间名</b>和<b>密码</b>发给朋友；输入相同内容的人都会来到这里。"],
+      "Пока в комнате только ты. Отправь друзьям <b>название комнаты</b> и <b>пароль</b>; каждый, кто их введёт, окажется здесь.", "房间里暂时只有你。把<b>房间名</b>和<b>密码</b>发给朋友；输入相同内容的人都会来到这里。"],
     "Arkadaşının da <b>senin kodunu</b> girip bağlanması bekleniyor.": [
       "Waiting for your friend to enter <b>your code</b> and connect too.",
       "Warte, bis dein Freund ebenfalls <b>deinen Code</b> eingibt und sich verbindet.",
@@ -1091,6 +1092,14 @@
     if (out !== s && n && n.nodeType === 3 && n.data === out && TSRC.get(n)?.[0] !== s) TSRC.set(n, [s, out]);
   }
 
+  /** Adın baş harfleri. Büyük harf kuralı dile göre değişir: "mia" Türkçede "Mİ", ötekilerde "MI". */
+  function basHarf(ad) {
+    // Harfle başlamayan parçalar ("(iş)", "-") baş harf olmasın
+    const w = ad.trim().split(/\s+/).map((x) => x.replace(/^[^\p{L}\p{N}]+/u, "")).filter(Boolean);
+    const s = w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || "?").slice(0, 2);
+    return s.toLocaleUpperCase(LOCALE[lang]);
+  }
+
   // ── Sayfadaki yazıları çevirme ─────────────────────────────────────────────
   const ATTRS = ["title", "placeholder", "aria-label", "alt"];
   const TSRC = new WeakMap(); // metin düğümü → [kaynak, gösterilen]
@@ -1190,7 +1199,7 @@
     }
   }
 
-  window.i18n = { t, tx, yaz, setLang, get lang() { return lang; }, locale: () => LOCALE[lang], names: NAMES,
+  window.i18n = { t, tx, yaz, basHarf, setLang, get lang() { return lang; }, locale: () => LOCALE[lang], names: NAMES,
     pct: (v) => (lang === "tr" ? "%" + v : lang === "de" ? v + " %" : v + "%") };
   window.t = t;
   window.tx = tx;
