@@ -77,5 +77,6 @@ body.gizli .sahne:not(.tek) { padding-bottom: 8px; }
 
 html:not(.android) .yalniz-tel, html.android .yalniz-pc { display: none; }
 html.android .d { width: 54px; height: 54px; }
-/* Linux: görüntüleri arka uç sayfanın altına çizer; köşedekinin arkasında kalan büyük kutu da saydam olmalı */
-html.yerel, html.yerel body, html.yerel .kutu.canli, html.yerel .sahne.tek .kutu:not(.kose) { background: transparent !important; }
+/* Linux: görüntüleri ve üstlerine gelen düğmelerle yazıları arka uç çizer (gui/src/duvar.rs); solma orada görünmez */
+html.yerel .denetim { transition: none; }
+html.yerel .kose.canli { box-shadow: none; outline: 0; }

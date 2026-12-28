@@ -486,7 +486,7 @@ pub async fn kamera_basla(app: AppHandle, window: tauri::WebviewWindow) -> Resul
 /// Linux: sayfadaki kutuların ve görüntülerin üstüne gelen bölümlerin yeri değişti.
 #[cfg(target_os = "linux")]
 #[tauri::command]
-pub async fn kamera_yerler(app: AppHandle, yerler: Vec<crate::duvar::Yer>, ustler: Vec<[f64; 4]>) {
+pub async fn kamera_yerler(app: AppHandle, yerler: Vec<crate::duvar::Yer>, ustler: Vec<[f64; 5]>) {
     if let Some(p) = &app.state::<AppState>().kamera.lock().unwrap().pencere {
         p.duvar.yerlestir(yerler, ustler);
     }

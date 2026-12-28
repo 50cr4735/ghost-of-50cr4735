@@ -1,7 +1,7 @@
 "use strict";
 // Görüntülü görüşme penceresi (gui/src/kamera.rs). Görüşmedeki herkes bir kutudur: kamerası açıksa görüntüsü, değilse
 // görseli. Kareler arka uçtan H.264 olarak gelir, WebCodecs ile çözülür ve gecikmesin diye tampon tutulmadan gösterilir.
-// Linux'ta kareleri arka uç çözüp sayfanın altına çizer (gui/src/duvar.rs): sayfa ona yalnızca kutuların yerini bildirir.
+// Linux'ta kareleri arka uç çözüp kutulara çizer (gui/src/duvar.rs): sayfa ona yalnızca kutuların yerini bildirir.
 
 const { invoke } = window.__TAURI__.core;
 const win = window.__TAURI__.window.getCurrentWindow();
@@ -155,22 +155,25 @@ function yerelGuncelle(k, boyut) {
   k.goruntu = en ? new YerelGoruntu(k.li, [en, boy]) : null;
 }
 
-/** Linux: kutuların ve görüntülerin üstüne gelen yazıların, düğmelerin yeri arka uca bildirilir. */
+/** Linux: kutuların ve görüntülerin üstüne gelen yazıların, düğmelerin yeri ve köşe yuvarlaklığı arka uca bildirilir. */
 let bildirilen = "";
 function yerelBildir() {
   if (!YEREL) return;
-  const alan = (el, pay = 0) => { const b = el.getBoundingClientRect(); return [b.x - pay, b.y - pay, b.width + pay * 2, b.height + pay * 2]; };
-  const tek = $("sahne").classList.contains("tek");
+  const alan = (el) => {
+    const { x, y, width: en, height: boy } = el.getBoundingClientRect();
+    return [x, y, en, boy, Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, en / 2, boy / 2)];
+  };
+  const tek = $("sahne").classList.contains("tek"), gorunur = !document.body.classList.contains("gizli");
   const yerler = [], ustler = [];
   for (const li of $("sahne").children) {
     const k = [...kutular.values()].find((x) => x.li === li);
-    const [x, y, en, boy] = alan(li), c = li.classList, kose = c.contains("kose");
-    yerler.push({ id: k.id, x, y, en, boy, kose: parseFloat(getComputedStyle(li).borderTopLeftRadius) || 0, doldur: c.contains("doldur"), ayna: c.contains("ayna"), halka: c.contains("konusuyor") && (kose || !tek) });
-    if (kose) ustler.push(alan(li, 32)); // gölgesi
-    else ustler.push(alan(k.ad));
+    const [x, y, en, boy, yaricap] = alan(li), c = li.classList, kose = c.contains("kose");
+    yerler.push({ id: k.id, x, y, en, boy, yaricap, kose, doldur: c.contains("doldur"), ayna: c.contains("ayna"), halka: c.contains("konusuyor") && (kose || !tek) });
+    // Köşedeki kutunun görüntüsü yoksa kendisi büyük görüntünün üstüne gelir
+    if (kose ? !c.contains("canli") : gorunur || !tek) ustler.push(alan(kose ? li : k.ad));
   }
-  for (const el of [$("denetim"), $("sure"), $("durum-yazi"), $("bildirim")]) if (el.getClientRects().length) ustler.push(alan(el));
-  if ($("soru").open) ustler.push([0, 0, innerWidth, innerHeight]);
+  for (const el of [...(gorunur ? [$("denetim"), $("sure")] : []), $("durum-yazi"), $("bildirim")]) if (el.getClientRects().length) ustler.push(alan(el));
+  if ($("soru").open) ustler.push([0, 0, innerWidth, innerHeight, 0]);
   const yeni = JSON.stringify([yerler, ustler]);
   if (yeni === bildirilen) return;
   bildirilen = yeni;

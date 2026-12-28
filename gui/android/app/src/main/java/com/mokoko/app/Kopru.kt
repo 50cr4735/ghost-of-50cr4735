@@ -398,9 +398,10 @@ object Kopru {
 
     // ── Uygulama ─────────────────────────────────────────────────────────────
 
+    /** Önceki kurulumun penceresi kapatılmadan bırakıldıysa (CLEAR_TASK olmadan) soru yerine o öne gelirdi. */
     private fun apkKur(f: File) = baslat(
         Intent(Intent.ACTION_VIEW).setDataAndType(paylas(f), "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
     )
 
     /**

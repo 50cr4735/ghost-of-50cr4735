@@ -1,6 +1,9 @@
 //! Linux: görüntülü görüşme penceresinin görüntüleri. Herkesin kareleri burada çözülür ve sayfanın bildirdiği kutulara
-//! GTK'nın çizim olayında çizilir (nedeni: bkz. `sahne`). Saydam sayfa üste gelir; yeni karede yalnızca o kişinin
-//! kutusu ve sayfanın onun üstüne denk gelen bölümleri (ad, düğmeler) yeniden çizilir.
+//! GTK'nın çizim olayında çizilir (nedeni: bkz. `sahne`); sayfadaki adlar ve düğmeler de görüntülerin üstüne konur.
+//! Yeni karede yalnızca o kişinin kutusu yeniden çizilir.
+//!
+//! Sayfa saydam değildir: WebKitGTK 2.50 saydam yerleri yeniden çizerken eskiyi silmiyor, kaybolan yazılar ve kutular
+//! ekranda kalıp görüntüyü örtüyordu.
 
 use crate::kamera::{anahtar_iste, Kuyruk};
 use crate::sahne::{sayfayi_ciz, Uyanik};
@@ -15,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, WebviewWindow};
-use webkit2gtk::{WebView, WebViewExt};
+use webkit2gtk::WebView;
 
 const DUVAR: &str = "gos-duvar";
 /// Pencerenin ve kutuların rengi (kamera.css'teki)
@@ -35,8 +38,10 @@ pub struct Yer {
     y: f64,
     en: f64,
     boy: f64,
-    /// Köşelerinin yuvarlaklığı (0: pencereyi dolduran görüntü)
-    kose: f64,
+    /// Köşelerinin yarıçapı (0: pencereyi dolduran görüntü)
+    yaricap: f64,
+    /// Büyük görüntünün üstünde, pencerenin köşesinde duran küçük kutu
+    kose: bool,
     /// Görüntü kenarlarından kırpılarak kutuyu doldurur; yoksa tamamı görünür
     doldur: bool,
     ayna: bool,
@@ -59,14 +64,19 @@ impl Yer {
         let cift = |x: f64| ((x * olcek).ceil() as u32 + 3) & !1;
         (cift(en), cift(boy))
     }
+
+    /// Bölge (x, y, en, boy) bu kutunun içinde mi?
+    fn icerir(&self, b: [f64; 4]) -> bool {
+        b[0] >= self.x - 1.0 && b[1] >= self.y - 1.0 && b[0] + b[2] <= self.x + self.en + 1.0 && b[1] + b[3] <= self.y + self.boy + 1.0
+    }
 }
 
 #[derive(Default)]
 struct Ic {
     /// Kutular çizim sırasıyla
     yerler: Vec<(u64, Yer)>,
-    /// Sayfanın görüntülerin üstüne gelen bölümleri: x, y, en, boy
-    ustler: Vec<[f64; 4]>,
+    /// Sayfanın görüntülerin üstüne gelen bölümleri: x, y, en, boy, köşe yarıçapı
+    ustler: Vec<[f64; 5]>,
     /// Son görüntüler
     kareler: HashMap<u64, Kare>,
     /// İzlenen kişilerin yayınladığı görüntünün boyutu (0: henüz bilinmiyor)
@@ -95,7 +105,6 @@ impl Duvar {
                     let _ = tx.send(unsafe { d.as_ref() }.clone());
                     return;
                 }
-                g.set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
                 let d = Arc::new(Duvar {
                     gorunum: g.downgrade().into(),
                     ic: Mutex::new(Ic::default()),
@@ -117,7 +126,7 @@ impl Duvar {
     }
 
     /// Sayfanın yerleşimi değişti.
-    pub fn yerlestir(self: &Arc<Self>, yerler: Vec<Yer>, ustler: Vec<[f64; 4]>) {
+    pub fn yerlestir(self: &Arc<Self>, yerler: Vec<Yer>, ustler: Vec<[f64; 5]>) {
         let yerler: Vec<(u64, Yer)> = yerler.into_iter().filter_map(|y| Some((u64::from_str_radix(&y.id, 16).ok()?, y))).collect();
         {
             let mut ic = self.ic.lock().unwrap();
@@ -210,20 +219,11 @@ impl Duvar {
         let olcek = g.scale_factor().max(1);
         self.olcek.store(olcek as u32, Relaxed);
         let ic = self.ic.lock().unwrap();
-        let _ = cr.save();
-        cr.set_operator(cairo::Operator::Source);
         renk(cr, ZEMIN);
         let _ = cr.paint();
-        cr.set_operator(cairo::Operator::Over);
-        let mut gorunen: Vec<&Yer> = Vec::new();
-        for (kim, y) in &ic.yerler {
-            if let (Some(k), Some(b)) = (ic.kareler.get(kim), ic.bicimler.get(kim).filter(|b| b.0 > 0)) {
-                kutuyu_ciz(cr, y, k, *b, olcek as f64);
-                gorunen.push(y);
-            }
-        }
-        let _ = cr.restore();
-        // Yenilenen her bölge için sayfa: bölge bir görüntünün içindeyse yalnızca görüntünün üstüne gelenler.
+        let gorunen: Vec<(&Yer, &Kare, (u32, u32))> =
+            ic.yerler.iter().filter_map(|(kim, y)| Some((y, ic.kareler.get(kim)?, *ic.bicimler.get(kim).filter(|b| b.0 > 0)?))).collect();
+        // Altta sayfa: yenilenen bölge bir görüntünün içindeyse gerekmez.
         let bolgeler: Vec<[f64; 4]> = match cr.copy_clip_rectangle_list() {
             Ok(l) if !l.is_empty() => l.iter().map(|r| [r.x(), r.y(), r.width(), r.height()]).collect(),
             _ => match cr.clip_extents() {
@@ -231,13 +231,14 @@ impl Duvar {
                 Err(_) => return,
             },
         };
-        for b in bolgeler {
-            let icinde = gorunen.iter().any(|y| b[0] >= y.x - 1.0 && b[1] >= y.y - 1.0 && b[0] + b[2] <= y.x + y.en + 1.0 && b[1] + b[3] <= y.y + y.boy + 1.0);
-            if icinde {
-                ic.ustler.iter().filter_map(|u| kesisim(*u, b)).for_each(|k| sayfa(g, cr, k));
-            } else {
-                sayfa(g, cr, b);
-            }
+        for b in bolgeler.into_iter().filter(|b| !gorunen.iter().any(|(y, ..)| y.icerir(*b))) {
+            sayfa(g, cr, [b[0], b[1], b[2], b[3], 0.0]);
+        }
+        for (y, k, bicim) in gorunen {
+            kutuyu_ciz(cr, y, k, bicim, olcek as f64);
+        }
+        for u in &ic.ustler {
+            sayfa(g, cr, *u);
         }
     }
 }
@@ -246,22 +247,13 @@ fn renk(cr: &cairo::Context, (r, g, b): (f64, f64, f64)) {
     cr.set_source_rgb(r, g, b);
 }
 
-fn kesisim(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
-    let (x, y) = (a[0].max(b[0]), a[1].max(b[1]));
-    let (en, boy) = ((a[0] + a[2]).min(b[0] + b[2]) - x, (a[1] + a[3]).min(b[1] + b[3]) - y);
-    (en > 0.0 && boy > 0.0).then_some([x, y, en, boy])
-}
-
-/// Sayfanın bir bölümü, çizilmiş olanın üstüne
-fn sayfa(g: &WebView, cr: &cairo::Context, [x, y, en, boy]: [f64; 4]) {
+/// Sayfanın köşeleri yuvarlak bir bölümünden yenilenen kısım, çizilmiş olanın üstüne
+fn sayfa(g: &WebView, cr: &cairo::Context, [x, y, en, boy, r]: [f64; 5]) {
     let _ = cr.save();
-    cr.rectangle(x, y, en, boy);
+    yuvarlak(cr, x, y, en, boy, r);
     cr.clip();
-    cr.push_group();
-    sayfayi_ciz(g, cr);
-    if cr.pop_group_to_source().is_ok() {
-        cr.set_operator(cairo::Operator::Over);
-        let _ = cr.paint();
+    if cr.clip_extents().is_ok_and(|(x1, y1, x2, y2)| x2 > x1 && y2 > y1) {
+        sayfayi_ciz(g, cr);
     }
     let _ = cr.restore();
 }
@@ -282,10 +274,21 @@ fn kutuyu_ciz(cr: &cairo::Context, y: &Yer, k: &Kare, bicim: (u32, u32), olcek: 
     if k.piksel().len() < k.en as usize * k.boy as usize * 4 {
         return;
     }
+    if y.kose {
+        // Arkasındaki büyük görüntüden ayrılsın diye yumuşak gölgesi ve ince çerçevesi: iç içe çizgiler, iç yarıları
+        // kutunun altında kalır
+        for i in (1..=13).rev() {
+            yuvarlak(cr, y.x, y.y, y.en, y.boy, y.yaricap);
+            let (renk, saydamlik) = if i == 1 { (1.0, 0.18) } else { (0.0, 0.05) };
+            cr.set_source_rgba(renk, renk, renk, saydamlik);
+            cr.set_line_width(i as f64 * 2.0);
+            let _ = cr.stroke();
+        }
+    }
     let _ = cr.save();
-    yuvarlak(cr, y.x, y.y, y.en, y.boy, y.kose);
+    yuvarlak(cr, y.x, y.y, y.en, y.boy, y.yaricap);
     cr.clip();
-    if y.kose > 0.0 {
+    if y.yaricap > 0.0 {
         renk(cr, KUTU);
         let _ = cr.paint();
     }
@@ -318,7 +321,7 @@ fn kutuyu_ciz(cr: &cairo::Context, y: &Yer, k: &Kare, bicim: (u32, u32), olcek: 
     }
     let _ = cr.restore();
     if y.halka {
-        yuvarlak(cr, y.x + 1.5, y.y + 1.5, y.en - 3.0, y.boy - 3.0, (y.kose - 1.5).max(0.0));
+        yuvarlak(cr, y.x + 1.5, y.y + 1.5, y.en - 3.0, y.boy - 3.0, (y.yaricap - 1.5).max(0.0));
         renk(cr, HALKA);
         cr.set_line_width(3.0);
         let _ = cr.stroke();
@@ -400,7 +403,7 @@ mod tests {
 
     #[test]
     fn yerlesim() {
-        let y = |en, boy, doldur| Yer { id: "1".into(), x: 0.0, y: 0.0, en, boy, kose: 0.0, doldur, ayna: false, halka: false };
+        let y = |en, boy, doldur| Yer { id: "1".into(), x: 0.0, y: 0.0, en, boy, yaricap: 0.0, kose: false, doldur, ayna: false, halka: false };
         assert_eq!(y(960.0, 640.0, false).sigan((1280, 720)), (960.0, 540.0));
         assert_eq!(y(960.0, 540.0, true).sigan((640, 480)), (960.0, 720.0));
         assert_eq!(y(960.0, 540.0, false).sigan((720, 1280)), (303.75, 540.0));
@@ -412,7 +415,6 @@ mod tests {
                 assert!(c as f64 >= a * o + 2.0 && e as f64 >= b * o + 2.0 && c as f64 <= a * o + 4.0 && c % 2 == 0 && e % 2 == 0);
             }
         }
-        assert_eq!(kesisim([0.0, 0.0, 10.0, 10.0], [5.0, 5.0, 10.0, 10.0]), Some([5.0, 5.0, 5.0, 5.0]));
-        assert_eq!(kesisim([0.0, 0.0, 5.0, 10.0], [5.0, 5.0, 10.0, 10.0]), None);
+        assert!(y(100.4, 50.0, true).icerir([0.0, 0.0, 101.0, 50.0]) && !y(100.0, 50.0, true).icerir([0.0, 0.0, 102.0, 50.0]));
     }
 }

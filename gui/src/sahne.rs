@@ -1,7 +1,7 @@
 //! Linux: izleme penceresinin görüntüsü. Kareler burada çözülür (`mokoko::video::cozucu`) ve GTK'nın çizim olayında
-//! sayfanın altına doğrudan çizilir; saydam sayfa yalnızca denetimleri ve durum yazısını gösterir, o da yalnızca
-//! görünürken çizilir. Kareleri WebKitGTK'nın WebCodecs'ine çözdürüp tuvale çizdirmek iki katından fazla işlemci
-//! harcıyor, 1080p60'ta kare de atlıyordu (ölçüldü).
+//! doğrudan çizilir; sayfanın denetimleri ve durum yazısı yalnızca görünürken üstüne konur. Kareleri WebKitGTK'nın
+//! WebCodecs'ine çözdürüp tuvale çizdirmek iki katından fazla işlemci harcıyor, 1080p60'ta kare de atlıyordu (ölçüldü).
+//! Sayfa saydam değildir (nedeni: bkz. `duvar`).
 
 use crate::yayin::{Alici, Cozum, Kuyruk};
 use gtk::gio::{self, BusType, Cancellable, DBusCallFlags, DBusConnection};
@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::R
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tauri::WebviewWindow;
-use webkit2gtk::{WebView, WebViewExt};
+use webkit2gtk::WebView;
 
 /// `ust`: sayfanın tamamı görüntünün üstünde çizilir.
 pub const TAM: i32 = -1;
@@ -58,7 +58,6 @@ impl Sahne {
                     let _ = tx.send(s);
                     return;
                 }
-                g.set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
                 let s = Arc::new(Sahne {
                     pencere: p,
                     gorunum: g.downgrade().into(),
@@ -179,13 +178,7 @@ impl Sahne {
                 cr.clip();
             }
             if cr.clip_extents().is_ok_and(|(x1, y1, x2, y2)| x2 > x1 && y2 > y1) {
-                // Sayfa ayrı bir katmana çizilip görüntünün üstüne konur.
-                cr.push_group();
                 sayfayi_ciz(g, cr);
-                if cr.pop_group_to_source().is_ok() {
-                    cr.set_operator(cairo::Operator::Over);
-                    let _ = cr.paint();
-                }
             }
             let _ = cr.restore();
         }

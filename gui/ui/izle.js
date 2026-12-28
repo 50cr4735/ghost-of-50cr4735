@@ -1,7 +1,7 @@
 "use strict";
 // Ekran paylaşımı izleme penceresi. Windows: kareleri arka uçtan alır, WebCodecs ile (ekran kartında) çözer ve en yenisini
 // gösterir; gecikme için tampon yok, geride kalınırsa anahtar kareye atlanır. Linux ve Android: kareleri arka uç çözüp
-// sayfanın altında gösterir (gui/src/sahne.rs, sahne_android.rs); saydam sayfa yalnızca denetimleri ve durumu gösterir.
+// gösterir (gui/src/sahne.rs, sahne_android.rs); sayfa yalnızca denetimleri ve durumu gösterir.
 
 const invoke = window.__TAURI__.core.invoke;
 const win = window.__TAURI__.window.getCurrentWindow();
@@ -14,6 +14,7 @@ const YEREL = LINUX || ANDROID;
 const video = $("ekran");
 if (YEREL) document.documentElement.classList.add("yerel");
 if (ANDROID) document.documentElement.classList.add("android");
+if (LINUX) document.documentElement.classList.add("linux");
 
 let dec = null;
 let codec = "";
@@ -38,20 +39,14 @@ function status(text, done = false) {
 }
 
 // Linux: arka uç görüntünün üstüne sayfanın ne kadarını çizecek: durum yazısı görünürken tamamını, denetimler
-// görünürken üst şeridi, yoksa hiçbirini. Denetimler kaybolurken (.25 sn) şerit çizilmeye devam eder.
+// görünürken üst şeridi, yoksa hiçbirini.
 let sonUst = null;
-let ustZaman = 0;
 function ustBildir() {
   if (!LINUX) return;
   const boy = !$("durum").hidden ? -1 : document.body.classList.contains("gizli") ? 0 : Math.ceil($("ust").getBoundingClientRect().bottom);
-  clearTimeout(ustZaman);
-  const gonder = (b) => {
-    if (b === sonUst) return;
-    sonUst = b;
-    invoke("yayin_ust", { boy: b }).catch(() => {});
-  };
-  if (boy === 0 && sonUst) ustZaman = setTimeout(gonder, 300, 0);
-  else gonder(boy);
+  if (boy === sonUst) return;
+  sonUst = boy;
+  invoke("yayin_ust", { boy }).catch(() => {});
 }
 // Linux, Android: durum yazısı görünürken ilk kare çizilince arka uç haber verir.
 window.goruntuGeldi = () => {
