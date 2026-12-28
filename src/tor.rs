@@ -35,21 +35,21 @@ use std::time::{Duration, Instant};
 
 use arti_client::config::{BoolOrAuto, CfgPath};
 use tor_hsservice::config::OnionServiceConfigBuilder;
-use arti_client::{DataStream, StreamPrefs, TorClient, TorClientConfig};
-use futures::future::{select, Either};
+use arti_client::{DataStream, ErrorKind, HasKind, StreamPrefs, TorClient, TorClientConfig};
+use futures::future::{select, select_ok, Either};
 use futures::io::{AsyncReadExt, AsyncWriteExt};
 use futures::StreamExt;
 use safelog::DisplayRedacted;
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 use tor_cell::relaycell::msg::Connected;
 use tor_hscrypto::pk::{HsId, HsIdKey, HsIdKeypair};
 use tor_llcrypto::pk::ed25519;
 
-use crate::yonet::{Yonet, KAPANDI};
+use crate::yonet::{Neden, Yonet, KAPANDI};
 
 /// Gizli hizmetteki sanal kapı
 const PORT: u16 = 7;
@@ -71,6 +71,17 @@ const MAX_LEVEL: usize = 32;
 const HOLD: Duration = Duration::from_secs(10);
 /// Odada en fazla 8 kişi (kuran + 7)
 const MAX_CLIENTS: usize = 7;
+/// Oda açılmadan önce, aynı adreste açık bir oda var mı diye en çok bu kadar bakılır.
+const BAK: Duration = Duration::from_secs(20);
+/// Takılan bir devre var olan odayı gizlemesin: yanıt gecikirse bu saniyelerde başka devrelerden yeniden sorulur.
+const SOR: [u64; 3] = [0, 6, 12];
+/// Kitaplık, oda "açık" demeden önce bütün dizin sunucularını bekler. Biri yanıt vermezse bu dakikalarca sürer, adres ise
+/// çoktan çalışıyordur: bu kadar sürede denmediyse kendi adresimize biz bakarız.
+const YAYIN_BEKLE: Duration = Duration::from_secs(25);
+const ACIK: &str = "Oda Tor'da açık. Arkadaşların aynı oda adı ve parolayla Ghost'ta katılabilir.";
+/// Aynı anda kurulmuş ikinci bir oda için, oda açıldıktan bu kadar (sn) sonra yeniden bakılır. Adresin Tor'da yayılması
+/// zaman alır; tek bakış yetmeyebilir.
+const CIFT_BAK: [u64; 5] = [10, 30, 60, 100, 150];
 /// Kapıda aynı anda en çok bu kadar kişi bekler; içeri alınmayan bu sürelerden sonra geri çevrilir.
 const KAPIDA: usize = 4;
 const KAPI_BEKLE: Duration = Duration::from_secs(30);
@@ -380,7 +391,14 @@ async fn make_client(dir: &Path, ctx: &Ctx) -> Result<Arc<TorClient<tor_rtcompat
 async fn run(ctx: Ctx, dir: &Path, host: bool, kp: HsIdKeypair, address: &str) -> Result<(), String> {
     let client = make_client(dir, &ctx).await?;
     if host {
-        serve(ctx, client, kp).await
+        ctx.set("Bu ad ve parolayla açık bir oda var mı diye bakılıyor…");
+        if kapidaki(&client, address).await.is_some() {
+            ctx.yonet.vazgec(Neden::OdaVar);
+            return Ok(());
+        }
+        let acik = Arc::new(watch::Sender::new(false));
+        tokio::spawn(cift_bak(ctx.clone(), client.clone(), address.to_string(), acik.clone()));
+        serve(ctx, client, kp, acik).await
     } else {
         drop(kp);
         join(ctx, client, address).await
@@ -388,6 +406,64 @@ async fn run(ctx: Ctx, dir: &Path, host: bool, kp: HsIdKeypair, address: &str) -
 }
 
 // ───────────────────────────── Odayı kuran ─────────────────────────────
+
+/// Odanın adresinde açık bir oda varsa onu kuranın imza anahtarı (eski sürümler ve dolu oda söylemez: `Some(None)`).
+async fn kapidaki(client: &Arc<TorClient<tor_rtcompat::PreferredRuntime>>, address: &str) -> Option<Option<[u8; 32]>> {
+    let sor = |gec: u64| {
+        let client = client.isolated_client(); // adres her seferinde yeniden, başka devrelerden sorulur
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_secs(gec)).await;
+            let mut prefs = StreamPrefs::new();
+            prefs.connect_to_onion_services(BoolOrAuto::Explicit(true));
+            let mut s = match client.connect_with_prefs((address, PORT), &prefs).await {
+                Ok(s) => s,
+                // Kesin: böyle bir adres yok ya da odası kapanmış
+                Err(e) if matches!(e.kind(), ErrorKind::OnionServiceNotFound | ErrorKind::OnionServiceConnectionFailed) => return Ok(None),
+                Err(_) => return Err(()),
+            };
+            loop {
+                match read_frame(&mut s).await.ok_or(())? {
+                    (T_WELCOME, _, pk) => return Ok(Some(pk.try_into().ok())),
+                    (T_RED, ..) => return Ok(Some(None)),
+                    _ => {}
+                }
+            }
+        })
+    };
+    tokio::time::timeout(BAK, select_ok(SOR.map(sor))).await.ok()?.ok()?.0
+}
+
+/// İki kişi aynı anda kurarsa ikisi de önceden bir oda bulamaz. Adres, onu en son yayınlayana götürür: gelenler hep oraya
+/// gider. Bu yüzden kendi adresinde başkasını bulan vazgeçer. Kendisini bulan ise odasının açıldığını öğrenmiş olur.
+async fn cift_bak(ctx: Ctx, client: Arc<TorClient<tor_rtcompat::PreferredRuntime>>, address: String, acik: Arc<watch::Sender<bool>>) {
+    #[cfg(test)]
+    let basla = Instant::now();
+    let bak = || async {
+        let k = kapidaki(&client, &address).await;
+        let kendisi = k.is_some_and(|k| k == ctx.yonet.pk());
+        #[cfg(test)]
+        println!("adreste: {} ({:.0?})", k.map_or("kimse yok", |_| if kendisi { "kendisi" } else { "başkası" }), basla.elapsed());
+        if kendisi {
+            acik.send_replace(true);
+            ctx.set(ACIK);
+        }
+        k
+    };
+    let mut haber = acik.subscribe();
+    while tokio::time::timeout(YAYIN_BEKLE, haber.wait_for(|a| *a)).await.is_err() {
+        if bak().await.is_some() {
+            break;
+        }
+    }
+    let baskasi = || async { bak().await.flatten().is_some_and(|pk| Some(pk) != ctx.yonet.pk()) };
+    let acildi = tokio::time::Instant::now();
+    for sn in CIFT_BAK {
+        tokio::time::sleep_until(acildi + Duration::from_secs(sn)).await;
+        if baskasi().await && baskasi().await {
+            return ctx.yonet.vazgec(Neden::IkiOda);
+        }
+    }
+}
 
 struct Member {
     tx: Out,
@@ -461,7 +537,7 @@ async fn geri_cevir(ctx: Ctx, stream: DataStream) {
     writer.abort();
 }
 
-async fn serve(ctx: Ctx, client: Arc<TorClient<tor_rtcompat::PreferredRuntime>>, kp: HsIdKeypair) -> Result<(), String> {
+async fn serve(ctx: Ctx, client: Arc<TorClient<tor_rtcompat::PreferredRuntime>>, kp: HsIdKeypair, acik: Arc<watch::Sender<bool>>) -> Result<(), String> {
     ctx.set("Oda Tor'da açılıyor (gizli adres yayınlanıyor)…");
     let cfg = OnionServiceConfigBuilder::default()
         .nickname("g50oda".parse().map_err(|e| format!("{e}"))?)
@@ -478,8 +554,14 @@ async fn serve(ctx: Ctx, client: Arc<TorClient<tor_rtcompat::PreferredRuntime>>,
         tokio::spawn(async move {
             while let Some(s) = ev.next().await {
                 use tor_hsservice::status::State;
+                match s.state() {
+                    State::Running | State::DegradedReachable => _ = acik.send_replace(true),
+                    State::Bootstrapping => {}
+                    _ => _ = acik.send_replace(false),
+                }
                 let t = match s.state() {
-                    State::Running => "Oda Tor'da açık. Arkadaşların aynı oda adı ve parolayla Ghost'ta katılabilir.",
+                    State::Running => ACIK,
+                    State::Bootstrapping if *acik.borrow() => ACIK, // çalışan adres yeniden yayınlanıyor
                     State::DegradedReachable => "Oda Tor'da açık (bağlantı zayıf).",
                     State::Bootstrapping => "Oda Tor'da açılıyor (gizli adres yayınlanıyor)…",
                     State::Recovering | State::DegradedUnreachable => "Tor bağlantısı toparlanıyor…",
@@ -679,6 +761,41 @@ mod tests {
         assert_eq!(a, b);
         assert_ne!(a, c);
         assert!(a.ends_with(".onion") && a.len() == 62, "{a}");
+    }
+
+    /// Gerçek Tor ağı: açık bir odaya 24 kez bakılır; kaçı, ne kadar sürede bulur? İnternet ister.
+    #[test]
+    #[ignore]
+    fn tor_bakis() {
+        let y = Yonet::new(true, true);
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let motor = sock.local_addr().unwrap();
+        let t0 = Instant::now();
+        let oda = TorRoom::start(&crate::keyring::random_bytes::<32>(), y.clone(), motor, Arc::new(|_, _| {}), Arc::new(|_| false)).unwrap();
+        while !oda.status().contains("Tor'da açık") {
+            assert!(t0.elapsed() < Duration::from_secs(150), "{}", oda.status());
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        println!("açıldı: {:.0?}", t0.elapsed());
+        let dir = std::env::temp_dir().join(format!("g50-tor-bakis-{}", std::process::id()));
+        let ctx = Ctx { engine: motor, sent: Arc::default(), on_member: Arc::new(|_, _| {}), onay: Arc::new(|_| false), yonet: y.clone(), status: Arc::default() };
+        let mut l = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let c = make_client(&dir, &ctx).await.unwrap();
+            let bak = || async {
+                let t = Instant::now();
+                (kapidaki(&c, &oda.address).await == Some(y.pk()), t.elapsed().as_secs_f32())
+            };
+            let mut l = vec![];
+            for _ in 0..8 {
+                let (a, b, c) = futures::future::join3(bak(), bak(), bak()).await;
+                l.extend([a, b, c]);
+            }
+            l
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        l.sort_by(|a, b| a.1.total_cmp(&b.1));
+        println!("bulan {}/{}: {}", l.iter().filter(|x| x.0).count(), l.len(), l.iter().map(|x| format!("{:.1}{}", x.1, if x.0 { "" } else { "!" })).collect::<Vec<_>>().join(" "));
+        assert!(l.iter().filter(|x| x.0).count() >= 22);
     }
 
     /// Gerçek Tor ağı üzerinden: biri odayı kurar, diğeri katılır; ses karşıya ulaşmalı.

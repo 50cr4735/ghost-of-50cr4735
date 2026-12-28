@@ -4,12 +4,12 @@
 //! söylemez. `.g` sonuna eklenen kayıtlardan oluşur: `[uzunluk 4][şifreli JSON]`. `.d` dosyasının kendi rastgele
 //! anahtarı başındadır; silerken yalnızca o kısmın üstüne yazmak büyük dosyayı da okunamaz kılar.
 
-use crate::chat::{DosyaBilgi, Mesaj};
+use crate::chat::{DosyaBilgi, Mesaj, Tepki};
 use crate::kasa::{self, hex, karala_sil, Okuyucu, Yazici};
 use crate::keyring::random_bytes;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -53,11 +53,45 @@ pub struct Satir {
     /// Dosyanın geçmişteki kopyası
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kopya: Option<String>,
+    /// GOS'la gelen çıkartmanın adı
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cikartma: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tepkiler: Vec<Tepki>,
+    /// Bize ulaştığı an (ms); yazanın saati yanlışsa sıralama ve gösterim buna göredir
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geldi: Option<u64>,
+    /// Ekip sohbetinde: yazanın imzaladığı paket (hex); eksik kalan üyelere bu iletilir
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paket: Option<String>,
+}
+
+impl Satir {
+    pub fn yeni(kimden: &str, ad: &str, benim: bool, zaman: u64) -> Satir {
+        Satir {
+            kimden: kimden.into(),
+            ad: ad.into(),
+            benim,
+            zaman,
+            metin: None,
+            dosya: None,
+            kopya: None,
+            cikartma: None,
+            tepkiler: Vec::new(),
+            geldi: None,
+            paket: None,
+        }
+    }
+
+    /// Sohbetteki yeri
+    pub fn sira(&self) -> u64 {
+        self.geldi.unwrap_or(self.zaman)
+    }
 }
 
 impl From<&Mesaj> for Satir {
     fn from(m: &Mesaj) -> Satir {
-        Satir { kimden: m.kimden.clone(), ad: m.ad.clone(), benim: m.benim, zaman: m.zaman, metin: m.metin.clone(), dosya: m.dosya.clone(), kopya: None }
+        Satir { metin: m.metin.clone(), dosya: m.dosya.clone(), cikartma: m.cikartma.clone(), ..Satir::yeni(&m.kimden, &m.ad, m.benim, m.zaman) }
     }
 }
 
@@ -68,6 +102,8 @@ enum Kayit {
     Mesaj(Satir),
     /// Daha önce yazılmış bir dosya mesajının kopyası hazır
     Kopya { dosya: String, kopya: String },
+    /// Daha önce yazılmış bir mesaja bırakılan (ya da geri alınan) tepki
+    Tepki(Tepki),
 }
 
 /// Listede görünen konuşma
@@ -127,42 +163,79 @@ impl Gecmis {
         self.ekle(id, k, Kayit::Mesaj(s))
     }
 
+    /// Yazılmış bir mesaja tepki. Konuşma saklanmıyorsa tepkisi de saklanmaz.
+    pub fn tepki(&self, id: &str, k: &Konusma, t: &Tepki) -> io::Result<()> {
+        let _g = self.kilit.lock().unwrap();
+        if self.yol(id, "g").exists() { self.ekle(id, k, Kayit::Tepki(t.clone())) } else { Ok(()) }
+    }
+
     /// Mesajı yazılmış bir dosyanın içeriğini saklar.
     pub fn dosya(&self, id: &str, k: &Konusma, dosya: &str, kaynak: &Path) -> io::Result<()> {
         if std::fs::metadata(kaynak)?.len() > DOSYA_EN_COK {
             return Ok(());
         }
+        self.icerik(id, k, dosya, &mut File::open(kaynak)?.take(DOSYA_EN_COK))
+    }
+
+    /// Şifreli bir kopya yazar, adını verir.
+    fn kopyala(&self, kaynak: &mut impl Read) -> io::Result<String> {
         let kopya = hex(&random_bytes::<8>());
         let yol = self.yol(&kopya, "d");
         std::fs::create_dir_all(&self.dir)?;
-        let yaz = || -> io::Result<()> {
+        let mut yaz = || -> io::Result<()> {
             let dk = Zeroizing::new(random_bytes::<32>());
             let mut f = File::create(&yol)?;
             f.write_all(&kasa::kapat(&self.anahtar, kopya.as_bytes(), &dk[..]))?;
             let mut y = Yazici::new(io::BufWriter::with_capacity(1 << 20, f), &dk)?;
-            io::copy(&mut File::open(kaynak)?.take(DOSYA_EN_COK), &mut y)?;
+            io::copy(kaynak, &mut y)?;
             y.bitir()?.flush()
         };
+        yaz().inspect_err(|_| self.birak(&kopya)).map(|_| kopya)
+    }
+
+    /// `dosya` gibi, içeriği bellekten ya da başka bir yerden okuyarak. Aynı içeriğin (ör. aynı çıkartma) kopyası varsa
+    /// yenisi yazılmaz.
+    pub fn icerik(&self, id: &str, k: &Konusma, dosya: &str, kaynak: &mut impl Read) -> io::Result<()> {
         // Büyük dosya kopyalanırken kilit tutulmaz. Bu arada konuşma silindiyse kopya da silinir.
-        let mut sonuc = yaz();
+        let kopya = self.kopyala(kaynak)?;
         let _g = self.kilit.lock().unwrap();
-        if sonuc.is_ok() {
-            sonuc = match self.oku_ic(id) {
-                Some((_, s)) if s.iter().any(|m| m.dosya.as_ref().is_some_and(|d| d.id == dosya)) => {
-                    self.ekle(id, k, Kayit::Kopya { dosya: dosya.into(), kopya: kopya.clone() })
-                }
-                _ => Err(io::Error::other("mesaj silinmiş")),
-            };
-        }
+        let satirlar = self.oku_ic(id).map(|(_, s)| s).unwrap_or_default();
+        let ayni: Vec<bool> = satirlar.iter().filter(|m| m.dosya.as_ref().is_some_and(|d| d.id == dosya)).map(|m| m.kopya.is_some()).collect();
+        let sonuc = if ayni.contains(&true) {
+            self.birak(&kopya);
+            return Ok(());
+        } else if ayni.is_empty() {
+            Err(io::Error::other("mesaj silinmiş"))
+        } else {
+            self.ekle(id, k, Kayit::Kopya { dosya: dosya.into(), kopya: kopya.clone() })
+        };
         if sonuc.is_err() {
-            let _ = karala_sil(&yol, ANAHTAR_BOY as u64);
+            self.birak(&kopya);
         }
         sonuc
     }
 
+    /// Konuşmalardan bağımsız bir içerik saklar (ör. kullanıcının çıkartması); `dosya_oku` ile okunur.
+    pub fn koy(&self, veri: &[u8]) -> io::Result<String> {
+        self.kopyala(&mut &veri[..])
+    }
+
+    /// Kopyayı geri getirilemeyecek biçimde siler.
+    pub fn birak(&self, kopya: &str) {
+        if gecerli_kimlik(kopya).is_ok() {
+            let _ = karala_sil(&self.yol(kopya, "d"), ANAHTAR_BOY as u64);
+        }
+    }
+
     fn oku_ic(&self, id: &str) -> Option<(Konusma, Vec<Satir>)> {
         let b = std::fs::read(self.yol(id, "g")).ok()?;
-        let (mut bas, mut satir, mut dosyalar) = (None, Vec::<Satir>::new(), HashMap::<String, usize>::new());
+        let (mut bas, mut satir) = (None, Vec::<Satir>::new());
+        // Dosya kimliği → kopyası. Aynı içerik (ör. aynı çıkartma) birkaç mesajda geçebilir.
+        let mut kopyalar = HashMap::<String, String>::new();
+        // Tepki, mesajından önce gelmiş olabilir.
+        let mut tepkiler = Vec::<Tepki>::new();
+        // Ekip sohbetinin aynı mesajı iki kez yazılmış olabilir.
+        let mut gorulen = HashSet::<(String, u64)>::new();
         let mut p = 0;
         while let Some(n) = b.get(p..p + 4) {
             let n = u32::from_le_bytes(n.try_into().unwrap()) as usize;
@@ -172,25 +245,40 @@ impl Gecmis {
             match kasa::ac(&self.anahtar, id.as_bytes(), v).and_then(|v| serde_json::from_slice(&v).ok()) {
                 Some(Kayit::Bas(k)) => bas = Some(k),
                 Some(Kayit::Mesaj(s)) => {
-                    if let Some(d) = &s.dosya {
-                        dosyalar.insert(d.id.clone(), satir.len());
+                    if s.paket.is_some() && !gorulen.insert((s.kimden.clone(), s.zaman)) {
+                        continue;
+                    }
+                    if let (Some(d), Some(k)) = (&s.dosya, &s.kopya) {
+                        kopyalar.insert(d.id.clone(), k.clone());
                     }
                     satir.push(s);
                 }
-                Some(Kayit::Kopya { dosya, kopya }) => {
-                    if let Some(i) = dosyalar.get(&dosya) {
-                        satir[*i].kopya = Some(kopya);
-                    }
-                }
+                Some(Kayit::Kopya { dosya, kopya }) => drop(kopyalar.insert(dosya, kopya)),
+                Some(Kayit::Tepki(t)) => tepkiler.push(t),
                 None => {}
             }
         }
+        if !tepkiler.is_empty() {
+            let yerler: HashMap<(String, u64), usize> = satir.iter().enumerate().map(|(i, s)| ((s.kimden.clone(), s.zaman), i)).collect();
+            for t in tepkiler {
+                if let Some(i) = yerler.get(&(t.kimden.clone(), t.zaman)) {
+                    t.uygula(&mut satir[*i].tepkiler);
+                }
+            }
+        }
         for s in &mut satir {
+            if s.kopya.is_none() {
+                s.kopya = s.dosya.as_ref().and_then(|d| kopyalar.get(&d.id).cloned());
+            }
             if s.kopya.as_ref().is_some_and(|k| !gecerli_ad(&format!("{k}.d")) || !self.yol(k, "d").exists()) {
                 s.kopya = None;
             }
         }
-        Some((bas?, satir))
+        let bas = bas?;
+        if bas.tur == "ekip" {
+            satir.sort_by_key(Satir::sira); // geç ulaşan eski mesajlar
+        }
+        Some((bas, satir))
     }
 
     /// Konuşmanın bütün mesajları (eskiden yeniye)
@@ -219,8 +307,8 @@ impl Gecmis {
             .into_iter()
             .filter_map(|id| {
                 let (k, s) = self.oku_ic(&id)?;
-                let boyut = boy(self.yol(&id, "g")) + s.iter().filter_map(|m| m.kopya.as_ref()).map(|c| boy(self.yol(c, "d"))).sum::<u64>();
-                Some(Ozet { son: s.last().map_or(0, |m| m.zaman), adet: s.len(), tur: k.tur, ad: k.ad, id, boyut })
+                let boyut = boy(self.yol(&id, "g")) + s.iter().filter_map(|m| m.kopya.as_ref()).collect::<HashSet<_>>().into_iter().map(|c| boy(self.yol(c, "d"))).sum::<u64>();
+                Some(Ozet { son: s.last().map_or(0, Satir::sira), adet: s.len(), tur: k.tur, ad: k.ad, id, boyut })
             })
             .collect();
         v.sort_by_key(|o| std::cmp::Reverse(o.son));
@@ -251,12 +339,16 @@ impl Gecmis {
         Self::sonuc(self.sil_dosya(&self.yol(id, "g")) && tamam)
     }
 
-    /// Bütün geçmişi (`yalniz_dosyalar`: yalnızca dosya kopyalarını, mesajlar kalır) siler.
-    pub fn temizle(&self, yalniz_dosyalar: bool) -> Result<(), String> {
+    /// Bütün geçmişi (`yalniz_dosyalar`: yalnızca dosya kopyalarını, mesajlar kalır) siler. `korunan`: `koy` ile saklananlar
+    pub fn temizle(&self, yalniz_dosyalar: bool, korunan: &HashSet<String>) -> Result<(), String> {
         let _g = self.kilit.lock().unwrap();
         let mut tamam = true;
         for p in self.dosyalar() {
-            if !yalniz_dosyalar || p.extension().is_some_and(|e| e == "d") {
+            let kopya = p.extension().is_some_and(|e| e == "d");
+            if kopya && p.file_stem().and_then(|a| a.to_str()).is_some_and(|a| korunan.contains(a)) {
+                continue;
+            }
+            if !yalniz_dosyalar || kopya {
                 tamam &= self.sil_dosya(&p);
             }
         }
@@ -271,10 +363,11 @@ impl Gecmis {
         let _g = self.kilit.lock().unwrap();
         for id in self.konusmalar() {
             let Some((k, s)) = self.oku_ic(&id) else { continue };
-            if s.iter().all(|m| m.zaman >= once) {
+            if s.iter().all(|m| m.sira() >= once) {
                 continue;
             }
-            let (kalan, giden): (Vec<_>, Vec<_>) = s.into_iter().partition(|m| m.zaman >= once);
+            let (kalan, giden): (Vec<_>, Vec<_>) = s.into_iter().partition(|m| m.sira() >= once);
+            let kullanilan: HashSet<String> = kalan.iter().filter_map(|m| m.kopya.clone()).collect();
             let yol = self.yol(&id, "g");
             if kalan.is_empty() {
                 self.sil_dosya(&yol);
@@ -288,7 +381,7 @@ impl Gecmis {
                     continue;
                 }
             }
-            for c in giden.iter().filter_map(|m| m.kopya.as_ref()) {
+            for c in giden.iter().filter_map(|m| m.kopya.as_ref()).filter(|c| !kullanilan.contains(*c)) {
                 self.sil_dosya(&self.yol(c, "d"));
             }
         }
@@ -320,13 +413,9 @@ mod tests {
 
     fn satir(zaman: u64, metin: Option<&str>, dosya: Option<&str>) -> Satir {
         Satir {
-            kimden: "00000000000000ff".into(),
-            ad: "Ayla".into(),
-            benim: false,
-            zaman,
             metin: metin.map(Into::into),
-            dosya: dosya.map(|d| DosyaBilgi { id: d.into(), ad: "resim.png".into(), boyut: 5, mime: "image/png".into(), gorsel: true }),
-            kopya: None,
+            dosya: dosya.map(|d| DosyaBilgi { id: d.into(), ad: "resim.png".into(), boyut: 5, mime: "image/png".into(), gorsel: true, ozel: None }),
+            ..Satir::yeni("00000000000000ff", "Ayla", false, zaman)
         }
     }
 
@@ -374,12 +463,52 @@ mod tests {
         assert_eq!(g.oku(&a).unwrap().1.len(), 10);
         g.mesaj(&a, &ka, satir(9000, Some("sonra"), None)).unwrap();
         assert_eq!(g.oku(&a).unwrap().1.len(), 11);
-        g.temizle(true).unwrap();
+        g.temizle(true, &HashSet::new()).unwrap();
         assert!(g.oku(&b).unwrap().1[0].kopya.is_none() && g.liste().len() == 2);
         g.dosya(&b, &kb, "f1", &resim).unwrap();
         g.sil(&b).unwrap();
         assert!(g.oku(&b).is_err() && g.dosyalar().len() == 1);
-        g.temizle(false).unwrap();
+
+        // Aynı içerik iki mesajda: bir kez saklanır, eskisi budanınca durur. Tepki, mesajından önce de gelebilir.
+        let t = |z: u64, e: &str, an: u64| Tepki { kimden: "00000000000000ff".into(), zaman: z, kim: "a".into(), ad: "A".into(), benim: false, e: e.into(), an };
+        g.tepki(&b, &kb, &t(7000, "👍", 1)).unwrap();
+        assert!(g.oku(&b).is_err(), "saklanmayan konuşmanın tepkisi");
+        g.mesaj(&b, &kb, satir(6000, None, Some("f2"))).unwrap();
+        g.icerik(&b, &kb, "f2", &mut &veri[..1000]).unwrap();
+        g.tepki(&b, &kb, &t(7000, "👍", 1)).unwrap();
+        g.tepki(&b, &kb, &t(7000, "😂", 3)).unwrap();
+        g.tepki(&b, &kb, &t(7000, "❤️", 2)).unwrap();
+        g.mesaj(&b, &kb, satir(7000, None, Some("f2"))).unwrap();
+        let s = g.oku(&b).unwrap().1;
+        assert!(s[0].kopya.is_some() && s[0].kopya == s[1].kopya);
+        assert_eq!(s[1].tepkiler.iter().map(|t| t.e.as_str()).collect::<Vec<_>>(), ["😂"], "sonraki tepki geçerlidir");
+        g.buda(6500);
+        let s = g.oku(&b).unwrap().1;
+        assert_eq!((s.len(), s[0].tepkiler.len()), (1, 1));
+        let mut o = vec![];
+        g.dosya_oku(s[0].kopya.as_ref().unwrap(), &mut o).unwrap();
+        assert_eq!(o, veri[..1000]);
+        let once = g.dosyalar().len();
+        g.icerik(&b, &kb, "f2", &mut &veri[..1000]).unwrap();
+        assert_eq!(g.dosyalar().len(), once, "aynı içerik ikinci kez saklanmaz");
+
+        // Konuşmalardan bağımsız içerik: geçmiş temizlenince durur
+        let c = g.koy(b"cikartma").unwrap();
+        g.temizle(false, &HashSet::from([c.clone()])).unwrap();
+        let mut o = vec![];
+        g.dosya_oku(&c, &mut o).unwrap();
+        assert!(o == b"cikartma" && g.liste().is_empty());
+        g.birak(&c);
+        g.birak("../x");
+        assert!(g.dosya_oku(&c, &mut o).is_err());
+
+        // Ekip sohbeti: geç ulaşan eski mesaj yerine oturur, iki kez yazılan bir kez görünür
+        let e = |z: u64, geldi: Option<u64>| Satir { geldi, paket: Some("00".into()), ..satir(z, Some("x"), None) };
+        for s in [e(10, None), e(30, None), e(20, None), e(30, None), e(99, Some(25))] {
+            g.mesaj(&a, &ka, s).unwrap();
+        }
+        assert_eq!(g.oku(&a).unwrap().1.iter().map(|s| s.zaman).collect::<Vec<_>>(), [10, 20, 99, 30]);
+        g.temizle(false, &HashSet::new()).unwrap();
         assert!(g.liste().is_empty() && !k.join("GOS-history").exists());
         let _ = std::fs::remove_dir_all(k);
     }

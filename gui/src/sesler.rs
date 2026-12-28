@@ -38,7 +38,16 @@ pub fn cal(c: Cue) {
         }
         son.push((c, now));
     }
-    let pcm = cue::samples(c);
+    pcm_cal(cue::samples(c));
+}
+
+/// Görüşme dışında kullanılacak çıkış cihazı
+pub fn cikis() -> Option<String> {
+    CIKIS.lock().unwrap().clone()
+}
+
+/// Kısa bir sesi (48 kHz, tek kanal) çalar.
+pub fn pcm_cal(pcm: Arc<[f32]>) {
     if cue::enqueue(pcm.clone()) {
         return;
     }
@@ -46,7 +55,7 @@ pub fn cal(c: Cue) {
         TEK_BASINA.fetch_sub(1, Ordering::Relaxed);
         return;
     }
-    let cihaz = CIKIS.lock().unwrap().clone();
+    let cihaz = cikis();
     std::thread::spawn(move || {
         if let Err(e) = cue::play_standalone(&pcm, cihaz.as_deref()) {
             eprintln!("Uygulama sesi çalınamadı: {e}");

@@ -12,16 +12,20 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.pow
 
 /**
  * Ekran kaydı: H.264 + telefonun sesi (AAC) → MP4. Görüşmedekilerin sesi kayda girmez. Kayıt sürerken telefon dönerse
  * görüntü ilk boyutun içine sığdırılır (MP4'te boyut değişmez).
  */
-class Kayit(private val cizer: Cizer, private val yol: File, private val onizleme: File, private val enCok: Long, private var ken: Int, private var kboy: Int) : Hedef() {
+class Kayit(private val cizer: Cizer, v: JSONObject, private var ken: Int, private var kboy: Int) : Hedef() {
+    private val yol = File(v.getString("yol"))
+    private val onizleme = File(v.getString("onizleme"))
+    private val enCok = v.getLong("en_cok")
     val basladi = System.currentTimeMillis()
     private val kod: Kodlayici
     private val kap: MediaMuxer
-    private val sesli = EkranSes.olur
+    val sesli = v.getBoolean("ses") && EkranSes.olur
     private val ses: MediaCodec?
 
     // `kap` ve izler iki iş parçacığından yazılır: `this` kilidiyle
@@ -44,9 +48,11 @@ class Kayit(private val cizer: Cizer, private val yol: File, private val onizlem
 
     init {
         val tur = MediaFormat.MIMETYPE_VIDEO_AVC
-        val (w, h, f) = Kodlayici.olc(tur, ken, kboy, 1080, 60)
-        // 1080p60'ta 12 Mbps; daha küçük görüntüde orantılı olarak azalır (bilgisayardaki kayıtla aynı)
-        val kbps = (12_000L * w * h * f / (1920L * 1080 * 60)).toInt().coerceIn(2_000, 16_000)
+        val kisa = v.getInt("boy").let { if (it == 0) Int.MAX_VALUE else it }
+        val (w, h, f) = Kodlayici.olc(tur, ken, kboy, kisa, v.getInt("fps"))
+        // Bilgisayardakiyle aynı (`KayitAyari::hiz`): istenen hız 1080p 60 içindir, boya göre azalır, artar
+        val oran = w.toDouble() * h * f / (1920.0 * 1080 * 60)
+        val kbps = (v.getInt("kbps") * if (oran > 1) oran.pow(0.8) else maxOf(oran, 0.25)).toInt()
         yol.parentFile?.mkdirs()
         kap = MediaMuxer(yol.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         try {

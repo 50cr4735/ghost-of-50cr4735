@@ -107,15 +107,20 @@ pub fn enqueue(pcm: Arc<[f32]>) -> bool {
         q.push(Playing { pcm, pos: 0 });
     }
     drop(q);
+    uyandir();
+    true
+}
+
+/// Görüşmenin hoparlörü uyuyorsa uyanır.
+pub(crate) fn uyandir() {
     if let Some(f) = &*UYANDIR.lock().unwrap() {
         f();
     }
-    true
 }
 
 /// Sırada çalınacak ya da çalan ses var mı?
 pub fn caliyor() -> bool {
-    !QUEUE.lock().unwrap().is_empty()
+    !QUEUE.lock().unwrap().is_empty() || crate::sesli::caliyor()
 }
 
 /// Hoparlör kopup yeniden açıldı: yarıda kalan ses ortasından sürmez. Yarısı çalınmadıysa baştan çalınır.
@@ -194,12 +199,12 @@ pub fn play_standalone(pcm: &[f32], device: Option<&str>) -> Result<(), String> 
 
 // ── Sentez ─────────────────────────────────────────────────────────────────
 
-fn buf(secs: f32) -> Vec<f32> {
+pub(crate) fn buf(secs: f32) -> Vec<f32> {
     vec![0.0; (secs * SR) as usize]
 }
 
 /// Yumuşak, hafif parlak bir nota: `at` sn'de başlar, `dur` sn sürer.
-fn note(out: &mut [f32], at: f32, f: f32, dur: f32, amp: f32, bright: f32) {
+pub(crate) fn note(out: &mut [f32], at: f32, f: f32, dur: f32, amp: f32, bright: f32) {
     let s0 = (at * SR) as usize;
     let n = (dur * SR) as usize;
     let tau = dur / 3.2;
@@ -217,7 +222,7 @@ fn note(out: &mut [f32], at: f32, f: f32, dur: f32, amp: f32, bright: f32) {
 }
 
 /// Zil (FM): ince, çabuk sönen bir "ding".
-fn bell(out: &mut [f32], at: f32, f: f32, dur: f32, amp: f32) {
+pub(crate) fn bell(out: &mut [f32], at: f32, f: f32, dur: f32, amp: f32) {
     let s0 = (at * SR) as usize;
     let n = (dur * SR) as usize;
     let (mut pc, mut pm) = (0f32, 0f32);
@@ -233,7 +238,7 @@ fn bell(out: &mut [f32], at: f32, f: f32, dur: f32, amp: f32) {
 }
 
 /// Basit Schroeder yankısı (4 tarak + 2 tüm geçiren). Ghost sesinin karanlık kuyruğu.
-fn reverb(x: &mut [f32], wet: f32, fb: f32) {
+pub(crate) fn reverb(x: &mut [f32], wet: f32, fb: f32) {
     let combs = [1557usize, 1617, 1491, 1422].map(|n| n * 109 / 100);
     let mut out = vec![0f32; x.len()];
     for &d in &combs {

@@ -11,7 +11,7 @@
 //! pencereler yakalayıp `kisayol_tus` ile bildirir (app.js, izle.js); iki yol birden tetiklenirse tekrar süzgeci
 //! birini yok sayar.
 
-use crate::{chat_of, AppState, Olay};
+use crate::{anlik_ayar, chat_of, AppState, Olay};
 use mokoko::chat;
 use mokoko::video::anlik;
 use mokoko::video::gpu::Monitor;
@@ -267,12 +267,7 @@ fn tasi(kaynak: &std::path::Path, dir: &std::path::Path) -> Result<PathBuf, Stri
 
 /// Dosyalar, yapıştırılan görsellerle aynı geçici klasöre konur (görüşme bitince silinir).
 fn klasor(d: &Durum) -> Result<PathBuf, String> {
-    let st = d.app.state::<AppState>();
-    let ghost = st.inner.lock().unwrap().ghost_dir.clone();
-    let dir = match ghost {
-        Some(g) => g.join("gonderilen"),
-        None => std::env::temp_dir().join("Ghost50cr4735").join("gonderilen"),
-    };
+    let dir = crate::gonderilen(&d.app.state::<AppState>());
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }
@@ -293,8 +288,9 @@ fn dosya_adi(tur: Tur) -> String {
 fn goruntu_al(d: &'static Durum) {
     let sonuc = (|| -> Result<(), String> {
         let ekran = sistem::on_ekran();
-        let yol = klasor(d)?.join(format!("{}.jpg", dosya_adi(Tur::Goruntu)));
-        anlik::ekran_goruntusu(&yol)?;
+        let ayar = anlik_ayar::goruntu();
+        let yol = klasor(d)?.join(format!("{}.{}", dosya_adi(Tur::Goruntu), anlik_ayar::uzanti(ayar)));
+        anlik::ekran_goruntusu(&yol, ayar)?;
         let boyut = std::fs::metadata(&yol).map(|m| m.len()).unwrap_or(0);
         let etiket = format!("anlik-{}", SIRA.fetch_add(1, Ordering::Relaxed));
         let b = Bekleyen { tur: Tur::Goruntu, onizleme: Some(yol.clone()), yol, sure_ms: 0, boyut, etiket };
@@ -327,7 +323,7 @@ fn kayit_degistir(d: &'static Durum) {
     let sira = d.kayit_sira.fetch_add(1, Ordering::Relaxed);
     let (yol, on) = (dir.join(format!("{ad}.mp4")), dir.join(format!("{ad}.onizleme.jpg")));
     // Sohbetin dosya sınırının biraz altında kendiliğinden biter
-    match Kayit::baslat(yol, on, chat::MAX_FILE - (256 << 20), Box::new(move |s| kayit_bitti(d, sira, s))) {
+    match Kayit::baslat(yol, on, anlik_ayar::kayit(), chat::MAX_FILE - (256 << 20), Box::new(move |s| kayit_bitti(d, sira, s))) {
         Ok(kayit) => {
             let ekran = kayit.ekran.clone();
             *k = Some((sira, kayit));
@@ -471,7 +467,7 @@ fn isaret_kapat(d: &Durum) {
 
 // ── Paylaş / Sil penceresinin komutları ──────────────────────────────────────
 
-/// Bekleyen görüntünün ya da kaydın önizleme resmi (JPEG)
+/// Bekleyen görüntünün ya da kaydın önizleme resmi
 #[tauri::command]
 pub async fn anlik_onizleme(window: WebviewWindow) -> Result<tauri::ipc::Response, String> {
     crate::blocking(move || {
@@ -511,7 +507,7 @@ pub async fn anlik_sec(window: WebviewWindow, paylas: bool) -> Result<(), String
         }
         // Paylaşılan dosya kalıcı klasöre taşınır (sohbet onu oradan sunar). Ghost'ta geçici klasörde kalır.
         let st = d.app.state::<AppState>();
-        let ghost = st.inner.lock().unwrap().ghost_dir.is_some();
+        let ghost = st.inner.lock().unwrap().ghost;
         let mut yol = b.yol.clone();
         if !ghost {
             let sonuc = program_klasoru()

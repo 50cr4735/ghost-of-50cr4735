@@ -91,6 +91,13 @@ impl Encoder {
         }
     }
 
+    /// Kodlayıcının sesin başına eklediği gecikme (örnek)
+    pub fn gecikme(&self) -> u16 {
+        let mut n = 0i32;
+        unsafe { opus::opus_encoder_ctl!(self.st, opus::OPUS_GET_LOOKAHEAD_REQUEST, &mut n) };
+        n as u16
+    }
+
     /// Sabit bit hızı: her paket aynı boyutta olur. Değişken bit hızında paket boyutu konuşmaya göre değişir
     /// ve yalnızca boyutlara bakılarak ne zaman (hatta kabaca ne) konuşulduğu tahmin edilebilir. (Ghost modu)
     pub fn set_cbr(&mut self) {

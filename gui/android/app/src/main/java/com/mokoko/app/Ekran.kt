@@ -317,8 +317,9 @@ object Ekran {
     fun kayitBaslat(v: JSONObject) = ile(null) {
         yap {
             if (kayit != null) throw Exception("Zaten kayıt yapılıyor")
-            kayit = Kayit(cizer ?: throw Exception("Ekran yakalanamadı"), File(v.getString("yol")), File(v.getString("onizleme")), v.getLong("en_cok"), en, boy)
-            EkranSes.kayit(kayit)
+            val k = Kayit(cizer ?: throw Exception("Ekran yakalanamadı"), v, en, boy)
+            kayit = k
+            if (k.sesli) EkranSes.kayit(k)
             bildir()
         }
     }
@@ -342,19 +343,24 @@ object Ekran {
 
     // ── Ekran görüntüsü ──────────────────────────────────────────────────────
 
-    /** Ekranın o anki görüntüsü (JPEG). İzin sorusu ya da bildirim paneli kapanana kadar `bekle` ms beklenir. */
-    fun goruntu(verilen: Intent?, bekle: Long, dosya: File) {
+    /**
+     * Ekranın o anki görüntüsü. İzin sorusu ya da bildirim paneli kapanana kadar `bekle` ms beklenir. Kısa kenarı `kisa`dan
+     * (0 değilse) uzunsa küçültülür. `kalite`: JPEG, 0 ise PNG
+     */
+    fun goruntu(verilen: Intent?, bekle: Long, dosya: File, kisa: Int, kalite: Int) {
         ile(verilen) {
             Thread.sleep(bekle)
             val s = CompletableFuture<Bitmap>()
             yap { gelen = maxOf(gelen, 1); resimler.add(s); tur() }
-            yaz(al(s, 3), dosya)
+            val b = al(s, 3)
+            val k = if (kisa == 0) 1f else kisa.toFloat() / minOf(b.width, b.height)
+            yaz(if (k >= 1) b else Bitmap.createScaledBitmap(b, (b.width * k).roundToInt(), (b.height * k).roundToInt(), true).also { b.recycle() }, dosya, kalite)
         }
     }
 
-    fun yaz(b: Bitmap, dosya: File) {
+    fun yaz(b: Bitmap, dosya: File, kalite: Int = 90) {
         dosya.parentFile?.mkdirs()
-        dosya.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        dosya.outputStream().use { b.compress(if (kalite == 0) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, if (kalite == 0) 100 else kalite, it) }
         b.recycle()
     }
 
@@ -370,10 +376,15 @@ object Ekran {
  * Ekranı ya da kamerayı (`kanal`) izleyicilere gönderen hedef. Hız, anahtar kare ve izleyici bilgisi Rust'tan
  * (`Kopru.yayinIstek`) gelir.
  */
-class Yayin(private val cizer: Cizer, private val kanal: Int, private var kisa: Int, private val istenenFps: Int, kbps: Int, bicim: String) : Hedef() {
+class Yayin(private val cizer: Cizer, private val kanal: Int, private var kisa: Int, private var istenenFps: Int, kbps: Int, bicim: String) : Hedef() {
     private val tur = Kodlayici.TURLER[bicim] ?: throw Exception("Bilinmeyen sıkıştırma biçimi")
     /** Kaynağın yönü (bkz. `Cizer.donuk`) */
     var kose = Cizer.DUZ
+    /** Kameranın o anki ışıkta ve sıcaklıkta kaldırabildiği: Rust daha fazlasını istese de aşılmaz */
+    var enFps = 60
+    var enKisa = 1080
+    /** İstenen kare hızı */
+    val hiz get() = istenenFps
     private var kod: Kodlayici? = null
     @Volatile private var sira = 0
     private var kbps = kbps
@@ -398,7 +409,7 @@ class Yayin(private val cizer: Cizer, private val kanal: Int, private var kisa: 
         kboy = boy
         val (w, h, f) = Kodlayici.olc(tur, en, boy, kisa, istenenFps)
         val k = kod
-        if (k != null && k.en == w && k.boy == h) return
+        if (k != null && k.en == w && k.boy == h && k.fps == f) return
         kur(w, h, f)
     }
 
@@ -423,9 +434,11 @@ class Yayin(private val cizer: Cizer, private val kanal: Int, private var kisa: 
     override fun yokla(simdi: Long): Boolean {
         val i = Kopru.yayinIstek(kanal)
         if (i < 0) return false
-        val yeniKisa = (i shr 40).toInt()
-        if (yeniKisa != 0 && yeniKisa != kisa) {
+        val yeniKisa = minOf((i shr 40 and 0xfff).toInt(), enKisa)
+        val yeniHiz = minOf((i shr 52 and 0xff).toInt(), enFps)
+        if (yeniKisa != 0 && (yeniKisa != kisa || yeniHiz != istenenFps)) {
             kisa = yeniKisa
+            istenenFps = yeniHiz
             boyut(ken, kboy)
         }
         val k = kod ?: return false

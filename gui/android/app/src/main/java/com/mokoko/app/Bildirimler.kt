@@ -11,6 +11,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -101,12 +102,16 @@ object Bildirimler {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
+    /** Android 15, bildirimde rakamlı bir ad ("ali1995") ya da GOS numarası görünce onu tek kullanımlık kod sanıyor ve ekran kaydında,
+     *  görüntüsünde ve paylaşımında GOS'un pencerelerini karartıyor. Rakamların iki yanına görünmez ayraç konur. */
+    private fun ad(s: String) = if (Build.VERSION.SDK_INT >= 35) s.replace(Regex("[0-9]"), "\u2060$0\u2060") else s
+
     private fun kur(kanal: String) = NotificationCompat.Builder(Kopru.uyg, kanal)
         .setSmallIcon(R.drawable.bildirim).setColor(0xFF2DD4BF.toInt())
 
     /** Arka plan hizmetinin kalıcı bildirimi */
     fun hizmet(h: Hizmet.Hal): Notification = if (h.gorusme) {
-        kur(K_GORUSME).setContentTitle(h.baslik.ifEmpty { metin("gorusme") }).setContentText(metin(if (h.sessiz) "mikrofon_kapali" else "gorusme_suruyor"))
+        kur(K_GORUSME).setContentTitle(ad(h.baslik).ifEmpty { metin("gorusme") }).setContentText(metin(if (h.sessiz) "mikrofon_kapali" else "gorusme_suruyor"))
             .setContentIntent(ekran(10)).setOngoing(true).setCategory(NotificationCompat.CATEGORY_CALL).setOnlyAlertOnce(true)
             .setGroup("gorusme") // ayrı gruplar: yoksa Android ikisini tek satıra kapatıyor
             .setUsesChronometer(true).setWhen(h.bas).setShowWhen(true)
@@ -154,7 +159,7 @@ object Bildirimler {
             Kopru.uyg, 20, Intent(Kopru.uyg, CagriActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val kisi = Person.Builder().setName(v.getString("ad").ifEmpty { "?" }).setImportant(true).build()
+        val kisi = Person.Builder().setName(ad(v.getString("ad")).ifEmpty { "?" }).setImportant(true).build()
         val goruntulu = v.optBoolean("goruntulu")
         val b = kur(if (v.optBoolean("sesli", true)) K_CAGRI else K_CAGRI_SESSIZ)
             .setContentText(v.optString("alt")).setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX)
@@ -177,7 +182,7 @@ object Bildirimler {
         yon.cancel(CAGRI)
         CagriActivity.kapat()
         if (v.optBoolean("cevapsiz")) {
-            yon.notify(CEVAPSIZ, kur(K_MESAJ).setContentTitle(v.optString("ad")).setContentText(metin("cevapsiz"))
+            yon.notify(CEVAPSIZ, kur(K_MESAJ).setContentTitle(ad(v.optString("ad"))).setContentText(metin("cevapsiz"))
                 .setCategory(NotificationCompat.CATEGORY_MISSED_CALL).setContentIntent(ekran(23, ana)).setAutoCancel(true).build())
         }
     }
@@ -191,10 +196,13 @@ object Bildirimler {
         Kopru.bildir("cagri", JSONObject().put("cagri", cagri).put("ac", ac).put("kamera", kamera))
     }
 
+    /** Mesaj bildirimi. `yazisma` verilmişse dokununca o yazışma açılır. */
     fun goster(v: JSONObject) {
         val no = v.getInt("no")
-        yon.notify(no, kur(K_MESAJ).setContentTitle(v.getString("baslik")).setContentText(v.getString("metin"))
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setContentIntent(ekran(24, ana)).setAutoCancel(true).setSilent(v.optBoolean("sessiz")).build())
+        val y = v.optString("yazisma")
+        val ac = if (y.isEmpty()) ekran(24, ana) else ekran(no) { putExtra("yazisma", y) }
+        yon.notify(no, kur(K_MESAJ).setContentTitle(ad(v.getString("baslik"))).setContentText(ad(v.getString("metin")))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setContentIntent(ac).setAutoCancel(true).setSilent(v.optBoolean("sessiz")).build())
     }
 
     fun sil(no: Int) {

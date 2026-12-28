@@ -1,8 +1,8 @@
 //! Ekran kaydı: kayıt başlarken öndeki pencerenin bulunduğu ekran → H.264 + bilgisayar sesi (AAC) → MP4 (GStreamer).
 //! Bilgisayar sesi yayındaki gibi GOS'un kendi sesleri hariç yakalanır: görüşmedekilerin sesleri kayda girmez.
 
-use super::anlik::{jpeg_yaz, on_ekran};
-use super::boyut::target_size;
+use super::anlik::{on_ekran, resim_yaz};
+use super::boyut::{GoruntuAyari, KayitAyari};
 use super::capture::Capture;
 use super::encoder;
 use super::gpu::Monitor;
@@ -15,11 +15,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-/// Kayıt en fazla bu yükseklikte ve kare hızında yapılır (dosya sohbette paylaşılabilsin diye makul boyutta).
-const EN_BOY: u32 = 1080;
-const EN_FPS: u32 = 60;
-/// 1080p60'ta bit hızı; daha küçük görüntüde orantılı olarak azalır.
-const KBPS_1080P60: u32 = 12_000;
+/// Kaydın önizleme resmi küçük bir pencerede görünür
+const ONIZLEME: GoruntuAyari = GoruntuAyari { boy: 720, jpeg: Some(90) };
 const SES_HIZ: u64 = 48_000;
 /// Ses kayda bu kadar geriden yazılır: sessizlikte gelmeyen ses yerine boşluk konur.
 const SES_GECIKME: f64 = 0.3;
@@ -48,7 +45,7 @@ pub struct Kayit {
 
 impl Kayit {
     /// Öndeki pencerenin ekranını `yol`'a (MP4) kaydetmeye başlar. Dosya `en_cok` bayta yaklaşınca kayıt kendiliğinden biter.
-    pub fn baslat(yol: PathBuf, onizleme: PathBuf, en_cok: u64, bitince: BitinceFn) -> Result<Kayit, String> {
+    pub fn baslat(yol: PathBuf, onizleme: PathBuf, ayar: KayitAyari, en_cok: u64, bitince: BitinceFn) -> Result<Kayit, String> {
         let calisiyor = Arc::new(AtomicBool::new(true));
         let c = calisiyor.clone();
         let (tx, rx) = mpsc::channel::<Result<Monitor, String>>();
@@ -56,7 +53,7 @@ impl Kayit {
             .name("mokoko-kayit".into())
             .spawn(move || {
                 let _oncelik = crate::oncelik::yayin();
-                let hazir = match Hazirlik::kur(&yol) {
+                let hazir = match Hazirlik::kur(&yol, ayar) {
                     Ok(h) => h,
                     Err(e) => {
                         let _ = std::fs::remove_file(&yol);
@@ -109,16 +106,16 @@ struct Hazirlik {
 }
 
 impl Hazirlik {
-    fn kur(yol: &Path) -> Result<Hazirlik, String> {
+    fn kur(yol: &Path, ayar: KayitAyari) -> Result<Hazirlik, String> {
         let ekran = on_ekran()?;
         let mut cap = Capture::new(&ekran, None, true)?;
         let (sw, sh) = cap.ilk()?;
-        let (w, h) = target_size(sw, sh, EN_BOY);
-        let fps = ekran.refresh.clamp(30, EN_FPS);
-        let kbps = ((KBPS_1080P60 as u64 * (w * h * fps) as u64 / (1920 * 1080 * 60)) as u32).clamp(3_000, KBPS_1080P60);
+        let (w, h) = ayar.boyut(sw, sh);
+        let fps = ekran.refresh.clamp(30, ayar.fps);
+        let kbps = ayar.hiz((w, h), fps);
 
         // Bilgisayar sesi: olmazsa kayıt sessiz sürer.
-        let aac = [("fdkaacenc", "192000"), ("avenc_aac", "192000"), ("voaacenc", "192000")].into_iter().find(|(o, _)| gst::var(o));
+        let aac = [("fdkaacenc", "192000"), ("avenc_aac", "192000"), ("voaacenc", "192000")].into_iter().find(|(o, _)| ayar.ses && gst::var(o));
         let ses = aac.and_then(|_| {
             let tampon = Arc::new(Mutex::new(Vec::<f32>::new()));
             let tb = tampon.clone();
@@ -175,7 +172,7 @@ fn calis(mut h: Hazirlik, calisiyor: &AtomicBool, yol: &Path, onizleme: &Path, e
 fn kaydet(h: &mut Hazirlik, calisiyor: &AtomicBool, yol: &Path, onizleme: &Path, en_cok: u64) -> Result<(Duration, bool), String> {
     let aralik = Duration::from_nanos(SN / h.fps as u64);
     if let Some(k) = h.cap.kare() {
-        let _ = jpeg_yaz(onizleme, k);
+        let _ = resim_yaz(onizleme, k, ONIZLEME);
     }
     // Hazırlık sırasında yakalanan ses kaydın başına eklenmesin: görüntünün gerisinde kalırdı.
     if let Some((tampon, _, _)) = &h.ses {
@@ -250,14 +247,16 @@ fn kaydet(h: &mut Hazirlik, calisiyor: &AtomicBool, yol: &Path, onizleme: &Path,
 mod tests {
     use super::*;
 
-    /// Ekran ister: `cargo test --release linux_kayit -- --ignored --nocapture`
+    /// Ekran ister: `cargo test --release linux_kayit -- --ignored --nocapture`. `GOS_KAYIT`: "boy,fps,kbps,ses"
     #[test]
     #[ignore]
     fn linux_kayit() {
         let dir = std::env::temp_dir();
         let (yol, on) = (dir.join("gos \"deneme\" kaydı.mp4"), dir.join("gos-deneme.jpg"));
         let (tx, rx) = mpsc::channel();
-        let k = Kayit::baslat(yol, on, 1 << 30, Box::new(move |s| tx.send(s).unwrap())).unwrap();
+        let s: Vec<u32> = std::env::var("GOS_KAYIT").unwrap_or("1080,60,12000,1".into()).split(',').map(|x| x.parse().unwrap()).collect();
+        let ayar = KayitAyari { boy: s[0], fps: s[1], kbps: s[2], ses: s[3] == 1 };
+        let k = Kayit::baslat(yol, on, ayar, 1 << 30, Box::new(move |s| tx.send(s).unwrap())).unwrap();
         thread::sleep(Duration::from_secs(5));
         k.durdur();
         let s = rx.recv().unwrap().unwrap();

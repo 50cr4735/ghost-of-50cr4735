@@ -68,7 +68,7 @@ object Kopru {
     // Ekran paylaşımı ve kamera (`Yayin`, Ekran.kt): kareler ve ses kopyalanmadan geçer. `kanal`: `Yayin.EKRAN`, `Yayin.KAMERA`
     /**
      * Yayının istedikleri: kbps | izleniyor << 32 | anahtar kare << 33 | hatta yer var << 34 | görüntünün kısa kenarı << 40
-     * (0: baştaki). Yayın yoksa -1.
+     * (0: baştaki) | kare hızı << 52. Yayın yoksa -1.
      */
     @JvmStatic external fun yayinIstek(kanal: Int): Long
     /** `bayrak`: 1 anahtar kare, 2 kodlayıcının ayar bilgisi (kare değil) */
@@ -76,6 +76,9 @@ object Kopru {
     @JvmStatic external fun yayinBoyut(kanal: Int, en: Int, boy: Int, fps: Int)
     @JvmStatic external fun yayinDurdu(kanal: Int, neden: String)
     @JvmStatic external fun yayinSes(b: ByteBuffer, n: Int)
+
+    /** Ekran görüntüsünün ayarları: en çok boy << 8 (0: ekranınki) | JPEG kalitesi (0: PNG) */
+    @JvmStatic external fun goruntuAyari(): Int
 
     // İzlenen yayın (Goruntu.kt). `b` yalnızca çağrı sürerken geçerlidir.
     @JvmStatic fun goruntuKare(b: ByteBuffer, tur: Int, anahtar: Boolean, ms: Long, en: Int, boy: Int, fps: Int): Int =

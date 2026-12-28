@@ -9,6 +9,7 @@ pub mod agc;
 pub mod ai;
 pub mod aimodel;
 pub mod chat;
+pub mod cikartma;
 pub mod audio;
 pub mod beatrice;
 pub mod codec;
@@ -26,6 +27,7 @@ pub mod jitter;
 pub mod kasa;
 pub mod keyring;
 pub mod oncelik;
+pub mod parca;
 pub mod plc;
 #[cfg(target_os = "linux")]
 pub mod pulse;
@@ -35,12 +37,15 @@ pub mod room;
 #[cfg_attr(target_os = "android", path = "rvc/yok.rs")]
 pub mod rvc;
 pub mod saat;
+pub mod sesli;
 pub mod signal;
 pub mod stun;
 pub mod temiz;
 pub mod tor;
 pub mod video;
 pub mod voice;
+#[cfg(target_os = "linux")]
+pub mod webp;
 pub mod yanki;
 pub mod yonet;
 #[cfg(test)]

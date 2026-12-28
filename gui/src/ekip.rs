@@ -3,11 +3,12 @@
 //! Her şey Rust'ta yürür: pencere tepsideyken sayfa uyur ama çağrı yine çalar. Arayüze yalnızca "bir şey değişti"
 //! denir (`ekip` olayı); o da `ekip_durum` ile son durumu alır.
 
-use crate::blocking;
+use crate::{blocking, yazisma};
 #[cfg(desktop)]
 use crate::metin;
 use mokoko::cue::Cue;
 use mokoko::ekip::{AramaDurum, EkipDurum, Ekipler, GelenBilgi, Kayit, Olay};
+use mokoko::gecmis::Satir;
 use mokoko::hat::{self, Hat, HatDurum};
 use serde::{Deserialize, Serialize};
 #[cfg(desktop)]
@@ -36,12 +37,17 @@ pub struct Dosya {
     pub hat: hat::Kayit,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Default)]
 struct Bildirim {
-    /// "katildi" | "ayrildi" | "cevapsiz"
+    /// "katildi" | "ayrildi" | "mesaj" (doğrudan) | "ekip-mesaj"
     tur: &'static str,
     ad: String,
     ekip: String,
+    /// Mesajın başı; sesli mesaj ve çıkartmada boş (`ne`: "ses" | "cikartma")
+    metin: String,
+    ne: &'static str,
+    /// Yazan kişinin ya da ekibin kimliği
+    kim: String,
 }
 
 pub struct Yonetici {
@@ -89,6 +95,22 @@ pub fn hat_tut(app: &AppHandle) -> Result<HatTut, String> {
     yonetici(app).map(HatTut)
 }
 
+/// Ekipler (sohbetleri için)
+pub struct EkipTut(Arc<Yonetici>);
+impl std::ops::Deref for EkipTut {
+    type Target = Ekipler;
+    fn deref(&self) -> &Ekipler {
+        &self.0.ekipler
+    }
+}
+pub fn ekip_tut(app: &AppHandle) -> Result<EkipTut, String> {
+    yonetici(app).map(EkipTut)
+}
+
+pub fn ghostta(app: &AppHandle) -> bool {
+    yonetici(app).is_ok_and(|y| y.ghost.load(Ordering::SeqCst))
+}
+
 impl Yonetici {
     fn kaydet(&self) {
         let mut t = self.tercih.lock().unwrap();
@@ -132,6 +154,13 @@ impl Yonetici {
             *self.girilecek.lock().unwrap() = ekip;
         }
         kabul
+    }
+
+    fn bildir(&self, x: Bildirim) {
+        let mut b = self.bildirim.lock().unwrap();
+        if b.len() < 20 {
+            b.push(x);
+        }
     }
 
     fn zil(&self) {
@@ -184,11 +213,21 @@ fn ekransiz_olay(y: &Yonetici, o: Olay) {
             let ad = y.pencere.lock().unwrap().take();
             crate::android::cagri_bitti(ad.as_deref().filter(|_| cevapsiz));
         }
-        Olay::Yazi { no, ad, metin, z } => {
-            crate::dm::gelen_sakla(&no, &ad, metin, z);
+        Olay::Yazi { no, ad, i, z, veri } => {
+            yazisma::hat_yazi(None, &no, &ad, &i, z, veri);
             crate::android::mesaj(&no, &ad);
         }
-        Olay::Liste | Olay::Katildi { .. } | Olay::Ayrildi { .. } | Olay::Iletildi { .. } => {}
+        Olay::Sohbet { ekip, ekip_ad, satir, yeni } => {
+            if yeni {
+                crate::android::ekip_mesaji(&ekip, &ekip_ad, &satir.ad);
+            }
+            yazisma::ekip_yazi(None, &ekip, &ekip_ad, satir);
+        }
+        Olay::YaziTepki { no, ad, benim, m, e, an } => yazisma::hat_tepki(None, &no, &ad, benim, m, e, an),
+        Olay::SohbetTepki { ekip, ekip_ad, tepki } => yazisma::ekip_tepki(None, &ekip, &ekip_ad, tepki),
+        Olay::SohbetEk { ekip, ozet, veri } => yazisma::ekip_ek(None, &ekip, &ozet, &veri),
+        Olay::Iletildi { .. } => yazisma::sakli_temizle(&y.hat),
+        Olay::Liste | Olay::Katildi { .. } | Olay::Ayrildi { .. } => {}
     }
     y.zil();
     crate::android::uydur();
@@ -257,18 +296,41 @@ fn kur(isle: impl Fn(&Yonetici, Olay) + Send + 'static) -> Arc<Yonetici> {
             isle(&y2, o);
         }
     });
+    yazisma::baglan(&y.ekipler, &y.hat);
     let y2 = y.clone();
-    std::thread::spawn(move || y2.baglantiyi_uydur());
+    std::thread::spawn(move || {
+        yazisma::yukle(&y2.ekipler);
+        yazisma::sakli_temizle(&y2.hat);
+        y2.baglantiyi_uydur();
+    });
     y
 }
 
+/// Mesaj gelince: yazışması ekranda değilse sesi çalar; sayfa ya da (gizliyse) sistem haber verir.
+fn mesaj_haberi(app: &AppHandle, y: &Yonetici, tur: &'static str, kim: &str, ekip: &str, s: &Satir) {
+    crate::sesler::cal(Cue::Mesaj);
+    if ana_gorunur(app) {
+        use mokoko::chat::Ozel;
+        let ne = match s.dosya.as_ref().and_then(|d| d.ozel.as_ref()) {
+            Some(Ozel::Ses { .. }) => "ses",
+            Some(Ozel::Cikartma) => "cikartma",
+            None if s.cikartma.is_some() => "cikartma",
+            None => "",
+        };
+        let metin = s.metin.as_deref().filter(|_| ne.is_empty()).unwrap_or_default().chars().take(80).collect();
+        return y.bildir(Bildirim { tur, ad: s.ad.clone(), ekip: ekip.into(), metin, ne, kim: kim.into() });
+    }
+    #[cfg(target_os = "android")]
+    if tur == "mesaj" {
+        crate::android::mesaj(kim, &s.ad);
+    } else {
+        crate::android::ekip_mesaji(kim, ekip, &s.ad);
+    }
+    #[cfg(desktop)]
+    tepsi_yazisi_mesaj(app);
+}
+
 fn olay(app: &AppHandle, y: &Yonetici, o: Olay) {
-    let bildir = |tur, ad, ekip| {
-        let mut b = y.bildirim.lock().unwrap();
-        if b.len() < 20 {
-            b.push(Bildirim { tur, ad, ekip });
-        }
-    };
     match o {
         Olay::Kaydet => {
             y.kaydet();
@@ -277,24 +339,29 @@ fn olay(app: &AppHandle, y: &Yonetici, o: Olay) {
             return;
         }
         Olay::Liste => {}
-        Olay::Katildi { ekip, ad } => bildir("katildi", ad, ekip),
-        Olay::Ayrildi { ekip, ad } => bildir("ayrildi", ad, ekip),
+        Olay::Katildi { ekip, ad } => y.bildir(Bildirim { tur: "katildi", ad, ekip, ..Default::default() }),
+        Olay::Ayrildi { ekip, ad } => y.bildir(Bildirim { tur: "ayrildi", ad, ekip, ..Default::default() }),
         Olay::Calan(g) => pencere_ac(app, y, &g),
-        Olay::Yazi { no, ad, metin, z } => {
-            bildir("mesaj", ad.clone(), metin.chars().take(80).collect());
-            #[cfg(target_os = "android")]
-            let _bildirim = (no.clone(), ad.clone());
-            crate::dm::gelen(app, no, ad, metin, z);
-            if !ana_gorunur(app) {
-                #[cfg(target_os = "android")]
-                crate::android::mesaj(&_bildirim.0, &_bildirim.1);
-                #[cfg(desktop)]
-                tepsi_yazisi_mesaj(app);
+        Olay::Yazi { no, ad, i, z, veri } => {
+            let s = yazisma::hat_yazi(Some(app), &no, &ad, &i, z, veri);
+            if yazisma::gorunuyor(app, "hat", &no) {
+                y.hat.okundu(&no);
+            } else {
+                mesaj_haberi(app, y, "mesaj", &no, "", &s);
             }
         }
-        Olay::Iletildi { no, .. } => {
-            let _ = app.emit_to("main", "dm", &no);
+        Olay::Sohbet { ekip, ekip_ad, satir, yeni } => {
+            yazisma::ekip_yazi(Some(app), &ekip, &ekip_ad, satir.clone());
+            if yazisma::gorunuyor(app, "ekip", &ekip) {
+                y.ekipler.sohbet_okundu(&ekip);
+            } else if yeni {
+                mesaj_haberi(app, y, "ekip-mesaj", &ekip, &ekip_ad, &satir);
+            }
         }
+        Olay::YaziTepki { no, ad, benim, m, e, an } => return yazisma::hat_tepki(Some(app), &no, &ad, benim, m, e, an),
+        Olay::SohbetTepki { ekip, ekip_ad, tepki } => return yazisma::ekip_tepki(Some(app), &ekip, &ekip_ad, tepki),
+        Olay::SohbetEk { ekip, ozet, veri } => return yazisma::ekip_ek(Some(app), &ekip, &ozet, &veri),
+        Olay::Iletildi { .. } => yazisma::sakli_temizle(&y.hat),
         Olay::CalanBitti { cevapsiz: false } => pencere_kapat(app, y),
         #[cfg(target_os = "android")]
         Olay::CalanBitti { cevapsiz: true } => {
@@ -320,12 +387,12 @@ fn olay(app: &AppHandle, y: &Yonetici, o: Olay) {
 }
 
 #[cfg(target_os = "android")]
-fn ana_gorunur(_: &AppHandle) -> bool {
+pub fn ana_gorunur(_: &AppHandle) -> bool {
     crate::android::gorunur()
 }
 
 #[cfg(desktop)]
-fn ana_gorunur(app: &AppHandle) -> bool {
+pub fn ana_gorunur(app: &AppHandle) -> bool {
     app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
 }
 
@@ -634,6 +701,7 @@ pub async fn ekip_katil(app: AppHandle, kod: String) -> Result<String, String> {
 pub async fn ekip_ayril(app: AppHandle, id: String) -> Result<(), String> {
     blocking(move || {
         yonetici(&app)?.ekipler.ayril(&id);
+        yazisma::unut("ekip", &id);
         Ok(())
     })
     .await

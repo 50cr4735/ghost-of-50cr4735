@@ -32,7 +32,7 @@ async function hatAra(no, goruntulu = false) {
     setChip("busy", "Bağlanıyor");
     saveSettings();
     const r = await invoke("hat_ara", { no, ad: kullaniciAdi, ayarlar: settings(), goruntulu });
-    room = { ad: r.oda, sifre: "", en_fazla: r.en_fazla, benim: kullaniciAdi, hat: "giden" };
+    room = { ad: r.oda, sifre: "", en_fazla: r.en_fazla, benim: kullaniciAdi, hat: "giden", no: r.no };
     enterCall(r);
     if (goruntulu) goruntuBasla(true);
     $("hat-hedef").value = "";
@@ -58,7 +58,7 @@ async function hatGir(kamera) {
     saveSettings();
     const ad = kullaniciAdi || t("Misafir");
     const r = await invoke("hat_gir", { ad, ayarlar: settings() });
-    room = { ad: r.oda, sifre: "", en_fazla: r.en_fazla, benim: ad, hat: "gelen" };
+    room = { ad: r.oda, sifre: "", en_fazla: r.en_fazla, benim: ad, hat: "gelen", no: r.no };
     enterCall(r);
     if (kamera != null) goruntuBasla(kamera);
   } catch (e) {
@@ -118,7 +118,7 @@ function hatCiz(d) {
   if (!d) return;
   hat.d = d;
   if (gorunmuyor()) return;
-  const ozet = JSON.stringify([d, i18n.lang, inCall, room && room.hat, mode, rh.dm]);
+  const ozet = JSON.stringify([d, i18n.lang, inCall, room && room.hat, mode]);
   if (ozet === hat.cizilen) return hatGorusme(d);
   hat.cizilen = ozet;
 
@@ -136,7 +136,7 @@ function hatCiz(d) {
   $("hat-al").checked = !d.kapali;
 
   const yeni = d.gecmis.filter((g) => g.yeni).length;
-  const rozetSay = yeni + dmOkunmamis(d);
+  const rozetSay = yeni + d.sohbetler.reduce((n, s) => n + s.okunmamis, 0);
   const rozet = $("hat-rozet");
   put(rozet, rozetSay > 99 ? "99+" : String(rozetSay));
   setHidden(rozet, !rozetSay);

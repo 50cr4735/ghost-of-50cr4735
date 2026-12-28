@@ -277,6 +277,11 @@ impl HwEncoder {
         self.verilen.saturating_sub(self.alinan) < if self.tanim.parcacik.is_some() { 2 } else { 4 }
     }
 
+    /// Ekran kartı değil, işlemci kodluyor
+    pub fn islemcide(&self) -> bool {
+        self.tanim.parcacik.is_some()
+    }
+
     /// Kare verildiği hâlde uzun süredir çıkmıyor mu?
     pub fn takildi(&self) -> bool {
         self.ilk.is_some_and(|t| t.elapsed() > Duration::from_secs(3)) && !self.wants_input()

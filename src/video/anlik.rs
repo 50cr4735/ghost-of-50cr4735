@@ -1,6 +1,7 @@
-//! Anlık ekran görüntüsü: o an öndeki pencerenin bulunduğu ekran (Windows Graphics Capture, fare imleci dahil) → JPEG.
+//! Anlık ekran görüntüsü: o an öndeki pencerenin bulunduğu ekran (Windows Graphics Capture, fare imleci dahil) → JPEG, PNG.
 //! Kayıt (`kayit.rs`) da önizleme resmini buradaki işlevlerle yazar.
 
+use super::boyut::GoruntuAyari;
 use super::capture::{init_thread, Capture};
 use super::gpu::{err, monitors, Gpu, Monitor};
 use std::path::Path;
@@ -14,9 +15,6 @@ use windows::Win32::System::Com::StructuredStorage::{IPropertyBag2, PROPBAG2};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
-/// JPEG kalitesi (0..1): ekran yazıları bozulmasın, dosya da küçük kalsın.
-const KALITE: f32 = 0.92;
-
 /// O an öndeki pencerenin bulunduğu ekran (oyun oynanıyorsa oyunun ekranı); bulunamazsa ana ekran.
 pub fn on_ekran() -> Result<Monitor, String> {
     let liste = monitors()?;
@@ -25,9 +23,9 @@ pub fn on_ekran() -> Result<Monitor, String> {
     liste.into_iter().nth(i).ok_or_else(|| "Ekran bulunamadı".to_string())
 }
 
-/// Öndeki pencerenin ekranının görüntüsünü `yol`'a JPEG olarak yazar; görüntünün boyutunu döner.
+/// Öndeki pencerenin ekranının görüntüsünü `yol`'a yazar; yazılanın boyutunu döner.
 /// Kendi iş parçacığında çalışır (COM ve Media Foundation orada başlatılır).
-pub fn ekran_goruntusu(yol: &Path) -> Result<(u32, u32), String> {
+pub fn ekran_goruntusu(yol: &Path, ayar: GoruntuAyari) -> Result<(u32, u32), String> {
     let yol = yol.to_path_buf();
     std::thread::Builder::new()
         .name("mokoko-anlik".into())
@@ -46,16 +44,16 @@ pub fn ekran_goruntusu(yol: &Path) -> Result<(u32, u32), String> {
                 }
                 std::thread::sleep(Duration::from_millis(5));
             };
-            dokuyu_yaz(&gpu, &kare.texture, kare.width, kare.height, &yol)?;
-            Ok((kare.width, kare.height))
+            dokuyu_yaz(&gpu, &kare.texture, kare.width, kare.height, &yol, ayar)?;
+            Ok(ayar.boyut(kare.width, kare.height))
         })
         .map_err(|e| e.to_string())?
         .join()
         .map_err(|_| "Ekran görüntüsü alınamadı".to_string())?
 }
 
-/// BGRA dokunun sol üstteki `w`×`h` bölümünü JPEG olarak yazar.
-pub(crate) fn dokuyu_yaz(gpu: &Gpu, tex: &ID3D11Texture2D, w: u32, h: u32, yol: &Path) -> Result<(), String> {
+/// BGRA dokunun sol üstteki `w`×`h` bölümünü resim dosyasına yazar.
+pub(crate) fn dokuyu_yaz(gpu: &Gpu, tex: &ID3D11Texture2D, w: u32, h: u32, yol: &Path, ayar: GoruntuAyari) -> Result<(), String> {
     let bgr = unsafe {
         let mut d = D3D11_TEXTURE2D_DESC::default();
         tex.GetDesc(&mut d);
@@ -88,35 +86,44 @@ pub(crate) fn dokuyu_yaz(gpu: &Gpu, tex: &ID3D11Texture2D, w: u32, h: u32, yol: 
         gpu.context.Unmap(&st, 0);
         bgr
     };
-    jpeg_yaz(yol, &bgr, w, h)
+    resim_yaz(yol, &bgr, w, h, ayar)
 }
 
-/// 24 bit BGR pikselleri JPEG dosyasına yazar (Windows Imaging Component).
-pub(crate) fn jpeg_yaz(yol: &Path, bgr: &[u8], w: u32, h: u32) -> Result<(), String> {
+/// 24 bit BGR pikselleri JPEG ya da PNG dosyasına yazar (Windows Imaging Component).
+fn resim_yaz(yol: &Path, bgr: &[u8], w: u32, h: u32, ayar: GoruntuAyari) -> Result<(), String> {
     let e = |ad: &'static str| move |x: windows::core::Error| err(ad, x);
     unsafe {
         let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).map_err(e("Resim kodlayıcı"))?;
         let akis = f.CreateStream().map_err(e("Resim dosyası"))?;
         akis.InitializeFromFilename(&HSTRING::from(yol.as_os_str()), GENERIC_WRITE.0).map_err(e("Resim dosyası"))?;
-        let enc = f.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null()).map_err(e("Resim kodlayıcı"))?;
+        let tur = if ayar.jpeg.is_some() { &GUID_ContainerFormatJpeg } else { &GUID_ContainerFormatPng };
+        let enc = f.CreateEncoder(tur, std::ptr::null()).map_err(e("Resim kodlayıcı"))?;
         enc.Initialize(&akis, WICBitmapEncoderNoCache).map_err(e("Resim kodlayıcı"))?;
         let mut kare = None;
         let mut ozellik: Option<IPropertyBag2> = None;
         enc.CreateNewFrame(&mut kare, &mut ozellik).map_err(e("Resim kodlayıcı"))?;
         let kare = kare.ok_or("Resim kodlayıcı")?;
-        if let Some(o) = &ozellik {
+        if let (Some(o), Some(kalite)) = (&ozellik, ayar.jpeg) {
             let mut ad: Vec<u16> = "ImageQuality\0".encode_utf16().collect();
             let pb = PROPBAG2 { pstrName: PWSTR(ad.as_mut_ptr()), ..Default::default() };
-            let _ = o.Write(1, &pb, &windows::Win32::System::Variant::VARIANT::from(KALITE));
+            let _ = o.Write(1, &pb, &windows::Win32::System::Variant::VARIANT::from(kalite as f32 / 100.0));
         }
         kare.Initialize(ozellik.as_ref()).map_err(e("Resim kodlayıcı"))?;
-        kare.SetSize(w, h).map_err(e("Resim kodlayıcı"))?;
+        let hedef = ayar.boyut(w, h);
+        kare.SetSize(hedef.0, hedef.1).map_err(e("Resim kodlayıcı"))?;
         let mut bicim = GUID_WICPixelFormat24bppBGR;
         kare.SetPixelFormat(&mut bicim).map_err(e("Resim kodlayıcı"))?;
         if bicim != GUID_WICPixelFormat24bppBGR {
             return Err("Resim kodlayıcı bu piksel biçimini kabul etmedi".into());
         }
-        kare.WritePixels(h, w * 3, bgr).map_err(e("Resim yazılamadı"))?;
+        if hedef == (w, h) {
+            kare.WritePixels(h, w * 3, bgr).map_err(e("Resim yazılamadı"))?;
+        } else {
+            let kaynak = f.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat24bppBGR, w * 3, bgr).map_err(e("Resim yazılamadı"))?;
+            let kucuk = f.CreateBitmapScaler().map_err(e("Resim yazılamadı"))?;
+            kucuk.Initialize(&kaynak, hedef.0, hedef.1, WICBitmapInterpolationModeFant).map_err(e("Resim yazılamadı"))?;
+            kare.WriteSource(&kucuk, std::ptr::null()).map_err(e("Resim yazılamadı"))?;
+        }
         kare.Commit().map_err(e("Resim yazılamadı"))?;
         enc.Commit().map_err(e("Resim yazılamadı"))?;
     }
@@ -127,13 +134,33 @@ pub(crate) fn jpeg_yaz(yol: &Path, bgr: &[u8], w: u32, h: u32) -> Result<(), Str
 mod tests {
     use super::*;
 
+    /// Ayarlara uyulur: PNG kayıpsızdır, boy küçülür, düşük kalite daha az yer tutar. (Ekran değil, üretilmiş bir resim)
+    #[test]
+    fn resim_ayarlari() {
+        init_thread();
+        let (w, h) = (640u32, 360u32);
+        let bgr: Vec<u8> = (0..w * h).flat_map(|i| [(i % w / 3) as u8, (i / w) as u8, (i % 97 * 2) as u8]).collect();
+        let yol = std::env::temp_dir().join(format!("gos-resim-{}.bin", std::process::id()));
+        let yaz = |boy, jpeg| {
+            resim_yaz(&yol, &bgr, w, h, GoruntuAyari { boy, jpeg }).unwrap();
+            std::fs::read(&yol).unwrap()
+        };
+        let png = yaz(0, None);
+        assert!(png.starts_with(b"\x89PNG") && png[16..24] == [0, 0, 2, 128, 0, 0, 1, 104]);
+        let png = yaz(180, None);
+        assert_eq!(png[16..24], [0, 0, 1, 64, 0, 0, 0, 180]);
+        let (iyi, kucuk) = (yaz(0, Some(92)), yaz(0, Some(75)));
+        assert!(iyi.starts_with(&[0xFF, 0xD8, 0xFF]) && kucuk.len() < iyi.len());
+        let _ = std::fs::remove_file(&yol);
+    }
+
     /// Ekranın görüntüsü alınmalı: geçerli bir JPEG, ekranın boyutunda.
     #[test]
     #[ignore]
     fn ekran_goruntusu_alinir() {
         let yol = std::env::temp_dir().join("mokoko-anlik-testi.jpg");
         let t = Instant::now();
-        let (w, h) = ekran_goruntusu(&yol).unwrap();
+        let (w, h) = ekran_goruntusu(&yol, GoruntuAyari { boy: 0, jpeg: Some(92) }).unwrap();
         let b = std::fs::read(&yol).unwrap();
         println!("{w}×{h}, {} KB, {:?}", b.len() / 1024, t.elapsed());
         assert!(w >= 640 && h >= 480);

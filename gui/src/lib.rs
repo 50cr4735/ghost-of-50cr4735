@@ -26,6 +26,7 @@ mod aises;
 mod android;
 #[cfg_attr(target_os = "android", path = "anlik_android.rs")]
 mod anlik;
+mod anlik_ayar;
 #[cfg(target_os = "linux")]
 mod cizim;
 #[cfg(target_os = "linux")]
@@ -35,7 +36,6 @@ mod duvar;
 mod sahne;
 #[cfg_attr(target_os = "android", path = "destek_android.rs")]
 mod destek;
-mod dm;
 mod ekip;
 mod gecmis;
 mod guncelle;
@@ -55,6 +55,7 @@ mod sponsor_liste;
 mod uyku;
 mod veri;
 mod yayin;
+mod yazisma;
 
 /// Arayüzün seçili dili (0 Türkçe, 1 English, 2 Deutsch, 3 Русский, 4 中文): pencere ve dosya seçme başlıkları için.
 pub(crate) static DIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -117,10 +118,16 @@ struct Inner {
     portre: Option<Arc<Portre>>,
     /// "Sesimi dene": kendi sesini (efektiyle) geri dinleme motoru
     deneme: Option<Arc<Engine>>,
+    /// Görüşme dışında sesli mesaj kaydeden motor
+    kayit: Option<Arc<Engine>>,
+    /// Görüşme bir ekibinse ekibin kimliği
+    ekip: Option<String>,
     /// Ghost odası (Tor): oda adı ve Tor köprüsü
     tor: Option<(String, mokoko::tor::TorRoom)>,
-    /// Ghost: inen ve yapıştırılan dosyaların görüşmeye özel geçici klasörü (görüşme bitince silinir)
-    ghost_dir: Option<std::path::PathBuf>,
+    /// Görüşmeye özel geçici klasör (görüşme bitince silinir): gelen sesli mesaj ve çıkartmalar, Ghost'ta inen ve
+    /// yapıştırılan dosyalar da
+    gecici: Option<std::path::PathBuf>,
+    ghost: bool,
     /// Sohbet geçmişine yazan (Ghost'ta yok)
     kayitci: Option<gecmis::Kayitci>,
 }
@@ -229,6 +236,8 @@ struct BaglantiBilgi {
     hedef: Option<String>,
     /// Odadaysak oda adı
     oda: Option<String>,
+    /// Doğrudan aramadaysak karşıdakinin GOS kimliği
+    no: Option<String>,
     en_fazla: usize,
 }
 
@@ -420,11 +429,7 @@ async fn cihazlar() -> Result<Cihazlar, String> {
 async fn baglan(app: AppHandle, hedef: String, sifre: String, ayarlar: Ayarlar) -> Result<BaglantiBilgi, String> {
     blocking(move || {
         let st = app.state::<AppState>();
-        // Deneme açıksa kapat: mikrofon ve hoparlör görüşmeye geçsin.
-        let deneme = st.inner.lock().unwrap().deneme.take();
-        if let Some(d) = deneme {
-            d.stop();
-        }
+        deneme_bitir(&app);
         let peer = if hedef.trim().is_empty() {
             None
         } else {
@@ -459,11 +464,14 @@ async fn baglan(app: AppHandle, hedef: String, sifre: String, ayarlar: Ayarlar) 
             sifreli: eng.encrypted(),
             hedef: peer.map(|p| p.to_string()),
             oda: None,
+            no: None,
             en_fazla: 2,
         };
         let mut g = st.inner.lock().unwrap();
         g.prepared = None; // STUN canlı tutma durur; soket motorda yaşamaya devam eder.
-        let c = sesler::sohbet(Chat::start(eng.net(), chat::default_dir()));
+        let gecici = gecici_klasor("ozel");
+        let c = sesler::sohbet(Chat::start(eng.net(), chat::default_dir(), gecici.clone()));
+        g.gecici = Some(gecici);
         // Kodla görüşmede kişiyi tanıtan kalıcı bir bilgi yok: hepsi tek konuşmada toplanır.
         g.kayitci = gecmis::basla(&c, "kod", "", "");
         g.chat = Some(Arc::new(c));
@@ -660,8 +668,13 @@ fn oda_bitince(app: &AppHandle, y: &Arc<Yonet>) -> yonet::Bitti {
     })
 }
 
-/// Açıksa "Sesimi dene"yi kapatır; açık mıydı?
+fn gecici_klasor(tur: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("g50-{tur}-{}", mokoko::kasa::hex(&mokoko::keyring::random_bytes::<8>())))
+}
+
+/// Açıksa "Sesimi dene"yi (ve sesli mesaj kaydını) kapatır: mikrofon ve hoparlör görüşmeye geçsin. Deneme açık mıydı?
 fn deneme_bitir(app: &AppHandle) -> bool {
+    yazisma::kayit_kapat(app);
     let deneme = app.state::<AppState>().inner.lock().unwrap().deneme.take();
     if let Some(d) = &deneme {
         d.stop();
@@ -713,11 +726,19 @@ fn odaya_gir(app: &AppHandle, oda: &str, sifre: &str, ad: &str, ayarlar: Ayarlar
         sifreli: eng.encrypted(),
         hedef: None,
         oda: Some(room.name.clone()),
+        no: ozel.as_ref().filter(|o| o.0 == "hat").map(|o| o.1.clone()),
         en_fazla: if matches!(ozel, Some(("hat", _))) { 2 } else { MAX_PEOPLE },
     };
     let mut g = st.inner.lock().unwrap();
     g.prepared = None;
-    let c = sesler::sohbet(Chat::start(eng.net(), chat::default_dir()));
+    let gecici = gecici_klasor("ozel");
+    let c = sesler::sohbet(Chat::start(eng.net(), chat::default_dir(), gecici.clone()));
+    g.gecici = Some(gecici);
+    if let Some(("ekip", id)) = &ozel {
+        g.ekip = Some(id.clone());
+        let (a, id) = (app.clone(), id.clone());
+        c.set_on_ekip(Some(Arc::new(move |p| ekip::ekip_tut(&a).is_ok_and(|e| e.sohbet_paket(&id, p)))));
+    }
     g.kayitci = match &ozel {
         Some((tur, id)) => gecmis::basla(&c, tur, &room.name, id),
         None => {
@@ -742,7 +763,7 @@ fn odaya_gir(app: &AppHandle, oda: &str, sifre: &str, ad: &str, ayarlar: Ayarlar
     #[cfg(target_os = "android")]
     android::girildi(app, serde_json::json!({ "b": bilgi, "ghost": false, "room": {
         "ad": bilgi.oda, "sifre": sifre, "en_fazla": bilgi.en_fazla, "benim": ad, "kurulan": kur.is_some(), "kurdum": kur == Some(true),
-        "ekip": ekip, "hat": matches!(ozel, Some(("hat", _))).then_some(if giden { "giden" } else { "gelen" }),
+        "ekip": ekip, "no": bilgi.no, "hat": matches!(ozel, Some(("hat", _))).then_some(if giden { "giden" } else { "gelen" }),
     } }));
     Ok(bilgi)
 }
@@ -802,13 +823,15 @@ fn ghost_oda(app: &AppHandle, oda: &str, sifre: &str, ad: &str, ayarlar: Ayarlar
         sifreli: eng.encrypted(),
         hedef: None,
         oda: Some(oda.to_string()),
+        no: None,
         en_fazla: MAX_PEOPLE,
     };
     // İnen dosyalar İndirilenler'e değil, görüşme bitince silinen geçici klasöre
-    let gd = std::env::temp_dir().join(format!("g50-ghost-{:016x}", u64::from_be_bytes(mokoko::keyring::random_bytes::<8>())));
+    let gd = gecici_klasor("ghost");
     let mut g = st.inner.lock().unwrap();
-    g.chat = Some(Arc::new(sesler::sohbet(Chat::start(eng.net(), gd.join("inen")))));
-    g.ghost_dir = Some(gd);
+    g.chat = Some(Arc::new(sesler::sohbet(Chat::start(eng.net(), gd.join("inen"), gd.join("ozel")))));
+    g.gecici = Some(gd);
+    g.ghost = true;
     g.portre = Some(Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone())));
     st.yayin.lock().unwrap().baslat(&eng);
     kamera::baslat(&st.kamera, &eng, true);
@@ -893,6 +916,8 @@ fn sohbet_imzasi(s: &SohbetDurum) -> u32 {
     ozet(|h| {
         s.mesajlar.len().hash(h);
         s.teslim.hash(h);
+        s.tepkiler.iter().map(|t| t.an).sum::<u64>().hash(h);
+        s.tepkiler.len().hash(h);
         for a in &s.aktarimlar {
             (&a.id, a.durum, a.alinan, a.hiz as u64, &a.hata).hash(h);
         }
@@ -1040,9 +1065,10 @@ fn gorusmeyi_kapat(app: &AppHandle, st: &AppState) {
     kamera::pencere_kapat(app);
     st.yayin.lock().unwrap().bitir();
     kamera::bitir(&st.kamera);
-    let (eng, deneme, room, sohbet, tor, ghost_dir, portre, kayitci, yonet) = {
+    let Inner { engine: eng, deneme, kayit, room, chat: sohbet, tor, gecici, portre, kayitci, yonet, .. } = {
         let mut g = st.inner.lock().unwrap();
-        (g.engine.take(), g.deneme.take(), g.room.take(), g.chat.take(), g.tor.take(), g.ghost_dir.take(), g.portre.take(), g.kayitci.take(), g.yonet.take())
+        let prepared = g.prepared.take();
+        std::mem::replace(&mut *g, Inner { prepared, ..Default::default() })
     };
     if let Some(p) = portre {
         p.stop();
@@ -1056,7 +1082,7 @@ fn gorusmeyi_kapat(app: &AppHandle, st: &AppState) {
     if let Some(r) = room {
         r.leave(); // duyuruyu siler, herkese "ayrıldım" der, motoru durdurur
     }
-    for e in [eng, deneme].into_iter().flatten() {
+    for e in [eng, deneme, kayit].into_iter().flatten() {
         e.stop();
     }
     if let Some((_, mut t)) = tor {
@@ -1070,8 +1096,8 @@ fn gorusmeyi_kapat(app: &AppHandle, st: &AppState) {
     }
     // Yapıştırılıp gönderilen görsellerin geçici kopyaları (iki modda da artık gereksiz)
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join("Ghost50cr4735").join("gonderilen"));
-    if let Some(d) = ghost_dir {
-        // Ghost: inen dosyalar ve yapıştırılan görseller. Açık bir dosya bırakılmışsa biraz bekleyip yeniden dene.
+    if let Some(d) = gecici {
+        // Açık bir dosya bırakılmışsa biraz bekleyip yeniden dene.
         for _ in 0..20 {
             if std::fs::remove_dir_all(&d).is_ok() || !d.exists() {
                 break;
@@ -1110,6 +1136,8 @@ fn programi_kapat(app: &AppHandle) {
 #[derive(Serialize)]
 struct SohbetDurum {
     mesajlar: Vec<Mesaj>,
+    /// Bu görüşmedeki mesajlara bırakılan bütün tepkiler (boş `e`: geri alınmış)
+    tepkiler: Vec<chat::Tepki>,
     aktarimlar: Vec<Aktarim>,
     /// Gönderdiğimiz mesajların teslim durumu: [sıra, durum]
     teslim: Vec<(u64, &'static str)>,
@@ -1132,6 +1160,7 @@ async fn sohbet(state: State<'_, AppState>, sira: u64) -> Result<SohbetDurum, St
 fn sohbet_al(c: &Chat, sira: u64) -> SohbetDurum {
     SohbetDurum {
         mesajlar: c.messages_since(sira),
+        tepkiler: c.tepkiler(0),
         aktarimlar: c.transfers(),
         teslim: c.delivery(),
         klasor: chat::default_dir().to_string_lossy().to_string(),
@@ -1213,6 +1242,16 @@ pub(crate) fn ham_veri(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, Str
     b.ok_or_else(|| "Görsel verisi gelmedi".into())
 }
 
+/// Tuvalin pikselleri (düz RGBA) → WebP. Yalnızca Linux: sayfa motoru orada WebP üretemez (ui/app.js, `webpYap`).
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn webp_yap(request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
+    let b = ham_veri(&request)?;
+    let say = |ad: &str| request.headers().get(ad).and_then(|v| v.to_str().ok()?.parse::<f32>().ok()).unwrap_or(0.0);
+    let (en, boy, kalite) = (say("en") as u32, say("boy") as u32, say("kalite"));
+    blocking(move || mokoko::webp::kodla(&b, en, boy, kalite * 100.0).map(tauri::ipc::Response::new).ok_or_else(|| "Resim hazırlanamadı".into())).await
+}
+
 /// Kullanıcının kendi görseli (ham WebP; boş: kaldır). Görüşme sürüyorsa odadakilere hemen duyurulur.
 #[tauri::command]
 async fn gorselim(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
@@ -1239,8 +1278,8 @@ async fn kisi_gorsel(state: State<'_, AppState>, id: String) -> Result<tauri::ip
 
 /// Sohbete gönderilen geçici kopyaların klasörü (görüşme bitince silinir)
 fn gonderilen(st: &AppState) -> std::path::PathBuf {
-    let d = st.inner.lock().unwrap().ghost_dir.clone();
-    d.unwrap_or_else(|| std::env::temp_dir().join("Ghost50cr4735")).join("gonderilen")
+    let g = st.inner.lock().unwrap();
+    g.gecici.clone().filter(|_| g.ghost).unwrap_or_else(|| std::env::temp_dir().join("Ghost50cr4735")).join("gonderilen")
 }
 
 /// Panodan yapıştırılan görsel (ham bayt; "ad" başlığında dosya adı).
@@ -1569,7 +1608,7 @@ fn eski_izleri_sil() {
     let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) else { return };
     for e in rd.flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
-        if n.starts_with("g50-ghost-") || n.starts_with("g50-tor-") {
+        if ["g50-ghost-", "g50-ozel-", "g50-tor-"].iter().any(|b| n.starts_with(b)) {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
@@ -1985,6 +2024,8 @@ pub fn calis() {
             oda_yonet,
             kisi_ses,
             gorselim,
+            #[cfg(target_os = "linux")]
+            webp_yap,
             kisi_gorsel,
             sohbet,
             mesaj_gonder,
@@ -2003,12 +2044,35 @@ pub fn calis() {
             efektler,
             ses_efekti,
             ses_canli,
-            dm::dm_oku,
-            dm::dm_yaz,
-            dm::dm_okundu,
-            dm::dm_sil,
-            dm::hat_kisi_kaydet,
-            dm::hat_kisi_sil,
+            yazisma::yazisma_oku,
+            yazisma::yazisma_yaz,
+            yazisma::yazisma_cikartma,
+            yazisma::yazisma_cikartmam,
+            yazisma::yazisma_tepki,
+            yazisma::yazisma_gorunen,
+            yazisma::yazisma_sil,
+            yazisma::ekip_sessiz,
+            yazisma::cikartma_bayt,
+            yazisma::cikartma_cal,
+            yazisma::cikartmalarim,
+            yazisma::cikartma_yap,
+            #[cfg(target_os = "linux")]
+            yazisma::cikartma_video,
+            #[cfg(target_os = "linux")]
+            yazisma::cikartma_kareler,
+            #[cfg(target_os = "linux")]
+            yazisma::cikartma_video_birak,
+            yazisma::cikartma_al,
+            yazisma::cikartma_sil,
+            yazisma::sesli_basla,
+            yazisma::sesli_kayit,
+            yazisma::sesli_bitir,
+            yazisma::sesli_gonder,
+            yazisma::sesli_cal,
+            yazisma::sesli_kumanda,
+            yazisma::sesli_durum,
+            yazisma::hat_kisi_kaydet,
+            yazisma::hat_kisi_sil,
             aises::ai_sesler,
             aises::ai_ekle,
             aises::ai_sil,
@@ -2051,6 +2115,8 @@ pub fn calis() {
             kamera::kamera_durum,
             kamera::kamera_kare,
             kamera::kamera_anahtar,
+            kamera::kamera_iste,
+            kamera::kamera_yetmiyor,
             kamera::kamera_gizli,
             kamera::kamera_kapat,
             anlik::kisayol_ayarla,
@@ -2108,6 +2174,8 @@ pub fn calis() {
             android::android_durum,
             #[cfg(target_os = "android")]
             android::android_gorusme,
+            #[cfg(target_os = "android")]
+            android::android_yazisma,
             #[cfg(target_os = "android")]
             android::android_arka,
             #[cfg(target_os = "android")]

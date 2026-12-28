@@ -22,6 +22,7 @@ use crate::stun;
 use crate::yanki;
 use crate::ai::{AiDurum, AiGosterge, AiSes, AiStream};
 use crate::voice::{VoiceChanger, VoiceSettings};
+use crate::sesli::{Kaydedici, Sesli};
 use crate::yonet::Yonet;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::HeapRb;
@@ -104,6 +105,8 @@ pub struct Config {
     pub loss_pct: u8,
     /// Yankı testi: kendi paketlerimizi kabul et
     pub echo_test: bool,
+    /// Hoparlör hiç açılmaz (görüşme dışında sesli mesaj kaydı)
+    pub yalniz_mikrofon: bool,
     /// Ses değiştirici efekti (görüşme sırasında `Engine::set_voice` ile değiştirilebilir)
     pub voice: VoiceSettings,
     /// Yapay zekâ sesi: seçiliyse `voice` yerine kullanılır (`Engine::set_ai`)
@@ -139,6 +142,7 @@ impl Default for Config {
             output_device: None,
             loss_pct: 0,
             echo_test: false,
+            yalniz_mikrofon: false,
             voice: VoiceSettings::default(),
             ai: None,
             virtual_io: None,
@@ -441,6 +445,7 @@ struct Shared {
     /// Şifre doğrulandığı için kimliği bilinmeyenlerden de paket kabul edilir
     room_mode: bool,
     echo_test: bool,
+    yalniz_mikrofon: bool,
     /// Ghost: ses paketleri hep aynı boyda ve aralıkta olmalı; yedek kopya hiç kesilmez, rapor da yollanmaz
     ghost: bool,
     /// Test: uzun sessizliği anlamayan eski sürüm gibi davran
@@ -498,6 +503,10 @@ struct Shared {
     hop_acilis: AtomicU32,
     /// Test: yavaş hat benzetimi
     shaper: Option<Arc<Shaper>>,
+    /// Kaydedilen sesli mesaj
+    kayit: Mutex<Option<Kaydedici>>,
+    /// Kayıt sürüyor: mikrofon görüşmeye değil, kayda gider
+    kayitta: AtomicBool,
     voice: Mutex<VoiceSettings>,
     voice_dirty: AtomicBool,
     ai: Mutex<Option<AiSes>>,
@@ -622,6 +631,9 @@ impl Shared {
     }
 
     fn uyusun(&self, cihaz: usize, uyusun: bool) {
+        if cihaz == HOP && self.yalniz_mikrofon {
+            return;
+        }
         if self.uyusun[cihaz].swap(uyusun, Ordering::SeqCst) != uyusun {
             self.cihaz_uyandir();
         }
@@ -646,6 +658,7 @@ impl Shared {
     /// tuşları) Android birkaç saniyede kaldırır.
     fn uyku_denetimi(&self, peers: &[Peer], now: u64) {
         let mik = self.muted.load(Ordering::Relaxed)
+            && !self.kayitta.load(Ordering::Relaxed)
             && now.saturating_sub(self.muted_an.load(Ordering::Relaxed)) >= MIK_UYKU_MS
             && self.susulabilir(now)
             // Eski sürüm kullanan biri kesintisiz akış bekler (yeni gelenin sürümü birkaç saniyede anlaşılır).
@@ -1453,8 +1466,9 @@ impl Engine {
             yonet: cfg.yonet.clone(),
             ses_an: AtomicU64::new(0),
             goruntu_an: AtomicU64::new(0),
-            uyusun: Default::default(),
-            uyuyor: Default::default(),
+            yalniz_mikrofon: cfg.yalniz_mikrofon,
+            uyusun: [AtomicBool::new(false), AtomicBool::new(cfg.yalniz_mikrofon)],
+            uyuyor: [AtomicBool::new(false), AtomicBool::new(cfg.yalniz_mikrofon)],
             cihaz_is: Default::default(),
             running: AtomicBool::new(true),
             biri_geldi: AtomicBool::new(false),
@@ -1470,6 +1484,8 @@ impl Engine {
             speaker_now: AtomicU32::new(0f32.to_bits()),
             underruns_base: audio::UNDERRUNS.load(Ordering::Relaxed),
             events,
+            kayit: Mutex::new(None),
+            kayitta: AtomicBool::new(false),
             voice: Mutex::new(cfg.voice),
             voice_dirty: AtomicBool::new(false),
             ai: Mutex::new(cfg.ai.clone()),
@@ -1539,7 +1555,7 @@ impl Engine {
             let es = aec.then(|| yanki::Esitleyici::new(ref_cons, hd_cons, devices.output_rate, md_cons, rate));
             handles.push(spawn_named("mokoko-mikrofon", move || capture_loop(s, in_cons, mik_zil, rate, enc, dn, ag, es)));
         }
-        {
+        if !cfg.yalniz_mikrofon {
             let s = shared.clone();
             let rate = devices.output_rate;
             handles.push(spawn_named("mokoko-hoparlor", move || playout_loop(s, out_prod, hop_zil, rate)));
@@ -1733,6 +1749,28 @@ impl Engine {
     pub fn muted(&self) -> bool {
         self.shared.muted.load(Ordering::Relaxed)
     }
+
+    // ── Sesli mesaj ─────────────────────────────────────────────────────────
+
+    /// Sesli mesaj kaydına başlar. Kayıt sürdükçe görüşmedekiler bizi duymaz.
+    pub fn kayit_basla(&self) -> Result<(), String> {
+        let s = &self.shared;
+        *s.kayit.lock().unwrap() = Some(Kaydedici::new()?);
+        s.kayitta.store(true, Ordering::Relaxed);
+        s.uyusun(MIK, false);
+        Ok(())
+    }
+    /// Kaydın süresi (ms) ve ses düzeyi
+    pub fn kayit_durum(&self) -> Option<(u32, f32)> {
+        self.shared.kayit.lock().unwrap().as_ref().map(|k| (k.ms(), k.seviye()))
+    }
+    /// Kaydı bitirir (`None`: çok kısa ya da kayıt yok).
+    pub fn kayit_bitir(&self) -> Option<Sesli> {
+        let k = self.shared.kayit.lock().unwrap().take();
+        self.shared.kayitta.store(false, Ordering::Relaxed);
+        k?.bitir()
+    }
+
     pub fn set_volume(&self, v: f32) {
         store_f32(&self.shared.volume, v.clamp(0.0, 8.0));
     }
@@ -1980,14 +2018,17 @@ fn device_loop(
     };
     let opened = (|| {
         let (is, ir, iname) = audio::israrla(|| giris(inp.as_deref()))?;
+        if s.yalniz_mikrofon {
+            return Ok((is, None, DeviceInfo { input_name: iname, input_rate: ir, output_name: String::new(), output_rate: SAMPLE_RATE }));
+        }
         let (os, or, oname) = audio::israrla(|| cikis(outp.as_deref()))?;
-        Ok((is, os, DeviceInfo { input_name: iname, input_rate: ir, output_name: oname, output_rate: or }))
+        Ok((is, Some(os), DeviceInfo { input_name: iname, input_rate: ir, output_name: oname, output_rate: or }))
     })();
     let (mut inp, mut outp) = (inp, outp);
     match opened {
         Ok((is, os, info)) => {
             let _ = tx.send(Ok(info));
-            let (mut is, mut os) = (Some(is), Some(os));
+            let (mut is, mut os) = (Some(is), os);
             let mut dene = Instant::now();
             loop {
                 // İş çıkınca uyandırılır: başka cihaz seçildi, cihaz koptu, uyuyacak ya da uyanacak, görüşme bitti.
@@ -2039,7 +2080,7 @@ fn device_loop(
                         }
                     }
                 }
-                if let Some(ad) = yeni_c {
+                if let Some(ad) = yeni_c.filter(|_| !s.yalniz_mikrofon) {
                     drop(os.take());
                     match cikis(ad.as_deref()) {
                         Ok((x, _, adi)) => {
@@ -2230,7 +2271,8 @@ fn capture_loop(
                 }
             }
 
-            if s.muted.load(Ordering::Relaxed) || s.oda_sustur.load(Ordering::Relaxed) {
+            let kayitta = s.kayitta.load(Ordering::Relaxed);
+            if !kayitta && (s.muted.load(Ordering::Relaxed) || s.oda_sustur.load(Ordering::Relaxed)) {
                 frame.fill(0.0);
                 // Efektin iç durumu (yankı kuyrukları vb.) sessizlikle ilerlesin ama hiçbir şey sızmasın.
                 if let Some(a) = ai.as_mut() {
@@ -2273,6 +2315,13 @@ fn capture_loop(
                 }
             }
             store_f32(&s.mic_now, rms(&frame));
+            if kayitta {
+                // Yapay zekâ sesi yüklenirken sessizlik verir: kayıt o hazır olunca başlar.
+                if let Some(k) = s.kayit.lock().unwrap().as_mut().filter(|_| s.ai_gosterge.durum() != AiDurum::Yukleniyor) {
+                    k.ekle(&frame);
+                }
+                frame.fill(0.0);
+            }
 
             sessiz = if crate::codec::sessiz(&frame) { sessiz.saturating_add(1) } else { 0 };
             if sessiz == 0 {
@@ -2544,6 +2593,7 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, zil: Arc<audio
             } else {
                 let [sol, sag] = &mut mix;
                 crate::cue::mix_into(sol, sag, target_vol.min(1.0));
+                crate::sesli::karistir(sol, sag, target_vol.min(1.0));
             }
             for x in mix.iter_mut().flatten() {
                 *x = agc::soft_limit(*x);

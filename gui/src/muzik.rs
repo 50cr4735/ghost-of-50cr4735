@@ -309,9 +309,8 @@ fn baslat() {
     });
 }
 
-/// Telefonda görüşme başlarken ses yolu değişir; o anda çalan müzik cızırdıyor, bağlantı sesine karışıyordu. Bu yüzden
-/// önce müzik söner ve hoparlörü bırakır; `false`: görüşme bitti ya da başlayamadı, kaldığı yerden döner.
-#[cfg(target_os = "android")]
+/// Müzik söner ve hoparlörü bırakır; `false`: kaldığı yerden döner. Sesli mesaj kaydedilirken ve dinlenirken; telefonda
+/// görüşme başlarken de (ses yolu değişir, o anda çalan müzik cızırdıyor, bağlantı sesine karışıyordu).
 pub fn sus(evet: bool) {
     let basla = {
         let mut d = DURUM.lock().unwrap();
@@ -324,7 +323,6 @@ pub fn sus(evet: bool) {
 }
 
 /// Susturulan müziğin akışı kapanana dek bekler.
-#[cfg(target_os = "android")]
 pub fn sustu() {
     let son = Instant::now() + Duration::from_millis(600);
     while AKIS.load(Ordering::SeqCst) > 0 && Instant::now() < son {

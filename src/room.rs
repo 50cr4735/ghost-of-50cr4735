@@ -41,6 +41,9 @@ struct Ann {
     /// Kurulan oda: kuranın imzaladığı durum
     #[serde(default, skip_serializing_if = "Option::is_none")]
     kur: Option<String>,
+    /// Kurulan oda: katılanın kimin odasında olduğu
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    oda: Option<String>,
 }
 
 fn unhex_hepsi(s: &str) -> Option<Vec<u8>> {
@@ -138,7 +141,7 @@ impl Room {
                 if let Some(y) = &yonet {
                     let kapi = a.kur.as_deref().and_then(unhex_hepsi).is_some_and(|b| y.geldi(&b, true));
                     if let Some(dh) = a.dh.as_deref().and_then(unhex::<32>) {
-                        y.girebilir(id, Some(&dh)); // odayı biz kurduysak içeri alınır
+                        y.duyurdu(id, &dh, a.kur.is_some(), a.oda.as_deref().and_then(unhex));
                     }
                     st.pending.insert(id, (a.ad, addrs));
                     if let Some(e) = &st.engine {
@@ -216,7 +219,7 @@ impl Room {
         let announcer = {
             let (signal, running, acele, sub, engine, yonet) = (signal.clone(), running.clone(), acele.clone(), my_sub.clone(), engine.clone(), yonet.clone());
             let dh = yonet.as_ref().and_then(|_| engine.dh_pub()).map(|k| hex(&k));
-            let ann = Ann { v: 1, id: my_sub.clone(), ad: name, adres: vec![], zaman: 0, cikti: false, dh, kur: None };
+            let ann = Ann { v: 1, id: my_sub.clone(), ad: name, adres: vec![], zaman: 0, cikti: false, dh, kur: None, oda: None };
             let ilk = p.public;
             thread::Builder::new()
                 .name("mokoko-duyuru".into())
@@ -232,6 +235,7 @@ impl Room {
                         let mut a = ann.clone();
                         a.zaman = unix_ms();
                         a.kur = durum();
+                        a.oda = yonet.as_ref().and_then(|y| y.odam()).map(|o| hex(&o));
                         // Adresler her seferinde yeniden bakılır: ağ değişince (Wi-Fi ↔ mobil veri) yenileri duyurulur.
                         let yerel = engine::local_ip().map(|ip| SocketAddr::new(ip, local_port));
                         let kendi = SocketAddr::from(([127, 0, 0, 1], local_port));

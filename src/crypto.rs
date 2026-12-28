@@ -80,6 +80,9 @@ pub struct EkipKeys {
     /// MQTT konusu
     pub konu: String,
     pub mesaj: [u8; 32],
+    /// Ortak sohbetin konusu ve anahtarı
+    pub sohbet: String,
+    pub sohbet_anahtar: [u8; 32],
     /// Ekibin görüşme odası
     pub oda: RoomKeys,
 }
@@ -90,6 +93,8 @@ pub fn ekip_keys(k: &[u8; 32]) -> EkipKeys {
         id: sub_key(k, "ekip-kimlik")[..8].try_into().unwrap(),
         konu: format!("g50/e1/{}", konu("ekip-konu")),
         mesaj: sub_key(k, "ekip-mesaj"),
+        sohbet: format!("g50/e2/{}", konu("ekip-sohbet-konu")),
+        sohbet_anahtar: sub_key(k, "ekip-sohbet"),
         oda: RoomKeys {
             audio: sub_key(k, "ekip-oda-ses"),
             signal: sub_key(k, "ekip-oda-sinyal"),

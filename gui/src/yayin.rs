@@ -130,6 +130,13 @@ impl Alici {
             Alici::Ben(o) => o.anahtar_iste(),
         }
     }
+    /// Kamera: görüntünün gösterildiği kutu bu ölçüyü istiyor
+    pub(crate) fn iste(&self, i: mokoko::video::transport::Istek) {
+        match self {
+            Alici::Ag(r) => r.iste(i),
+            Alici::Ben(o) => o.onizleme_iste(i),
+        }
+    }
     /// İzleme penceresi gizlendi (simge durumunda, başka pencerelerin arkasında) ya da yeniden göründü
     pub(crate) fn gizli(&self, gizli: bool) {
         match self {

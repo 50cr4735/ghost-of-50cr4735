@@ -15,7 +15,7 @@ use mokoko::gecmis::Gecmis;
 use mokoko::kasa::{self, hex, unhex, Dosya, Hata};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -82,6 +82,22 @@ struct Icerik {
     /// Sohbet geçmişinin anahtarı (hex)
     #[serde(default)]
     gecmis_anahtar: String,
+    #[serde(default)]
+    saklilar: Vec<Sakli>,
+}
+
+/// Geçmişten bağımsız saklanan içerik: kullanıcının çıkartması ya da ulaşmayı bekleyen sesli mesaj, çıkartma.
+/// Kopyası geçmiş klasöründedir (aynı anahtarla şifreli).
+#[derive(Serialize, Deserialize, Clone)]
+struct Sakli {
+    /// İçeriğin özeti (hex)
+    ozet: String,
+    kopya: String,
+    /// Kullanıcının çıkartmaları arasında
+    #[serde(default)]
+    cikartma: bool,
+    #[serde(default)]
+    sesli: bool,
 }
 
 struct Ic {
@@ -331,7 +347,6 @@ pub fn baslat(kimlik: &str) -> String {
     }
     let anahtar = unhex::<32>(&icerik.gecmis_anahtar).unwrap_or_else(mokoko::keyring::random_bytes::<32>);
     icerik.gecmis_anahtar = hex(&anahtar);
-    let gun = icerik.gecmis.gun;
     let js = ayar_betigi(&icerik, yeni);
     let _ = VERI.set(Veri {
         gecmis: Gecmis::new(dir.join(GECMIS), anahtar),
@@ -346,7 +361,7 @@ pub fn baslat(kimlik: &str) -> String {
         let _ = kasa::karala_sil(&eski, u64::MAX);
     }
     std::thread::spawn(kaydedici);
-    std::thread::spawn(move || buda(gun));
+    std::thread::spawn(buda);
     js
 }
 
@@ -379,11 +394,92 @@ fn yaz(i: &mut Ic) -> Result<(), String> {
     Ok(())
 }
 
-fn buda(gun: u32) {
-    if gun > 0 {
-        let simdi = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-        gecmis().buda(simdi.saturating_sub(gun as u64 * 86_400_000));
+/// Bundan (ms) eski mesajlar saklanmaz (`None`: süresiz)
+pub fn gecmis_tabani() -> Option<u64> {
+    let gun = gecmis_ayar_al().gun;
+    let simdi = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    (gun > 0).then(|| simdi.saturating_sub(gun as u64 * 86_400_000))
+}
+
+fn buda() {
+    if let Some(t) = gecmis_tabani() {
+        gecmis().buda(t);
     }
+}
+
+// ── Çıkartmalar ve gönderilmeyi bekleyen içerikler ───────────────────────────
+
+const CIKARTMA_EN_COK: usize = 300;
+
+/// `id`: özetin ilk 16 hanesi
+pub fn sakli_oku(id: &str) -> Option<Vec<u8>> {
+    let kopya = ic().icerik.saklilar.iter().find(|s| s.ozet.get(..16) == Some(id))?.kopya.clone();
+    let mut b = Vec::new();
+    gecmis().dosya_oku(&kopya, &mut b).ok().map(|_| b)
+}
+
+/// İçeriği saklar. `cikartma`: kullanıcının çıkartması olsun (sesli mi)
+pub fn sakli_koy(ozet: &str, veri: &[u8], cikartma: Option<bool>) -> Result<(), String> {
+    let var = |i: &Icerik| i.saklilar.iter().position(|s| s.ozet == ozet);
+    let kopya = {
+        let i = ic();
+        if cikartma.is_some() && i.icerik.saklilar.iter().filter(|s| s.cikartma).count() >= CIKARTMA_EN_COK {
+            return Err("Çok fazla çıkartman var; önce birkaçını sil.".into());
+        }
+        var(&i.icerik).is_none()
+    }
+    .then(|| gecmis().koy(veri).map_err(|e| format!("Dosya kaydedilemedi: {e}")))
+    .transpose()?;
+    let mut i = ic();
+    let mut s = match var(&i.icerik) {
+        Some(n) => {
+            if let Some(k) = kopya {
+                gecmis().birak(&k); // bu arada başkası koymuş
+            }
+            if cikartma.is_none() {
+                return Ok(());
+            }
+            i.icerik.saklilar.remove(n)
+        }
+        None => Sakli { ozet: ozet.into(), kopya: kopya.unwrap_or_default(), cikartma: false, sesli: false },
+    };
+    if let Some(sesli) = cikartma {
+        (s.cikartma, s.sesli) = (true, sesli);
+    }
+    i.icerik.saklilar.push(s);
+    i.kirli = true;
+    yaz(&mut i)
+}
+
+/// Artık kimsenin beklemediği, çıkartma da olmayan içerikleri siler.
+pub fn sakli_temizle(bekleyen: &[String]) {
+    let mut i = ic();
+    let (kalan, giden) = std::mem::take(&mut i.icerik.saklilar).into_iter().partition(|s| s.cikartma || bekleyen.contains(&s.ozet));
+    i.icerik.saklilar = kalan;
+    if giden.is_empty() {
+        return;
+    }
+    i.kirli = true;
+    veri().cv.notify_all();
+    drop(i);
+    giden.iter().for_each(|s: &Sakli| gecmis().birak(&s.kopya));
+}
+
+/// Kullanıcının çıkartmaları (kimliği, sesli mi), en son eklenen başta
+pub fn cikartmalar() -> Vec<(String, bool)> {
+    ic().icerik.saklilar.iter().rev().filter(|s| s.cikartma).map(|s| (s.ozet[..16].to_string(), s.sesli)).collect()
+}
+
+pub fn cikartma_birak(id: &str, bekleyen: &[String]) {
+    if let Some(s) = ic().icerik.saklilar.iter_mut().find(|s| s.ozet.get(..16) == Some(id)) {
+        s.cikartma = false;
+    }
+    sakli_temizle(bekleyen);
+}
+
+/// Geçmiş silinirken kalacak kopyalar
+pub fn korunan() -> HashSet<String> {
+    ic().icerik.saklilar.iter().map(|s| s.kopya.clone()).collect()
 }
 
 pub fn ekip_al() -> ekip::Dosya {
@@ -458,20 +554,24 @@ pub struct VeriDurum {
 pub async fn veri_durum() -> Result<VeriDurum, String> {
     blocking(|| {
         let v = veri();
-        Ok(VeriDurum { yol: v.dir.join(DOSYA).to_string_lossy().into(), uyari: v.uyari, gecmis: gecmis_ayar_al(), gecmis_boyut: v.gecmis.boyut() })
+        let sakli: u64 = korunan().iter().map(|k| v.gecmis.dosya_boyu(k)).sum();
+        Ok(VeriDurum { yol: v.dir.join(DOSYA).to_string_lossy().into(), uyari: v.uyari, gecmis: gecmis_ayar_al(), gecmis_boyut: v.gecmis.boyut().saturating_sub(sakli) })
     })
     .await
 }
 
 #[tauri::command]
-pub async fn gecmis_ayar(ayar: GecmisAyar) -> Result<(), String> {
+pub async fn gecmis_ayar(app: AppHandle, ayar: GecmisAyar) -> Result<(), String> {
     blocking(move || {
         let mut i = ic();
         i.icerik.gecmis = ayar;
         i.kirli = true;
         yaz(&mut i)?;
         drop(i);
-        buda(ayar.gun);
+        buda();
+        if let Ok(e) = ekip::ekip_tut(&app) {
+            crate::yazisma::budandi(&e);
+        }
         Ok(())
     })
     .await
@@ -513,7 +613,9 @@ fn disa_aktar(hedef: &Path, parola: &str, sohbet: bool) -> Result<(), String> {
     }
     let mut icerik = ic().icerik.clone();
     if !sohbet {
-        icerik.gecmis_anahtar.clear(); // sohbet yedekte yoksa anahtarı da girmez
+        // Sohbet ve çıkartmalar yedekte yoksa anahtarı da girmez.
+        icerik.gecmis_anahtar.clear();
+        icerik.saklilar.clear();
     }
     let icerik = serde_json::to_vec(&icerik).map_err(|e| e.to_string())?;
     kasa::disa_aktar(hedef, parola, &icerik, &if sohbet { v.gecmis.dosyalar() } else { vec![] })
@@ -558,8 +660,9 @@ fn ice_aktar(yol: &Path, parola: &str) -> Result<(), String> {
         let mut yeni: Icerik = serde_json::from_slice(&json).map_err(|_| "Bu yedek okunamadı (GOS'un daha yeni bir sürümüyle oluşturulmuş olabilir)".to_string())?;
         let mut i = ic();
         if !sohbet || unhex::<32>(&yeni.gecmis_anahtar).is_none() {
-            // Yedekte sohbet yok: buradaki geçmiş ve anahtarı kalır.
+            // Yedekte sohbet yok: buradaki geçmiş, çıkartmalar ve anahtarı kalır.
             yeni.gecmis_anahtar = i.icerik.gecmis_anahtar.clone();
+            yeni.saklilar = i.icerik.saklilar.clone();
         }
         let mut d = i.dosya.take().ok_or("Bilgilerin kaydedilemiyor: veri dosyası açılamadı")?;
         let yazildi = serde_json::to_vec(&yeni).map_err(|e| e.to_string()).and_then(|b| d.yaz(&b).map_err(|e| e.to_string()));
@@ -573,7 +676,7 @@ fn ice_aktar(yol: &Path, parola: &str) -> Result<(), String> {
     if sonuc.is_err() {
         let _ = std::fs::remove_dir_all(&gelen);
     } else if sohbet {
-        let _ = v.gecmis.temizle(false);
+        let _ = v.gecmis.temizle(false, &HashSet::new());
         let hedef = v.dir.join(GECMIS);
         kasa::klasoru_karala(&hedef, 4096);
         std::fs::rename(&gelen, &hedef).map_err(|e| format!("Sohbet geçmişi yerine konamadı: {e}"))?;
@@ -643,7 +746,7 @@ fn yok_et(modeller: bool) -> usize {
         kalan += d.yok_et().is_err() as usize;
     }
     drop(i);
-    kalan += v.gecmis.temizle(false).is_err() as usize;
+    kalan += v.gecmis.temizle(false, &HashSet::new()).is_err() as usize;
     kalan + dosyalari_sil(&v.dir, &v.yerel, modeller)
 }
 
@@ -830,13 +933,33 @@ mod tests {
 
         let k = mokoko::gecmis::Konusma { tur: "oda".into(), ad: "x".into() };
         let id = gecmis().kimlik("oda", "x");
-        let satir = |m: &str| mokoko::gecmis::Satir { kimden: "0".into(), ad: "a".into(), benim: true, zaman: 5, metin: Some(m.into()), dosya: None, kopya: None };
+        let satir = |m: &str| mokoko::gecmis::Satir { metin: Some(m.into()), ..mokoko::gecmis::Satir::yeni("0", "a", true, 5) };
         gecmis().mesaj(&id, &k, satir("ilk")).unwrap();
+
+        // Çıkartmalar ve gönderilmeyi bekleyenler: geçmiş silinince kalırlar
+        let ozet = |c: &str| c.repeat(64);
+        sakli_koy(&ozet("a"), b"cikartma", Some(true)).unwrap();
+        sakli_koy(&ozet("b"), b"bekleyen", None).unwrap();
+        sakli_koy(&ozet("c"), b"ikisi", None).unwrap();
+        sakli_koy(&ozet("c"), b"ikisi", Some(false)).unwrap();
+        let kisa = |c: &str| c.repeat(16);
+        assert_eq!(cikartmalar(), [(kisa("c"), false), (kisa("a"), true)]);
+        gecmis().temizle(true, &korunan()).unwrap();
+        assert_eq!((sakli_oku(&kisa("a")).unwrap(), sakli_oku(&kisa("b")).unwrap()), (b"cikartma".to_vec(), b"bekleyen".to_vec()));
+        sakli_temizle(&[ozet("b")]);
+        assert!(sakli_oku(&kisa("b")).is_some());
+        sakli_temizle(&[]);
+        assert!(sakli_oku(&kisa("b")).is_none() && korunan().len() == 2);
+        cikartma_birak(&kisa("c"), &[ozet("c")]);
+        assert_eq!((cikartmalar().len(), sakli_oku(&kisa("c")).is_some()), (1, true), "hâlâ gönderiliyor");
+        sakli_temizle(&[]);
+        assert_eq!(korunan().len(), 1);
         let yedek = kok.join("yedek.gos");
         assert!(disa_aktar(&yerel.join(DOSYA), "parola-123", true).is_err(), "kendi dosyasının üstüne yazmamalı");
         disa_aktar(&yedek, "parola-123", true).unwrap();
         veri_yaz("oda".into(), "baska".into()).unwrap();
         gecmis().mesaj(&id, &k, satir("sonraki")).unwrap();
+        sakli_koy(&ozet("d"), b"sonradan", Some(false)).unwrap();
         assert!(ice_aktar(&yedek, "yanlis-parola").is_err());
         assert_eq!(gecmis().oku(&id).unwrap().1.len(), 2, "yanlış parola hiçbir şeyi değiştirmez");
         ice_aktar(&yedek, "parola-123").unwrap();
@@ -846,6 +969,10 @@ mod tests {
         let a = ac_ya_da_kur(&yerel).unwrap();
         assert!(!a.yeni);
         assert_eq!(a.icerik.ayarlar["oda"], "gizli-oda");
+        assert_eq!(a.icerik.saklilar.len(), 1);
+        let mut b = vec![];
+        gecmis().dosya_oku(&a.icerik.saklilar[0].kopya, &mut b).unwrap();
+        assert_eq!(b, b"cikartma");
         assert_eq!(a.icerik.ekip.ad, "Ayla");
         assert_eq!(gecmis().oku(&id).unwrap().1.len(), 1);
         ic().dosya = Some(a.dosya);

@@ -58,8 +58,8 @@ fn doku(gpu: &Gpu, px: &[u8], w: u32, h: u32) -> ID3D11Texture2D {
     t.unwrap()
 }
 
-/// NV12 dokusunun parlaklık düzlemi
-fn parlaklik(gpu: &Gpu, t: &ID3D11Texture2D) -> Vec<u8> {
+/// NV12 dokusunun içeriği: parlaklık, ardından renkler
+pub(super) fn nv12_oku(gpu: &Gpu, t: &ID3D11Texture2D) -> Vec<u8> {
     unsafe {
         let mut d = D3D11_TEXTURE2D_DESC::default();
         t.GetDesc(&mut d);
@@ -73,13 +73,19 @@ fn parlaklik(gpu: &Gpu, t: &ID3D11Texture2D) -> Vec<u8> {
         gpu.context.CopyResource(&s, t);
         let mut m = D3D11_MAPPED_SUBRESOURCE::default();
         gpu.context.Map(&s, 0, D3D11_MAP_READ, 0, Some(&mut m)).unwrap();
-        let mut v = Vec::with_capacity(w * h);
-        for y in 0..h {
+        let mut v = Vec::with_capacity(w * h * 3 / 2);
+        for y in 0..h * 3 / 2 {
             v.extend_from_slice(std::slice::from_raw_parts((m.pData as *const u8).add(y * m.RowPitch as usize), w));
         }
         gpu.context.Unmap(&s, 0);
         v
     }
+}
+
+fn parlaklik(gpu: &Gpu, t: &ID3D11Texture2D) -> Vec<u8> {
+    let mut v = nv12_oku(gpu, t);
+    v.truncate(v.len() / 3 * 2);
+    v
 }
 
 fn psnr(a: &[u8], b: &[u8]) -> f64 {

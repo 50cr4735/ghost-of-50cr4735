@@ -65,8 +65,8 @@ pub fn start_input(_name: Option<&str>, giris: Uc<Giris>, koptu: Arc<Koptu>) -> 
         .map_err(hata)?
         .direction(AudioDirection::Input)
         .channel_count(1)
-        // Telefonun kendi yankı engellemesi devreye girsin: hoparlör mikrofona çok yakındır.
-        .input_preset(AudioInputPreset::VoiceCommunication)
+        // Görüşmede telefonun kendi yankı engellemesi devreye girsin: hoparlör mikrofona çok yakındır.
+        .input_preset(if GORUSME.load(Ordering::Relaxed) { AudioInputPreset::VoiceCommunication } else { AudioInputPreset::VoiceRecognition })
         .performance_mode(AudioPerformanceMode::LowLatency)
         .data_callback(Box::new(move |_, veri, n| {
             let simdi = Instant::now();

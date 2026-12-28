@@ -3,7 +3,7 @@
 //!
 //! Paketler (şifreli kanalın içinde, `[tür][gönderen]` başlığından sonra):
 //! - 22 BİLGİ    `[yayın:4][en:2][boy:2][fps:1][kbps:4][bayrak:1]`        her saniye herkese (bayrak b7 = bitti)
-//! - 23 İZLE     `[yayın:4][açık:1][bayrak:1]`                             izleyiciden her saniye (çözebildiği biçimler ve penceresinin gizli olduğu: `COZER_…`, `GIZLI`)
+//! - 23 İZLE     `[yayın:4][açık:1][bayrak:1][kısa kenar/8:1][fps:1]`     izleyiciden her saniye (çözebildiği biçimler ve penceresinin gizli olduğu: `COZER_…`, `GIZLI`; sonrası yalnızca kamerada: `Istek`)
 //! - 24 GÖRÜNTÜ  `[yayın:4][kare:4][parça:2][adet:2][bayrak:1][zaman:4][gönderim:4][veri]` (bayrak b0 = anahtar kare)
 //! - 25 EKSİK    `[yayın:4][n:1]{[kare:4][k:1][parça:2 × k]}`             k = 0: karenin tamamı
 //! - 26 BİLDİRİM `[yayın:4][alınan:4][kayıp:4][bayt:4][anahtar iste:1][kuyruk gecikmesi ms:2][süre ms:2]`
@@ -15,6 +15,7 @@
 //! başlayınca bit hızı düşürülür; böylece yükleme hattı dolmaz ve aynı hattan giden **ses** takılmaz.
 //! (16–20, bu biçimden önceki sürümün türleriydi; eski sürümlerle karışmasın diye kullanılmıyor.)
 
+use super::kamera::Olcu;
 use crate::engine::Net;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
@@ -23,7 +24,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// Bir görüntü kanalının paket türleri ve hız sınırları.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct Kanal {
     pub bilgi: u8,
     pub izle: u8,
@@ -33,9 +34,11 @@ pub struct Kanal {
     /// Yayın bu hızla (kbps) başlar, ağ elverdikçe en yüksek hıza çıkar; bundan aşağı inmez.
     pub bas_kbps: u32,
     pub en_az_kbps: u32,
+    /// Hat henüz hiç dolmamışken hız her adımda bu katına çıkar
+    ilk_artis: f64,
 }
-pub static EKRAN: Kanal = Kanal { bilgi: 22, izle: 23, goruntu: crate::engine::KIND_VIDEO_DATA, eksik: 25, bildirim: 26, bas_kbps: 8_000, en_az_kbps: 400 };
-pub static KAMERA: Kanal = Kanal { bilgi: 30, izle: 31, goruntu: crate::engine::KIND_KAMERA_DATA, eksik: 33, bildirim: 34, bas_kbps: 700, en_az_kbps: 120 };
+pub static EKRAN: Kanal = Kanal { bilgi: 22, izle: 23, goruntu: crate::engine::KIND_VIDEO_DATA, eksik: 25, bildirim: 26, bas_kbps: 8_000, en_az_kbps: 400, ilk_artis: 1.1 };
+pub static KAMERA: Kanal = Kanal { bilgi: 30, izle: 31, goruntu: crate::engine::KIND_KAMERA_DATA, eksik: 33, bildirim: 34, bas_kbps: 700, en_az_kbps: 120, ilk_artis: 1.2 };
 
 /// Parça başına görüntü verisi (UDP paketi ~1200 bayt kalsın).
 pub const FRAG: usize = 1120;
@@ -225,6 +228,33 @@ impl StreamInfo {
     }
 }
 
+/// İzleyicinin kameradan istediği görüntü: kutusu küçükse büyüğü boşuna gelmesin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Istek {
+    pub olcu: Olcu,
+    /// Cihazı daha büyüğünü çözüp göstermeye yetişemiyor: başkaları istese de aşılmaz
+    pub yetmiyor: bool,
+}
+
+impl Istek {
+    const HEPSI: Istek = Istek { olcu: Olcu::EN_BUYUK, yetmiyor: false };
+
+    fn yaz(self) -> [u8; 2] {
+        [(self.olcu.kisa / 8).min(255) as u8, self.olcu.fps.min(127) as u8 | (self.yetmiyor as u8) << 7]
+    }
+
+    fn oku(b: &[u8]) -> Option<Istek> {
+        let [kisa, fps, ..] = *b else { return None };
+        (kisa > 0 && fps & 127 > 0).then_some(Istek { olcu: Olcu { kisa: kisa as u32 * 8, fps: (fps & 127) as u32 }, yetmiyor: fps & 128 != 0 })
+    }
+
+    /// Tek görüntü herkese gider: isteklerin en büyüğü, yetişemeyenlerin sınırı aşılmadan.
+    fn birlestir(l: impl Iterator<Item = Istek> + Clone) -> Option<Olcu> {
+        let en_cok = l.clone().map(|i| i.olcu).reduce(|a, b| Olcu { kisa: a.kisa.max(b.kisa), fps: a.fps.max(b.fps) })?;
+        Some(l.filter(|i| i.yetmiyor).fold(en_cok, |o, i| o.ortak(i.olcu)))
+    }
+}
+
 fn be32(b: &[u8]) -> u32 {
     u32::from_be_bytes(b[..4].try_into().unwrap())
 }
@@ -242,6 +272,8 @@ struct Watcher {
     once: f64,
     /// İzleyiciye ulaşan veri hızı (kbps)
     recv_kbps: f64,
+    /// Kamera: istediği görüntü. 2.8.0'dan öncekiler bildirmez, yetişemediklerini de söyleyemez: `Olcu::ORTA`
+    istek: Istek,
 }
 
 impl Watcher {
@@ -284,6 +316,7 @@ pub(crate) struct OutState {
     ag_hizi: Option<u32>,
     /// Bilgi paketi sırası beklenmeden gitsin
     duyur: bool,
+    onizleme_istek: Istek,
 }
 
 /// Yolda bu kadar (ms) kuyruk sürüyorsa hat doluyor demektir
@@ -320,6 +353,7 @@ struct Olcum {
     /// Son düşürmeden ve artırmadan beri (ms)
     dus_ms: u128,
     art_ms: u128,
+    ilk_artis: f64,
 }
 
 impl Hiz {
@@ -388,7 +422,8 @@ impl Hiz {
             if o.dus_ms > 1500 && o.uretilen > cur * 0.5 {
                 self.dusus = 0;
                 let dolmak_uzere = self.dar_hat(now) && cur > self.iyi * 0.85;
-                return cur * if dolmak_uzere { if o.qd < 20.0 { 1.02 } else { 1.0 } } else if o.qd < 20.0 { 1.10 } else { 1.04 };
+                let hizli = if self.iyi == 0.0 { o.ilk_artis } else { 1.10 };
+                return cur * if dolmak_uzere { if o.qd < 20.0 { 1.02 } else { 1.0 } } else if o.qd < 20.0 { hizli } else { 1.04 };
             }
         }
         cur
@@ -457,6 +492,7 @@ impl StreamOut {
                 produced: 0,
                 ag_hizi: None,
                 duyur: false,
+                onizleme_istek: Istek::HEPSI,
             }),
             onizleme: Mutex::new(None),
             onizleniyor: AtomicBool::new(false),
@@ -552,6 +588,18 @@ impl StreamOut {
     /// Şu an izleyenlerin kimlikleri.
     pub fn watcher_ids(&self) -> Vec<u64> {
         self.inner.st.lock().unwrap().watchers.keys().copied().collect()
+    }
+
+    /// Kamera: görüntüyü görenlerin istediği en büyük ölçü; kimse görmüyorsa kendi önizlememizinki
+    pub fn istenen(&self) -> Olcu {
+        let st = self.inner.st.lock().unwrap();
+        let goren = st.watchers.values().filter(|w| w.goruyor()).map(|w| w.istek);
+        Istek::birlestir(goren).unwrap_or(st.onizleme_istek.olcu)
+    }
+
+    /// Kendi önizlememizin kutusu değişti.
+    pub fn onizleme_iste(&self, i: Istek) {
+        self.inner.st.lock().unwrap().onizleme_istek = i;
     }
 
     /// En yüksek hız değişti (kamerada izleyici sayısına göre). Hedef üstündeyse hemen iner.
@@ -704,17 +752,18 @@ impl OutInner {
         }
         let now = Instant::now();
         let cozer = b.get(5).copied().unwrap_or(0);
+        let istek = b.get(6..).and_then(Istek::oku).unwrap_or(Istek { olcu: Olcu::ORTA, yetmiyor: false });
         if b[4] == 0 {
             st.watchers.remove(&from);
         } else if let Some(w) = st.watchers.get_mut(&from) {
             w.last = now;
             let gizliydi = !w.goruyor();
-            w.cozer = cozer;
+            (w.cozer, w.istek) = (cozer, istek);
             if gizliydi && w.goruyor() {
                 self.key_wanted.store(true, Ordering::Release);
             }
         } else {
-            st.watchers.insert(from, Watcher { last: now, loss: 0.0, fb_at: now - Duration::from_secs(10), cozer, qdelay: 0.0, once: 0.0, recv_kbps: 0.0 });
+            st.watchers.insert(from, Watcher { last: now, loss: 0.0, fb_at: now - Duration::from_secs(10), cozer, qdelay: 0.0, once: 0.0, recv_kbps: 0.0, istek });
             self.key_wanted.store(true, Ordering::Release); // yeni izleyici anahtar kareyle başlasın
             if let Some(k) = st.ag_hizi.take() {
                 self.target_kbps.store(k, Ordering::Relaxed);
@@ -875,6 +924,7 @@ impl OutInner {
                             uretilen: produced_kbps,
                             dus_ms: (now - st.last_rate_change).as_millis(),
                             art_ms: (now - st.last_inc).as_millis(),
+                            ilk_artis: self.kanal.ilk_artis,
                         };
                         let next = st.hiz.yeni(cur, &o, now);
                         if next < cur {
@@ -1025,6 +1075,8 @@ pub(crate) struct InInner {
     cozer: AtomicU8,
     /// İzleme penceresi görünmüyor: görüntü alınmaz
     gizli: AtomicBool,
+    /// Kamera: istediğimiz görüntü
+    istek: Mutex<Istek>,
     /// Denetim döngüsünü (`run`) uyandırır: uzun aradan sonra ya da arada boşluk bırakarak paket geldi, pencere göründü,
     /// izleme bitti
     uyan: Condvar,
@@ -1073,6 +1125,7 @@ impl StreamIn {
             start: Instant::now(),
             cozer: AtomicU8::new(cozer.bayrak()),
             gizli: AtomicBool::new(false),
+            istek: Mutex::new(Istek::HEPSI),
             uyan: Condvar::new(),
         });
         let i = inner.clone();
@@ -1126,6 +1179,13 @@ impl StreamIn {
         i.izle();
         if !gizli {
             self.request_key();
+        }
+    }
+
+    /// Kamera: görüntünün gösterildiği kutunun boyu ya da cihazın yetişebildiği değişti.
+    pub fn iste(&self, istek: Istek) {
+        if std::mem::replace(&mut *self.inner.istek.lock().unwrap(), istek) != istek {
+            self.inner.izle();
         }
     }
 
@@ -1377,6 +1437,9 @@ impl InInner {
             let mut b = s.to_be_bytes().to_vec();
             b.push(1);
             b.push(self.cozer.load(Ordering::Relaxed) | if self.gizli.load(Ordering::Relaxed) { GIZLI } else { 0 });
+            if *self.kanal == KAMERA {
+                b.extend(self.istek.lock().unwrap().yaz());
+            }
             self.net.send(self.from, self.kanal.izle, &b);
         }
     }

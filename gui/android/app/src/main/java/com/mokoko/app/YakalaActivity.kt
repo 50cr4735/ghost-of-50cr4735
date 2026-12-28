@@ -45,10 +45,12 @@ class YakalaActivity : Activity() {
     }
 
     private fun cek(i: Intent?) = Thread {
-        val f = File(cacheDir, "Ghost50cr4735/gonderilen/${System.currentTimeMillis()}.jpg")
+        val ayar = Kopru.goruntuAyari()
+        val kalite = ayar and 0xff
+        val f = File(cacheDir, "Ghost50cr4735/gonderilen/${System.currentTimeMillis()}.${if (kalite == 0) "png" else "jpg"}")
         val y = org.json.JSONObject().put("yol", f.path)
         try {
-            Ekran.goruntu(i, 800, f) // bildirim paneli ya da soru kapansın
+            Ekran.goruntu(i, 800, f, ayar shr 8, kalite) // bildirim paneli ya da soru kapansın
         } catch (e: Throwable) {
             y.put("hata", e.message ?: "$e")
         }

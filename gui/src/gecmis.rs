@@ -1,5 +1,6 @@
 //! Sohbet geçmişi, uygulama tarafı: görüşme sürerken yazma ve arayüz komutları. Ghost'ta hiç kullanılmaz.
 
+use crate::yazisma::Goster;
 use crate::{blocking, veri, AppState};
 use mokoko::chat::{Chat, Olan};
 use mokoko::gecmis::{Konusma, Ozet, Satir};
@@ -36,12 +37,14 @@ pub fn basla(c: &Chat, tur: &str, ad: &str, gizli: &str) -> Option<Kayitci> {
                 }
                 let sonuc = match o {
                     Olan::Mesaj(m, yol) => g.mesaj(&id2, &k, Satir::from(&m)).and_then(|_| match (&m.dosya, yol) {
-                        (Some(d), Some(y)) if a.dosyalar => g.dosya(&id2, &k, &d.id, &y),
+                        // Sesli mesaj ve çıkartma mesajın kendisidir: dosyalar saklanmasa da saklanır.
+                        (Some(d), Some(y)) if a.dosyalar || d.ozel.is_some() => g.dosya(&id2, &k, &d.id, &y),
                         _ => Ok(()),
                     }),
                     // Dosyanın mesajı kaydedilmediyse (ayar sonradan açıldı) hata döner ve kopyası tutulmaz.
-                    Olan::Indi(d, y) if a.dosyalar => g.dosya(&id2, &k, &d, &y),
+                    Olan::Indi(d, y, ozel) if a.dosyalar || ozel => g.dosya(&id2, &k, &d, &y),
                     Olan::Indi(..) => Ok(()),
+                    Olan::Tepki(t) => g.tepki(&id2, &k, &t),
                 };
                 if let Err(e) = sonuc {
                     eprintln!("Sohbet geçmişi yazılamadı: {e}");
@@ -67,7 +70,7 @@ pub struct Sayfa {
     id: String,
     tur: String,
     ad: String,
-    mesajlar: Vec<Satir>,
+    mesajlar: Vec<Goster>,
     /// Bu sayfadan önce kalan mesaj sayısı
     once: usize,
 }
@@ -85,7 +88,7 @@ pub async fn gecmis_oku(app: AppHandle, id: Option<String>, once: Option<usize>)
         let (k, mut m) = veri::gecmis().oku(&id)?;
         m.truncate(once.unwrap_or(son).min(son));
         let once = m.len().saturating_sub(SAYFA);
-        Ok(Sayfa { id, tur: k.tur, ad: k.ad, mesajlar: m.split_off(once), once })
+        Ok(Sayfa { id, tur: k.tur, ad: k.ad, mesajlar: m.split_off(once).into_iter().map(Into::into).collect(), once })
     })
     .await
 }
@@ -109,14 +112,21 @@ pub async fn gecmis_sil(app: AppHandle, id: Option<String>) -> Result<(), String
                 k.id.clone()
             }
         };
+        crate::yazisma::silindi(&app, Some(&id));
         veri::gecmis().sil(&id)
     })
     .await
 }
 
 #[tauri::command]
-pub async fn gecmis_temizle(yalniz_dosyalar: bool) -> Result<(), String> {
-    blocking(move || veri::gecmis().temizle(yalniz_dosyalar)).await
+pub async fn gecmis_temizle(app: AppHandle, yalniz_dosyalar: bool) -> Result<(), String> {
+    blocking(move || {
+        if !yalniz_dosyalar {
+            crate::yazisma::silindi(&app, None);
+        }
+        veri::gecmis().temizle(yalniz_dosyalar, &veri::korunan())
+    })
+    .await
 }
 
 /// Saklanan görselin baytları (önizleme)

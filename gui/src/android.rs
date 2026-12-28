@@ -8,7 +8,7 @@ use jni::objects::{GlobalRef, JByteBuffer, JClass, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
 use jni::{AttachGuard, JNIEnv, JavaVM};
 use mokoko::video::android as ekran;
-use mokoko::video::kamera::KameraBilgi;
+use mokoko::video::kamera::{KameraBilgi, Olcu};
 use mokoko::video::pipeline::PipeInfo;
 use mokoko::video::{Bicim, Cozebilen, EncodedFrame};
 use serde_json::{json, Value};
@@ -139,6 +139,7 @@ extern "system" fn Java_com_mokoko_app_Kopru_olay(mut env: JNIEnv, _: JClass, ad
     match ad.as_str() {
         "gorunur" => GORUNUR.store(veri["acik"] == true, Ordering::SeqCst),
         "kamera_gorunur" => KAMERA_GORUNUR.store(veri["acik"] == true, Ordering::SeqCst),
+        "yazisma_ac" => *ACILACAK.lock().unwrap() = veri["yazisma"].as_str().map(Into::into),
         _ => {}
     }
     std::thread::spawn(move || {
@@ -309,6 +310,13 @@ fn ekransiz_olay(ad: &str, veri: &Value) {
     }
 }
 
+/// Ekran görüntüsünün ayarları: en çok boy << 8 (0: ekranınki) | JPEG kalitesi (0: PNG)
+#[no_mangle]
+extern "system" fn Java_com_mokoko_app_Kopru_goruntuAyari(_: JNIEnv, _: JClass) -> jint {
+    let a = crate::anlik_ayar::goruntu();
+    (a.boy << 8) as jint | a.jpeg.unwrap_or(0) as jint
+}
+
 // ── Ekran paylaşımı ve kamera (`Yayin`, Ekran.kt): Kotlin'in kendi iş parçacıklarından gelir, kareler kopyalanmadan okunur ──
 
 /// `b`deki `[bas, bas + n)` baytları
@@ -420,11 +428,13 @@ impl ekran::Telefon for Telefon {
         Ok(v.as_array().into_iter().flatten().map(|k| KameraBilgi { id: s(k, "id"), ad: s(k, "ad") }).collect())
     }
 
-    fn kamera_ac(&self, id: Option<&str>, kisa: u32, fps: u32, kbps: u32) -> Result<(), String> {
+    fn kamera_ac(&self, id: Option<&str>, ust: Olcu, ilk: Olcu, kbps: u32) -> Result<Olcu, String> {
         if cagir("izin", json!({ "ad": "kamera" }))? != true {
             return Err("Kamera izni verilmedi. Android ayarlarında GOS'a kamera izni ver.".into());
         }
-        cagir("kamera_ac", json!({ "id": id, "kisa": kisa, "fps": fps, "kbps": kbps })).map(drop)
+        let v = cagir("kamera_ac", json!({ "id": id, "ust_kisa": ust.kisa, "ust_fps": ust.fps, "kisa": ilk.kisa, "fps": ilk.fps, "kbps": kbps }))?;
+        let s = |k: &str| v[k].as_u64().unwrap_or(0) as u32;
+        Ok(Olcu { kisa: s("kisa"), fps: s("fps") })
     }
 
     fn kamera_kapat(&self) {
@@ -496,6 +506,7 @@ fn olay(app: &AppHandle, ad: &str, veri: &Value) {
             let (Some(c), ac) = (veri["cagri"].as_str(), veri["ac"] == true) else { return };
             crate::ekip::yanitla(app, c, ac, veri["kamera"].as_bool());
         }
+        "yazisma_ac" => drop(app.emit_to("main", "yazisma-ac", ())),
         "sustur" => {
             let e = app.state::<AppState>().inner.lock().unwrap().engine.clone();
             if let Some(e) = e {
@@ -608,12 +619,18 @@ pub fn metinler() {
     }));
 }
 
-/// Görüşme (ya da "Sesimi dene") başlamadan: mikrofon izni ve görüşme ses yolu. Motor açılmadan önce çağrılır.
-pub fn gorusme_basliyor(ad: &str) -> Result<(), String> {
-    BASLATAN.store(SAYFA_NO.load(Ordering::SeqCst), Ordering::SeqCst);
+/// Mikrofon iznini (gerekirse sorarak) alır.
+pub fn mikrofon_izni() -> Result<(), String> {
     if cagir("izin", json!({ "ad": "mikrofon" }))? != true {
         return Err("Mikrofon izni verilmedi. Android ayarlarında GOS'a mikrofon izni ver.".into());
     }
+    Ok(())
+}
+
+/// Görüşme (ya da "Sesimi dene") başlamadan: mikrofon izni ve görüşme ses yolu. Motor açılmadan önce çağrılır.
+pub fn gorusme_basliyor(ad: &str) -> Result<(), String> {
+    BASLATAN.store(SAYFA_NO.load(Ordering::SeqCst), Ordering::SeqCst);
+    mikrofon_izni()?;
     // Sırayla: müzik hoparlörü bırakır, ses yolu değişir, sonra görüşmenin akışları açılır. Hepsi aynı anda olunca
     // bağlantı sesi takılıyor ve patlıyordu.
     crate::muzik::sus(true);
@@ -684,14 +701,38 @@ pub fn cagri_bitti(cevapsiz: Option<&str>) {
     iste("cagri_bitti", json!({ "cevapsiz": cevapsiz.is_some(), "ad": cevapsiz.unwrap_or_default() }));
 }
 
+/// Kişinin ya da ekibin mesaj bildirimi (kişi başına bir tane)
+fn mesaj_no(kim: &str) -> i32 {
+    kim.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) as i32 | 0x4000_0000
+}
+
 /// Doğrudan mesaj geldi. Yazının kendisi bildirimde gösterilmez.
 pub fn mesaj(no: &str, ad: &str) {
-    let n = no.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) as i32 | 0x4000_0000;
     iste("bildirim", json!({
-        "no": n,
+        "no": mesaj_no(no),
         "baslik": if ad.is_empty() { no } else { ad },
         "metin": metin(["Sana mesaj gönderdi", "Sent you a message", "Hat dir geschrieben", "Отправляет тебе сообщение", "给你发了消息"]),
+        "yazisma": format!("hat {no}"),
     }));
+}
+
+/// Ekip sohbetine mesaj geldi.
+pub fn ekip_mesaji(id: &str, ekip: &str, kimden: &str) {
+    let m = metin(["{} ekip sohbetine yazdı", "{} wrote in the team chat", "{} hat im Team-Chat geschrieben", "{}: сообщение в чате команды", "{} 在团队聊天中发了消息"]);
+    iste("bildirim", json!({ "no": mesaj_no(id), "baslik": ekip, "metin": m.replace("{}", kimden), "yazisma": format!("ekip {id}") }));
+}
+
+/// Dokunulan mesaj bildiriminin yazışması ("hat <kimlik>" ya da "ekip <kimlik>"): sayfa hazır olunca alır.
+static ACILACAK: Mutex<Option<String>> = Mutex::new(None);
+
+#[tauri::command]
+pub fn android_yazisma() -> Option<String> {
+    ACILACAK.lock().unwrap().take()
+}
+
+/// Yazışma ekranda okundu: bildirimi kalkar.
+pub fn mesaj_goruldu(kim: &str) {
+    iste("bildirim_sil", json!({ "no": mesaj_no(kim) }));
 }
 
 /// "Görüşmenin sohbetine mesaj geldi" bildiriminin numarası (1-4: Bildirimler.kt)

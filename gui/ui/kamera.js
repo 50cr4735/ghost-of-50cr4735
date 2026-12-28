@@ -36,6 +36,7 @@ class Goruntu {
     this.kutu = kutu;
     this.bekle = true; // anahtar kare bekleniyor
     this.istendi = 0; // son istendiği an
+    this.geride = 0; // çözücüde çok kare birikmeye başladığı an
     this.hatalar = [];
     this.boyut = [0, 0];
     if (window.MediaStreamTrackGenerator) {
@@ -98,8 +99,15 @@ class Goruntu {
       if (performance.now() - this.istendi > 1000) this.anahtarIste(false);
       return;
     }
-    // Yetişilemiyorsa birikenler atlanır, yeni bir anahtar kareden sürer.
-    if (!anahtar && this.dec.decodeQueueSize > 20) return this.anahtarIste(false);
+    // Yetişilemiyorsa birikenler atlanır, yeni bir anahtar kareden ve daha küçük bir görüntüyle sürer. Sayfa bir an
+    // donunca da kareler topluca gelir: çözücüye onları eritecek süre tanınır.
+    if (this.dec.decodeQueueSize <= 20) this.geride = 0;
+    else if (!this.geride) this.geride = performance.now();
+    else if (!anahtar && performance.now() - this.geride > 700) {
+      this.geride = 0;
+      invoke("kamera_yetmiyor", { id: this.id }).catch(() => {});
+      return this.anahtarIste(false);
+    }
     try {
       this.dec.decode(new EncodedVideoChunk({ type: anahtar ? "key" : "delta", timestamp: ts * 1000, data }));
     } catch {
@@ -230,7 +238,7 @@ function kutuYap(id) {
     buyukBen = !buyukBen;
     yerlestir();
   });
-  const k = { id, li, av, not, ad, goruntu: null, gorsel: null, url: null, konustu: -1e9 };
+  const k = { id, li, av, not, ad, goruntu: null, gorsel: null, url: null, konustu: -1e9, istek: "", isteZaman: 0 };
   kutular.set(id, k);
   return k;
 }
@@ -238,6 +246,7 @@ function kutuYap(id) {
 function kutuSil(k) {
   if (k.goruntu) k.goruntu.kapat();
   if (k.url) URL.revokeObjectURL(k.url);
+  clearTimeout(k.isteZaman);
   k.li.remove();
   kutular.delete(k.id);
 }
@@ -300,6 +309,23 @@ function yerlestir() {
   sigdir();
 }
 
+const BOYLAR = [240, 360, 480, 720, 1080];
+
+/** Kutunun gösterebileceğinden büyük görüntü istenmez: göndereni de hattı da boşuna yormasın. */
+function istenenOlcu(k, r) {
+  const [gw, gh] = k.goruntu.boyut[0] ? k.goruntu.boyut : [16, 9];
+  const [a, b] = [r.width / gw, r.height / gh];
+  const olcek = k.li.classList.contains("doldur") ? Math.max(a, b) : Math.min(a, b);
+  const gerek = Math.min(gw, gh) * olcek * devicePixelRatio * 0.85; // bu kadar büyütme görünmez
+  const kisa = BOYLAR.find((x) => x >= gerek) || 1080, fps = kisa >= 720 ? 60 : 30;
+  const yeni = kisa + "p" + fps;
+  if (yeni === k.istek) return;
+  k.istek = yeni;
+  // Pencere boyutlanırken her adımda istenmesin
+  clearTimeout(k.isteZaman);
+  k.isteZaman = setTimeout(() => invoke("kamera_iste", { id: k.id, kisa, fps }).catch(() => { k.istek = ""; }), 400);
+}
+
 /** Izgaranın sütun sayısı (görüntülerin toplam alanı en büyük olsun) ve görüntülerin kutuya yerleşimi */
 function sigdir() {
   const s = $("sahne");
@@ -324,6 +350,7 @@ function sigdir() {
     // Kenarlardan biraz kırpılarak kutuyu dolduruyorsa doldurur, değilse (dik telefon, yatay pencere) tamamı görünür.
     const o = (gw / gh) / (r.width / r.height);
     k.li.classList.toggle("doldur", Math.max(o, 1 / o) < kirp);
+    istenenOlcu(k, r);
   }
   yerelBildir();
 }

@@ -7,6 +7,9 @@
 //!   Gecikme artmaya başlayınca pencere küçülür: dosya inerken sesli görüşme takılmaz.
 //!   Bitince SHA-256 doğrulanır ve dosya `İndirilenler\Ghost of 50cr4735` klasörüne konur.
 //! - Görseller (25 MB'a kadar) kendiliğinden iner ve sohbette görünür; diğer dosyalar "İndir" ile.
+//! - **Sesli mesaj ve çıkartma** da dosyadır (`Ozel`): kendiliğinden iner, İndirilenler'e konmaz. Bunları bilmeyen
+//!   sürümler dosyayı olduğu gibi gösterir.
+//! - **Tepki**: bir mesaja bırakılan emoji. Mesaj, sahibi ve zamanıyla tanınır; kişi başına bir tepki olur.
 //! - İstenirse dosyanın içindeki gizli bilgiler (konum, cihaz, tarih, yazar…) gönderilmeden silinir (`temiz`).
 //!
 //! Her şey ses motorunun şifreli kanalından (`engine::Net`) geçer; sunucu yok.
@@ -44,6 +47,8 @@ pub const MAX_TEXT_CHARS: usize = 4000;
 pub const MAX_FILE: u64 = 8 << 30;
 /// Bu boyuta kadar görseller sorulmadan indirilir.
 pub const AUTO_IMAGE: u64 = 25 << 20;
+/// Sesli mesaj ve çıkartma en çok bu kadar olabilir.
+pub const OZEL_EN_COK: u64 = 4 << 20;
 const RESEND: Duration = Duration::from_millis(600);
 const GIVE_UP: Duration = Duration::from_secs(30);
 const STALL: Duration = Duration::from_secs(20);
@@ -61,13 +66,113 @@ fn rand_u64() -> u64 {
     u64::from_be_bytes(h[..8].try_into().unwrap())
 }
 
+/// Daha yeni bir sürümün bilmediğimiz türü, mesajı okunmaz kılmasın.
+pub(crate) fn belki<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "t")]
 enum Wire {
+    /// `cikartma`: GOS'la gelen çıkartmanın adı (`metin`, onu bilmeyen sürümde görünecek emojidir)
     #[serde(rename = "metin")]
-    Text { metin: String, zaman: u64 },
+    Text {
+        metin: String,
+        zaman: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cikartma: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ekip: Option<String>,
+    },
+    /// `ekip`: mesaj aslında ekibin sohbetinden (`crate::ekip`); onu bilen sürüm oradan gösterir
     #[serde(rename = "dosya")]
-    File { zaman: u64, id: String, ad: String, boyut: u64, mime: String, sha: String },
+    File {
+        zaman: u64,
+        id: String,
+        ad: String,
+        boyut: u64,
+        mime: String,
+        sha: String,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "belki")]
+        ozel: Option<Ozel>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ekip: Option<String>,
+    },
+    /// `kime`: tepki bırakılan mesajın sahibi, `zaman`: o mesajın zamanı
+    #[serde(rename = "tepki")]
+    Tepki { kime: String, zaman: u64, e: String },
+}
+
+/// Dosyanın sohbetteki görevi; sıradan dosyada yoktur.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "tur", rename_all = "lowercase")]
+pub enum Ozel {
+    /// Sesli mesaj: süresi (ms) ve ses düzeyi çizgisi (`crate::sesli::Sesli`)
+    Ses { sure: u32, dalga: String },
+    Cikartma,
+}
+
+impl Ozel {
+    /// Gönderilirken verilen ad: ne zaman ve neyle yapıldığını söylemez.
+    pub fn dosya_adi(&self, mime: &str) -> &'static str {
+        match (self, mime) {
+            (Ozel::Ses { .. }, _) => "voice-message.ogg",
+            (_, "image/png") => "sticker.png",
+            (_, "image/gif") => "sticker.gif",
+            (_, "video/webm") => "sticker.webm",
+            (_, "video/mp4") => "sticker.mp4",
+            _ => "sticker.webp",
+        }
+    }
+
+    /// Karşıdan gelen bilgi bu dosyaya uyuyor mu?
+    pub fn gecerli(&self, mime: &str, boyut: u64) -> bool {
+        boyut <= OZEL_EN_COK
+            && match self {
+                Ozel::Ses { dalga, .. } => mime == "audio/ogg" && crate::sesli::dalga_gecerli(dalga),
+                Ozel::Cikartma => matches!(mime, "image/webp" | "image/png" | "image/gif" | "video/webm" | "video/mp4"),
+            }
+    }
+}
+
+/// GOS'la gelen bir çıkartmanın adı olabilir mi?
+pub fn cikartma_adi(ad: &str) -> bool {
+    (1..=32).contains(&ad.len()) && ad.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Bir mesaja bırakılan emoji
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Tepki {
+    /// Mesajın sahibi ve zamanı
+    pub kimden: String,
+    pub zaman: u64,
+    /// Tepkiyi bırakan
+    pub kim: String,
+    pub ad: String,
+    pub benim: bool,
+    /// Boşsa tepki geri alındı
+    pub e: String,
+    /// Bırakıldığı an (ms)
+    #[serde(default)]
+    pub an: u64,
+}
+
+impl Tepki {
+    /// Mesajın tepkilerini günceller: kişinin yeni tepkisi eskisinin yerine geçer. Geri alınan da listede durur (`e` boş):
+    /// geç gelen eskisi geri getirmesin.
+    pub fn uygula(&self, l: &mut Vec<Tepki>) {
+        match l.iter_mut().find(|x| x.kim == self.kim || (x.benim && self.benim)) {
+            Some(x) if x.an > self.an => {}
+            Some(x) => *x = self.clone(),
+            None => l.push(self.clone()),
+        }
+    }
+}
+
+/// Tepki gerçekten bir emoji mi? (Boş: geri alma)
+pub fn tepki_gecerli(e: &str) -> bool {
+    let harf = |c: char| c.is_alphabetic() && !matches!(c, 'ℹ' | 'Ⓜ' | '\u{1F170}'..='\u{1F189}'); // 🅰️ gibi harfler de emojidir
+    e.is_empty() || (e.len() <= 64 && e.chars().any(|c| c as u32 >= 0xA9) && !e.chars().any(|c| harf(c) || c.is_control() || c.is_whitespace()))
 }
 
 /// Sohbetteki bir dosya.
@@ -78,6 +183,16 @@ pub struct DosyaBilgi {
     pub boyut: u64,
     pub mime: String,
     pub gorsel: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "belki")]
+    pub ozel: Option<Ozel>,
+}
+
+/// Mesajın içeriği
+#[derive(Default)]
+struct Govde {
+    metin: Option<String>,
+    dosya: Option<DosyaBilgi>,
+    cikartma: Option<String>,
 }
 
 /// Sohbetteki bir mesaj.
@@ -93,6 +208,8 @@ pub struct Mesaj {
     pub zaman: u64,
     pub metin: Option<String>,
     pub dosya: Option<DosyaBilgi>,
+    /// GOS'la gelen çıkartmanın adı
+    pub cikartma: Option<String>,
 }
 
 /// Bir dosyanın aktarım durumu.
@@ -203,6 +320,8 @@ struct State {
     downloads: HashMap<u64, Download>,
     /// gönderdiğimiz metin mesajlarının teslim durumu: sıra → (bekleyen, toplam)
     delivery: HashMap<u64, (usize, usize)>,
+    /// Bırakılan ve geri alınan tepkiler, sırayla
+    tepkiler: Vec<Tepki>,
 }
 
 enum Job {
@@ -216,19 +335,26 @@ struct Inner {
     is_var: Condvar,
     running: AtomicBool,
     dir: PathBuf,
+    /// Sesli mesaj ve çıkartmaların indiği (görüşme bitince silinecek) klasör
+    ozel_dir: PathBuf,
     jobs: Mutex<Option<mpsc::Sender<Job>>>,
     /// Başkasından mesaj ya da dosya gelince çağrılır (bildirim sesi için)
     on_incoming: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// Sohbet geçmişini tutan (isteğe bağlı)
     on_log: Mutex<Option<Arc<dyn Fn(Olan) + Send + Sync>>>,
+    on_ekip: Mutex<Option<EkipFn>>,
 }
+
+/// Ekip görüşmesinde gelen mesajın ekip paketi. Doğru dönerse mesaj ekibin sohbetine yazıldı, burada gösterilmez.
+pub type EkipFn = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// Sohbette olan biten (geçmişe yazmak için)
 pub enum Olan {
     /// Yeni mesaj. Kendi gönderdiğimiz dosyaysa diskteki yeri de.
     Mesaj(Mesaj, Option<PathBuf>),
-    /// Dosya indi: (kimliği, yeri)
-    Indi(String, PathBuf),
+    /// Dosya indi: (kimliği, yeri, sesli mesaj ya da çıkartma mı)
+    Indi(String, PathBuf, bool),
+    Tepki(Tepki),
 }
 
 pub struct Chat {
@@ -262,7 +388,7 @@ pub fn mime_of(name: &str) -> &'static str {
     }
 }
 
-fn is_image(mime: &str) -> bool {
+pub(crate) fn is_image(mime: &str) -> bool {
     matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp")
 }
 
@@ -382,8 +508,8 @@ fn write_at(f: &File, buf: &[u8], off: u64) -> std::io::Result<usize> {
 }
 
 impl Chat {
-    /// Sohbeti başlatır. İnen dosyalar `dir` klasörüne konur.
-    pub fn start(net: Net, dir: PathBuf) -> Chat {
+    /// Sohbeti başlatır. İnen dosyalar `dir` klasörüne, sesli mesajlar ve çıkartmalar `ozel_dir`e konur.
+    pub fn start(net: Net, dir: PathBuf, ozel_dir: PathBuf) -> Chat {
         let (tx, rx) = mpsc::channel::<Job>();
         let inner = Arc::new(Inner {
             net: net.clone(),
@@ -391,9 +517,11 @@ impl Chat {
             is_var: Condvar::new(),
             running: AtomicBool::new(true),
             dir,
+            ozel_dir,
             jobs: Mutex::new(Some(tx)),
             on_incoming: Mutex::new(None),
             on_log: Mutex::new(None),
+            on_ekip: Mutex::new(None),
         });
         let w = Arc::downgrade(&inner);
         let h = move |f: fn(&Arc<Inner>, u64, &[u8])| {
@@ -432,17 +560,55 @@ impl Chat {
         if text.chars().count() > MAX_TEXT_CHARS {
             return Err(format!("Mesaj çok uzun (en fazla {MAX_TEXT_CHARS} karakter)."));
         }
-        let zaman = unix_ms();
-        let wire = Wire::Text { metin: text.to_string(), zaman };
-        let i = &self.inner;
-        let sira = i.push_log(i.net.my_id(), &i.net.my_name(), true, zaman, Some(text.to_string()), None);
-        i.send_wire(&wire, Some(sira));
+        self.metin_yolla(text, None);
         Ok(())
+    }
+
+    /// GOS'la gelen bir çıkartmayı gönderir. `emoji`: onu bilmeyen sürümde görünecek karşılığı.
+    pub fn send_cikartma(&self, ad: &str, emoji: &str) -> Result<(), String> {
+        if !cikartma_adi(ad) || emoji.is_empty() {
+            return Err("Çıkartma bulunamadı.".into());
+        }
+        self.metin_yolla(emoji, Some(ad.into()));
+        Ok(())
+    }
+
+    fn metin_yolla(&self, metin: &str, cikartma: Option<String>) {
+        let (i, zaman) = (&self.inner, unix_ms());
+        let g = Govde { metin: Some(metin.into()), cikartma: cikartma.clone(), ..Govde::default() };
+        let sira = i.push_log(i.net.my_id(), &i.net.my_name(), true, zaman, g);
+        i.send_wire(&Wire::Text { metin: metin.into(), zaman, cikartma, ekip: None }, Some(sira));
+    }
+
+    /// Bir mesaja emoji bırakır (boşsa geri alır). `kimden`, `zaman`: mesajın sahibi ve zamanı.
+    pub fn send_tepki(&self, kimden: &str, zaman: u64, e: &str) -> Result<(), String> {
+        if !tepki_gecerli(e) {
+            return Err("Tepki yalnızca bir emoji olabilir.".into());
+        }
+        let i = &self.inner;
+        i.tepki_ekle(i.net.my_id(), i.net.my_name(), true, kimden.into(), zaman, e.into());
+        i.send_wire(&Wire::Tepki { kime: kimden.into(), zaman, e: e.into() }, None);
+        Ok(())
+    }
+
+    /// Ekip sohbetine yazılan mesajı görüşmedekilere doğrudan da yollar: hemen ulaşır, ekip sohbetini bilmeyen sürümler de
+    /// görür. Burada gösterilmez.
+    pub fn ekip_metni(&self, metin: &str, cikartma: Option<String>, zaman: u64, paket: String) {
+        self.inner.send_wire(&Wire::Text { metin: metin.into(), zaman, cikartma, ekip: Some(paket) }, None);
     }
 
     /// Dosya gönderir (sohbete teklif yazar; isteyenler indirir). SHA-256 arka planda hesaplanır.
     /// `temizle`: içindeki bilgiler silinerek gönderilir (diskteki dosya değişmez).
     pub fn send_file(&self, path: &Path, temizle: bool) -> Result<(), Engel> {
+        self.dosya_yolla(path, temizle, None, None)
+    }
+
+    /// Sesli mesaj ya da çıkartma gönderir. `ekip`: ekip sohbetine yazıldıysa zamanı ve paketi (bkz. `ekip_metni`).
+    pub fn send_ozel(&self, path: &Path, ozel: Ozel, ekip: Option<(u64, String)>) -> Result<(), String> {
+        self.dosya_yolla(path, false, Some(ozel), ekip).map_err(|e| e.to_string())
+    }
+
+    fn dosya_yolla(&self, path: &Path, temizle: bool, ozel: Option<Ozel>, ekip: Option<(u64, String)>) -> Result<(), Engel> {
         let acilamadi = |e: std::io::Error| format!("Dosya açılamadı: {e}");
         let meta = std::fs::metadata(path).map_err(acilamadi)?;
         if !meta.is_file() {
@@ -461,7 +627,7 @@ impl Chat {
         };
         let mime = mime_of(&ad).to_string();
         let id = rand_u64();
-        let info = DosyaBilgi { id: format!("{id:016x}"), ad, boyut: dosya.boyut(), mime: mime.clone(), gorsel: is_image(&mime) };
+        let info = DosyaBilgi { id: format!("{id:016x}"), ad, boyut: dosya.boyut(), mime: mime.clone(), gorsel: is_image(&mime), ozel: ozel.clone() };
         let i = self.inner.clone();
         {
             let mut st = i.st.lock().unwrap();
@@ -481,8 +647,13 @@ impl Chat {
             );
             st.order.push(id);
         }
-        let zaman = unix_ms();
-        i.push_log(i.net.my_id(), &i.net.my_name(), true, zaman, None, Some(info.clone()));
+        let (zaman, ekip) = match ekip {
+            Some((z, p)) => (z, Some(p)),
+            None => (unix_ms(), None),
+        };
+        if ekip.is_none() {
+            i.push_log(i.net.my_id(), &i.net.my_name(), true, zaman, Govde { dosya: Some(info.clone()), ..Govde::default() });
+        }
         thread::spawn(move || {
             let res = dosya.ozet();
             let mut st = i.st.lock().unwrap();
@@ -495,7 +666,7 @@ impl Chat {
                         fs.alinan = fs.info.boyut;
                     }
                     drop(st);
-                    let wire = Wire::File { zaman, id: info.id, ad: info.ad, boyut: info.boyut, mime: info.mime, sha };
+                    let wire = Wire::File { zaman, id: info.id, ad: info.ad, boyut: info.boyut, mime: info.mime, sha, ozel, ekip };
                     i.send_wire(&wire, None);
                 }
                 Err(e) => {
@@ -535,6 +706,11 @@ impl Chat {
         let st = self.inner.st.lock().unwrap();
         let start = st.log.partition_point(|m| m.sira <= sira);
         st.log[start..].to_vec()
+    }
+
+    /// İlk `n` tepkiden sonra bırakılan (ve geri alınan) tepkiler
+    pub fn tepkiler(&self, n: usize) -> Vec<Tepki> {
+        self.inner.st.lock().unwrap().tepkiler.get(n..).unwrap_or(&[]).to_vec()
     }
 
     /// Bilinen tüm dosyaların durumu.
@@ -597,6 +773,11 @@ impl Chat {
         *self.inner.on_log.lock().unwrap() = f;
     }
 
+    /// Ekip görüşmesinde gelen ekip paketlerini alan işlev
+    pub fn set_on_ekip(&self, f: Option<EkipFn>) {
+        *self.inner.on_ekip.lock().unwrap() = f;
+    }
+
     pub fn stop(&self) {
         let i = &self.inner;
         if !i.running.swap(false, Ordering::Relaxed) {
@@ -626,10 +807,10 @@ impl Drop for Chat {
 }
 
 impl Inner {
-    fn push_log(&self, from: u64, ad: &str, benim: bool, zaman: u64, metin: Option<String>, dosya: Option<DosyaBilgi>) -> u64 {
+    fn push_log(&self, from: u64, ad: &str, benim: bool, zaman: u64, g: Govde) -> u64 {
         let mut st = self.st.lock().unwrap();
         let sira = st.log.last().map_or(1, |m| m.sira + 1);
-        let m = Mesaj { sira, kimden: format!("{from:016x}"), ad: ad.to_string(), benim, zaman, metin, dosya };
+        let m = Mesaj { sira, kimden: format!("{from:016x}"), ad: ad.to_string(), benim, zaman, metin: g.metin, dosya: g.dosya, cikartma: g.cikartma };
         st.log.push(m.clone());
         let yol = m.dosya.as_ref().filter(|_| benim).and_then(|d| st.files.get(&u64::from_str_radix(&d.id, 16).ok()?)?.path.clone());
         drop(st);
@@ -641,6 +822,21 @@ impl Inner {
             }
         }
         sira
+    }
+
+    fn tepki_ekle(&self, kim: u64, ad: String, benim: bool, kimden: String, zaman: u64, e: String) {
+        let mut st = self.st.lock().unwrap();
+        let an = unix_ms().max(st.tepkiler.last().map_or(0, |t| t.an)); // geliş sırası
+        let t = Tepki { kimden, zaman, kim: format!("{kim:016x}"), ad, benim, e, an };
+        st.tepkiler.push(t.clone());
+        drop(st);
+        self.bildir(Olan::Tepki(t));
+    }
+
+    /// Paket ekibin sohbetine yazıldı mı?
+    fn ekibin(&self, paket: Option<String>) -> bool {
+        let f = self.on_ekip.lock().unwrap().clone();
+        f.zip(paket).is_some_and(|(f, p)| f(&p))
     }
 
     fn bildir(&self, o: Olan) {
@@ -726,23 +922,32 @@ impl Inner {
         let Ok(wire) = serde_json::from_slice::<Wire>(&data) else { return };
         let ad = self.net.peer_name(from).unwrap_or_else(|| "?".into());
         let benim = from == self.net.my_id();
+        if benim {
+            return;
+        }
         match wire {
-            Wire::Text { metin, zaman } => {
-                let metin: String = metin.chars().take(MAX_TEXT_CHARS).collect();
-                if !benim {
-                    self.push_log(from, &ad, false, zaman, Some(metin), None);
+            Wire::Text { metin, zaman, cikartma, ekip } => {
+                if !self.ekibin(ekip) {
+                    let metin = Some(metin.chars().take(MAX_TEXT_CHARS).collect());
+                    self.push_log(from, &ad, false, zaman, Govde { metin, cikartma: cikartma.filter(|c| cikartma_adi(c)), ..Govde::default() });
                 }
             }
-            Wire::File { zaman, id, ad: fad, boyut, mime, sha } => {
+            Wire::Tepki { kime, zaman, e } => {
+                if tepki_gecerli(&e) && kime.len() <= 64 {
+                    self.tepki_ekle(from, ad, false, kime, zaman, e);
+                }
+            }
+            Wire::File { zaman, id, ad: fad, boyut, mime, sha, ozel, ekip } => {
                 let Ok(fid) = u64::from_str_radix(&id, 16) else { return };
-                if benim || boyut > MAX_FILE {
+                if boyut > MAX_FILE || self.ekibin(ekip) {
                     return;
                 }
                 let fad = safe_name(&fad);
                 // Gönderenin söylediği türe değil, uzantıya güven.
                 let _ = mime;
                 let mime = mime_of(&fad).to_string();
-                let info = DosyaBilgi { id: format!("{fid:016x}"), ad: fad, boyut, mime: mime.clone(), gorsel: is_image(&mime) };
+                let ozel = ozel.filter(|o| o.gecerli(&mime, boyut));
+                let info = DosyaBilgi { id: format!("{fid:016x}"), ad: fad, boyut, mime: mime.clone(), gorsel: is_image(&mime), ozel };
                 {
                     let mut st = self.st.lock().unwrap();
                     st.files.insert(
@@ -751,8 +956,8 @@ impl Inner {
                     );
                     st.order.push(fid);
                 }
-                self.push_log(from, &ad, false, zaman, None, Some(info.clone()));
-                if info.gorsel && boyut <= AUTO_IMAGE {
+                self.push_log(from, &ad, false, zaman, Govde { dosya: Some(info.clone()), ..Govde::default() });
+                if info.ozel.is_some() || (info.gorsel && boyut <= AUTO_IMAGE) {
                     let _ = self.start_download(fid);
                 }
             }
@@ -868,9 +1073,10 @@ impl Inner {
         if f.from == self.net.my_id() {
             return Ok(());
         }
-        std::fs::create_dir_all(&self.dir).map_err(|e| format!("İndirme klasörü açılamadı: {e}"))?;
-        let dest = free_path(&self.dir, &f.info.ad);
-        let tmp = self.dir.join(format!(".{:016x}.mokoko-iniyor", id));
+        let dir = if f.info.ozel.is_some() { &self.ozel_dir } else { &self.dir };
+        std::fs::create_dir_all(dir).map_err(|e| format!("İndirme klasörü açılamadı: {e}"))?;
+        let dest = free_path(dir, &f.info.ad);
+        let tmp = dir.join(format!(".{:016x}.mokoko-iniyor", id));
         let file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(true)
@@ -1062,10 +1268,10 @@ impl Inner {
             });
             if let Ok(p) = &res {
                 #[cfg(target_os = "android")]
-                if let Some(f) = INDI.get() {
+                if let Some(f) = INDI.get().filter(|_| !p.starts_with(&me.ozel_dir)) {
                     f(p);
                 }
-                me.bildir(Olan::Indi(format!("{id:016x}"), p.clone()));
+                me.bildir(Olan::Indi(format!("{id:016x}"), p.clone(), p.starts_with(&me.ozel_dir)));
             }
             let mut st = me.st.lock().unwrap();
             if let Some(f) = st.files.get_mut(&id) {
@@ -1176,8 +1382,8 @@ mod tests {
         let (a, pa) = kisi("Ayşe", key, vec![], 10);
         let (b, _) = kisi("Bora", key, vec![lo(pa)], 10);
         let dir = std::env::temp_dir().join(format!("mokoko-sohbet-{}", rand_u64()));
-        let ca = Chat::start(a.net(), dir.join("a"));
-        let cb = Chat::start(b.net(), dir.join("b"));
+        let ca = Chat::start(a.net(), dir.join("a"), dir.join("a-ozel"));
+        let cb = Chat::start(b.net(), dir.join("b"), dir.join("b-ozel"));
         assert!(bekle(|| !a.net().peers().is_empty() && !b.net().peers().is_empty(), 15));
 
         let uzun = "çok uzun bir mesaj ".repeat(150); // birden çok parça
@@ -1230,6 +1436,81 @@ mod tests {
         ca.stop();
         cb.stop();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Çıkartma, sesli mesaj, tepki ve ekip kopyası: tanınanlar kendi yerine gider, uydurma bilgi sıradan dosya sayılır.
+    #[test]
+    fn cikartma_ses_tepki() {
+        let key = [4u8; 32];
+        let (a, pa) = kisi("Ayşe", key, vec![], 0);
+        let (b, _) = kisi("Bora", key, vec![SocketAddr::from(([127, 0, 0, 1], pa))], 0);
+        let dir = std::env::temp_dir().join(format!("mokoko-ozel-{}", rand_u64()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ca = Chat::start(a.net(), dir.join("a"), dir.join("a-ozel"));
+        let cb = Chat::start(b.net(), dir.join("b"), dir.join("b-ozel"));
+        assert!(bekle(|| !a.net().peers().is_empty() && !b.net().peers().is_empty(), 15));
+
+        ca.send_cikartma("selam", "👋").unwrap();
+        assert!(ca.send_cikartma("../x", "👋").is_err());
+        let ses = crate::sesli::kodla(&vec![0.1; 48_000]).unwrap();
+        let yol = dir.join("voice-message.ogg");
+        std::fs::write(&yol, &ses.ogg).unwrap();
+        let ozel = Ozel::Ses { sure: ses.sure, dalga: ses.dalga };
+        ca.send_ozel(&yol, ozel.clone(), None).unwrap();
+        let png = dir.join("sticker.png");
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\n sahte").unwrap();
+        ca.send_ozel(&png, Ozel::Cikartma, None).unwrap();
+        ca.send_ozel(&png, ozel.clone(), None).unwrap(); // tutarsız: sıradan görsel sayılır
+        assert!(bekle(|| cb.transfers().iter().filter(|t| t.durum == "tamam").count() == 3, 10));
+        let m = cb.messages_since(0);
+        assert_eq!((m[0].metin.as_deref(), m[0].cikartma.as_deref()), (Some("👋"), Some("selam")));
+        let tur = |t: Option<Ozel>| m.iter().filter_map(|m| m.dosya.as_ref()).find(|d| d.ozel == t).unwrap().id.clone();
+        for (t, klasor) in [(Some(ozel), "b-ozel"), (Some(Ozel::Cikartma), "b-ozel"), (None, "b")] {
+            let p = cb.file_path(u64::from_str_radix(&tur(t), 16).unwrap()).unwrap();
+            assert!(p.starts_with(dir.join(klasor)), "{p:?}");
+        }
+
+        // Tepki: değişir, geri alınır; iki taraf da aynı mesajı bulur
+        cb.send_tepki(&m[0].kimden, m[0].zaman, "👍").unwrap();
+        cb.send_tepki(&m[0].kimden, m[0].zaman, "❤️").unwrap();
+        ca.send_tepki(&m[0].kimden, m[0].zaman, "👍🏽").unwrap();
+        assert!(cb.send_tepki(&m[0].kimden, m[0].zaman, "selam").is_err());
+        assert!(bekle(|| ca.tepkiler(0).len() == 3 && cb.tepkiler(0).len() == 3, 5));
+        let son = |c: &Chat| {
+            let mut l = Vec::new();
+            c.tepkiler(0).iter().for_each(|t| t.uygula(&mut l));
+            let mut l: Vec<_> = l.into_iter().map(|t| (t.ad, t.e, t.benim)).collect();
+            l.sort();
+            l
+        };
+        assert_eq!(son(&ca), [("Ayşe".into(), "👍🏽".into(), true), ("Bora".into(), "❤️".into(), false)]);
+        assert_eq!(son(&cb), [("Ayşe".into(), "👍🏽".into(), false), ("Bora".into(), "❤️".into(), true)]);
+        assert_eq!((ca.tepkiler(0)[0].kimden.as_str(), ca.tepkiler(0)[0].zaman), (ca.messages_since(0)[0].kimden.as_str(), m[0].zaman));
+
+        // Ekip kopyası: tanıyan orada gösterir, tanımayan sıradan mesaj sayar
+        cb.set_on_ekip(Some(Arc::new(|p| p == "tanıdık")));
+        let once = cb.messages_since(0).len();
+        ca.ekip_metni("ekibe", None, 5, "tanıdık".into());
+        ca.ekip_metni("ekibe 2", None, 6, "yabancı".into());
+        assert!(bekle(|| cb.messages_since(0).len() > once, 5));
+        thread::sleep(Duration::from_millis(300));
+        let yeni: Vec<_> = cb.messages_since(0).into_iter().skip(once).map(|m| (m.metin.unwrap(), m.zaman)).collect();
+        assert_eq!(yeni, [("ekibe 2".to_string(), 6)]);
+        assert_eq!(ca.messages_since(0).len(), 4, "gönderende bir daha görünmez");
+        ca.stop();
+        cb.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn eski_ve_yeni_bicim() {
+        let eski = r#"{"t":"dosya","zaman":1,"id":"ff","ad":"a.ogg","boyut":5,"mime":"audio/ogg","sha":"x"}"#;
+        assert!(matches!(serde_json::from_str(eski), Ok(Wire::File { ozel: None, .. })));
+        let yeni = r#"{"t":"dosya","zaman":1,"id":"ff","ad":"a.ogg","boyut":5,"mime":"audio/ogg","sha":"x","ozel":{"tur":"hologram"},"yeni":1}"#;
+        assert!(matches!(serde_json::from_str(yeni), Ok(Wire::File { ozel: None, .. })));
+        for (e, tamam) in [("👍", true), ("", true), ("1️⃣", true), ("🏴‍☠️", true), ("©️", true), ("🅰️", true), ("ℹ️", true), ("Ⓜ️", true), ("👩🏽‍❤️‍💋‍👨🏽", true), ("a👍", false), ("👍 👍", false), ("5", false)] {
+            assert_eq!(tepki_gecerli(e), tamam, "{e}");
+        }
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 use super::anlik::{dokuyu_yaz, on_ekran};
 use super::capture::{init_thread, Bosaltma, Capture};
-use super::boyut::target_size;
+use super::boyut::{GoruntuAyari, KayitAyari};
 use super::gpu::{err, Converter, Gpu, Monitor};
 use super::loopback;
 use std::path::{Path, PathBuf};
@@ -16,11 +16,8 @@ use windows::core::{Interface, HSTRING};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Media::MediaFoundation::*;
 
-/// Kayıt en fazla bu yükseklikte ve kare hızında yapılır (dosya sohbette paylaşılabilsin diye makul boyutta).
-const EN_BOY: u32 = 1080;
-const EN_FPS: u32 = 60;
-/// 1080p60'ta bit hızı; daha küçük görüntüde orantılı olarak azalır.
-const KBPS_1080P60: u32 = 12_000;
+/// Kaydın önizleme resmi küçük bir pencerede görünür
+const ONIZLEME: GoruntuAyari = GoruntuAyari { boy: 720, jpeg: Some(90) };
 const SES_HIZ: u32 = 48_000;
 /// Ses kayda bu kadar geriden yazılır: sessizlikte gelmeyen ses yerine boşluk konur.
 const SES_GECIKME: f64 = 0.3;
@@ -48,7 +45,7 @@ pub struct Kayit {
 
 impl Kayit {
     /// Öndeki pencerenin ekranını `yol`'a (MP4) kaydetmeye başlar. Dosya `en_cok` bayta yaklaşınca kayıt kendiliğinden biter.
-    pub fn baslat(yol: PathBuf, onizleme: PathBuf, en_cok: u64, bitince: BitinceFn) -> Result<Kayit, String> {
+    pub fn baslat(yol: PathBuf, onizleme: PathBuf, ayar: KayitAyari, en_cok: u64, bitince: BitinceFn) -> Result<Kayit, String> {
         let calisiyor = Arc::new(AtomicBool::new(true));
         let c = calisiyor.clone();
         let (tx, rx) = mpsc::channel::<Result<Monitor, String>>();
@@ -57,7 +54,7 @@ impl Kayit {
             .spawn(move || {
                 init_thread();
                 let _oncelik = crate::oncelik::yayin();
-                let hazir = match Hazirlik::kur(&yol) {
+                let hazir = match Hazirlik::kur(&yol, ayar) {
                     Ok(h) => h,
                     Err(e) => {
                         let _ = tx.send(Err(e));
@@ -116,14 +113,14 @@ struct Hazirlik {
 }
 
 impl Hazirlik {
-    fn kur(yol: &Path) -> Result<Hazirlik, String> {
+    fn kur(yol: &Path, ayar: KayitAyari) -> Result<Hazirlik, String> {
         let ekran = on_ekran()?;
         let gpu = Gpu::new(Some(ekran.adapter_luid)).or_else(|_| Gpu::new(None))?;
         let cap = Capture::new(&gpu, &ekran, None)?;
         let (sw, sh) = cap.size();
-        let (w, h) = target_size(sw, sh, EN_BOY);
-        let fps = ekran.refresh.clamp(30, EN_FPS);
-        let kbps = ((KBPS_1080P60 as u64 * (w * h * fps) as u64 / (1920 * 1080 * 60)) as u32).clamp(3_000, KBPS_1080P60);
+        let (w, h) = ayar.boyut(sw, sh);
+        let fps = ekran.refresh.clamp(30, ayar.fps);
+        let kbps = ayar.hiz((w, h), fps);
         let conv = Converter::new(&gpu, sw, sh, w, h, fps, 8)?;
         let e = |ad: &'static str| move |x: windows::core::Error| err(ad, x);
         unsafe {
@@ -157,7 +154,7 @@ impl Hazirlik {
             yazici.SetInputMediaType(video, &tur(&MFVideoFormat_NV12)?, None).map_err(e("Video kodlayıcı"))?;
 
             // Bilgisayar sesi: olmazsa kayıt sessiz sürer.
-            let ses = ses_akisi(&yazici).ok().and_then(|akis| {
+            let ses = ayar.ses.then(|| ses_akisi(&yazici).ok()).flatten().and_then(|akis| {
                 let tampon = Arc::new(Mutex::new(Vec::<f32>::new()));
                 let tb = tampon.clone();
                 let (bayrak, t) = loopback::yakala(
@@ -228,7 +225,7 @@ fn calis(mut h: Hazirlik, calisiyor: &AtomicBool, yol: &Path, onizleme: &Path, e
                 h.conv = Converter::new(&h.gpu, k.width, k.height, en, boy, h.fps, 8)?;
             }
             if !onizleme_var {
-                onizleme_var = dokuyu_yaz(&h.gpu, &k.texture, k.width, k.height, onizleme).is_ok();
+                onizleme_var = dokuyu_yaz(&h.gpu, &k.texture, k.width, k.height, onizleme, ONIZLEME).is_ok();
             }
             yeni = Some(k);
         }
@@ -325,14 +322,16 @@ unsafe fn ses_yaz(y: &IMFSinkWriter, akis: u32, pcm: &[f32], zaman: i64, sure: i
 mod tests {
     use super::*;
 
-    /// 4 sn'lik kayıt: geçerli bir MP4 ("ftyp" kutusuyla başlar), önizleme resmi ve süresi doğru.
+    /// 4 sn'lik kayıt: geçerli bir MP4 ("ftyp" kutusuyla başlar), önizleme resmi ve süresi doğru. `GOS_KAYIT`: "boy,fps,kbps,ses"
     #[test]
     #[ignore]
     fn ekran_kaydedilir() {
         let d = std::env::temp_dir();
         let (yol, on) = (d.join("mokoko-kayit-testi.mp4"), d.join("mokoko-kayit-testi.jpg"));
         let (tx, rx) = mpsc::channel();
-        let k = Kayit::baslat(yol.clone(), on.clone(), 8 << 30, Box::new(move |s| tx.send(s.map(|s| (s.sure, s.boyut, s.onizleme.is_some()))).unwrap())).unwrap();
+        let s: Vec<u32> = std::env::var("GOS_KAYIT").unwrap_or("1080,60,12000,1".into()).split(',').map(|x| x.parse().unwrap()).collect();
+        let ayar = KayitAyari { boy: s[0], fps: s[1], kbps: s[2], ses: s[3] == 1 };
+        let k = Kayit::baslat(yol.clone(), on.clone(), ayar, 8 << 30, Box::new(move |s| tx.send(s.map(|s| (s.sure, s.boyut, s.onizleme.is_some()))).unwrap())).unwrap();
         println!("ekran: {}", k.ekran.name);
         thread::sleep(Duration::from_secs(4));
         k.durdur();

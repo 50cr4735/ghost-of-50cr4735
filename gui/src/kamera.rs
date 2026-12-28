@@ -7,8 +7,8 @@ use crate::yayin::Alici;
 use crate::{blocking, parse_id, AppState};
 use mokoko::ekip::AramaDurum;
 use mokoko::engine::{Engine, PeerState};
-use mokoko::video::kamera::{en_cok, kameralar, kare_hizi, Kamera, KameraBilgi};
-use mokoko::video::transport::KAMERA;
+use mokoko::video::kamera::{kameralar, Kamera, KameraBilgi, Olcu, EN_COK};
+use mokoko::video::transport::{Istek, KAMERA};
 use mokoko::video::{Cozebilen, EncodedFrame, StreamInfo, StreamOut, VideoHub};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -88,16 +88,97 @@ impl Kuyruk {
     }
 }
 
+/// Yetişilemeyen bir ölçü yeniden denenmeden önce beklenen süre; boşuna her denemede iki katına çıkar.
+const DENE_ILK: Duration = Duration::from_secs(30);
+const DENE_EN_COK: Duration = Duration::from_secs(600);
+
+/// Bu cihazın bir kişinin görüntüsünde yetişebildiği en büyük ölçü. Anlık bir takılma (ör. görüşme açılırken) kaliteyi
+/// sonuna dek düşürmesin diye bir üst ölçü yeniden denenir.
+struct Yetisme {
+    sinir: Olcu,
+    /// Sınırın son değiştiği an
+    an: Instant,
+    /// Son değişiklik inişti (değilse bir üst ölçü deneniyor)
+    indi: bool,
+    bekle: Duration,
+}
+
+impl Yetisme {
+    /// `simdiki` görüntüye yetişilemiyor: önce kare hızı, sonra boyu iner.
+    fn indir(once: Option<&Yetisme>, simdiki: Olcu, simdi: Instant) -> Option<Yetisme> {
+        let bekle = match once {
+            // İstek karşıya ulaşıp görüntü küçülene dek yeniden inilmez
+            Some(y) if y.indi && simdi - y.an < Duration::from_secs(6) => return None,
+            Some(y) if y.indi => y.bekle,
+            Some(y) if simdi - y.an < Duration::from_secs(180) => (y.bekle * 2).min(DENE_EN_COK),
+            _ => DENE_ILK,
+        };
+        let sinir = match simdiki {
+            Olcu { kisa, fps } if fps > 30 => Olcu { kisa, fps: 30 },
+            Olcu { kisa, fps } => Olcu { kisa: if kisa > 720 { 720 } else if kisa > 480 { 480 } else { 360 }, fps },
+        };
+        Some(Yetisme { sinir, an: simdi, indi: true, bekle })
+    }
+
+    /// Süresi dolduysa bir üst ölçüye çıkar; sınır değiştiyse `true`.
+    fn yukselt(&mut self, simdi: Instant) -> bool {
+        // Denenen ölçü bu kadar süre sorunsuz gittiyse sıradakine geçilir
+        let sure = if self.indi { self.bekle } else { Duration::from_secs(15) };
+        if self.sinir == Olcu::EN_BUYUK || simdi - self.an < sure {
+            return false;
+        }
+        self.sinir = match self.sinir.kisa {
+            ..480 => Olcu { kisa: 480, fps: 30 },
+            480..720 => Olcu { kisa: 720, fps: 30 },
+            720..1080 => Olcu { kisa: 1080, fps: 30 },
+            _ => Olcu::EN_BUYUK,
+        };
+        (self.an, self.indi) = (simdi, false);
+        true
+    }
+}
+
 /// Açık görüntülü görüşme penceresi
 struct Pencere {
     kuyruk: Arc<Kuyruk>,
     izlenen: HashMap<u64, Alici>,
+    /// Kutuların gerektirdiği görüntüler
+    istenen: HashMap<u64, Olcu>,
+    yetisme: HashMap<u64, Yetisme>,
     gizli: bool,
     #[cfg(target_os = "linux")]
     duvar: Arc<crate::duvar::Duvar>,
 }
 
 impl Pencere {
+    /// Bu kişiden istenecek görüntü
+    fn istek(&self, kim: u64) -> Istek {
+        let olcu = self.istenen.get(&kim).copied().unwrap_or(Olcu::EN_BUYUK);
+        let sinir = self.yetisme.get(&kim).map_or(Olcu::EN_BUYUK, |y| y.sinir);
+        Istek { olcu: olcu.ortak(sinir), yetmiyor: sinir != Olcu::EN_BUYUK }
+    }
+
+    fn iste(&self, kim: u64) {
+        if let Some(a) = self.izlenen.get(&kim) {
+            a.iste(self.istek(kim));
+        }
+    }
+
+    /// `simdiki` görüntüye yetişilemiyor.
+    fn yetmiyor(&mut self, kim: u64, simdiki: Olcu) {
+        if let Some(y) = Yetisme::indir(self.yetisme.get(&kim), simdiki, Instant::now()) {
+            self.yetisme.insert(kim, y);
+            self.iste(kim);
+        }
+    }
+
+    /// Küçültülen görüntülerden süresi dolanların bir büyüğü istenir.
+    fn toparla(&mut self) {
+        let simdi = Instant::now();
+        let cikan: Vec<u64> = self.yetisme.iter_mut().filter_map(|(kim, y)| y.yukselt(simdi).then_some(*kim)).collect();
+        cikan.into_iter().for_each(|kim| self.iste(kim));
+    }
+
     /// Bu kişinin görüntüsü izleniyor. Görüntüyü arka uç çiziyorsa ve geldiyse boyutu döner.
     #[cfg(target_os = "linux")]
     fn yerel(&self, kim: u64, i: &StreamInfo) -> Option<(u16, u16)> {
@@ -201,22 +282,24 @@ impl KameraDurumu {
         for a in biten.iter().filter_map(|k| p.izlenen.remove(k)) {
             std::thread::spawn(move || a.birak()); // ağ iş parçacığını bekler
         }
+        let mut yeni: Vec<(u64, Alici)> = Vec::new();
         for (kim, i) in acik {
             p.yerel(kim, &i);
-            p.izlenen.entry(kim).or_insert_with(|| {
-                let a = Alici::Ag(hub.watch(kim, Cozebilen::default(), p.kuyruk.giris(kim)));
-                a.gizli(p.gizli);
-                a
-            });
+            if !p.izlenen.contains_key(&kim) {
+                yeni.push((kim, Alici::Ag(hub.watch(kim, Cozebilen::default(), p.kuyruk.giris(kim)))));
+            }
         }
         if let Some(b) = &self.benim {
             p.yerel(ben, &b.out.info());
-            p.izlenen.entry(ben).or_insert_with(|| {
+            if !p.izlenen.contains_key(&ben) {
                 b.out.onizle(Some(p.kuyruk.giris(ben)));
-                let a = Alici::Ben(b.out.clone());
-                a.gizli(p.gizli);
-                a
-            });
+                yeni.push((ben, Alici::Ben(b.out.clone())));
+            }
+        }
+        for (kim, a) in yeni {
+            a.gizli(p.gizli);
+            a.iste(p.istek(kim));
+            p.izlenen.insert(kim, a);
         }
     }
 }
@@ -287,9 +370,11 @@ fn ac_dene(app: &AppHandle, kamera: Option<String>, yine: bool) -> Result<(), St
     if let Some(b) = eski {
         b.kapat(Some(&hub));
     }
-    let info = StreamInfo { id: crate::yayin::yeni_kimlik(), width: 0, height: 0, fps: kare_hizi(ghost) as u8, kbps: en_cok(1, ghost), audio: false, ended: false };
+    let info = StreamInfo { id: crate::yayin::yeni_kimlik(), width: 0, height: 0, fps: 30, kbps: EN_COK, audio: false, ended: false };
     let out = Arc::new(StreamOut::kanalda(&KAMERA, hub.net(), info));
-    let r = Kamera::ac(out.clone(), id.clone(), ghost);
+    // Ayarlardaki "Görüntülü arama kalitesi"
+    let ust = crate::veri::ayar("kamera_kalite").and_then(|v| Olcu::oku(v.as_str()?)).unwrap_or(Olcu::EN_BUYUK);
+    let r = Kamera::ac(out.clone(), id.clone(), ust, ghost);
     let mut k = st.kamera.lock().unwrap();
     k.aciliyor.take_if(|i| *i == istek);
     let vazgecildi = k.istek != istek;
@@ -473,6 +558,8 @@ pub async fn kamera_basla(app: AppHandle, window: tauri::WebviewWindow) -> Resul
         k.pencere = Some(Pencere {
             kuyruk,
             izlenen: HashMap::new(),
+            istenen: HashMap::new(),
+            yetisme: HashMap::new(),
             gizli: false,
             #[cfg(target_os = "linux")]
             duvar,
@@ -564,6 +651,9 @@ fn durum(app: &AppHandle) -> Durum {
     };
     let mut k = st.kamera.lock().unwrap();
     k.uydur();
+    if let Some(p) = &mut k.pencere {
+        p.toparla();
+    }
     let (Some(eng), Some(hub)) = (eng, &k.hub) else { return Durum::default() };
     let s = eng.stats();
     let acik: HashMap<u64, StreamInfo> = hub.streams().into_iter().filter(|(_, i)| i.width > 0).collect();
@@ -667,6 +757,35 @@ pub(crate) fn anahtar_iste(app: &AppHandle, kim: Option<u64>) {
     p.izlenen.iter().filter(|i| kim.is_none_or(|k| k == *i.0)).for_each(|i| i.1.anahtar());
 }
 
+/// Bir kişinin kutusunun boyu değişti: `kisa` noktadan ve `fps` kareden büyüğü gerekmez.
+#[tauri::command]
+pub async fn kamera_iste(app: AppHandle, id: String, kisa: u32, fps: u32) -> Result<(), String> {
+    let kim = parse_id(&id)?;
+    if let Some(p) = &mut app.state::<AppState>().kamera.lock().unwrap().pencere {
+        p.istenen.insert(kim, Olcu { kisa, fps });
+        p.iste(kim);
+    }
+    Ok(())
+}
+
+/// Bir kişinin görüntüsüne bu cihaz yetişemiyor: daha küçüğü istenir.
+#[tauri::command]
+pub async fn kamera_yetmiyor(app: AppHandle, id: String) -> Result<(), String> {
+    yetmiyor(&app, parse_id(&id)?);
+    Ok(())
+}
+
+pub(crate) fn yetmiyor(app: &AppHandle, kim: u64) {
+    let st = app.state::<AppState>();
+    let mut k = st.kamera.lock().unwrap();
+    let k = &mut *k;
+    let (Some(p), Some(hub)) = (&mut k.pencere, &k.hub) else { return };
+    let info = if kim == hub.net().my_id() { k.benim.as_ref().map(|b| b.out.info()) } else { hub.stream_of(kim) };
+    if let Some(i) = info.filter(|i| i.width > 0) {
+        p.yetmiyor(kim, Olcu { kisa: i.width.min(i.height) as u32, fps: i.fps as u32 });
+    }
+}
+
 /// Pencere görünmez oldu ya da yeniden göründü: gizliyken kimsenin görüntüsü istenmez.
 #[tauri::command]
 pub async fn kamera_gizli(app: AppHandle, gizli: bool) -> Result<(), String> {
@@ -709,5 +828,41 @@ mod tests {
         assert_eq!(al(&q), (vec![], true));
         b(kare(true, 10));
         assert_eq!(al(&q), (vec![(2, true)], false));
+    }
+
+    #[test]
+    fn yetisme() {
+        let bas = Instant::now();
+        let sn = |s: u64| bas + Duration::from_secs(s);
+        let olcu = |kisa, fps| Olcu { kisa, fps };
+        // Görüşme açılırken takıldı: iner, sonra adım adım geri çıkar
+        let mut y = Yetisme::indir(None, olcu(480, 30), sn(0)).unwrap();
+        assert_eq!(y.sinir, olcu(360, 30));
+        assert!(Yetisme::indir(Some(&y), olcu(480, 30), sn(3)).is_none());
+        assert!(!y.yukselt(sn(29)));
+        for (t, o) in [(30, olcu(480, 30)), (45, olcu(720, 30)), (60, olcu(1080, 30)), (75, Olcu::EN_BUYUK)] {
+            assert!(!y.yukselt(sn(t - 1)) && y.yukselt(sn(t)));
+            assert_eq!(y.sinir, o);
+        }
+        assert!(!y.yukselt(sn(5000)));
+        // 60 kareye hiç yetişemeyen cihazda denemeler seyrekleşir
+        let (mut t, mut aralar) = (200, vec![]);
+        for _ in 0..7 {
+            y = Yetisme::indir(Some(&y), olcu(1080, 60), sn(t)).unwrap();
+            assert_eq!(y.sinir, olcu(1080, 30));
+            let once = t;
+            while !y.yukselt(sn(t)) {
+                t += 1;
+            }
+            assert_eq!(y.sinir, Olcu::EN_BUYUK);
+            aralar.push(t - once);
+            t += 4;
+        }
+        assert_eq!(aralar, [60, 120, 240, 480, 600, 600, 600]);
+        // Üst üste inişler denemeyi geciktirmez; uzun süre sorunsuz gittikten sonraki takılma yeni sayılır
+        y = Yetisme::indir(Some(&y), olcu(1080, 60), sn(t + 1000)).unwrap();
+        assert_eq!(y.bekle, DENE_ILK);
+        y = Yetisme::indir(Some(&y), olcu(1080, 30), sn(t + 1007)).unwrap();
+        assert_eq!((y.sinir, y.bekle), (olcu(720, 30), DENE_ILK));
     }
 }

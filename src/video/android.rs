@@ -2,7 +2,7 @@
 //! MediaProjection, Camera2, MediaCodec); burası onları diğer sistemlerin yayın hattıyla aynı arayüze bağlar. Kodlanmış
 //! kareler ve ses `kare` ve `ses` ile gelir; Kotlin hızı, anahtar kare isteğini ve izleyen olup olmadığını `istek` ile sorar.
 
-use super::kamera::{Basamak, KameraBilgi};
+use super::kamera::{Basamak, KameraBilgi, Olcu};
 use super::transport::{ayar_ekle, ENCODE_HOLD_MS};
 use super::{Bicim, EncodedFrame, StreamOut};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -21,8 +21,9 @@ pub trait Telefon: Send + Sync {
     fn yayin_sesi(&self, acik: bool) -> Result<(), String>;
     /// İlki öntanımlıdır (ön kamera)
     fn kameralar(&self) -> Result<Vec<KameraBilgi>, String>;
-    /// Gerekirse Android'in izin sorusunu açar. `id` verilmezse ilk kamera açılır.
-    fn kamera_ac(&self, id: Option<&str>, kisa: u32, fps: u32, kbps: u32) -> Result<(), String>;
+    /// Gerekirse Android'in izin sorusunu açar. `id` verilmezse ilk kamera açılır. Kameranın biçimlerinden `ust`e en
+    /// yakını seçilir (döner), görüntü `ilk` ölçüsüyle başlar.
+    fn kamera_ac(&self, id: Option<&str>, ust: Olcu, ilk: Olcu, kbps: u32) -> Result<Olcu, String>;
     fn kamera_kapat(&self);
 }
 
@@ -51,7 +52,8 @@ struct Suren {
 
 /// Kameranın görüntüsü ağa ve izleyen sayısına göre büyür, küçülür (bkz. `kamera`).
 struct KameraHali {
-    ghost: bool,
+    /// Seçilen kalite ve kameranın verebildiği
+    ust: Olcu,
     basamak: Basamak,
     /// En yüksek hızın son ayarlandığı an
     sinir: Option<Instant>,
@@ -81,7 +83,7 @@ fn birak(kanal: usize, out: &Arc<StreamOut>) -> bool {
 }
 
 /// Yayının kodlayıcıdan istedikleri: kbps | izleniyor << 32 | anahtar kare << 33 | hatta yer var << 34 | görüntünün kısa
-/// kenarı << 40 (0: baştaki). Yayın yoksa -1.
+/// kenarı << 40 | kare hızı << 52 (0: baştaki). Yayın yoksa -1.
 pub fn istek(kanal: usize) -> i64 {
     let mut y = SUREN[kanal].lock().unwrap();
     let Some(y) = y.as_mut() else { return -1 };
@@ -91,15 +93,17 @@ pub fn istek(kanal: usize) -> i64 {
         y.fps_now.store(0, Ordering::Relaxed);
         y.sayilan = (0, 0, Instant::now());
     }
-    let mut kisa = 0;
+    let mut olcu = Olcu { kisa: 0, fps: 0 };
     if let Some(k) = &mut y.kamera {
-        if k.sinir.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
-            k.sinir = Some(Instant::now());
-            o.set_en_cok(super::kamera::en_cok(o.watchers(), k.ghost));
+        let simdi = Instant::now();
+        if k.sinir.is_none_or(|t| simdi - t > Duration::from_millis(500)) {
+            k.sinir = Some(simdi);
+            k.basamak.sinirla(k.ust.ortak(o.istenen()), simdi);
+            o.set_en_cok(k.basamak.en_cok(o.watchers()));
         }
-        kisa = k.basamak.kisa();
+        olcu = k.basamak.olcu();
     }
-    o.target_kbps() as i64 | (izleniyor as i64) << 32 | (o.take_key_request() as i64) << 33 | ((o.queue_ms() < ENCODE_HOLD_MS) as i64) << 34 | (kisa as i64) << 40
+    o.target_kbps() as i64 | (izleniyor as i64) << 32 | (o.take_key_request() as i64) << 33 | ((o.queue_ms() < ENCODE_HOLD_MS) as i64) << 34 | (olcu.kisa as i64) << 40 | (olcu.fps as i64) << 52
 }
 
 /// Kodlanmış kare (`ayar`: kare değil, kodlayıcının ayar bilgisi)
@@ -146,7 +150,6 @@ pub fn durdu(kanal: usize, neden: String) {
 /// Görüntülü görüşmenin kamerası (Kamera.kt); masaüstündekiyle aynı arayüz
 pub mod kamera {
     use super::*;
-    use crate::video::kamera::kare_hizi;
 
     pub fn kameralar() -> Vec<KameraBilgi> {
         telefon().and_then(|t| t.kameralar()).unwrap_or_default()
@@ -159,14 +162,17 @@ pub mod kamera {
     }
 
     impl Kamera {
-        pub fn ac(out: Arc<StreamOut>, id: Option<String>, ghost: bool) -> Result<Kamera, String> {
+        pub fn ac(out: Arc<StreamOut>, id: Option<String>, ust: Olcu, ghost: bool) -> Result<Kamera, String> {
             let kbps = out.target_kbps();
-            let basamak = Basamak::yeni(kbps, ghost, Instant::now());
-            let kisa = basamak.kisa();
-            let yeni = Suren::yeni(out.clone(), Some(KameraHali { ghost, basamak, sinir: None }));
+            let basamak = Basamak::yeni(kbps, ust, ghost, Instant::now());
+            let ilk = basamak.olcu();
+            let yeni = Suren::yeni(out.clone(), Some(KameraHali { ust, basamak, sinir: None }));
             let k = Kamera { hata: yeni.hata.clone(), fps: yeni.fps_now.clone(), out };
             *SUREN[KAMERA].lock().unwrap() = Some(yeni);
-            telefon().and_then(|t| t.kamera_ac(id.as_deref(), kisa, kare_hizi(ghost), kbps))?; // olmazsa `k` bırakılırken kapanır
+            let verebilen = telefon().and_then(|t| t.kamera_ac(id.as_deref(), if ghost { Olcu::ORTA } else { ust }, ilk, kbps))?; // olmazsa `k` bırakılırken kapanır
+            if let Some(h) = SUREN[KAMERA].lock().unwrap().as_mut().filter(|y| Arc::ptr_eq(&y.out, &k.out)).and_then(|y| y.kamera.as_mut()) {
+                h.ust = ust.ortak(verebilen);
+            }
             Ok(k)
         }
 

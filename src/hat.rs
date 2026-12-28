@@ -12,6 +12,8 @@
 //! **Rehber ve mesajlar:** kişiler kimliğiyle ve istenen adla bu bilgisayarda saklanır. Doğrudan mesajlar da aynı yoldan,
 //! aynı şifrelemeyle gider (`Yazi`); alan "aldım" der (`Aldim`). Sunucumuz olmadığı için mesaj ancak iki GOS da açıkken
 //! ulaşır: o zamana kadar gönderenin giden kutusunda bekler ve aralıklarla yeniden gönderilir (GOS kapanıp açılsa da).
+//! Sesli mesaj ve çıkartmanın içeriğini alan taraf parça parça ister (`Iste`, `Parca`; bkz. `parca`); mesaj ancak içeriği
+//! tamamlanınca gösterilir ve "aldım" denir.
 //!
 //! Arayan rastgele bir görüşme anahtarı üretir ve hemen o anahtarın odasına girer (`ekip_keys(..).oda`); açan kişi aynı
 //! odaya gelir. Ses ve görüntü bu sunuculardan geçmez; görüşmenin kendi anahtarları her zamanki gibi ayrıca kurulur.
@@ -21,6 +23,7 @@ use crate::ekip::{AramaDurum, GelenBilgi, MesgulFn, Olay, OlayFn, Yanit, GORSEL_
 use crate::engine::clip_name;
 use crate::kasa::{self, hex, unhex};
 use crate::keyring::random_bytes;
+use crate::parca::{parca, EkFn, Icerik, Inen, PARCA};
 use crate::saat::An;
 use crate::signal::Signal;
 use serde::{Deserialize, Serialize};
@@ -56,9 +59,14 @@ const GECMIS_EN_COK: usize = 30;
 /// Görsel ilk bu kadar çağrı mesajında gider (biri kaybolsa da yetişsin)
 const GORSEL_KAC: u32 = 3;
 /// Mesajın en büyük boyutu
-const MESAJ_EN_COK: usize = GORSEL_EN_COK + 1024;
-/// Doğrudan mesajın en çok karakteri
-pub const YAZI_EN_COK: usize = 2000;
+const MESAJ_EN_COK: usize = PARCA + 1024;
+/// Anahtar duyurusunun sonunda: tepkiyi, sesli mesajı ve çıkartmayı bilen sürüm. Eskiler hiçbir şey yazmaz (0).
+const SURUM: u8 = 1;
+/// Ulaşmayan tepki bu kadar beklenir
+const TEPKI_BEKLE_MS: u64 = 7 * 86_400_000;
+/// Aynı anda en çok bu kadar mesajın eki indirilir; üst üste bu kadar yanıtsız kalan, gönderen yineleyene dek bekler.
+const INEN_EN_COK: usize = 4;
+const INEN_BOS: u32 = 4;
 /// Rehberde en çok bu kadar kişi
 const KISI_EN_COK: usize = 500;
 /// Giden kutusunda en çok bu kadar mesaj bekler
@@ -218,11 +226,22 @@ pub struct SohbetOzet {
 struct Taslak {
     no: String,
     z: u64,
-    metin: String,
+    #[serde(flatten)]
+    i: Icerik,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tepki: Option<Tepki>,
     #[serde(skip)]
     son: Option<An>,
     #[serde(skip)]
     kac: u32,
+}
+
+/// Bir mesaja bırakılan emoji. `m`: mesajın yazıldığı an, `benim`: mesaj da tepkiyi bırakanın
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct Tepki {
+    m: u64,
+    benim: bool,
+    e: String,
 }
 
 /// Arayüzde bekliyor görünen mesaj
@@ -243,9 +262,31 @@ enum Mesaj {
     /// `ad`: açanın adı (arayan kimi aradığını görsün)
     Yanit { z: u64, c: String, y: Yanit, #[serde(default)] ad: String },
     /// Doğrudan mesaj. `c`: yazıldığı an (ms, ondalık); `z` her gönderimde yenilenir.
-    Yazi { z: u64, c: String, ad: String, metin: String },
-    /// Mesaj alındı (`c`: mesajın `c`si)
+    Yazi { z: u64, c: String, ad: String, #[serde(flatten)] i: Icerik },
+    /// `c`: bırakıldığı an (ms, ondalık)
+    Tepki { z: u64, c: String, #[serde(flatten)] tepki: Tepki },
+    /// Mesaj ya da tepki alındı (`c`: onun `c`si)
     Aldim { z: u64, c: String },
+    /// Mesajın ekinden istenen parçalar. `c`: ekin özetinin başı
+    Iste { z: u64, c: String, p: Vec<u16> },
+    /// Ekin bir parçası; içeriği JSON'dan sonra gelir
+    Parca { z: u64, c: String, i: u16 },
+}
+
+/// Gelen mesaj
+struct GelenYazi {
+    pk: [u8; 32],
+    c: String,
+    ad: String,
+    i: Icerik,
+}
+
+/// Bizden istenen parçalar: (isteyen, ekin özeti, parçalar)
+type Istek = ([u8; 32], String, Vec<u16>);
+
+/// `Iste` ve `Parca`daki `c`
+fn ek_kisa(ozet: &str) -> &str {
+    &ozet[..32]
 }
 
 // ── Çalışan durum ──────────────────────────────────────────────────────────
@@ -305,8 +346,12 @@ struct Durum {
     anahtarlar: HashMap<[u8; 32], [u8; 32]>,
     ozet: Vec<u8>,
     dis_mesgul: Option<MesgulFn>,
-    /// Bildiğimiz açık anahtarlar (giden kutusu için)
-    pkler: HashMap<No, [u8; 32]>,
+    /// Bildiğimiz açık anahtarlar ve (duyurdularsa) GOS sürümleri; giden kutusu için
+    pkler: HashMap<No, ([u8; 32], Option<u8>)>,
+    /// Eki indirilen mesajlar
+    inen: Vec<(GelenYazi, Inen)>,
+    /// Gönderdiğimiz (ve daha önce aldığımız) eklerin içeriği
+    ekler: Option<EkFn>,
     /// Giden kutusunun bağlantısı ve dinlediği konular
     posta: Option<(Vec<String>, Arc<Signal>)>,
 }
@@ -326,6 +371,8 @@ pub struct HatDurum {
     pub kisiler: Vec<Kisi>,
     pub sohbetler: Vec<SohbetOzet>,
     pub bekleyen: Vec<Bekleyen>,
+    /// Sesli mesajı ve çıkartmayı bilmeyen eski bir sürüm kullananlar
+    pub eski: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -369,6 +416,7 @@ impl Hat {
         };
         let pk = PublicKey::from(&sk).to_bytes();
         let no = no_of(&pk);
+        k.kutu.retain(|t| t.tepki.is_none() || unix_ms().abs_diff(t.z) < TEPKI_BEKLE_MS);
         let st = Durum {
             sk,
             pk,
@@ -390,6 +438,8 @@ impl Hat {
             ozet: Vec::new(),
             dis_mesgul: None,
             pkler: HashMap::new(),
+            inen: Vec::new(),
+            ekler: None,
             posta: None,
         };
         let ic = Arc::new(Ic { st: Mutex::new(st), cv: Condvar::new(), sinyal: Mutex::new(None), olay, calisiyor: AtomicBool::new(true) });
@@ -665,12 +715,30 @@ impl Hat {
 
     /// Doğrudan mesaj yazar: giden kutusuna girer, karşı taraf çevrimiçi olunca ulaşır. Mesajın kimliği `z`
     /// (yazıldığı an, ms) ve kimliğin yazılışı döner.
-    pub fn yaz(&self, metin_no: &str, metin: &str) -> Result<(String, u64), String> {
-        let no = no_oku(metin_no).ok_or("Bu bir GOS kimliği değil.")?;
-        let metin: String = metin.trim().chars().filter(|c| !c.is_control() || *c == '\n').take(YAZI_EN_COK).collect();
-        if metin.is_empty() {
-            return Err("Boş mesaj gönderilemez.".into());
+    pub fn yaz(&self, metin_no: &str, i: Icerik) -> Result<(String, u64), String> {
+        self.kutuya(metin_no, i, None)
+    }
+
+    /// Yazışmadaki bir mesaja emoji bırakır (boşsa geri alır). `benim`: mesajı biz yazdık, `m`: yazıldığı an
+    pub fn tepki(&self, metin_no: &str, benim: bool, m: u64, e: &str) -> Result<(String, u64), String> {
+        if !crate::chat::tepki_gecerli(e) {
+            return Err("Tepki yalnızca bir emoji olabilir.".into());
         }
+        self.kutuya(metin_no, Icerik::default(), Some(Tepki { m, benim, e: e.into() }))
+    }
+
+    /// Eklerin içeriğini veren işlev (`Hat`ı çağırmamalı)
+    pub fn ekler_ayarla(&self, f: EkFn) {
+        self.ic.st.lock().unwrap().ekler = Some(f);
+    }
+
+    /// Karşıya ulaşmayı bekleyen eklerin özetleri
+    pub fn bekleyen_ekler(&self) -> Vec<String> {
+        self.ic.st.lock().unwrap().k.kutu.iter().filter_map(|t| t.i.ek.as_ref()).map(|e| e.ozet.clone()).collect()
+    }
+
+    fn kutuya(&self, metin_no: &str, i: Icerik, tepki: Option<Tepki>) -> Result<(String, u64), String> {
+        let no = no_oku(metin_no).ok_or("Bu bir GOS kimliği değil.")?;
         let mut st = self.ic.st.lock().unwrap();
         if !st.normal {
             return Err("Doğrudan mesajlar Ghost modunda kullanılamaz.".into());
@@ -687,9 +755,14 @@ impl Hat {
         while st.k.kutu.iter().any(|t| t.no == yaz && t.z == z) {
             z += 1;
         }
-        st.k.kutu.push(Taslak { no: yaz.clone(), z, metin, son: None, kac: 0 });
-        let ad = st.k.sohbetler.iter().find(|s| s.no == yaz).map(|s| s.ad.clone()).unwrap_or_default();
-        st.sohbete(&yaz, &ad, z, false);
+        if let Some(t) = &tepki {
+            // Aynı mesaja yenisi: gitmemiş eskisi artık gereksiz
+            st.k.kutu.retain(|k| k.no != yaz || k.tepki.as_ref().is_none_or(|x| (x.m, x.benim) != (t.m, t.benim)));
+        } else {
+            let ad = st.k.sohbetler.iter().find(|s| s.no == yaz).map(|s| s.ad.clone()).unwrap_or_default();
+            st.sohbete(&yaz, &ad, z, false);
+        }
+        st.k.kutu.push(Taslak { no: yaz.clone(), z, i, tepki, son: None, kac: 0 });
         // Mesaj attığımız kişi bize de yazabilsin / bizi arayabilsin
         st.k.etkin = true;
         drop(st);
@@ -787,7 +860,8 @@ impl Durum {
             arama: self.giden.as_ref().map(|g| AramaBilgi { no: no_yaz(&g.no), ad: g.ad.clone(), durum: g.durum }),
             kisiler: self.k.kisiler.clone(),
             sohbetler: self.k.sohbetler.clone(),
-            bekleyen: self.k.kutu.iter().map(|t| Bekleyen { no: t.no.clone(), z: t.z }).collect(),
+            bekleyen: self.k.kutu.iter().filter(|t| t.tepki.is_none()).map(|t| Bekleyen { no: t.no.clone(), z: t.z }).collect(),
+            eski: self.pkler.iter().filter(|(_, (_, s))| *s == Some(0)).map(|(no, _)| no_yaz(no)).filter(|no| self.k.sohbetler.iter().any(|s| s.no == *no)).collect(),
         }
     }
 
@@ -854,8 +928,26 @@ impl Durum {
         self.muhurle(kime, &Mesaj::Yanit { z: unix_ms(), c: c.into(), y, ad: ad.into() }, None)
     }
 
+    /// Mesaj (ekiyle birlikte) tamam: gösterilir ve "aldım" denir.
+    fn yazi_geldi(&mut self, g: GelenYazi, veri: Option<Arc<Vec<u8>>>, giden: &mut Vec<Giden2>, olaylar: &mut Vec<Olay>) {
+        let (no, Ok(z)) = (no_of(&g.pk), g.c.parse::<u64>()) else { return };
+        giden.push(self.muhurle(&g.pk, &Mesaj::Aldim { z: unix_ms(), c: g.c.clone() }, None));
+        self.alindi(&no, &g.c);
+        let (kendi, yaz) = (clip_name(&g.ad, 40), no_yaz(&no));
+        self.sohbete(&yaz, &kendi, z, true);
+        let ad = self.kisi_adi(&no).or_else(|| (!kendi.is_empty()).then_some(kendi)).unwrap_or_else(|| yaz.clone());
+        olaylar.extend([Olay::Yazi { no: yaz, ad, i: g.i, z, veri }, Olay::Kaydet]);
+    }
+
+    fn alindi(&mut self, no: &No, c: &str) {
+        self.k.alinan.push_back(format!("{}:{c}", no_yaz(no)));
+        while self.k.alinan.len() > ALINAN_EN_COK {
+            self.k.alinan.pop_front();
+        }
+    }
+
     /// Konumuza gelen bir mesaj
-    fn mesaj(&mut self, veri: &[u8], giden: &mut Vec<Giden2>, olaylar: &mut Vec<Olay>) {
+    fn mesaj(&mut self, veri: &[u8], giden: &mut Vec<Giden2>, olaylar: &mut Vec<Olay>, istekler: &mut Vec<Istek>) {
         if veri.len() < 33 + 40 || veri[0] != 1 {
             return;
         }
@@ -865,13 +957,19 @@ impl Durum {
         }
         let k = self.anahtar(&pk);
         let Some(govde) = kasa::ac(&k, self.konu.as_bytes(), &veri[33..]) else { return };
-        let (json, gorsel) = match govde.iter().position(|b| *b == 0) {
+        let (json, ek) = match govde.iter().position(|b| *b == 0) {
             Some(i) => (&govde[..i], Some(&govde[i + 1..])),
             None => (&govde[..], None),
         };
         let Ok(m) = serde_json::from_slice::<Mesaj>(json) else { return };
-        let (Mesaj::Cal { z, c, .. } | Mesaj::Iptal { z, c } | Mesaj::Yanit { z, c, .. } | Mesaj::Yazi { z, c, .. } | Mesaj::Aldim { z, c }) =
-            &m;
+        let (Mesaj::Cal { z, c, .. }
+        | Mesaj::Iptal { z, c }
+        | Mesaj::Yanit { z, c, .. }
+        | Mesaj::Yazi { z, c, .. }
+        | Mesaj::Tepki { z, c, .. }
+        | Mesaj::Aldim { z, c }
+        | Mesaj::Iste { z, c, .. }
+        | Mesaj::Parca { z, c, .. }) = &m;
         if unix_ms().abs_diff(*z) > TAZE_MS || c.len() > 32 {
             return;
         }
@@ -879,28 +977,65 @@ impl Durum {
         let now = An::simdi();
         let benim = self.ad.clone();
         match m {
-            Mesaj::Yazi { c, ad, metin, .. } => {
-                let Ok(zm) = c.parse::<u64>() else { return };
-                self.pkler.insert(no, pk);
-                // Her durumda "aldım": önceki yanıtımız kaybolmuş olabilir
+            Mesaj::Yazi { c, .. } | Mesaj::Tepki { c, .. } if self.k.alinan.contains(&format!("{}:{c}", no_yaz(&no))) => {
+                giden.push(self.muhurle(&pk, &Mesaj::Aldim { z: unix_ms(), c }, None)); // önceki yanıtımız kaybolmuş
+            }
+            Mesaj::Yazi { c, ad, i, .. } => {
+                self.pkler.entry(no).or_insert((pk, None));
+                let Some(i) = i.suz() else {
+                    return giden.push(self.muhurle(&pk, &Mesaj::Aldim { z: unix_ms(), c }, None));
+                };
+                if let Some(n) = self.inen.iter().position(|(g, _)| g.pk == pk && g.c == c) {
+                    if i.ek.is_some() {
+                        let x = &mut self.inen[n].1;
+                        if x.bos >= INEN_BOS {
+                            x.sifirla(); // gönderen yeniden çevrimiçi
+                        }
+                        return;
+                    }
+                    self.inen.remove(n);
+                }
+                let ek = i.ek.clone();
+                let g = GelenYazi { pk, c, ad, i };
+                let Some(ek) = ek else { return self.yazi_geldi(g, None, giden, olaylar) };
+                let elde = self.ekler.as_ref().and_then(|f| f(&ek.ozet)).filter(|v| v.len() == ek.boyut as usize);
+                if elde.is_some() {
+                    return self.yazi_geldi(g, elde, giden, olaylar);
+                }
+                if self.inen.len() >= INEN_EN_COK {
+                    // Göndereni gitmiş olan yer açar; yoksa bu mesaj yinelenince alınır.
+                    let Some(n) = self.inen.iter().position(|(_, x)| x.bos >= INEN_BOS) else { return };
+                    self.inen.remove(n);
+                }
+                self.inen.push((g, Inen::new(ek)));
+            }
+            Mesaj::Tepki { c, tepki: t, .. } => {
+                let Ok(an) = c.parse::<u64>() else { return };
                 giden.push(self.muhurle(&pk, &Mesaj::Aldim { z: unix_ms(), c: c.clone() }, None));
-                let anahtar = format!("{}:{c}", no_yaz(&no));
-                if self.k.alinan.contains(&anahtar) {
-                    return;
+                self.alindi(&no, &c);
+                if crate::chat::tepki_gecerli(&t.e) {
+                    let yaz = no_yaz(&no);
+                    let ad = self.kisi_adi(&no).or_else(|| self.k.sohbetler.iter().find(|s| s.no == yaz && !s.ad.is_empty()).map(|s| s.ad.clone()));
+                    let ad = ad.unwrap_or_else(|| yaz.clone());
+                    olaylar.push(Olay::YaziTepki { no: yaz, ad, benim: !t.benim, m: t.m, e: t.e, an });
                 }
-                self.k.alinan.push_back(anahtar);
-                while self.k.alinan.len() > ALINAN_EN_COK {
-                    self.k.alinan.pop_front();
-                }
-                let metin: String = metin.chars().filter(|c| !c.is_control() || *c == '\n').take(YAZI_EN_COK).collect();
-                if metin.trim().is_empty() {
-                    return;
-                }
-                let kendi = clip_name(&ad, 40);
+                olaylar.push(Olay::Kaydet);
+            }
+            Mesaj::Iste { c, p, .. } => {
                 let yaz = no_yaz(&no);
-                self.sohbete(&yaz, &kendi, zm, true);
-                let ad = self.kisi_adi(&no).or_else(|| (!kendi.is_empty()).then_some(kendi)).unwrap_or_else(|| yaz.clone());
-                olaylar.extend([Olay::Yazi { no: yaz, ad, metin, z: zm }, Olay::Kaydet]);
+                let ek = self.k.kutu.iter().filter(|t| t.no == yaz).filter_map(|t| t.i.ek.as_ref()).find(|e| ek_kisa(&e.ozet) == c);
+                istekler.extend(ek.map(|e| (pk, e.ozet.clone(), p)));
+            }
+            Mesaj::Parca { c, i, .. } => {
+                let Some(n) = self.inen.iter().position(|(g, x)| g.pk == pk && ek_kisa(&x.ek.ozet) == c) else { return };
+                self.inen[n].1.ekle(i, ek.unwrap_or_default());
+                if self.inen[n].1.tamam() {
+                    let (g, x) = self.inen.remove(n);
+                    // Özeti tutmayan içerik atılır; gönderen mesajı yineleyince baştan istenir.
+                    if let Some(v) = x.bitir() {
+                        self.yazi_geldi(g, Some(Arc::new(v)), giden, olaylar);
+                    }
+                }
             }
             Mesaj::Aldim { c, .. } => {
                 let (Ok(zm), yaz) = (c.parse::<u64>(), no_yaz(&no)) else { return };
@@ -944,7 +1079,7 @@ impl Durum {
                 };
                 giden.push(self.yanit_mesaji(&pk, &c, y, &benim));
                 if y == Yanit::Caliyor {
-                    let gorsel = gorsel
+                    let gorsel = ek
                         .filter(|g| g.len() <= GORSEL_EN_COK && crate::portre::webp_boyut(g).is_some())
                         .map(|g| Arc::new(g.to_vec()));
                     olaylar.push(Olay::Calan(GelenBilgi {
@@ -1047,6 +1182,7 @@ impl Ic {
         }
         let mut olaylar = Vec::new();
         let mut giden = Vec::new();
+        let mut istekler = Vec::new();
         {
             let mut g = self.st.lock().unwrap();
             let st = &mut *g;
@@ -1057,7 +1193,7 @@ impl Ic {
                             st.k_yayinla = true; // biri sildi ya da üstüne yazdı
                         }
                     }
-                    "m" => st.mesaj(veri, &mut giden, &mut olaylar),
+                    "m" => st.mesaj(veri, &mut giden, &mut olaylar, &mut istekler),
                     _ => {}
                 }
             } else if sub == "k" {
@@ -1065,7 +1201,7 @@ impl Ic {
                     let no = no_of(&pk);
                     // Konu kimlikten türer: duyurunun kendi konusuna ait olduğu böyle denetlenir
                     if konu_of(&no) == konu {
-                        st.pkler.insert(no, pk);
+                        st.pkler.insert(no, (pk, Some(veri.get(33).copied().unwrap_or(0))));
                         // Alıcı çevrimiçi (anahtarını şimdi duyurdu): bekleyen mesajlar hemen gitsin
                         let yaz = no_yaz(&no);
                         for t in st.k.kutu.iter_mut().filter(|t| t.no == yaz && t.son.is_some_and(|s| s.gecen() > YAZI_EN_SIK)) {
@@ -1079,10 +1215,64 @@ impl Ic {
             }
         }
         self.yolla(&giden);
+        for i in istekler {
+            self.ek_yolla(i);
+        }
         for o in olaylar {
             (self.olay)(o);
         }
         self.uyandir();
+    }
+
+    /// Açık bağlantılar; kendi konumuzu dinleyen önce
+    fn baglantilar(&self) -> Vec<Arc<Signal>> {
+        let kalici = self.sinyal.lock().unwrap().clone();
+        let posta = self.st.lock().unwrap().posta.as_ref().map(|p| p.1.clone());
+        kalici.into_iter().chain(posta).filter(|s| s.connected() > 0).collect()
+    }
+
+    /// İstenen parçalar, isteğin geldiği sunucudan gider.
+    fn ek_yolla(&self, (pk, ozet, p): Istek) {
+        let yol = crate::signal::gelen_yol();
+        let ekler = self.st.lock().unwrap().ekler.clone();
+        let Some(veri) = ekler.and_then(|f| f(&ozet)) else {
+            // İçeriği kaybolmuş: mesaj eksiz sürer
+            let mut st = self.st.lock().unwrap();
+            return st.k.kutu.iter_mut().filter(|t| t.i.ek.as_ref().is_some_and(|e| e.ozet == ozet)).for_each(|t| t.i.ek = None);
+        };
+        let baglantilar = self.baglantilar();
+        for i in p.into_iter().take(8) {
+            let Some(d) = parca(&veri, i) else { continue };
+            let m = Mesaj::Parca { z: unix_ms(), c: ek_kisa(&ozet).into(), i };
+            let (konu, m) = self.st.lock().unwrap().muhurle(&pk, &m, Some(d));
+            baglantilar.iter().any(|s| s.yayinla_yol(yol, &konu, &m));
+        }
+    }
+
+    /// İnen eklerin sıradaki parçalarını ister. Yeniden bakılacak anı verir.
+    fn ek_iste(&self) -> Option<An> {
+        let s = self.baglantilar().into_iter().next()?;
+        let now = An::simdi();
+        let (mut gidecek, mut vade) = (Vec::new(), None);
+        {
+            let mut st = self.st.lock().unwrap();
+            let mut inen = std::mem::take(&mut st.inen);
+            for (g, x) in inen.iter_mut().filter(|(_, x)| x.bos < INEN_BOS) {
+                let p = x.iste(now);
+                if x.bos >= INEN_BOS {
+                    continue;
+                }
+                if let Some(yol) = s.yol(x.yol).filter(|_| !p.is_empty()) {
+                    gidecek.push((yol, st.muhurle(&g.pk, &Mesaj::Iste { z: unix_ms(), c: ek_kisa(&x.ek.ozet).into(), p }, None)));
+                }
+                vade = vade.into_iter().chain(x.vade()).min();
+            }
+            st.inen = inen;
+        }
+        for (yol, (konu, v)) in gidecek {
+            s.yayinla_yol(yol, &konu, &v);
+        }
+        vade
     }
 
     /// Telefon uyandı: zamanı gelen (ya da yaklaşan) işler şimdi yapılsın.
@@ -1151,7 +1341,10 @@ impl Ic {
         for i in 0..st.k.kutu.len() {
             let t = &st.k.kutu[i];
             // Alıcının anahtarı gelince uyandırılırız.
-            let Some(pk) = no_oku(&t.no).and_then(|n| st.pkler.get(&n).copied()) else { continue };
+            let Some((pk, surum)) = no_oku(&t.no).and_then(|n| st.pkler.get(&n).copied()) else { continue };
+            if t.tepki.is_some() && surum.unwrap_or(0) == 0 {
+                continue; // eski sürüm tepkiyi bilmez; güncellenince gider
+            }
             let ara = if t.kac < YAZI_SIK_KAC { YAZI_SIK } else { YAZI_SEYREK };
             let bekle = match (t.son, arkada) {
                 (None, _) => Duration::ZERO,
@@ -1165,7 +1358,11 @@ impl Ic {
                 }
                 continue;
             }
-            let m = Mesaj::Yazi { z: unix_ms(), c: t.z.to_string(), ad: ad.clone(), metin: t.metin.clone() };
+            let (z, c) = (unix_ms(), t.z.to_string());
+            let m = match &t.tepki {
+                Some(x) => Mesaj::Tepki { z, c, tepki: x.clone() },
+                None => Mesaj::Yazi { z, c, ad: ad.clone(), i: t.i.clone() },
+            };
             gidecek.push(st.muhurle(&pk, &m, None));
             let t = &mut st.k.kutu[i];
             t.son = Some(now);
@@ -1205,6 +1402,7 @@ impl Ic {
             }
             let bagli = self.bagli();
             let mut vade: Vec<An> = self.posta(iste, nabiz).into_iter().collect();
+            vade.extend(self.ek_iste());
 
             let mut biten = None;
             let mut olaylar = Vec::new();
@@ -1216,6 +1414,7 @@ impl Ic {
                 if bagli > 0 && (bagli > bagliydi || vakti || (st.k_yayinla && now - son_k >= K_EN_SIK)) {
                     let mut v = vec![1u8];
                     v.extend_from_slice(&st.pk);
+                    v.push(SURUM);
                     if let Some(s) = self.sinyal.lock().unwrap().as_ref() {
                         s.yayinla(&format!("{konu}/k"), &v, true);
                     }
@@ -1499,6 +1698,10 @@ mod tests {
         (Arc::new(move |o| v2.lock().unwrap().push(format!("{o:?}"))), v)
     }
 
+    fn yazi(m: &str) -> Icerik {
+        Icerik::yazi(m).unwrap()
+    }
+
     fn bekle(n: u64, f: impl Fn() -> bool) -> bool {
         let t = An::simdi();
         while t.gecen() < Duration::from_secs(n) {
@@ -1538,11 +1741,11 @@ mod tests {
         h.kisi_sil(&kimlik);
         assert_eq!(h.durum().kisiler.len(), 1);
         // Ghost'ta (Normal değilken) mesaj yazılamaz; boş mesaj da
-        assert!(h.yaz(&baska, "selam").is_err());
+        assert!(h.yaz(&baska, yazi("selam")).is_err());
         h.ic.st.lock().unwrap().normal = true;
-        assert!(h.yaz(&baska, "  ").is_err());
-        let (no, z) = h.yaz(&baska, "selam").unwrap();
-        let (_, z2) = h.yaz(&baska, "nasılsın").unwrap();
+        assert!(Icerik::yazi("  ").is_err());
+        let (no, z) = h.yaz(&baska, yazi("selam")).unwrap();
+        let (_, z2) = h.yaz(&baska, yazi("nasılsın")).unwrap();
         assert_ne!(z, z2, "aynı kişiye iki mesajın kimliği farklı olmalı");
         let d = h.durum();
         assert_eq!(d.bekleyen.len(), 2);
@@ -1552,6 +1755,8 @@ mod tests {
         h.stop();
         let k2: Kayit = serde_json::from_str(&serde_json::to_string(&k).unwrap()).unwrap();
         assert_eq!(k2.kutu.len(), 2);
+        let t: Taslak = serde_json::from_str(r#"{"no":"x","z":5,"metin":"2.7.1'den kalan"}"#).unwrap();
+        assert_eq!((t.i, t.tepki), (yazi("2.7.1'den kalan"), None));
         h.ic.st.lock().unwrap().normal = false;
         let (o, _) = olaylar();
         let h2 = Hat::new(k2, o);
@@ -1597,7 +1802,7 @@ mod tests {
         // B çevrimdışı: mesaj bekler; B gelince beklemeden gider
         b.normal(false);
         assert!(bekle(5, || b.ic.bagli() == 0));
-        let (no, z) = a.yaz(&b.no(), "selam").unwrap();
+        let (no, z) = a.yaz(&b.no(), yazi("selam")).unwrap();
         assert!(bekle(5, || a.ic.st.lock().unwrap().k.kutu[0].kac == 1), "ilk gönderim");
         a.ic.st.lock().unwrap().k.kutu[0].son = Some(An::simdi() - Duration::from_secs(6));
         b.normal(true);
@@ -1609,7 +1814,7 @@ mod tests {
         // Arkadayken bekleyen mesaj yalnızca nabızda yinelenir
         b.normal(false);
         a.arkada(Some(Duration::from_secs(240)));
-        a.yaz(&b.no(), "orada mısın").unwrap();
+        a.yaz(&b.no(), yazi("orada mısın")).unwrap();
         let kac = || a.ic.st.lock().unwrap().k.kutu[0].kac;
         assert!(bekle(5, || kac() == 1));
         a.ic.st.lock().unwrap().k.kutu[0].son = Some(An::simdi() - Duration::from_secs(200));
@@ -1620,6 +1825,122 @@ mod tests {
         assert!(bekle(5, || kac() == 2));
         a.stop();
         b.stop();
+    }
+
+    /// Yerel sunucularla: sesli mesaj, çıkartma ve tepki. Sesli mesaj içeriğiyle birlikte ulaşır; ikinci kez gönderilen
+    /// aynı çıkartma yeniden indirilmez; tepki değiştirilir ve geri alınır.
+    #[test]
+    fn yerel_ek_ve_tepki() {
+        use crate::chat::Ozel;
+        use crate::parca::Ek;
+        crate::signal::sahte::baslat();
+        let (ob, vb) = olaylar();
+        let gelen: Arc<Mutex<Vec<Olay>>> = Arc::default();
+        let (g2, (oa, va)) = (gelen.clone(), olaylar());
+        let ob: OlayFn = Arc::new(move |o| {
+            ob(o.clone());
+            g2.lock().unwrap().push(o);
+        });
+        let (a, b) = (Hat::new(Kayit::default(), oa), Hat::new(Kayit::default(), ob));
+        let veri: Arc<Vec<u8>> = Arc::new((0..100_000u32).map(|i| (i * 7 / 3) as u8).collect());
+        let depo: Arc<Mutex<HashMap<String, Arc<Vec<u8>>>>> = Arc::default();
+        let (d, okuma) = (depo.clone(), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let o2 = okuma.clone();
+        a.ekler_ayarla(Arc::new(move |z| {
+            o2.fetch_add(1, Ordering::SeqCst);
+            d.lock().unwrap().get(z).cloned()
+        }));
+        for (h, ad) in [(&a, "Ayla"), (&b, "Barış")] {
+            h.ben(ad, None);
+            h.etkinlestir();
+            h.normal(true);
+        }
+        assert!(bekle(5, || a.ic.bagli() == 3 && b.ic.bagli() == 3));
+        let ek = Ek::yeni(&veri, "audio/ogg", Ozel::Ses { sure: 5000, dalga: "0".repeat(48) }).unwrap();
+        depo.lock().unwrap().insert(ek.ozet.clone(), veri.clone());
+        let (_, z) = a.yaz(&b.no(), Icerik::ek(ek.clone())).unwrap();
+        assert_eq!(a.bekleyen_ekler(), [ek.ozet.clone()]);
+        let geldi = |n: usize| gelen.lock().unwrap().iter().filter(|o| matches!(o, Olay::Yazi { .. })).nth(n).cloned();
+        assert!(bekle(10, || geldi(0).is_some()), "sesli mesaj");
+        let Some(Olay::Yazi { i, veri: v, z: z2, ad, .. }) = geldi(0) else { unreachable!() };
+        assert_eq!((i.ek.unwrap(), v.unwrap(), z2, ad.as_str()), (ek.clone(), veri.clone(), z, "Ayla"));
+        assert!(bekle(5, || a.durum().bekleyen.is_empty()) && a.bekleyen_ekler().is_empty());
+        assert!(va.lock().unwrap().iter().any(|o| o.contains("Iletildi")));
+        assert!(a.durum().eski.is_empty());
+
+        // B'de zaten olan içerik yeniden istenmez
+        let d = depo.clone();
+        b.ekler_ayarla(Arc::new(move |z| d.lock().unwrap().get(z).cloned()));
+        let once = okuma.load(Ordering::SeqCst);
+        a.yaz(&b.no(), Icerik::ek(ek.clone())).unwrap();
+        assert!(bekle(5, || geldi(1).is_some()));
+        assert_eq!(okuma.load(Ordering::SeqCst), once);
+        a.yaz(&b.no(), Icerik::cikartma("selam", "👋").unwrap()).unwrap();
+        assert!(bekle(5, || matches!(geldi(2), Some(Olay::Yazi { i, .. }) if i.cikartma.as_deref() == Some("selam"))));
+
+        // Tepki: B, A'nın mesajına bırakır, değiştirir, geri alır
+        for e in ["👍", "❤️", ""] {
+            b.tepki(&a.no(), false, z, e).unwrap();
+            let beklenen = format!("{:?}", Olay::YaziTepki { no: b.no(), ad: b.no(), benim: true, m: z, e: e.into(), an: 0 });
+            let beklenen = beklenen.rsplit_once(", an").unwrap().0.to_string();
+            assert!(bekle(5, || va.lock().unwrap().iter().any(|o| o.starts_with(&beklenen))), "{e}: {:?}", va.lock().unwrap());
+        }
+        assert!(b.tepki(&a.no(), false, z, "selam").is_err());
+        assert!(bekle(5, || b.ic.st.lock().unwrap().k.kutu.is_empty()));
+        assert!(!vb.lock().unwrap().iter().any(|o| o.contains("YaziTepki")));
+
+        // İçeriği kaybolmuş mesaj, eksiz (yazı karşılığıyla) ulaşır
+        depo.lock().unwrap().clear();
+        let ek2 = Ek::yeni(&veri[1..], "image/webp", Ozel::Cikartma).unwrap();
+        a.yaz(&b.no(), Icerik::ek(ek2)).unwrap();
+        assert!(bekle(5, || a.bekleyen_ekler().is_empty()));
+        a.ic.st.lock().unwrap().k.kutu[0].son = None;
+        a.ic.uyandir();
+        assert!(bekle(5, || matches!(geldi(3), Some(Olay::Yazi { i, .. }) if i.ek.is_none() && i.metin.contains("2.8"))));
+        a.stop();
+        b.stop();
+    }
+
+    /// Eski sürüme: sesli mesaj yazı karşılığıyla görünür, tepki o güncellenene dek bekler.
+    #[test]
+    fn eski_surume_mesaj() {
+        #[derive(Deserialize)]
+        struct Eski {
+            t: String,
+            metin: String,
+        }
+        let m = Mesaj::Yazi { z: 1, c: "1".into(), ad: "A".into(), i: Icerik::cikartma("selam", "👋").unwrap() };
+        let e: Eski = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!((e.t.as_str(), e.metin.as_str()), ("yazi", "👋"));
+        let m: Mesaj = serde_json::from_str(r#"{"t":"yazi","z":1,"c":"1","ad":"A","metin":"selam"}"#).unwrap();
+        assert!(matches!(m, Mesaj::Yazi { i, .. } if i == yazi("selam")));
+        let t = Mesaj::Tepki { z: 1, c: "2".into(), tepki: Tepki { m: 5, benim: true, e: "👍".into() } };
+        let s = serde_json::to_string(&t).unwrap();
+        assert_eq!(s, r#"{"t":"tepki","z":1,"c":"2","m":5,"benim":true,"e":"👍"}"#);
+
+        crate::signal::sahte::baslat();
+        let (o, _) = olaylar();
+        let h = Hat::new(Kayit::default(), o);
+        h.ben("Ayla", None);
+        h.normal(true);
+        let pk = PublicKey::from(&StaticSecret::from(random_bytes::<32>())).to_bytes();
+        let no = no_of(&pk);
+        h.yaz(&no_yaz(&no), yazi("selam")).unwrap();
+        h.tepki(&no_yaz(&no), true, 7, "👍").unwrap();
+        h.tepki(&no_yaz(&no), true, 7, "😂").unwrap();
+        let kutu = h.ic.st.lock().unwrap().k.kutu.len();
+        assert_eq!((kutu, h.durum().bekleyen.len()), (2, 1));
+        let karsi = Signal::start(konu_of(&no), Arc::new(|_, _| {}));
+        assert!(bekle(5, || karsi.connected() == 3));
+        let kac = || h.ic.st.lock().unwrap().k.kutu.iter().map(|t| t.kac).collect::<Vec<_>>();
+        karsi.publish("k", &[&[1u8], &pk[..]].concat(), true);
+        assert!(bekle(5, || kac() == [1, 0]), "{:?}", kac());
+        assert_eq!(h.durum().eski, [no_yaz(&no)]);
+        karsi.publish("k", &[&[1u8], &pk[..], &[1]].concat(), true);
+        assert!(bekle(5, || kac()[1] == 1), "{:?}", kac());
+        assert!(h.durum().eski.is_empty());
+        h.stop();
+        karsi.stop();
     }
 
     /// Görüntülü aramayı bilmeyen eski sürümle: onun çağrısı sesli çalar, bizim sesli çağrımız eskisiyle aynı görünür.

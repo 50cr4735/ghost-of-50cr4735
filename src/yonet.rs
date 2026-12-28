@@ -31,7 +31,7 @@ const KAYIP: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 45 });
 const OLU: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 8 });
 /// Bağlı kaldığımız kuran bu kadar sustuysa aynı adla yeniden kurulan odaya geçilir.
 const YENIDEN: Duration = Duration::from_secs(12);
-/// İki kişi aynı anda kurduysa biri bu süre içinde vazgeçer.
+/// Aynı oda iki kez kurulduysa biri vazgeçer. Bu süre geçince yalnızca içinde kimse olmayan oda.
 const CIFT: Duration = Duration::from_secs(20);
 /// Kapıda bekleyen biri bu kadar sürede oda bulamazsa "oda yok" denir (aramaya devam edilir).
 const ARA: Duration = Duration::from_secs(4);
@@ -149,6 +149,16 @@ struct Kuran {
     kesin: bool,
 }
 
+/// Aynı ad ve parolayla kurulmuş başka bir oda
+struct Baska {
+    /// Son duyurusunun zamanı (kuranın saatiyle) ve bize geldiği an
+    zaman: u64,
+    an: Instant,
+    kisi: usize,
+    /// Duyurusunu yeniledi: programı kapanmış birinden kalma değil
+    canli: bool,
+}
+
 pub(crate) const KAPANDI: &str = "Odayı kuran kişi çıktı, oda kapandı. Yeniden açarsa kendiliğinden bağlanacaksın.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,13 +178,37 @@ struct Ic {
     taninan: HashMap<u64, ([u8; 32], Instant)>,
     /// Durum değişti, yollanmalı
     degisti: bool,
-    /// Aynı ad ve parolayla başka bir oda görüldü: anahtarı ve son duyurusunun zamanı
-    baska: Option<([u8; 32], u64)>,
-    baska_canli: bool,
+    /// Aynı ad ve parolayla kurulmuş başka odalar (kuranlarının anahtarıyla)
+    baska: HashMap<[u8; 32], Baska>,
+    /// Ghost: aynı adreste başka bir oda bulundu
+    vazgec: Option<Neden>,
     // Katılanda
     kuran: Option<Kuran>,
     son: Son,
     atildim: bool,
+}
+
+impl Baska {
+    fn acik(&self) -> bool {
+        self.canli && self.an.elapsed() < YENIDEN
+    }
+}
+
+/// Üyenin duyurusunda, kimin odasında olduğu
+type OdaNo = [u8; 8];
+
+fn oda_no(pk: &[u8; 32]) -> OdaNo {
+    pk[..8].try_into().unwrap()
+}
+
+impl Ic {
+    /// Aynı adla kurulmuş başka bir oda mı kalsın? Kalabalık olan, eşitlikte kuranının anahtarı küçük olan kalır: iki
+    /// taraf da aynı sonuca varır. Parolayı bilen biri, içinde insan olan bir odayı sonradan kapattıramaz.
+    fn obur_kalir(&self, pk: &[u8; 32]) -> bool {
+        let n = self.durum.uyeler.len();
+        let iyi = |o: &[u8; 32], b: &Baska| b.acik() && (b.kisi > n || (b.kisi == n && o < pk));
+        (n == 1 || self.bas.elapsed() < CIFT) && self.baska.iter().any(|(o, b)| iyi(o, b))
+    }
 }
 
 /// Durum değişti: buluşma duyurusu beklemeden yenilensin
@@ -188,6 +222,8 @@ pub enum Neden {
     Cikarildin,
     /// Aynı ad ve parolayla başkası da oda kurdu, onunki kaldı
     IkiOda,
+    /// Ghost: aynı ad ve parolayla kurulmuş bir oda zaten varmış
+    OdaVar,
 }
 /// Oda işini gören iş parçacığından çağrılır: görüşmeyi başka bir iş parçacığında bitirmeli.
 pub type Bitti = Box<dyn Fn(Neden) + Send>;
@@ -249,8 +285,8 @@ impl Yonet {
                 durum: Durum::default(),
                 taninan: HashMap::new(),
                 degisti: false,
-                baska: None,
-                baska_canli: false,
+                baska: HashMap::new(),
+                vazgec: None,
                 kuran: None,
                 son: Son::Yok,
                 atildim: false,
@@ -314,6 +350,33 @@ impl Yonet {
         ic.degisti = true;
         self.is_var.notify_all();
         true
+    }
+
+    /// Buluşma sunucusunda duyurulan kişi: odayı biz kurduysak içeri alınır. Kendi odasını kuran (`kuran`) ve aynı adla
+    /// kurulmuş başka bir odada olduğunu söyleyen (`oda`) bizim odamızda sayılmaz.
+    pub(crate) fn duyurdu(&self, id: u64, anahtar: &[u8; 32], kuran: bool, oda: Option<OdaNo>) {
+        if self.kurdum() {
+            let mut ic = self.ic.lock().unwrap();
+            if id == ic.ben {
+                return;
+            }
+            if kuran || oda.is_some() && oda != self.pk().map(|p| oda_no(&p)) {
+                let once = ic.durum.uyeler.len();
+                ic.durum.uyeler.retain(|u| u.id != id);
+                if ic.durum.uyeler.len() != once {
+                    ic.degisti = true;
+                    self.is_var.notify_all();
+                }
+                return;
+            }
+        }
+        self.girebilir(id, Some(anahtar));
+    }
+
+    /// Kimin odasındayız (yalnızca katılanda ve kuran yerindeyken)
+    pub(crate) fn odam(&self) -> Option<OdaNo> {
+        let ic = self.ic.lock().unwrap();
+        ic.kuran.as_ref().filter(|k| k.canli && k.an.elapsed() < YENIDEN).map(|k| oda_no(&k.pk))
     }
 
     pub(crate) fn kapi(&self) -> Kapi {
@@ -400,11 +463,17 @@ impl Yonet {
         let mut ic = self.ic.lock().unwrap();
         let ic = &mut *ic;
         if self.kurdum() {
-            // Aynı adla ve parolayla başka biri de oda kurmuş
-            if Some(pk) != self.pk() && !d.kapandi {
-                ic.baska_canli |= ic.baska.is_some_and(|(p, z)| p == pk && z != d.zaman);
-                ic.baska = Some((pk, d.zaman));
-                self.is_var.notify_all();
+            if Some(pk) != self.pk() {
+                // Aynı ad ve parolayla başka biri de oda kurmuş
+                let eski = ic.baska.get(&pk).map(|b| b.zaman);
+                if d.kapandi {
+                    ic.baska.remove(&pk);
+                } else if eski.is_none_or(|z| z < d.zaman) && (eski.is_some() || ic.baska.len() < 8) {
+                    // Bağlantısı yeni gelen kuran, bizim odamızdakileri bir an kendi odasında sanabilir.
+                    let kisi = d.uyeler.iter().filter(|u| ic.durum.uye(u.id).is_none()).count();
+                    ic.baska.insert(pk, Baska { zaman: d.zaman, an: Instant::now(), kisi, canli: eski.is_some() });
+                    self.is_var.notify_all();
+                }
             }
             return false;
         }
@@ -429,6 +498,7 @@ impl Yonet {
         if eski.is_some_and(|e| d.no < e.no || d.zaman < e.zaman) {
             return false;
         }
+        let once = k.canli;
         k.canli |= !duyuru || eski.is_some_and(|e| e.zaman != d.zaman);
         k.an = Instant::now();
         if d.kapandi {
@@ -440,8 +510,9 @@ impl Yonet {
         let degisti = eski.is_none_or(|e| (e.no, &e.uyeler, &e.susan) != (d.no, &d.uyeler, &d.susan));
         ic.atildim |= d.atilan.contains(&ic.ben);
         k.durum = Some(d);
+        let haber = degisti || k.canli != once;
         ic.son = Son::Yok;
-        if degisti {
+        if haber {
             self.is_var.notify_all();
         }
         degisti
@@ -451,14 +522,20 @@ impl Yonet {
     pub(crate) fn baskasi_kurmus(&self) -> bool {
         let mut ic = self.ic.lock().unwrap();
         let son = Instant::now() + Duration::from_millis(6500);
-        while ic.baska.is_some() && !ic.baska_canli {
+        while !ic.baska.values().any(|b| b.canli) {
             let kalan = son.saturating_duration_since(Instant::now());
-            if kalan.is_zero() {
-                break;
+            if ic.baska.is_empty() || kalan.is_zero() {
+                return false;
             }
             ic = self.is_var.wait_timeout(ic, kalan).unwrap().0;
         }
-        ic.baska_canli
+        true
+    }
+
+    /// Ghost: odanın adresinde başkasının odası bulundu, bizimki kapanmalı.
+    pub(crate) fn vazgec(&self, neden: Neden) {
+        self.ic.lock().unwrap().vazgec = Some(neden);
+        self.is_var.notify_all();
     }
 
     /// Durumun imzalı hâli (yalnızca kuran kişide)
@@ -486,17 +563,18 @@ impl Yonet {
                 }),
             );
         }
-        let is = move || if y.kurdum() { y.kuran_dongusu(&motor, duyur, bitti) } else { y.katilan_dongusu(&motor, bitti) };
+        let is = move || if y.kurdum() { y.kuran_dongusu(&motor, duyur, bitti) } else { y.katilan_dongusu(&motor, duyur, bitti) };
         *self.is.lock().unwrap() = Some(thread::Builder::new().name("mokoko-oda".into()).spawn(is).expect("iş parçacığı açılamadı"));
     }
 
     fn kuran_dongusu(&self, m: &Engine, duyur: Option<Duyur>, bitti: Bitti) {
         let net = m.net();
+        let pk = self.pk().unwrap_or_default();
         let mut son = Instant::now();
         while !self.bitti.load(Ordering::SeqCst) {
             {
                 let ic = self.ic.lock().unwrap();
-                if !ic.degisti {
+                if !ic.degisti && ic.vazgec.is_none() {
                     let _ = self.is_var.wait_timeout(ic, Duration::from_millis(500)).unwrap();
                 }
             }
@@ -516,14 +594,13 @@ impl Yonet {
                 ic.degisti |= ic.durum.uyeler.len() != once;
                 let d = std::mem::take(&mut ic.degisti);
                 ic.durum.no += d as u64;
-                let cift = ic.baska_canli && ic.bas.elapsed() < CIFT && ic.baska.is_some_and(|(pk, _)| Some(pk) < self.pk());
-                (d, cift)
+                (d, ic.vazgec.or(ic.obur_kalir(&pk).then_some(Neden::IkiOda)))
             };
             if self.bitti.load(Ordering::SeqCst) {
                 break;
             }
-            if vazgec {
-                bitti(Neden::IkiOda);
+            if let Some(neden) = vazgec {
+                bitti(neden);
                 break;
             }
             if !degisti && son.elapsed() < YINELE {
@@ -559,7 +636,8 @@ impl Yonet {
         }
     }
 
-    fn katilan_dongusu(&self, m: &Engine, bitti: Bitti) {
+    fn katilan_dongusu(&self, m: &Engine, duyur: Option<Duyur>, bitti: Bitti) {
+        let mut odam = None;
         while !self.bitti.load(Ordering::SeqCst) {
             let (kayip, atildim) = {
                 let ic = self.ic.lock().unwrap();
@@ -574,6 +652,14 @@ impl Yonet {
             };
             if kayip {
                 m.kapi_uygula();
+            }
+            // Odası değişen bunu hemen duyurur: aynı adla kurulmuş öbür odanın kuranı onu kendi odasında sanmasın.
+            let simdi = self.odam();
+            if simdi != odam {
+                odam = simdi;
+                if let Some(f) = &duyur {
+                    f();
+                }
             }
             if atildim && !self.bitti.load(Ordering::SeqCst) {
                 bitti(Neden::Cikarildin);
@@ -642,6 +728,7 @@ fn sigdir(l: &mut Vec<u64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::kurulan_keys;
     use crate::engine::{bind_socket, Config, Security, Session, VirtualIo};
     use crate::room::{JoinParams, Room};
 
@@ -738,6 +825,56 @@ mod tests {
         assert!(sahte.girebilir(2, Some(&[2; 32])) && tasi(&sahte, &g) && !g.girebilir(5, None) && g.girebilir(7, None));
         g.tor_koptu();
         assert!(g.girebilir(5, None));
+    }
+
+    /// Aynı oda iki kez kurulduysa biri kalır; içinde insan olan oda sonradan kapattırılamaz.
+    #[test]
+    fn iki_odadan_biri() {
+        let kur = |id: u64| {
+            let y = Yonet::new(true, false);
+            y.basla(id, [id as u8; 32]);
+            y
+        };
+        let (a, b) = (kur(1), kur(2));
+        let vazgecer = |y: &Yonet| y.ic.lock().unwrap().obur_kalir(&y.pk().unwrap());
+        let duyur = |k: &Yonet, o: &Yonet| assert!(!o.geldi(&k.muhurlu().unwrap(), true));
+        let bnin = b.pk().map(|p| oda_no(&p));
+        a.duyurdu(3, &[3; 32], false, bnin);
+        assert_eq!(a.ic.lock().unwrap().durum.uyeler.len(), 1, "öbür odanın duyurusu daha gelmedi");
+        duyur(&a, &b);
+        duyur(&b, &a);
+        assert!(!vazgecer(&a) && !vazgecer(&b), "tek duyuru, programı kapanmış birinden kalma olabilir");
+        duyur(&a, &b);
+        duyur(&b, &a);
+        assert!(vazgecer(&a) != vazgecer(&b), "ikisi de boş: tam biri vazgeçer");
+        // Öbür odayı kuran ve onun odasındakiler bizde sayılmaz
+        a.duyurdu(1, &[1; 32], true, None); // kendi duyurusu
+        a.duyurdu(2, &[2; 32], true, None);
+        a.duyurdu(3, &[3; 32], false, bnin);
+        assert_eq!(a.ic.lock().unwrap().durum.uyeler.len(), 1);
+        a.duyurdu(3, &[3; 32], false, None);
+        assert_eq!(a.ic.lock().unwrap().durum.uyeler.len(), 2);
+        a.duyurdu(3, &[3; 32], false, bnin);
+        assert_eq!(a.ic.lock().unwrap().durum.uyeler.len(), 1, "öbür odaya geçti");
+        assert!(b.girebilir(5, Some(&[5; 32])));
+        assert!(a.girebilir(5, Some(&[5; 32])));
+        duyur(&a, &b);
+        assert!(!vazgecer(&b), "bizim odamızdakini kendisinin sanıyor");
+        a.duyurdu(5, &[5; 32], false, bnin);
+        duyur(&b, &a);
+        assert!(vazgecer(&a) && !vazgecer(&b), "içinde insan olan kalır");
+        for y in [&a, &b] {
+            y.ic.lock().unwrap().bas -= CIFT;
+        }
+        assert!(vazgecer(&a) && !vazgecer(&b), "boş oda sonradan da vazgeçer");
+        assert!(a.girebilir(6, Some(&[6; 32])) && a.girebilir(7, Some(&[7; 32])));
+        duyur(&a, &b);
+        assert!(!vazgecer(&a) && !vazgecer(&b), "dolu oda kapattırılamaz");
+        b.ic.lock().unwrap().durum.uyeler.truncate(1);
+        assert!(vazgecer(&b));
+        a.ic.lock().unwrap().durum.kapandi = true;
+        duyur(&a, &b);
+        assert!(!vazgecer(&b), "öbürü kapandı");
     }
 
     struct Kisi {
@@ -852,6 +989,69 @@ mod tests {
         for x in [a, c, k] {
             x.oda.leave();
         }
+    }
+
+    /// Kuranın bağlantısı kopukken ya da aynı anda ikinci kez kurulan oda: sonunda tek oda kalır.
+    #[test]
+    fn iki_kez_kurulan_oda() {
+        let sunucular = crate::signal::sahte::baslat();
+        let bitti = |k: &Kisi| *k.bitti.lock().unwrap() == Some(Neden::IkiOda);
+        // İlk kuranın buluşma bağlantısı kopar; ikincisi onu göremeden kurar.
+        let iki = |oda: &str| {
+            let a = katil(oda, "Ayla", true, false).unwrap();
+            let konu = format!("{}/x", kurulan_keys(oda, "p").topic);
+            sunucular.iter().for_each(|s| s.unut(&konu));
+            (a, katil(oda, "Barış", true, false).unwrap())
+        };
+        let (a, b) = iki("iki kez 1");
+        let c = katil("iki kez 1", "Cem", false, false).unwrap();
+        olana_dek("ikinci odaya girdi", 15, || b.kac() == 1 && c.kac() == 1);
+        crate::signal::nabiz(Duration::from_secs(3)); // ilk kuranın bağlantısı geri gelir
+        olana_dek("boş oda kapandı", 20, || bitti(&a));
+        assert!(!bitti(&b) && b.kac() == 1 && c.kac() == 1);
+
+        let (d, e) = iki("iki kez 2");
+        crate::signal::nabiz(Duration::from_secs(3));
+        olana_dek("biri vazgeçti", 20, || bitti(&d) || bitti(&e));
+        thread::sleep(Duration::from_secs(2));
+        assert!(bitti(&d) != bitti(&e));
+        for x in [a, b, c, d, e] {
+            x.oda.leave();
+        }
+    }
+
+    /// Gerçek Tor ağı: aynı oda ikinci kez kurulamaz; aynı anda kurulursa biri kalır. İnternet ister, birkaç dakika sürer.
+    #[test]
+    #[ignore]
+    fn tor_ayni_oda() {
+        type Biten = Arc<Mutex<Option<Neden>>>;
+        let kur = |tohum: &[u8; 32], ad: &str| {
+            let y = Yonet::new(true, true);
+            let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            let adres = sock.local_addr().unwrap();
+            let cfg = Config { denoise: false, agc: false, ghost: true, virtual_io: Some(ses_karti(false).1), yonet: Some(y.clone()), ..Config::default() };
+            let s = Session { name: ad.into(), security: Security::RoomKey([9; 32]), targets: vec![] };
+            let e = Arc::new(Engine::start(sock, s, cfg, Arc::new(|_| {})).unwrap());
+            let t = crate::tor::TorRoom::start(tohum, y.clone(), adres, Arc::new(|_, _| {}), Arc::new(|_| false)).unwrap();
+            let bitti: Biten = Arc::default();
+            let b = bitti.clone();
+            y.calistir(e.clone(), None, Box::new(move |n| *b.lock().unwrap() = Some(n)));
+            (e, y, t, bitti)
+        };
+        let biten = |b: &Biten| *b.lock().unwrap();
+        let t = random_bytes::<32>();
+        let a = kur(&t, "Bir");
+        olana_dek("oda açıldı", 240, || a.2.status().contains("Tor'da açık"));
+        let b = kur(&t, "İki");
+        olana_dek("ikincisine oda var denildi", 120, || biten(&b.3) == Some(Neden::OdaVar));
+        assert_eq!(biten(&a.3), None);
+        drop((a, b));
+        let t = random_bytes::<32>();
+        let (a, b) = (kur(&t, "Bir"), kur(&t, "İki"));
+        olana_dek("aynı anda kuranlardan biri vazgeçti", 400, || biten(&a.3).is_some() || biten(&b.3).is_some());
+        println!("{:?} {:?}", biten(&a.3), biten(&b.3));
+        thread::sleep(Duration::from_secs(40));
+        assert!(biten(&a.3).is_some() != biten(&b.3).is_some());
     }
 
     /// Gerçek Tor ağı: kuran, içeridekiler, kilit, çıkarma. İnternet ister, birkaç dakika sürer.

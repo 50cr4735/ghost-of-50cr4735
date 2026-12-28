@@ -5,7 +5,7 @@
 //! Sayfa saydam değildir: WebKitGTK 2.50 saydam yerleri yeniden çizerken eskiyi silmiyor, kaybolan yazılar ve kutular
 //! ekranda kalıp görüntüyü örtüyordu.
 
-use crate::kamera::{anahtar_iste, Kuyruk};
+use crate::kamera::{anahtar_iste, yetmiyor, Kuyruk};
 use crate::sahne::{sayfayi_ciz, Uyanik};
 use gtk::prelude::*;
 use gtk::{cairo, glib};
@@ -376,6 +376,7 @@ fn calis(duvar: &Arc<Duvar>, kuyruk: &Weak<Kuyruk>, app: &AppHandle) {
             } else if bekleyen >= 30 && sure > Duration::from_secs(1) && atlama.get(kim).is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
                 // Yetişemiyor: bekleyenler çözülürken anahtar kare istenir, ona atlanır.
                 atlama.insert(*kim, Instant::now());
+                yetmiyor(app, *kim);
                 anahtar_iste(app, Some(*kim));
             }
         }

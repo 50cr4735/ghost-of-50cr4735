@@ -5,7 +5,7 @@
 const gz = {
   ayar: { acik: false, dosyalar: true, gun: 0 },
   jeton: 0, // görüşme ya da açık konuşma değişince artar: geç gelen yanıtlar yok sayılır
-  urls: [], // geçmiş penceresindeki görseller
+  akis: null, // geçmiş penceresindeki mesajlar (sohbet.js, Akis)
   acik: null, // geçmiş penceresinde açık konuşmanın kimliği
 };
 const GECMIS_AD = { ekip: "Ekip", oda: "Buluşma Noktası", kurulan: "Oda", hat: "Doğrudan arama" };
@@ -81,63 +81,30 @@ function saklananDosya(m, urls) {
   return card;
 }
 
-/** Eski mesajların kutuları; gün değişince araya tarih girer. */
-function eskiMesajlar(mesajlar, urls) {
-  const p = document.createDocumentFragment();
-  let son = null;
-  for (const m of mesajlar) {
-    const yeniGun = !son || new Date(son.zaman).toDateString() !== new Date(m.zaman).toDateString();
-    if (yeniGun) p.append(el("div", "gun-ayrac", gunAdi(m.zaman)));
-    p.append(mesajKutusu(m, !yeniGun && mesajDevam(son, m), m.metin !== null ? null : saklananDosya(m, urls)));
-    son = m;
-  }
-  return p;
-}
-
-/** `kap`ın başına bir sayfa mesaj koyar; daha eskisi varsa onu getiren düğmeyi de. */
-function eskiSayfa(kap, sayfa, id, urls) {
-  const parca = document.createDocumentFragment();
-  if (sayfa.once) {
-    const b = el("button", "btn link", "Daha eski mesajlar");
-    b.type = "button";
-    const j = gz.jeton;
-    b.addEventListener("click", async () => {
-      b.disabled = true;
-      try {
-        const s = await invoke("gecmis_oku", { id, once: sayfa.once });
-        if (j !== gz.jeton) return;
-        const kaydir = kap.closest(".msgs"), once = kaydir.scrollHeight - kaydir.scrollTop;
-        b.remove();
-        eskiSayfa(kap, s, id, urls);
-        kaydir.scrollTop = kaydir.scrollHeight - once; // okunan yer ekranda sabit kalsın
-      } catch (e) { b.disabled = false; toast(String(e), "warn"); }
-    });
-    parca.append(b);
-  }
-  parca.append(eskiMesajlar(sayfa.mesajlar, urls));
-  kap.prepend(parca);
+/** Geçmişin bir sayfasını listenin başına koyar. `id` null: süren görüşmenin, başlamadan önceki mesajları */
+async function eskiSayfa(akis, id, once, gecerli) {
+  const s = await invoke("gecmis_oku", { id, once });
+  if (gecerli()) akis.basa(s.mesajlar, s.once ? (g) => eskiSayfa(akis, id, s.once, g) : null);
 }
 
 // ── Görüşmede: önceki mesajlar ───────────────────────────────
 async function gecmisGoster() {
-  const j = ++gz.jeton, kap = $("eski-mesajlar");
-  kap.replaceChildren();
+  const j = ++gz.jeton, a = chat.akis, y = sohbet.gorusmeYazismasi(), gecerli = () => j === gz.jeton && inCall;
   setHidden($("gecmis-serit"), true);
   put($("sohbet-bos-yazi"), ghost
     ? "Henüz mesaj yok. Yazdıkların, gönderdiğin görseller ve dosyalar yalnızca bu görüşmedekilere gider; kimse kaydetmez."
+    : room?.ekip ? "Henüz mesaj yok. Yazdıklarını, görüşmede olsun olmasın ekipteki herkes görür; dosyalar ve görseller yalnızca bu görüşmedekilere gider."
     : "Henüz mesaj yok. Yazdıkların, gönderdiğin görseller ve dosyalar yalnızca bu görüşmedekilere gider; sunucuda saklanmaz. Sohbet geçmişini açmış olanların kendi cihazında kalır.");
   if (ghost) return; // Ghost sohbeti asla kaydedilmez
-  let s = null;
-  try { s = await invoke("gecmis_oku", { id: null, once: null }); } catch {}
-  if (j !== gz.jeton || !inCall) return;
-  const var_ = !!s && s.mesajlar.length > 0;
-  setHidden($("gecmis-serit"), !var_ && !gz.ayar.acik);
+  a.ayikla((m) => m.canli);
+  try { await (y ? sohbet.yazismaSayfa(a, y, gecerli) : eskiSayfa(a, null, null, gecerli)); } catch {}
+  if (!gecerli()) return;
+  const eski = a.s.some((k) => !k.m.canli);
+  setHidden($("gecmis-serit"), !eski && !gz.ayar.acik);
   put($("gecmis-serit-yazi"), gz.ayar.acik ? "Sohbet bu cihaza kaydediliyor" : "Önceki mesajlar gösteriliyor");
-  if (!var_) return;
-  eskiSayfa(kap, s, null, chatUrls);
-  kap.append(el("div", "gun-ayrac simdi", "Bu görüşme"));
-  ui.sohbetBos.hidden = true;
-  scrollChat(true);
+  ui.sohbetBos.hidden = a.s.length > 0;
+  a.asagi();
+  if (y) sohbet.tikle(a, y);
 }
 
 async function buSohbetiSil() {
@@ -145,22 +112,18 @@ async function buSohbetiSil() {
   try {
     await invoke("gecmis_sil", { id: null });
     gz.jeton++;
-    $("eski-mesajlar").replaceChildren();
+    chat.akis.ayikla((m) => m.canli);
+    ui.sohbetBos.hidden = chat.akis.s.length > 0;
     toast("Sohbet geçmişi silindi.");
   } catch (e) { toast(String(e), "warn"); }
 }
 
 // ── Geçmiş penceresi ─────────────────────────────────────────
-function gecmisUrlBirak() {
-  for (const u of gz.urls) URL.revokeObjectURL(u);
-  gz.urls.length = 0;
-}
+const gecmisBirak = () => sohbet.bosalt(gz.akis);
 
 async function gecmisListe() {
-  gz.jeton++;
   gz.acik = null;
-  gecmisUrlBirak();
-  $("gp-mesajlar").replaceChildren();
+  gecmisBirak();
   setHidden($("gp-konusma"), true);
   setHidden($("gp-geri"), true);
   $("gp-baslik").removeAttribute("translate");
@@ -181,19 +144,14 @@ async function gecmisListe() {
 }
 
 async function gecmisAc(o) {
-  let s;
-  try { s = await invoke("gecmis_oku", { id: o.id, once: null }); } catch (e) { return toast(String(e), "warn"); }
-  gz.jeton++;
   gz.acik = o.id;
-  gecmisUrlBirak();
+  gz.akis.temizle();
   $("gp-baslik").setAttribute("translate", "no");
   putRaw($("gp-baslik"), o.ad || t("Bağlantı kodu görüşmeleri"));
   for (const x of ["gp-liste", "gp-bos", "gp-temizle"]) setHidden($(x), true);
   for (const x of ["gp-konusma", "gp-geri"]) setHidden($(x), false);
-  const m = $("gp-mesajlar");
-  m.replaceChildren();
-  eskiSayfa(m, s, o.id, gz.urls);
-  m.scrollTop = m.scrollHeight;
+  try { await eskiSayfa(gz.akis, o.id, null, () => gz.acik === o.id); } catch (e) { toast(String(e), "warn"); }
+  gz.akis.asagi();
 }
 
 /** Sohbet geçmişinin ayrı ayrı açılıp kapanan görüşme türleri */
@@ -236,7 +194,7 @@ async function disaAktar() {
   dugme.disabled = true;
   dugme.classList.add("loading");
   try {
-    const yol = await invoke("veri_disa_aktar", { parola: a, sohbet: $("da-sohbet").checked && !!gz.boyut });
+    const yol = await invoke("veri_disa_aktar", { parola: a, sohbet: $("da-sohbet").checked && gz.saklanan });
     if (yol) {
       $("disa").close();
       toast("Yedek kaydedildi. Parolayı unutma: onsuz açılamaz.");
@@ -303,11 +261,18 @@ async function yokEt() {
 }
 
 async function veriBasla() {
+  gz.akis = new sohbet.Akis($("gp-liste-mesaj"), {
+    kaydir: $("gp-mesajlar"),
+    gun: () => true,
+    kaynak: (m) => (m.kopya ? { tur: "gecmis", kim: m.kopya } : null),
+    tepki: () => null,
+    dosya: (m, a) => saklananDosya(m, a.urls),
+  });
   for (const d of document.querySelectorAll("dialog")) pencereKur(d);
   $("g-ayar").addEventListener("click", () => { gecmisBoyutYaz(); $("uyg-ayar").showModal(); });
   for (const x of ["gecmis-acik", "gecmis-dosya", "gecmis-sure", ...GECMIS_TURLER.map((k) => "gecmis-" + k)]) $(x).addEventListener("change", gecmisAyarla);
   $("gecmis-ac").addEventListener("click", () => { gecmisListe(); $("gecmis").showModal(); });
-  $("gecmis").addEventListener("close", () => { gz.jeton++; gecmisUrlBirak(); $("gp-mesajlar").replaceChildren(); gecmisBoyutYaz(); });
+  $("gecmis").addEventListener("close", () => { gz.acik = null; gecmisBirak(); gecmisBoyutYaz(); });
   $("gp-geri").addEventListener("click", gecmisListe);
   $("gp-sil").addEventListener("click", async () => {
     const id = gz.acik;
@@ -327,10 +292,11 @@ async function veriBasla() {
   $("gp-hepsi-sil").addEventListener("click", () => temizle(false));
   $("gecmis-serit-sil").addEventListener("click", buSohbetiSil);
 
-  $("veri-disa").addEventListener("click", () => {
+  $("veri-disa").addEventListener("click", async () => {
+    gz.saklanan = !!gz.boyut || (await invoke("cikartmalarim").catch(() => [])).length > 0;
     for (const x of ["da-parola", "da-parola2"]) $(x).value = "";
     alanHata("da-hata", "");
-    setHidden($("da-sohbet-satir"), !gz.boyut);
+    setHidden($("da-sohbet-satir"), !gz.saklanan);
     $("disa").showModal();
     $("da-parola").focus();
   });

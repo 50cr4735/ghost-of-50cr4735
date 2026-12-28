@@ -53,6 +53,14 @@
     <symbol id="i-yildiz" viewBox="0 0 24 24"><radialGradient id="yildiz-hale"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".3" stop-color="#fff3c0" stop-opacity=".5"/><stop offset="1" stop-color="#ffd25a" stop-opacity="0"/></radialGradient><circle cx="12" cy="12" r="12" fill="url(#yildiz-hale)"/><path d="M12 1.5c.9 7 3.6 9.6 10.5 10.5-6.9.9-9.6 3.5-10.5 10.5-.9-7-3.6-9.6-10.5-10.5 6.9-.9 9.6-3.5 10.5-10.5z"/></symbol>
     <symbol id="i-crown" viewBox="0 0 24 24"><path d="M3.5 19h17M4.5 16.5 3 7.5l5 3.8L12 5l4 6.3 5-3.8-1.5 9z"/></symbol>
     <symbol id="i-scroll" viewBox="0 0 24 24"><path d="M7 4.5h11.5a2 2 0 0 1 2 2V8h-4M7 4.5a2.5 2.5 0 0 0-2.5 2.5V17a2.5 2.5 0 0 0 2.5 2.5h9.5a2.5 2.5 0 0 0 2.5-2.5V8M7 4.5A2.5 2.5 0 0 1 9.5 7v1M9 12h7M9 15.5h5"/></symbol>
+    <symbol id="i-emoji" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.2 14.2a4.6 4.6 0 0 0 7.6 0M9 9.4v.6M15 9.4v.6"/></symbol>
+    <symbol id="i-cikartma" viewBox="0 0 24 24"><path d="M13 20.5H7A3.5 3.5 0 0 1 3.5 17V7A3.5 3.5 0 0 1 7 3.5h10A3.5 3.5 0 0 1 20.5 7v6zM20.5 13H16.5a3.5 3.5 0 0 0-3.5 3.5v4M8.3 9.3v.5M14.2 9.3v.5M8.3 13.2a4 4 0 0 0 3.3 1.5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3.6"/></symbol>
+    <symbol id="i-dur" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-cop" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6 7l.9 12a2 2 0 0 0 2 1.9h6.2a2 2 0 0 0 2-1.9L18 7M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-saat" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="i-bell-off" viewBox="0 0 24 24"><path d="M9 5a6 6 0 0 1 9 5c0 2.3.4 3.9.9 4.9M6.3 8.3C6.1 8.8 6 9.4 6 10c0 5-2 6.5-2 6.5h12.5M10 20a2.2 2.2 0 0 0 4 0M3 3l18 18"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></symbol>
   </svg>
 
@@ -166,6 +174,21 @@
       <p id="tus-not" class="ua-not">Değiştirmek için tıkla ve yeni tuşa bas. Esc vazgeçer, Backspace kısayolu kapatır.</p>
     </div>
 
+    <h3>Ekran görüntüsü</h3>
+    <label class="ua-satir"><span>Çözünürlük</span><select id="goruntu-boy"><option value="0">Ekranınki</option><option value="1440">1440p</option><option value="1080">1080p</option><option value="720">720p</option></select></label>
+    <label class="ua-satir"><span>Kalite</span><select id="goruntu-kalite"><option value="kayipsiz">Kayıpsız (PNG)</option><option value="yuksek">Yüksek (JPEG)</option><option value="kucuk">Küçük dosya (JPEG)</option></select></label>
+
+    <h3>Video kaydı</h3>
+    <label class="ua-satir"><span>Çözünürlük</span><select id="kayit-boy"><option value="0">Ekranınki</option><option value="1440">1440p</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option></select></label>
+    <label class="ua-satir"><span>Kare hızı</span><select id="kayit-fps"><option value="60">60 FPS</option><option value="30">30 FPS</option></select></label>
+    <label class="ua-satir"><span>Kalite</span><select id="kayit-kalite"><option value="en_iyi">En iyi</option><option value="yuksek">Yüksek</option><option value="kucuk">Küçük dosya</option></select></label>
+    <p id="kayit-not" class="ua-not"></p>
+    <label class="toggle"><input type="checkbox" id="kayit-ses" checked><span class="sw"></span><span class="t"><span class="yalniz-pc">Bilgisayarın sesini de kaydet</span><span class="yalniz-tel">Telefonun sesini de kaydet</span><small>Görüşmedekilerin sesi kayda hiçbir zaman girmez</small></span></label>
+
+    <h3>Görüntülü arama</h3>
+    <label class="ua-satir"><span>Kameramın en yüksek kalitesi</span><select id="kamera-kalite"><option value="1080p60">1080p · 60 FPS</option><option value="1080p30">1080p · 30 FPS</option><option value="720p30">720p · 30 FPS</option><option value="480p30">480p · 30 FPS</option></select></label>
+    <p class="ua-not">Kameran, internetin ve karşıdakilerin penceresi ne kadarına yetiyorsa o kadarı gönderilir; kalabalıkta küçülür. Kamera açılırken geçerli olur.</p>
+
     <h3>Sohbet geçmişi</h3>
     <label class="toggle"><input type="checkbox" id="gecmis-acik" checked><span class="sw"></span><span class="t">Sohbet geçmişini kaydet<small>Yalnızca bu cihazda, şifreli durur. Ghost sohbetleri hiçbir zaman kaydedilmez</small></span></label>
     <div class="alt-ayar" role="group" aria-label="Kaydedilecek sohbetler">
@@ -197,7 +220,7 @@
     <p class="ua-not uyari">Bu dosya senin GOS kimliğindir: dosyayı ve parolasını bilen biri ekiplerinde senin yerine geçebilir. Parolayı unutursan dosya açılamaz. AI ses modelleri dosyaya girmez.</p>
     <label class="field"><span>Yedek parolası (en az 8 karakter)</span><input id="da-parola" type="password" autocomplete="off"></label>
     <label class="field"><span>Parola, bir kez daha</span><input id="da-parola2" type="password" autocomplete="off"></label>
-    <label id="da-sohbet-satir" class="toggle"><input type="checkbox" id="da-sohbet" checked><span class="sw"></span><span class="t">Sohbet geçmişini de ekle</span></label>
+    <label id="da-sohbet-satir" class="toggle"><input type="checkbox" id="da-sohbet" checked><span class="sw"></span><span class="t">Sohbet geçmişini ve çıkartmalarımı da ekle</span></label>
     <p id="da-hata" class="err" hidden></p>
     <button id="da-kaydet" class="btn primary" type="button"><span>Kaydet</span></button>
   </dialog>
@@ -246,7 +269,7 @@
       <button id="gp-hepsi-sil" class="btn danger" type="button"><span>Tümünü temizle</span></button>
     </div>
     <div id="gp-konusma" hidden>
-      <div id="gp-mesajlar" class="msgs"></div>
+      <div id="gp-mesajlar" class="msgs"><div id="gp-liste-mesaj" class="msg-liste"></div></div>
       <button id="gp-sil" class="btn danger" type="button"><span>Bu sohbetin geçmişini sil</span></button>
     </div>
   </dialog>
@@ -261,21 +284,25 @@
     </form>
   </dialog>
 
-  <dialog id="dm-pencere" class="uyg-ayar dm-pencere koyu" aria-labelledby="dm-ad">
-    <div class="ua-ust dm-ust">
-      <div id="dm-avatar" class="avatar" translate="no"></div>
-      <div class="dm-kim"><h2 id="dm-ad" translate="no"></h2><small id="dm-no" class="mono" translate="no"></small></div>
-      <button id="dm-ara" type="button" title="Ara" aria-label="Ara"><svg><use href="#i-phone"/></svg></button>
-      <button id="dm-goruntulu" type="button" title="Görüntülü ara" aria-label="Görüntülü ara"><svg><use href="#i-video"/></svg></button>
-      <button id="dm-kisi" type="button" title="Rehbere kaydet" aria-label="Rehbere kaydet"><svg><use href="#i-user"/></svg></button>
+  <!-- Yazışma: doğrudan mesajlar ve ekip sohbeti (sohbet.js) -->
+  <dialog id="yz-pencere" class="uyg-ayar yz-pencere koyu" aria-labelledby="yz-ad">
+    <div class="ua-ust yz-ust">
+      <div id="yz-avatar" class="avatar" translate="no"></div>
+      <div class="yz-kim"><h2 id="yz-ad" translate="no"></h2><small id="yz-alt" translate="no"></small></div>
+      <button id="yz-ara" type="button" title="Ara" aria-label="Ara"><svg><use href="#i-phone"/></svg></button>
+      <button id="yz-goruntulu" type="button" title="Görüntülü ara" aria-label="Görüntülü ara"><svg><use href="#i-video"/></svg></button>
+      <button id="yz-kisi" type="button" title="Rehbere kaydet" aria-label="Rehbere kaydet"><svg><use href="#i-user"/></svg></button>
+      <button id="yz-gir" type="button" title="Görüşmeye gir" aria-label="Görüşmeye gir"><svg><use href="#i-phone"/></svg></button>
+      <button id="yz-sessiz" type="button" aria-pressed="false"><svg><use href="#i-bell"/></svg></button>
       <button class="ua-kapat" type="button" title="Kapat" aria-label="Kapat"><svg><use href="#i-x"/></svg></button>
     </div>
-    <div id="dm-mesajlar" class="msgs dm-mesajlar"></div>
-    <div class="composer dm-yaz">
-      <textarea id="dm-yazi" rows="1" maxlength="2000" placeholder="Mesaj yaz…" spellcheck="true"></textarea>
-      <button id="dm-gonder" class="icon-btn send" type="button" title="Gönder (Enter)"><svg><use href="#i-send"/></svg></button>
+    <p id="yz-not" class="ua-not uyari" hidden></p>
+    <div id="yz-mesajlar" class="msgs yz-mesajlar"><p id="yz-bos" class="chat-empty">Henüz mesaj yok. İlk mesajı sen yaz.</p><div id="yz-liste" class="msg-liste"></div></div>
+    <div class="composer">
+      <textarea rows="1" maxlength="2000" placeholder="Mesaj yaz…" spellcheck="true"></textarea>
+      <button class="icon-btn send" type="button"><svg><use href="#i-mic"/></svg></button>
     </div>
-    <div class="dm-alt"><span>Uçtan uca şifreli; sunucuda saklanmaz. Karşındaki GOS'u açınca ulaşır, o zamana kadar seninki açık kalmalı.</span><button id="dm-sil" class="btn link" type="button">Yazışmayı sil</button></div>
+    <div class="yz-dip"><span id="yz-aciklama"></span><button id="yz-sil" class="btn link" type="button">Yazışmayı sil</button></div>
   </dialog>
 
   <!-- Telefonda alınan ekran görüntüsü / biten kayıt (telefon.js) -->
@@ -430,7 +457,7 @@
             <span class="ek-satir"><input id="ekip-kod" placeholder="GOS-EKIP-…" autocomplete="off" spellcheck="false"><button id="ekip-katil" class="btn soft" type="button"><span>Katıl</span></button></span>
           </label>
           <p id="ekip-hata" class="err" hidden></p>
-          <p id="ekip-tanit" class="ek-not">Ekiptekiler birbirinin çevrimiçi olduğunu görür ve birbirini çaldırır; oda adı ve parola yazılmaz. GOS saatin yanındaki simgede dururken de çalar. En fazla 8 kişi.</p>
+          <p id="ekip-tanit" class="ek-not">Ekiptekiler kimin çevrimiçi olduğunu görür, görüşmede olmadan da yazışır ve birbirini çaldırır; oda adı ve parola yazılmaz. GOS saatin yanındaki simgede dururken de çalar. En fazla 8 kişi.</p>
         </div>
         <div id="ekip-kart" class="card ek-kart" hidden>
           <div class="label">Ekiplerin</div>
@@ -591,6 +618,8 @@
         <button id="t-sohbet" role="tab" aria-selected="false" type="button"><svg><use href="#i-chat"/></svg>Sohbet<b id="okunmamis" class="unread" hidden>0</b></button>
       </div>
 
+      <button id="obur-mesaj" class="obur-mesaj" type="button" hidden><svg><use href="#i-chat"/></svg><b id="obur-ad" translate="no"></b><span id="obur-sayi"></span></button>
+
       <div id="kamera-var" class="stream kamera-var" role="status" hidden>
         <svg><use href="#i-video"/></svg>
         <div class="s-info"><div id="kamera-kim" class="s-name" translate="no"></div></div>
@@ -600,14 +629,14 @@
       <div id="sohbet-kart" class="card chat" hidden>
         <div id="gecmis-serit" class="gecmis-serit" hidden><svg><use href="#i-lock"/></svg><span id="gecmis-serit-yazi"></span><button id="gecmis-serit-sil" class="btn link" type="button">Bu sohbetin geçmişini sil</button></div>
         <div id="mesajlar" class="msgs" aria-live="polite">
-          <div id="eski-mesajlar" class="eski"></div>
+          <div id="mesaj-liste" class="msg-liste"></div>
           <p id="sohbet-bos" class="chat-empty"><span id="sohbet-bos-yazi">Henüz mesaj yok. Yazdıkların, gönderdiğin görseller ve dosyalar yalnızca bu görüşmedekilere gider; sunucuda saklanmaz. Sohbet geçmişini açmış olanların kendi cihazında kalır.</span><small class="yalniz-pc">Enter gönderir, Shift+Enter alt satır. Dosyaları pencereye sürükleyebilir, görselleri yapıştırabilirsin (Ctrl+V).</small></p>
         </div>
         <label class="toggle temizle"><input type="checkbox" id="temizle"><span class="sw"></span><span class="t">Dosya bilgilerini sil<small>Konum, cihaz, tarih, yazar gibi gizli bilgiler gönderilmeden silinir</small></span></label>
         <div class="composer">
           <button id="ekle" class="icon-btn" type="button" title="Dosya ya da görsel gönder"><svg><use href="#i-clip"/></svg></button>
           <textarea id="yazi" rows="1" maxlength="4000" placeholder="Mesaj yaz…" spellcheck="true"></textarea>
-          <button id="gonder" class="icon-btn send" type="button" title="Gönder (Enter)"><svg><use href="#i-send"/></svg></button>
+          <button id="gonder" class="icon-btn send" type="button"><svg><use href="#i-mic"/></svg></button>
         </div>
       </div>
       <div id="birak" class="drop" hidden><svg><use href="#i-download"/></svg><span>Sohbete göndermek için bırak</span></div>
@@ -745,6 +774,8 @@
   <script src="ekip.js"></script>
   <script src="hat.js"></script>
   <script src="rehber.js"></script>
+  <script src="cikartma.js"></script>
+  <script src="sohbet.js"></script>
   <script src="app.js"></script>
   <script src="goruntulu.js"></script>
 </body>

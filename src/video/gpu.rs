@@ -203,6 +203,8 @@ pub struct Converter {
     /// Sürücü yakalanan dokuyu doğrudan okuyamıyorsa kareler önce buraya kopyalanır
     kopya: Option<(ID3D11Texture2D, ID3D11VideoProcessorInputView)>,
     outputs: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>,
+    /// Rengi önce ayrı bir adımda çevrilecekse (`giris_rengi`)
+    renk: Option<Box<Converter>>,
     next: usize,
     son: Option<ID3D11Texture2D>,
     pub in_w: u32,
@@ -277,6 +279,7 @@ impl Converter {
                 girisler: Vec::new(),
                 kopya: None,
                 outputs,
+                renk: None,
                 next: 0,
                 son: None,
                 in_w,
@@ -285,6 +288,33 @@ impl Converter {
                 out_h,
             })
         }
+    }
+
+    /// Girişin renkleri. `None`: sRGB. `Some((tam, hd))`: YCbCr (NV12); `tam`: 0–255 (yoksa 16–235), `hd`: BT.709 (yoksa
+    /// BT.601)
+    pub fn giris_rengi(&mut self, gpu: &Gpu, mut ycbcr: Option<(bool, bool)>) -> Result<(), String> {
+        self.renk = None;
+        if ycbcr.is_some_and(|(_, hd)| !hd) && (self.in_w, self.in_h) != (self.out_w, self.out_h) {
+            // NVIDIA, BT.601'i tek adımda hem çevirip hem küçültünce kontrastı bozuyor (beyaz 235 yerine 199 çıkıyor).
+            let mut c = Converter::new(gpu, self.in_w, self.in_h, self.in_w, self.in_h, 60, 1)?;
+            c.giris_rengi(gpu, ycbcr)?;
+            self.renk = Some(Box::new(c));
+            ycbcr = Some((false, true));
+        }
+        let (uzay, eski) = match ycbcr {
+            None => (DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, 0),
+            Some((true, false)) => (DXGI_COLOR_SPACE_YCBCR_FULL_G22_NONE_P709_X601, 2 << 4),
+            Some((true, true)) => (DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709, 1 << 2 | 2 << 4),
+            Some((false, false)) => (DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601, 1 << 4),
+            Some((false, true)) => (DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709, 1 << 2 | 1 << 4),
+        };
+        unsafe {
+            match self.vctx.cast::<ID3D11VideoContext1>() {
+                Ok(v1) => v1.VideoProcessorSetStreamColorSpace1(&self.vp, 0, uzay),
+                Err(_) => self.vctx.VideoProcessorSetStreamColorSpace(&self.vp, 0, &D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: eski }),
+            }
+        }
+        Ok(())
     }
 
     fn gorunum(&self, t: &ID3D11Texture2D) -> windows::core::Result<ID3D11VideoProcessorInputView> {
@@ -326,7 +356,8 @@ impl Converter {
     /// dokusu görüntüden büyük olabilir; kalanı eski/boş içeriktir.) Ekran kartı `src`yi bu işlev döndükten sonra okur:
     /// yakalama tamponu hemen geri verilmemeli.
     pub fn convert(&mut self, src: &ID3D11Texture2D) -> Result<ID3D11Texture2D, String> {
-        let giris = self.giris(src)?;
+        let cevrilen = self.renk.as_mut().map(|c| c.convert(src)).transpose()?;
+        let giris = self.giris(cevrilen.as_ref().unwrap_or(src))?;
         let (tex, view) = &self.outputs[self.next];
         self.next = (self.next + 1) % self.outputs.len();
         let stream = D3D11_VIDEO_PROCESSOR_STREAM {
@@ -360,6 +391,7 @@ impl Converter {
     pub fn unut(&mut self) {
         self.son = None;
         self.girisler.clear();
+        self.renk.iter_mut().for_each(|c| c.unut());
     }
 }
 

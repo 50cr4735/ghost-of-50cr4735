@@ -65,6 +65,8 @@ kitaplik! {
         pipeline_use_clock: fn(P, P);
         element_get_bus: fn(P) -> P;
         element_send_event: fn(P, P) -> c_int;
+        element_query_duration: fn(P, c_int, *mut i64) -> c_int;
+        element_seek_simple: fn(P, c_int, c_int, i64) -> c_int;
         bin_get_by_name: fn(P, *const c_char) -> P;
         bus_timed_pop_filtered: fn(P, u64, c_int) -> P;
         message_parse_error: fn(P, *mut *mut glib::GError, *mut *mut c_char);
@@ -84,6 +86,7 @@ kitaplik! {
         sample_get_caps: fn(P) -> P;
         caps_get_structure: fn(P, u32) -> P;
         structure_get_int: fn(P, *const c_char, *mut c_int) -> c_int;
+        structure_get_string: fn(P, *const c_char) -> *const c_char;
     }
     "libgstapp-1.0.so.0" {
         app_src_push_buffer: fn(P, P) -> c_int;
@@ -109,8 +112,13 @@ const AYNI_BELLEK: c_int = 1 << 3;
 const FARK_KARE: u32 = 1 << 13;
 const MESAJ_BITTI: c_int = 1;
 const MESAJ_HATA: c_int = 1 << 1;
+/// `GST_MESSAGE_ASYNC_DONE`: duraklatılan hat ilk karesini çözdü
+const MESAJ_HAZIR: c_int = 1 << 21;
 const DUR: c_int = 1;
+const DURAKLAT: c_int = 3;
 const OYNAT: c_int = 4;
+/// `GST_FORMAT_TIME`
+const ZAMANLA: c_int = 3;
 
 fn k() -> Result<&'static Kitaplik, String> {
     static K: OnceLock<Result<Kitaplik, String>> = OnceLock::new();
@@ -190,6 +198,12 @@ pub fn ayarlar(oge: &str, istenen: &[(&str, String)]) -> String {
     }
 }
 
+/// JPEG'in renkleri: BT.601, 0-255
+const JPEG_RENGI: &CStr = c"1:4:0:0";
+/// BGRx görüntüyü JPEG yapan öğeler (renkler çevrilmezse dosya iki kat büyür). Videonun karesi doğrudan verilmez:
+/// `videoconvert`, matrisi aynı olan görüntüde renk aralığını çevirmeden geçirir ve renkler soluk çıkar.
+pub const JPEG_YAZ: &str = "videoconvert ! video/x-raw,format=Y444,colorimetry=1:4:0:0 ! jpegenc";
+
 /// `appsink`ten alınan bir parça
 #[derive(Default)]
 pub struct Parca {
@@ -207,6 +221,8 @@ pub struct Kare {
     m: Esleme,
     pub en: u32,
     pub boy: u32,
+    /// Renkleri `JPEG_RENGI`
+    pub jpeg: bool,
 }
 
 // İçeriği değişmez, sayacı GStreamer tutar.
@@ -237,7 +253,7 @@ impl Kare {
             (k.mini_object_unref)(b);
             return None;
         }
-        Some(Kare { k, b, m, en, boy })
+        Some(Kare { k, b, m, en, boy, jpeg: false })
     }
 
     pub fn piksel(&self) -> &[u8] {
@@ -257,22 +273,26 @@ impl Drop for Kare {
     }
 }
 
-/// `appsink`te bekleyen görüntü ve zamanı (beklemez, kopyalamaz): BGRx ya da (genişliği 16'nın katı, dolgusuz) I420
-unsafe fn kare_al(k: &'static Kitaplik, oge: P) -> Option<(Kare, u64, bool)> {
-    let s = (k.app_sink_try_pull_sample)(oge, 0);
+/// `appsink`teki görüntü ve zamanı (en çok `bekle` ns beklenir, kopyalanmaz): BGRx ya da (genişliği 16'nın katı, dolgusuz) I420
+unsafe fn kare_al(k: &'static Kitaplik, oge: P, bekle: u64) -> Option<(Kare, u64, bool)> {
+    let s = (k.app_sink_try_pull_sample)(oge, bekle);
     if s.is_null() {
         return None;
     }
     let (caps, b) = ((k.sample_get_caps)(s), (k.sample_get_buffer)(s));
-    let (mut en, mut boy) = (0, 0);
+    let (mut en, mut boy, mut jpeg) = (0, 0, false);
     let boyutlu = !caps.is_null() && {
         let y = (k.caps_get_structure)(caps, 0);
+        let renk = (k.structure_get_string)(y, c"colorimetry".as_ptr());
+        jpeg = !renk.is_null() && CStr::from_ptr(renk) == JPEG_RENGI;
         (k.structure_get_int)(y, c"width".as_ptr(), &mut en) != 0 && (k.structure_get_int)(y, c"height".as_ptr(), &mut boy) != 0
     };
     let kare = (boyutlu && !b.is_null() && en > 0 && boy > 0).then(|| {
         let zaman = *((b as *const u8).add(ZAMAN) as *const u64);
         let bozuk = *((b as *const u8).add(BAYRAK) as *const u32) & BOZUK != 0;
-        Some((Kare::oku(k, (k.mini_object_ref)(b), en as u32, boy as u32)?, zaman, bozuk))
+        let mut kare = Kare::oku(k, (k.mini_object_ref)(b), en as u32, boy as u32)?;
+        kare.jpeg = jpeg;
+        Some((kare, zaman, bozuk))
     });
     (k.mini_object_unref)(s);
     let (kare, zaman, bozuk) = kare.flatten()?;
@@ -285,6 +305,20 @@ unsafe fn kare_al(k: &'static Kitaplik, oge: P) -> Option<(Kare, u64, bool)> {
     let dolgulu = adim > satir && p.len() % boy as usize == 0;
     let sik = dolgulu.then(|| Kare::kopyala(p.chunks_exact(adim).flat_map(|s| &s[..satir]).copied().collect(), en as u32, boy as u32).ok())??;
     Some((sik, zaman, bozuk))
+}
+
+/// Sınamalar için: JPEG → BGRx. (1.20'deki `jpegdec` kendisi BGRx verirken bozuluyor.)
+#[cfg(test)]
+pub fn jpeg_oku(jpeg: &[u8]) -> Kare {
+    let b = Boru::kur(
+        "appsrc name=giris format=time caps=image/jpeg ! jpegdec ! video/x-raw,format={I420,Y42B,Y444} ! videoconvert ! video/x-raw,format=BGRx ! appsink name=cikis sync=false",
+        &["giris", "cikis"],
+    )
+    .unwrap();
+    b.oynat().unwrap();
+    b.ver("giris", jpeg, 0, 1_000_000_000).unwrap();
+    b.bitti("giris");
+    b.kare_bekle("cikis", Duration::from_secs(10)).unwrap()
 }
 
 /// Çalışan boru hattı
@@ -330,6 +364,28 @@ impl Boru {
     }
     pub fn oynat(&self) -> Result<(), String> {
         self.durum(OYNAT)
+    }
+
+    /// Dosyadan okuyan hattı, ilk karesi hazır olunca duracak biçimde başlatır.
+    pub fn hazirla(&self, en_cok: Duration) -> Result<(), String> {
+        self.durum(DURAKLAT)?;
+        self.mesaj(MESAJ_HATA | MESAJ_BITTI | MESAJ_HAZIR, en_cok).unwrap_or_else(|| Err("Dosya zamanında açılamadı".into()))
+    }
+
+    /// Kaynağın uzunluğu (`hazirla`dan sonra)
+    pub fn uzunluk(&self) -> Option<Duration> {
+        let mut ns = 0;
+        let oldu = unsafe { (self.k.element_query_duration)(self.boru, ZAMANLA, &mut ns) } != 0;
+        (oldu && ns > 0).then(|| Duration::from_nanos(ns as u64))
+    }
+
+    /// Dosyanın tam o anına gider; çözülmüş kareler atılır (`hazirla`dan sonra).
+    pub fn git(&self, zaman: Duration) -> Result<(), String> {
+        const BOSALT_VE_TAM: c_int = 1 | 1 << 1;
+        if unsafe { (self.k.element_seek_simple)(self.boru, ZAMANLA, BOSALT_VE_TAM, zaman.as_nanos() as i64) } == 0 {
+            return Err(self.hata().unwrap_or_else(|| "Dosyada o ana gidilemedi".into()));
+        }
+        Ok(())
     }
 
     fn oge(&self, ad: &str) -> P {
@@ -405,7 +461,12 @@ impl Boru {
 
     /// `appsink`te BGRx görüntü varsa alır (beklemez, kopyalamaz). `true`: kaynak kareyi bozuk işaretlemiş.
     pub fn al_kare(&self, hedef: &str) -> Option<(Kare, bool)> {
-        unsafe { kare_al(self.k, self.oge(hedef)) }.map(|(k, _, bozuk)| (k, bozuk))
+        unsafe { kare_al(self.k, self.oge(hedef), 0) }.map(|(k, _, bozuk)| (k, bozuk))
+    }
+
+    /// `appsink`teki sıradaki BGRx görüntüyü en çok `bekle` süresince bekleyip alır.
+    pub fn kare_bekle(&self, hedef: &str, bekle: Duration) -> Option<Kare> {
+        unsafe { kare_al(self.k, self.oge(hedef), bekle.as_nanos() as u64) }.map(|(k, ..)| k)
     }
 
     /// Hat saat kullanmaz: canlı kaynak, karenin zamanı gelsin diye beklemez.
@@ -416,7 +477,7 @@ impl Boru {
     /// `hedef`e (`appsink`) gelen her görüntü bekletilmeden `f`ye verilir (boru hattının iş parçacığında).
     pub fn dinle(&self, hedef: &str, f: Dinleyen) {
         unsafe extern "C" fn geldi(oge: P, f: P) -> c_int {
-            if let Some((kare, zaman, _)) = k().ok().and_then(|k| kare_al(k, oge)) {
+            if let Some((kare, zaman, _)) = k().ok().and_then(|k| kare_al(k, oge, 0)) {
                 (*(f as *const Dinleyen))(kare, zaman);
             }
             0

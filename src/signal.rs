@@ -261,6 +261,18 @@ fn kalp() {
 pub type OnMessage = Arc<dyn Fn(&str, &[u8]) + Send + Sync>;
 /// Birden çok konuda: (konunun sırası, alt konu, içerik)
 pub type OnMessageCoklu = Arc<dyn Fn(usize, &str, &[u8]) + Send + Sync>;
+/// Büyük veri tek sunucudan gider: önce art arda gelen mesajları eksiksiz ileten sunucular
+const SIRA: [usize; 3] = [1, 2, 0];
+
+thread_local! {
+    static GELEN_YOL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `OnMessage` içindeyken: mesaj hangi sunucudan geldi (bkz. `Signal::yayinla_yol`)
+pub fn gelen_yol() -> usize {
+    GELEN_YOL.get()
+}
+
 /// Bağlı sunucu sayısı değişti
 pub type OnBaglanti = Arc<dyn Fn() + Send + Sync>;
 
@@ -507,6 +519,19 @@ impl Signal {
         self.gonder(&publish_packet(konu, payload, retain));
     }
 
+    /// Bağlı sunuculardan `n`. sıradaki (sondan sonra başa döner)
+    pub fn yol(&self, n: usize) -> Option<usize> {
+        let bagli: Vec<usize> = SIRA.into_iter().filter(|i| self.s.conns.get(*i).is_some_and(|c| c.stream.lock().unwrap().is_some())).collect();
+        bagli.get(n % bagli.len().max(1)).copied()
+    }
+
+    /// Yalnızca bir sunucuya yayınlar. Ona bağlı değilsek yanlış döner.
+    pub fn yayinla_yol(&self, yol: usize, konu: &str, payload: &[u8]) -> bool {
+        let Some(c) = self.s.conns.get(yol) else { return false };
+        let pkt = publish_packet(konu, payload, false);
+        c.stream.lock().unwrap().as_mut().is_some_and(|st| st.write_all(&pkt).is_ok())
+    }
+
     fn gonder(&self, pkt: &[u8]) {
         if pkt.is_empty() {
             return;
@@ -627,6 +652,7 @@ fn session(s: &Shared, c: &Conn) -> bool {
             return false; // `stop` bağlantıyı görmeden geçmiş olabilir
         }
     }
+    GELEN_YOL.set(s.conns.iter().position(|x| x.name == c.name).unwrap_or(0));
     s.connected.fetch_add(1, Ordering::SeqCst);
     (s.on_bag)();
     haber();
@@ -688,6 +714,7 @@ pub(crate) mod sahte {
     #[derive(Default)]
     pub struct Sunucu {
         istemciler: Mutex<Vec<Istemci>>,
+        sira: AtomicUsize,
         kalici: Mutex<HashMap<String, Vec<u8>>>,
         pub ping: AtomicUsize,
         /// İstemcilere iletilen yayınlar
@@ -695,6 +722,8 @@ pub(crate) mod sahte {
     }
 
     struct Istemci {
+        /// Adresiyle aranmaz: sıfırlanan bağlantının adresi Linux'ta sorulamaz
+        kim: usize,
         st: TcpStream,
         abone: Vec<String>,
         /// Yönlendirici bu bağlantıyı unutmuş gibi: iki yönde de hiçbir şey geçmez
@@ -744,14 +773,15 @@ pub(crate) mod sahte {
         }
 
         fn istemci(&self, mut st: TcpStream) {
-            let kendi = st.peer_addr().unwrap();
-            self.istemciler.lock().unwrap().push(Istemci { st: st.try_clone().unwrap(), abone: vec![], unutuldu: false });
+            let yeni = Istemci { kim: self.sira.fetch_add(1, Ordering::SeqCst), st: st.try_clone().unwrap(), abone: vec![], unutuldu: false };
+            let kendi = yeni.kim;
+            self.istemciler.lock().unwrap().push(yeni);
             let (mut buf, mut tmp) = (vec![], [0u8; 4096]);
             while let Ok(n @ 1..) = st.read(&mut tmp) {
                 buf.extend_from_slice(&tmp[..n]);
                 while let Some((k, b)) = take_packet(&mut buf) {
                     let mut hepsi = self.istemciler.lock().unwrap();
-                    let i = hepsi.iter_mut().find(|i| i.st.peer_addr().is_ok_and(|a| a == kendi)).unwrap();
+                    let i = hepsi.iter_mut().find(|i| i.kim == kendi).unwrap();
                     if i.unutuldu {
                         continue;
                     }
@@ -765,16 +795,17 @@ pub(crate) mod sahte {
                         v
                     };
                     match k & 0xF0 {
-                        0x10 => i.st.write_all(&[0x20, 2, 0, 0]).unwrap(),
+                        // Karşı uç kapanmış olabilir: yazılamaması hata değildir
+                        0x10 => drop(i.st.write_all(&[0x20, 2, 0, 0])),
                         0xC0 => {
                             self.ping.fetch_add(1, Ordering::SeqCst);
-                            i.st.write_all(&PINGRESP).unwrap();
+                            let _ = i.st.write_all(&PINGRESP);
                         }
                         0x80 => {
                             for a in konular(&b, 1) {
                                 for (konu, v) in self.kalici.lock().unwrap().iter().filter(|(k, _)| uyar(&a, k)) {
                                     self.iletilen.fetch_add(1, Ordering::SeqCst);
-                                    i.st.write_all(&publish_packet(konu, v, true)).unwrap();
+                                    let _ = i.st.write_all(&publish_packet(konu, v, true));
                                 }
                                 i.abone.push(a);
                             }
@@ -799,7 +830,7 @@ pub(crate) mod sahte {
                     }
                 }
             }
-            self.istemciler.lock().unwrap().retain(|i| i.st.peer_addr().is_ok_and(|a| a != kendi));
+            self.istemciler.lock().unwrap().retain(|i| i.kim != kendi);
         }
     }
 

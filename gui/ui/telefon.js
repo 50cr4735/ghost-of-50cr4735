@@ -7,7 +7,7 @@ const telefon = ANDROID && (() => {
   const cagir = window.__TAURI__.core.invoke;
   const el = (id) => document.getElementById(id);
   document.documentElement.classList.add("android");
-  el("ekip-tanit").textContent = "Ekiptekiler birbirinin çevrimiçi olduğunu görür ve birbirini çaldırır; oda adı ve parola yazılmaz. GOS arka plandayken de çalar. En fazla 8 kişi.";
+  el("ekip-tanit").textContent = "Ekiptekiler kimin çevrimiçi olduğunu görür, görüşmede olmadan da yazışır ve birbirini çaldırır; oda adı ve parola yazılmaz. GOS arka plandayken de çalar. En fazla 8 kişi.";
   el("oto-baslat-not").textContent = "Telefonu yeniden başlatıp kilidini açınca GOS arka planda bağlanır; açman gerekmez";
   el("mik-uyari").textContent = "Mikrofonun çok kısık. Telefonu ağzına yaklaştır; mikrofon deliği kapalı olmasın.";
 
@@ -152,8 +152,7 @@ const telefon = ANDROID && (() => {
     gosterilen = b.no;
     put(el("anlik-baslik"), b.video ? "Ekran kaydı" : "Ekran görüntüsü");
     put(el("anlik-not"), ghost ? "Ghost modunda telefonda kalmaz: göndersen de göndermesen de görüşme bitince silinir." : "Gönderirsen telefonunda da kalır. Seçim yapmazsan görüşme bitince silinir.");
-    const mb = b.boyut / (1 << 20);
-    el("anlik-bilgi").textContent = (b.video ? sureYaz(b.sure_ms) + " · " : "") + `${mb.toLocaleString(i18n.locale(), { maximumFractionDigits: 1 })} MB`;
+    el("anlik-bilgi").textContent = (b.video ? sureYaz(b.sure_ms) + " · " : "") + fmtSize(b.boyut);
     const resim = el("anlik-resim");
     URL.revokeObjectURL(resim.src);
     resim.hidden = true;
@@ -185,6 +184,7 @@ const telefon = ANDROID && (() => {
 
   // ── Geri tuşu: açık olan en üstteki şeyi kapatır. false: Android uygulamayı arkaya alır. ──
   window.GOS_GERI = () => {
+    if (sohbet.geri()) return true;
     const d = [...document.querySelectorAll("dialog[open]")].pop();
     if (d) { if (d !== cagri) d.close(); return true; }
     if (ps.acik) { parsomenAc(false); return true; }
@@ -218,6 +218,14 @@ const telefon = ANDROID && (() => {
     return true;
   }
 
+  /** Dokunulan mesaj bildiriminin yazışması (yoksa null) */
+  async function dokunulan() {
+    const y = await cagir("android_yazisma").catch(() => null);
+    if (!y) return null;
+    const i = y.indexOf(" ");
+    return { tur: y.slice(0, i), kim: y.slice(i + 1) };
+  }
+
   const dinle = (ad, f) => window.__TAURI__.event.listen(ad, (e) => f(e.payload));
   /** Uygulama açılırken (app.js'in sonunda). Süren bir görüşme varsa (ekran kapanmış, hizmet yaşatmış) ona döner. */
   async function basla() {
@@ -225,6 +233,7 @@ const telefon = ANDROID && (() => {
     dinle("sessiz", (s) => syncMute(s));
     dinle("gorusme-bitti", () => { if (inCall) leaveCall(); });
     dinle("gorusme-var", don);
+    dinle("yazisma-ac", async () => { const y = await dokunulan(); if (y) sohbet.yazismaAc(y); });
     dinle("mikrofon-izni", async () => {
       if (await onayla("Mikrofon izni kapalı", "GOS'un sesini iletebilmesi için mikrofon izni gerekiyor. Android artık sormuyor: açılacak sayfada İzinler bölümünden mikrofona izin ver, sonra yeniden dene.", "Ayarları aç", "soru")) ayarAc("uygulama");
     });
@@ -239,7 +248,8 @@ const telefon = ANDROID && (() => {
     }
     durum();
     anlikDurum();
-    if (await don()) return;
+    const yazisma = await dokunulan();
+    if (await don()) return yazisma && sohbet.yazismaAc(yazisma);
     if (window.GOS_CAGRI) {
       // Görüşmeye ekipYenile() girer; çağrı bu arada bittiyse beklenmez
       for (let i = 0; !ek.giris && i < 15; i++) await new Promise((r) => setTimeout(r, 100));
@@ -250,8 +260,10 @@ const telefon = ANDROID && (() => {
     if (inCall || baglaniyor) return; // açılır açılmaz bir çağrı yanıtlandı
     if (ek.giris) return muzikGuncelle(); // girilemedi: ekip ekranında kalınır, nedeni yazıyor
     if (girilmedi) showIntro();
+    else if (yazisma) ekranlariKapat();
     else playIntro();
     prepare();
+    if (yazisma) sohbet.yazismaAc(yazisma);
   }
   return {
     basla,

@@ -10,11 +10,15 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
 import android.os.Process
 import android.util.Range
 import android.util.Size
@@ -27,6 +31,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.math.abs
+import kotlin.math.min
 
 /**
  * Görüntülü görüşmenin kamerası. Ekran kartı her kareyi telefonun duruşuna göre döndürüp kodlayıcıya çizer; boyunu,
@@ -47,6 +52,15 @@ object Kamera {
     private var yuzey: Surface? = null
     private var yayin: Yayin? = null
     private var boyut = Size(1280, 720)
+    private var ozellik: CameraCharacteristics? = null
+    private var oturum: CameraCaptureSession? = null
+    private var istek: CaptureRequest.Builder? = null
+    /** Kameranın bu boyda verebildiği en yüksek kare hızı ve şu an istenen */
+    private var enFps = 30
+    private var fps = 30
+    /** Işık 60 kareye yetiyor: kare hızı artınca pozlama süresi kısalır, loş yerde görüntü kararırdı */
+    private var isikli = false
+    private var isikDegisti = 0L
     /** Sensörün telefona göre dönüklüğü */
     private var sensor = 90
     private var on = false
@@ -70,8 +84,8 @@ object Kamera {
 
     fun liste() = JSONArray().apply { adaylar().forEach { put(JSONObject().put("id", it.ad).put("ad", ADLAR[it.ad])) } }
 
-    /** Kamerayı açar, görüntü akmaya başlayana dek bekler. Arayüz iş parçacığından çağrılmaz. */
-    fun ac(v: JSONObject) {
+    /** Kamerayı açar, görüntü akmaya başlayana dek bekler; verebildiği ölçüyü döner. Arayüz iş parçacığından çağrılmaz. */
+    fun ac(v: JSONObject): JSONObject {
         val s = CompletableFuture<Unit>()
         el.post {
             birak()
@@ -90,6 +104,7 @@ object Kamera {
             el.post { if (bekleyen === s) birak() }
             throw Exception("Kamera açılamadı")
         }
+        return JSONObject().put("kisa", min(boyut.width, boyut.height)).put("fps", enFps)
     }
 
     fun kapat() {
@@ -102,10 +117,15 @@ object Kamera {
     private fun baslat(v: JSONObject) {
         val hepsi = adaylar()
         val a = hepsi.find { it.ad == v.optString("id") } ?: hepsi.firstOrNull() ?: throw Exception("Kamera bulunamadı")
-        val fps = v.getInt("fps")
+        fps = v.getInt("fps")
+        ozellik = a.ozellik
         on = a.ozellik.get(CameraCharacteristics.LENS_FACING) == CameraMetadata.LENS_FACING_FRONT
         sensor = a.ozellik.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
-        boyut = boySec(a.ozellik, fps)
+        boyut = boySec(a.ozellik, v.getInt("ust_kisa"))
+        enFps = if (v.getInt("ust_fps") > 30 && hizliMi(a.ozellik, boyut)) 60 else 30
+        // Işığı ölçemeyen telefonda yettiği varsayılır
+        isikli = a.ozellik.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_READ_SENSOR_SETTINGS) != true
+        isikDegisti = 0
         val c = Cizer().also { cizer = it }
         c.kaynak.setDefaultBufferSize(boyut.width, boyut.height)
         c.kaynak.setOnFrameAvailableListener({ geldi() }, el)
@@ -119,7 +139,7 @@ object Kamera {
                 if (no != sira) return d.close()
                 aygit = d
                 try {
-                    akit(no, d, s, a.ozellik, fps)
+                    akit(no, d, s)
                 } catch (e: Throwable) {
                     bozuldu(no, neden(e))
                 }
@@ -141,18 +161,18 @@ object Kamera {
         }, el)
     }
 
-    private fun akit(no: Int, d: CameraDevice, s: Surface, o: CameraCharacteristics, fps: Int) {
-        val istek = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+    private fun akit(no: Int, d: CameraDevice, s: Surface) {
+        istek = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
             addTarget(s)
-            hizAraligi(o, fps)?.let { set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
-            if (o.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO) == true)
+            if (ozellik?.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO) == true)
                 set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
         }
         d.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, listOf(OutputConfiguration(s)), { el.post(it) }, object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(c: CameraCaptureSession) {
                 if (no != sira) return
+                oturum = c
                 try {
-                    c.setRepeatingRequest(istek.build(), null, el)
+                    hizla()
                 } catch (e: Exception) {
                     return bozuldu(no, neden(e))
                 }
@@ -164,15 +184,54 @@ object Kamera {
         }))
     }
 
-    /** 720 noktalık 16:9'a en yakın boy */
-    private fun boySec(o: CameraCharacteristics, fps: Int): Size {
+    /** Kameradan `fps` kare istenir; akan görüntü kesilmez. */
+    private fun hizla() {
+        val (c, i) = (oturum ?: return) to (istek ?: return)
+        hizAraligi(ozellik ?: return, fps)?.let { i.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
+        c.setRepeatingRequest(i.build(), olcum, el)
+    }
+
+    private val olcum = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(c: CameraCaptureSession, i: CaptureRequest, s: TotalCaptureResult) {
+            if (c === oturum && enFps > 30 && s.frameNumber % 30 == 0L) isigaBak(s)
+        }
+    }
+
+    /** Pozlama × duyarlılık, 60 karede (en çok 16,7 ms pozlama) fazla gren olmadan karşılanabiliyor mu? */
+    private fun isigaBak(s: TotalCaptureResult) {
+        val y = yayin ?: return
+        val simdi = System.nanoTime()
+        val poz = s.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+        val iso = s.get(CaptureResult.SENSOR_SENSITIVITY)
+        if (poz != null && iso != null && simdi - isikDegisti > 5_000_000_000L) {
+            val enIso = min(1600, ozellik?.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)?.upper ?: 1600)
+            val gerek = poz / 1e9 * 60 * iso / enIso
+            if (if (isikli) gerek >= 0.98 else gerek < 0.7) {
+                isikli = !isikli
+                isikDegisti = simdi
+            }
+        }
+        val isi = if (Build.VERSION.SDK_INT >= 29) guc.currentThermalStatus else 0
+        y.enFps = if (isikli && isi < PowerManager.THERMAL_STATUS_MODERATE) enFps else 30
+        y.enKisa = if (isi >= PowerManager.THERMAL_STATUS_SEVERE) 720 else 1080
+    }
+
+    private val guc get() = Kopru.uyg.getSystemService(Context.POWER_SERVICE) as PowerManager
+
+    private fun kareSuresi(o: CameraCharacteristics, b: Size) = o.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputMinFrameDuration(SurfaceTexture::class.java, b) ?: 0L
+
+    /** Kısa kenarı `kisa` olan 16:9'a en yakın boy */
+    private fun boySec(o: CameraCharacteristics, kisa: Int): Size {
         val h = o.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: throw Exception("Kamera açılamadı")
         val hepsi = h.getOutputSizes(SurfaceTexture::class.java).toList()
-        val hizli = hepsi.filter { h.getOutputMinFrameDuration(SurfaceTexture::class.java, it) <= 1_100_000_000L / fps }
+        val hizli = hepsi.filter { kareSuresi(o, it) <= 1_100_000_000L / 30 }
         return hizli.ifEmpty { hepsi }.minByOrNull { b ->
-            abs(b.width * 9f / (b.height * 16f) - 1) * 2000 + if (b.height < 720) (720 - b.height) * 4 else b.height - 720
+            abs(b.width * 9f / (b.height * 16f) - 1) * 2000 + if (b.height < kisa) (kisa - b.height) * 4 else b.height - kisa
         } ?: Size(640, 480)
     }
+
+    /** Bu boyda 60 kare verebiliyor mu? */
+    private fun hizliMi(o: CameraCharacteristics, b: Size) = kareSuresi(o, b) in 1..1_100_000_000L / 60 && (hizAraligi(o, 60)?.upper ?: 0) >= 60
 
     /** Karanlıkta görüntü aydınlık kalsın diye hızın düşmesine izin verilir. */
     private fun hizAraligi(o: CameraCharacteristics, fps: Int): Range<Int>? =
@@ -214,6 +273,10 @@ object Kamera {
         val simdi = System.nanoTime()
         try {
             if (!y.yokla(simdi)) return birak()
+            if (y.hiz != fps) {
+                fps = y.hiz
+                hizla()
+            }
             // Kamera istenenden hızlı verebilir
             if (yeni && y.istiyor() && simdi + y.aralik / 4 >= y.sonra && y.ciz(simdi)) y.sonra = maxOf(y.sonra + y.aralik, simdi)
             if (simdi - sonKare > KARE_BEKLE) throw Exception("Kameradan görüntü gelmiyor")
@@ -247,6 +310,8 @@ object Kamera {
         ekranlar.unregisterDisplayListener(dondu)
         aygit?.close()
         aygit = null
+        oturum = null
+        istek = null
         yayin?.kapat()
         yayin = null
         yuzey?.release()

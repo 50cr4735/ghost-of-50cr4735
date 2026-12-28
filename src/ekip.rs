@@ -15,12 +15,21 @@
 //! dakikada birkaç kez yenilenen durumları telefonu uyandırmaz. Kendi durumunu da seyrek yeniler ve ne kadar geçerli
 //! olduğunu duyurusunda söyler (`Duyuru::g`).
 //!
+//! Ekibin ortak sohbeti ayrı konulardadır (bkz. `sohbet`).
+//!
 //! Çaldıran taraf yanıt gelene kadar çağrıyı `CAL_ARA`'da bir yineler (QoS 0'da kaybolan mesaj sorun olmaz);
 //! çağrı kesilirse çalan taraf `CAL_SUS` sonra kendiliğinden susar.
 
+mod sohbet;
+
+pub use sohbet::{SohbetEkFn, SohbetKayit, Yazilan};
+
+use crate::chat::Tepki;
 use crate::crypto::{ekip_keys, Crypto, RoomKeys};
 use crate::engine::{clip_name, MAX_PEOPLE};
+use crate::gecmis::Satir;
 use crate::keyring::random_bytes;
+use crate::parca::Icerik;
 use crate::saat::An;
 use crate::signal::Signal;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -110,6 +119,8 @@ pub struct Kayit {
     ayrilan: Vec<String>,
     #[serde(default)]
     pub cevapsiz: Vec<Cevapsiz>,
+    #[serde(default)]
+    pub sohbet: SohbetKayit,
 }
 
 /// Davet kodu: anahtar (32) + sağlama (4) + ekip adı, base32.
@@ -196,6 +207,9 @@ struct Duyuru {
     /// Bu duyurunun geçerli olduğu süre (sn). Eski sürümler göndermez (0) ve bilmez.
     #[serde(default)]
     g: u32,
+    /// Ekip sohbetinin sürümü (0: 2.7.1 ve öncesi, bilmez)
+    #[serde(default)]
+    s: u8,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -261,6 +275,8 @@ struct Canli {
     oda: bool,
     /// Duyurunun geçerlilik süresi (sn); 0: eski sürüm
     g: u32,
+    /// Ekip sohbetinin sürümü
+    s: u8,
     /// Ekrana dönüldüğünden beri duyurusu geldi: bayatsa artık hoşgörülmez
     teyit: bool,
     gorsel: Option<(String, Arc<Vec<u8>>)>,
@@ -276,6 +292,9 @@ struct Ekip {
     canli: HashMap<String, Canli>,
     /// Katılıyoruz: ekip dolu mu bilinene kadar kendimizi duyurmayız
     deneme: bool,
+    s_konu: String,
+    s_crypto: Crypto,
+    sohbet: sohbet::Sohbet,
 }
 
 impl Ekip {
@@ -283,6 +302,7 @@ impl Ekip {
         let anahtar = unhex::<32>(&k.anahtar)?;
         let imza = SigningKey::from_bytes(&unhex::<32>(&k.kimlik)?);
         let keys = ekip_keys(&anahtar);
+        let sohbet = sohbet::Sohbet::yeni(&k.sohbet);
         Some(Ekip {
             id: hex(&keys.id),
             ben: kimlik_of(&imza.verifying_key().to_bytes()),
@@ -292,17 +312,21 @@ impl Ekip {
             k,
             canli: HashMap::new(),
             deneme: false,
+            s_konu: keys.sohbet,
+            s_crypto: Crypto::from_key(&keys.sohbet_anahtar),
+            sohbet,
         })
     }
     fn mesaj(&mut self, sub: String, govde: &[u8], kalici: bool) -> Giden {
         let veri = muhurle(&mut self.crypto, &self.imza, &self.konu, &sub, govde);
         Giden { konu: format!("{}/{sub}", self.konu), veri, kalici }
     }
-    /// Ekipten ayrıldığımızı bildirir, görselimizi sunuculardan siler.
-    fn ayrilik(&mut self) -> [Giden; 2] {
-        let d = Duyuru { z: unix_ms(), ad: String::new(), hal: Hal::Ayrildi, oda: false, g: 1 };
+    /// Ekipten ayrıldığımızı bildirir, görselimizi ve son mesajlarımızı sunuculardan siler.
+    fn ayrilik(&mut self) -> [Giden; 3] {
+        let d = Duyuru { z: unix_ms(), ad: String::new(), hal: Hal::Ayrildi, oda: false, g: 1, s: sohbet::SURUM };
         let duyuru = self.mesaj(self.ben.clone(), &serde_json::to_vec(&d).unwrap_or_default(), true);
-        [duyuru, Giden { konu: format!("{}/g-{}", self.konu, self.ben), veri: vec![], kalici: true }]
+        let sil = |konu| Giden { konu, veri: vec![], kalici: true };
+        [duyuru, sil(format!("{}/g-{}", self.konu, self.ben)), sil(format!("{}/s/{}", self.s_konu, self.ben))]
     }
     fn ayrildi(&mut self, kimlik: &str) {
         self.k.ayrilan.push(kimlik.into());
@@ -312,7 +336,7 @@ impl Ekip {
     }
     /// Yedek, ekipten ayrıldıktan sonra geri yüklenmiş: ekiptekiler bu kimliği bir daha tanımaz. Yeni bir kimlikle
     /// süreriz. Bağlanınca ayrılık duyurusunun üzerine yazmıştık; ekipte eski kimlikten iz kalmasın diye yinelenir.
-    fn yeni_kimlik(&mut self) -> [Giden; 2] {
+    fn yeni_kimlik(&mut self) -> [Giden; 3] {
         let ayrilik = self.ayrilik();
         let gizli = random_bytes::<32>();
         self.imza = SigningKey::from_bytes(&gizli);
@@ -330,13 +354,16 @@ impl Ekip {
         let govde = serde_json::to_vec(c).unwrap_or_default();
         konular.into_iter().map(|sub| self.mesaj(sub, &govde, false)).collect()
     }
-    /// Dinlenecek konular. `arkada`: yalnızca çağrılar
-    fn konular(&self, arkada: bool) -> Vec<String> {
-        if !arkada {
-            return vec![format!("{}/+", self.konu)];
+    /// Dinlenecek konular. `arkada`: yalnızca çağrılar ve sohbet
+    fn konular(&self, arkada: bool, now: An) -> Vec<String> {
+        let mut v = self.sohbet_konulari(now);
+        if arkada {
+            v.extend(self.k.uyeler.iter().map(|u| format!("{}/m-{}", self.konu, u.id)));
+            v.push(format!("{}/a-{}", self.konu, self.ben));
+        } else {
+            v.push(format!("{}/+", self.konu));
         }
-        let uyeler = self.k.uyeler.iter().map(|u| format!("{}/m-{}", self.konu, u.id));
-        uyeler.chain([format!("{}/a-{}", self.konu, self.ben)]).collect()
+        v
     }
     fn ad_of(&self, uye: &str) -> String {
         self.k.uyeler.iter().find(|u| u.id == uye).map(|u| u.ad.clone()).unwrap_or_default()
@@ -434,10 +461,17 @@ pub enum Olay {
     Calan(GelenBilgi),
     /// Çalma bitti (açıldı, reddedildi, vazgeçildi ya da süresi doldu)
     CalanBitti { cevapsiz: bool },
-    /// Doğrudan mesaj geldi (`ad`: kayıtlıysa rehberdeki adı, değilse kendine verdiği ad)
-    Yazi { no: String, ad: String, metin: String, z: u64 },
+    /// Doğrudan mesaj geldi (`ad`: kayıtlıysa rehberdeki adı, değilse kendine verdiği ad). `veri`: ekinin içeriği
+    Yazi { no: String, ad: String, i: Icerik, z: u64, veri: Option<Arc<Vec<u8>>> },
+    /// Doğrudan mesajlaşılan kişi bir mesaja tepki bıraktı. `benim`: tepki bizim mesajımıza, `m`: mesajın zamanı
+    YaziTepki { no: String, ad: String, benim: bool, m: u64, e: String, an: u64 },
     /// Gönderdiğimiz doğrudan mesaj karşıya ulaştı
     Iletildi { no: String, z: u64 },
+    /// Ekip sohbetine mesaj geldi (başka cihazda yazdığımız da olabilir). `yeni`: ilk kez görülüyor, haber verilmeli
+    Sohbet { ekip: String, ekip_ad: String, satir: Satir, yeni: bool },
+    SohbetTepki { ekip: String, ekip_ad: String, tepki: Tepki },
+    /// Mesajın eki geldi
+    SohbetEk { ekip: String, ozet: String, veri: Arc<Vec<u8>> },
 }
 
 pub type OlayFn = Arc<dyn Fn(Olay) + Send + Sync>;
@@ -475,6 +509,8 @@ struct Durum {
     ozet: Vec<u8>,
     /// Başka bir yerden (doğrudan arama) çalan bir çağrı var mı
     dis_mesgul: Option<MesgulFn>,
+    /// Sohbet eklerinin içeriği
+    ekler: Option<SohbetEkFn>,
 }
 
 /// "Şu an başka bir çağrı çalıyor mu?"
@@ -497,6 +533,8 @@ pub struct UyeDurum {
     pub oda: bool,
     pub gorsel: Option<String>,
     pub arama: Option<AramaDurum>,
+    /// Ekip sohbetini bilmeyen eski bir sürüm kullanıyor
+    pub eski: bool,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -507,6 +545,11 @@ pub struct EkipDurum {
     pub cevapsiz: Vec<Cevapsiz>,
     /// Buluşma sunucularına bağlı mıyız
     pub bagli: bool,
+    /// Sohbetteki okunmamış mesajlar
+    pub okunmamis: u32,
+    pub sessiz: bool,
+    /// Yazdığımız, henüz gönderilemeyen mesajlar (zamanları)
+    pub bekleyen: Vec<u64>,
 }
 
 pub struct Ekipler {
@@ -553,22 +596,34 @@ impl Ekipler {
         let eski = self.ic.sinyal.lock().unwrap().take();
         if let Some(s) = eski {
             if !ac {
-                let giden = self.ic.st.lock().unwrap().duyurular(Some(Hal::Yok));
+                let bagli = s.connected() > 0;
+                let giden = {
+                    let mut st = self.ic.st.lock().unwrap();
+                    let mut v: Vec<Giden> = st.ekipler.iter_mut().filter(|e| bagli && !e.deneme).flat_map(Ekip::sohbeti_bosalt).collect();
+                    v.extend(st.duyurular(Some(Hal::Yok)));
+                    v
+                };
                 yolla(&s, giden);
                 thread::sleep(Duration::from_millis(200));
             }
             s.stop();
         }
-        let konular: Vec<(String, String)> = self.ic.st.lock().unwrap().ekipler.iter().map(|e| (e.id.clone(), e.konu.clone())).collect();
+        // Ekip başına: kendi konusu ve sohbetinin dalları
+        let konular: Vec<(String, Option<&'static str>, String)> = {
+            let st = self.ic.st.lock().unwrap();
+            let dallar = |e: &Ekip| sohbet::DALLAR.map(|d| (e.id.clone(), Some(d), format!("{}/{d}", e.s_konu)));
+            st.ekipler.iter().flat_map(|e| std::iter::once((e.id.clone(), None, e.konu.clone())).chain(dallar(e))).collect()
+        };
         if ac && !konular.is_empty() {
             let w = Arc::downgrade(&self.ic);
-            let idler: Vec<String> = konular.iter().map(|k| k.0.clone()).collect();
             let w2 = w.clone();
             let s = Signal::izlenen(
-                konular.into_iter().map(|k| k.1).collect(),
+                konular.iter().map(|k| k.2.clone()).collect(),
                 Arc::new(move |i, sub, p| {
-                    if let Some(ic) = w.upgrade() {
-                        ic.gelen(&idler[i], sub, p);
+                    let Some(ic) = w.upgrade() else { return };
+                    match &konular[i] {
+                        (id, None, _) => ic.gelen(id, sub, p),
+                        (id, Some(dal), _) => ic.sohbet_gelen(id, dal, sub, p),
                     }
                 }),
                 Arc::new(move || {
@@ -669,7 +724,8 @@ impl Ekipler {
 
     fn ekle(&self, anahtar: [u8; 32], ad: String, deneme: bool) -> Result<String, String> {
         let mut st = self.ic.st.lock().unwrap();
-        let k = Kayit { ad, anahtar: hex(&anahtar), kimlik: hex(&random_bytes::<32>()), uyeler: vec![], ayrilan: vec![], cevapsiz: vec![] };
+        let mut k = Kayit { ad, anahtar: hex(&anahtar), kimlik: hex(&random_bytes::<32>()), uyeler: vec![], ayrilan: vec![], cevapsiz: vec![], sohbet: Default::default() };
+        k.sohbet.katildi = unix_ms();
         let mut e = Ekip::yeni(k).ok_or("Ekip kurulamadı")?;
         if st.ekipler.iter().any(|x| x.id == e.id) {
             return Err("Bu ekiptesin zaten.".into());
@@ -922,7 +978,7 @@ impl Durum {
             .iter_mut()
             .filter(|e| !e.deneme)
             .map(|e| {
-                let d = Duyuru { z, ad: ad.clone(), hal: hal.unwrap_or(simdiki), oda: oda.as_deref() == Some(&e.id), g };
+                let d = Duyuru { z, ad: ad.clone(), hal: hal.unwrap_or(simdiki), oda: oda.as_deref() == Some(&e.id), g, s: sohbet::SURUM };
                 let ben = e.ben.clone();
                 e.mesaj(ben, &serde_json::to_vec(&d).unwrap_or_default(), true)
             })
@@ -1046,6 +1102,7 @@ impl Durum {
                     oda: self.ben.oda.as_deref() == Some(&e.id),
                     gorsel: None,
                     arama: None,
+                    eski: false,
                 }];
                 uyeler.extend(e.k.uyeler.iter().map(|u| {
                     let c = e.canli.get(&u.id);
@@ -1058,9 +1115,11 @@ impl Durum {
                         oda: hal != Hal::Yok && c.is_some_and(|c| c.oda),
                         gorsel: c.and_then(|c| c.gorsel.as_ref()).map(|g| g.0.clone()),
                         arama: self.aramalar.iter().find(|a| a.ekip == e.id && a.uye == u.id).map(|a| a.durum),
+                        eski: c.is_some_and(|c| c.hal.is_some() && c.s < sohbet::SURUM),
                     }
                 }));
-                EkipDurum { id: e.id.clone(), ad: e.k.ad.clone(), uyeler, cevapsiz: e.k.cevapsiz.clone(), bagli }
+                let (okunmamis, sessiz) = e.k.sohbet.ozet();
+                EkipDurum { id: e.id.clone(), ad: e.k.ad.clone(), uyeler, cevapsiz: e.k.cevapsiz.clone(), bagli, okunmamis, sessiz, bekleyen: e.sohbet_bekleyen() }
             })
             .collect()
     }
@@ -1177,6 +1236,7 @@ impl Ic {
             let sinyal = self.sinyal.lock().unwrap().clone();
             let bagli = sinyal.as_ref().map_or(0, |s| s.connected());
             let mut giden = Vec::new();
+            let mut tekil = Vec::new();
             let mut olaylar = Vec::new();
             let (dinle, hepsi, iste, birak);
             let mut vade: Vec<An> = Vec::new();
@@ -1201,6 +1261,10 @@ impl Ic {
                     }
                     // Arkadayken nabız beklenir; bu yalnızca yedektir.
                     vade.push(son_duyuru + her + if st.arkada.is_some() { her / 8 } else { Duration::ZERO });
+                    let simdi = st.simdi();
+                    for e in &mut st.ekipler {
+                        e.sohbeti_yurut(now, simdi, bagli > bagliydi, st.arkada.is_some(), &mut giden, &mut tekil, &mut vade);
+                    }
                 }
                 bagliydi = bagli;
 
@@ -1221,8 +1285,8 @@ impl Ic {
                     tazeleniyor = None;
                 }
                 vade.extend(tazeleniyor);
-                dinle = st.ekipler.iter().flat_map(|e| e.konular(st.arkada.is_some())).collect::<Vec<_>>();
-                hepsi = st.ekipler.iter().flat_map(|e| e.konular(false)).collect::<Vec<_>>();
+                dinle = st.ekipler.iter().flat_map(|e| e.konular(st.arkada.is_some(), now)).collect::<Vec<_>>();
+                hepsi = st.ekipler.iter().flat_map(|e| e.konular(false, now)).collect::<Vec<_>>();
 
                 st.aramalari_yurut(now, &mut giden);
                 vade.extend(st.aramalar.iter().map(|a| a.bitti.map_or(a.son + CAL_ARA, |b| b + SONUC_SURE)));
@@ -1242,6 +1306,9 @@ impl Ic {
                 s.dinle(dinle);
                 if iste || birak {
                     s.yeniden_iste(&hepsi, birak);
+                }
+                for (n, konu, veri) in tekil {
+                    s.yol(n).map(|yol| s.yayinla_yol(yol, &konu, &veri));
                 }
             }
             self.yolla(giden);
@@ -1297,11 +1364,15 @@ fn uye_isle(e: &mut Ekip, kimlik: &str, d: Duyuru, olaylar: &mut Vec<Olay>) -> b
         return var.is_none();
     }
     let teyitli = std::mem::replace(&mut c.teyit, true);
+    let gorunmuyordu = matches!(c.hal, None | Some(Hal::Yok));
     // Bağlantıyı kesip yeniden kurunca aynı kalıcı duyuru yine gelir: durumu o zaman yeniden öğreniriz.
     if d.z == c.z && c.hal.is_some() {
         return var.is_none() || !teyitli;
     }
-    (c.z, c.hal, c.oda, c.g) = (d.z, Some(d.hal), d.oda, d.g);
+    (c.z, c.hal, c.oda, c.g, c.s) = (d.z, Some(d.hal), d.oda, d.g, d.s);
+    if gorunmuyordu && d.hal != Hal::Yok {
+        e.sohbet.geldi(kimlik); // eksik mesajlar ve ekler ondan istenebilir
+    }
     if let Some(u) = e.k.uyeler.iter_mut().find(|u| u.id == kimlik && u.ad != ad) {
         u.ad = ad;
         olaylar.push(Olay::Kaydet);
@@ -1409,7 +1480,7 @@ mod tests {
     use super::*;
 
     fn ekip(anahtar: [u8; 32]) -> Ekip {
-        Ekip::yeni(Kayit { ad: "Ekip".into(), anahtar: hex(&anahtar), kimlik: hex(&random_bytes::<32>()), uyeler: vec![], ayrilan: vec![], cevapsiz: vec![] }).unwrap()
+        Ekip::yeni(Kayit { ad: "Ekip".into(), anahtar: hex(&anahtar), kimlik: hex(&random_bytes::<32>()), uyeler: vec![], ayrilan: vec![], cevapsiz: vec![], sohbet: Default::default() }).unwrap()
     }
 
     /// Ağsız bir üye: gelen mesajları işler, gönderdiklerini biriktirir.
@@ -1546,7 +1617,7 @@ mod tests {
         let a = random_bytes::<32>();
         let (x, y) = (Sahte::yeni(a, "Ayla"), Sahte::yeni(a, "Barış"));
         let duyuru = |yas_sn: u64, g: u32| {
-            let d = Duyuru { z: unix_ms() - yas_sn * 1000, ad: "Barış".into(), hal: Hal::Acik, oda: false, g };
+            let d = Duyuru { z: unix_ms() - yas_sn * 1000, ad: "Barış".into(), hal: Hal::Acik, oda: false, g, s: 0 };
             let mut st = y.st();
             let ben = st.ekipler[0].ben.clone();
             st.ekipler[0].mesaj(ben, &serde_json::to_vec(&d).unwrap(), true)

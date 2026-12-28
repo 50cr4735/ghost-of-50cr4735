@@ -5,14 +5,16 @@
 
 pub mod transport;
 
-#[cfg(any(windows, target_os = "linux"))]
-mod boyut;
+pub mod boyut;
 #[cfg(target_os = "linux")]
 #[path = "linux/cozucu.rs"]
 pub mod cozucu;
 #[cfg(target_os = "linux")]
 #[path = "linux/gst.rs"]
 pub mod gst;
+#[cfg(target_os = "linux")]
+#[path = "linux/kareler.rs"]
+pub mod kareler;
 #[cfg(all(test, windows))]
 mod kalite;
 #[cfg(target_os = "linux")]
@@ -36,7 +38,7 @@ macro_rules! sisteme_ozgu {
     )*};
 }
 sisteme_ozgu! {
-    /// Anlık ekran görüntüsü (JPEG)
+    /// Anlık ekran görüntüsü (JPEG, PNG)
     pub mod anlik = "anlik.rs", "linux/anlik.rs";
     pub mod capture = "capture.rs", "linux/capture.rs";
     pub mod encoder = "encoder.rs", "linux/encoder.rs";
@@ -219,7 +221,8 @@ impl VideoHub {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use transport::KAMERA;
+    use kamera::Olcu;
+    use transport::{Istek, KAMERA};
     use crate::engine::{self, Config, Engine, Security, Session, VirtualIo};
     use std::net::SocketAddr;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -323,23 +326,66 @@ mod tests {
         b.stop();
     }
 
-    /// Deneme kamerası yerel ağda uçtan uca. `SN`: süre, `GOS_HAT`: yükleme hattı (kbps), `GOS_CIKIS`: gelen akış dosyası
+    /// Kameradan en büyük görüntüyü isteyen izleyicininki gönderilir; yetişemeyenin sınırı aşılmaz, gizlenen ve
+    /// giden sayılmaz. İsteğini bildirmeyen (eski sürüm) 720p 30 ile yetinir.
+    #[test]
+    fn izleyenin_istedigi() {
+        let (a, pa) = kisi("a", vec![], 0);
+        let (b, _) = kisi("b", vec![SocketAddr::from(([127, 0, 0, 1], pa))], 0);
+        let (c, _) = kisi("c", vec![SocketAddr::from(([127, 0, 0, 1], pa))], 0);
+        bekle(&|| a.net().peers().len() == 2 && !b.net().peers().is_empty() && !c.net().peers().is_empty(), "bağlanamadı");
+        let (ha, hb) = (VideoHub::kameralar(a.net()), VideoHub::kameralar(b.net()));
+        let info = StreamInfo { id: 7, width: 1920, height: 1080, fps: 60, kbps: 6000, audio: false, ended: false };
+        let out = Arc::new(StreamOut::kanalda(&KAMERA, a.net(), info));
+        ha.set_out(Some(out.clone()));
+        let o = |kisa, fps| Olcu { kisa, fps };
+        assert_eq!(out.istenen(), Olcu::EN_BUYUK);
+        out.onizleme_iste(Istek { olcu: o(360, 30), yetmiyor: false });
+        assert_eq!(out.istenen(), o(360, 30));
+
+        let rx = hb.watch(a.net().my_id(), Cozebilen::default(), Box::new(|_| {}));
+        bekle(&|| out.istenen() == Olcu::EN_BUYUK, "izleyenin isteği gelmedi");
+        rx.iste(Istek { olcu: o(480, 30), yetmiyor: false });
+        bekle(&|| out.istenen() == o(480, 30), "küçülen istek gelmedi");
+        // Eski sürüm: ölçü yok
+        c.net().send(a.net().my_id(), KAMERA.izle, &[0, 0, 0, 7, 1, 0]);
+        bekle(&|| out.watchers() == 2, "eski izleyici gelmedi");
+        assert_eq!(out.istenen(), Olcu::ORTA);
+        rx.iste(Istek { olcu: o(480, 30), yetmiyor: true });
+        bekle(&|| out.istenen() == o(480, 30), "yetişemeyenin sınırı aşıldı");
+        rx.iste(Istek { olcu: o(1080, 60), yetmiyor: false });
+        bekle(&|| out.istenen() == Olcu::EN_BUYUK, "büyüyen istek gelmedi");
+        rx.set_gizli(true);
+        bekle(&|| out.istenen() == Olcu::ORTA, "gizlenen sayılıyor");
+        rx.stop();
+        c.net().send(a.net().my_id(), KAMERA.izle, &[0, 0, 0, 7, 0]);
+        bekle(&|| out.istenen() == o(360, 30), "giden sayılıyor");
+        ha.stop();
+        hb.stop();
+        for x in [a, b, c] {
+            x.stop();
+        }
+    }
+
+    /// Deneme kamerası yerel ağda uçtan uca. `SN`: süre, `GOS_HAT`: yükleme hattı (kbps), `GOS_OLCU`: "720p30" gibi üst
+    /// sınır, `GOS_CIKIS`: gelen akış dosyası
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
     #[ignore]
     fn kamera_uctan_uca() {
         let sayi = |ad: &str, yoksa: u32| std::env::var(ad).ok().and_then(|x| x.parse().ok()).unwrap_or(yoksa);
         if std::env::var_os("GOS_KAMERA").is_none() {
-            std::env::set_var("GOS_KAMERA", "desen");
+            std::env::set_var("GOS_KAMERA", "desen:0:1080p60");
         }
+        let ust = std::env::var("GOS_OLCU").ok().and_then(|s| Olcu::oku(&s)).unwrap_or(Olcu::EN_BUYUK);
         let (a, pa) = kisi_hat("a", vec![], 0, sayi("GOS_HAT", 0), 300);
         let (b, _) = kisi("b", vec![SocketAddr::from(([127, 0, 0, 1], pa))], 0);
         bekle(&|| a.net().peers().len() == 1 && b.net().peers().len() == 1, "bağlanamadı");
         let (ha, hb) = (VideoHub::kameralar(a.net()), VideoHub::kameralar(b.net()));
-        let info = StreamInfo { id: 5, width: 0, height: 0, fps: 30, kbps: 1800, audio: false, ended: false };
+        let info = StreamInfo { id: 5, width: 0, height: 0, fps: 30, kbps: kamera::EN_COK, audio: false, ended: false };
         let out = Arc::new(StreamOut::kanalda(&KAMERA, a.net(), info));
         let t = Instant::now();
-        let k = kamera::Kamera::ac(out.clone(), None, false).unwrap();
+        let k = kamera::Kamera::ac(out.clone(), None, ust, false).unwrap();
         println!("kameralar: {:?}, açılış {:?}", kamera::kameralar(), t.elapsed());
         ha.set_out(Some(out.clone()));
         let gelen = Arc::new(Mutex::new(Vec::<(Instant, EncodedFrame)>::new()));
@@ -351,7 +397,7 @@ mod tests {
             let g = gelen.lock().unwrap();
             let bayt: usize = g[once..].iter().map(|f| f.1.data.len()).sum();
             let (info, anahtar) = (out.info(), g[once..].iter().filter(|f| f.1.key).count());
-            println!("{i:2}. sn: {}×{} hedef {} kbps, giden {} kbps, {} kare ({anahtar} anahtar), kuyruk {:.0} ms", info.width, info.height, out.target_kbps(), bayt * 8 / 1000, g.len() - once, out.queue_ms());
+            println!("{i:2}. sn: {}×{}@{} hedef {} kbps, giden {} kbps, {} kare ({anahtar} anahtar), kuyruk {:.0} ms", info.width, info.height, info.fps, out.target_kbps(), bayt * 8 / 1000, g.len() - once, out.queue_ms());
             once = g.len();
         }
         let g = gelen.lock().unwrap();

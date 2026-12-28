@@ -4,7 +4,7 @@
 //! görüşme bitince silinir. Paylaşılan dosya telefonda da kalır: İndirilenler\Ghost of 50cr4735\Kayıtlar; Ghost modunda
 //! iz kalmasın diye görüşme bitince silinen geçici klasörde durur.
 
-use crate::{android, chat_of, metin, AppState, Olay};
+use crate::{android, anlik_ayar, chat_of, metin, AppState, Olay};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -101,6 +101,10 @@ fn tasi(kaynak: &Path, dir: &Path, ad: &str, uzanti: &str) -> Result<PathBuf, St
     Ok(hedef)
 }
 
+fn uzantisi(y: &Path) -> String {
+    y.extension().unwrap_or_default().to_string_lossy().into_owned()
+}
+
 /// Yeni görüntü ya da kayıt: GOS ekrandaysa sayfa sorar, değilse bildirim.
 fn ekle(video: bool, yol: PathBuf, onizleme: Option<PathBuf>, sure_ms: u64) {
     let b = Bekleyen { no: SIRA.fetch_add(1, Ordering::Relaxed), video, yol, onizleme, sure_ms };
@@ -126,7 +130,7 @@ pub fn goruntu_geldi(v: &Value) {
             return Err(h.to_string());
         }
         let y = Path::new(v["yol"].as_str().unwrap_or_default());
-        tasi(y, &klasor()?, &dosya_adi(false)?, "jpg")
+        tasi(y, &klasor()?, &dosya_adi(false)?, &uzantisi(y))
     })();
     match sonuc {
         Ok(y) => ekle(false, y.clone(), Some(y), 0),
@@ -180,9 +184,9 @@ pub fn sec(no: u32, paylas: bool) {
     let Some(app) = APP.get() else { return };
     let st = app.state::<AppState>();
     let mut yol = b.yol.clone();
-    if st.inner.lock().unwrap().ghost_dir.is_none() {
+    if !st.inner.lock().unwrap().ghost {
         let ad = yol.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let sonuc = android::depo_izni().and_then(|_| tasi(&b.yol, &mokoko::chat::default_dir().join("Kayıtlar"), &ad, if b.video { "mp4" } else { "jpg" }));
+        let sonuc = android::depo_izni().and_then(|_| tasi(&b.yol, &mokoko::chat::default_dir().join("Kayıtlar"), &ad, &uzantisi(&b.yol)));
         match sonuc {
             Ok(y) => {
                 let _ = android::cagir("tara", json!({ "yol": y.to_string_lossy() }));
@@ -240,12 +244,16 @@ pub async fn anlik_kayit(ac: bool) -> Result<(), String> {
         if !GORUSMEDE.load(Ordering::SeqCst) {
             return Err("Görüşme yok".into());
         }
-        let (dir, ad) = (klasor()?, dosya_adi(true)?);
+        let (dir, ad, ayar) = (klasor()?, dosya_adi(true)?, anlik_ayar::kayit());
         *KAYIT.lock().unwrap() = Some(Instant::now());
         let r = android::cagir("kayit_baslat", json!({
             "yol": dir.join(format!("{ad}.mp4")).to_string_lossy(),
             "onizleme": dir.join(format!("{ad}.onizleme.jpg")).to_string_lossy(),
             "en_cok": mokoko::chat::MAX_FILE - (256 << 20),
+            "boy": ayar.boy,
+            "fps": ayar.fps,
+            "kbps": ayar.kbps,
+            "ses": ayar.ses,
         }));
         let mut k = KAYIT.lock().unwrap();
         if let Err(e) = r {

@@ -35,7 +35,7 @@ const ui = {
   kisiKart: $("kisi-kart"), mHopAd: $("m-hop-ad"),
   tGorusme: $("t-gorusme"), tGorusmeAd: $("t-gorusme-ad"), tSohbet: $("t-sohbet"), okunmamis: $("okunmamis"),
   sohbetKart: $("sohbet-kart"), mesajlar: $("mesajlar"), sohbetBos: $("sohbet-bos"),
-  ekle: $("ekle"), yazi: $("yazi"), gonder: $("gonder"), birak: $("birak"),
+  ekle: $("ekle"), yazi: $("yazi"), birak: $("birak"),
 };
 
 let myCode = null;
@@ -53,7 +53,7 @@ let testing = false;
 let meterDene = 0;
 let fxList = [];
 let mode = store_get_mode();
-let room = null; // { ad, sifre, en_fazla, kurulan?, ekip?, hat? } — odadaysak
+let room = null; // { ad, sifre, en_fazla, kurulan?, ekip?, hat?, no? } — odadaysak
 const rows = new Map(); // kimlik → { li, av, name, state, vol, meter }
 const beklemeVarsayilan = ui.beklemeMetin.innerHTML;
 
@@ -85,13 +85,14 @@ function setChip(kind, text) {
 }
 
 let toastTimer = 0;
-function toast(msg, kind = "", raw = false) {
-  // raw: sohbet mesajı gibi kullanıcı yazısı, çevrilmez
+/** `raw`: sohbet mesajı gibi kullanıcı yazısı, çevrilmez; `is`: bildirime tıklanınca yapılacak */
+function toast(msg, kind = "", raw = false, is = null) {
   if (raw) ui.toast.setAttribute("translate", "no"); else ui.toast.removeAttribute("translate");
   ui.toast.textContent = msg;
   // Açık pencere (dialog) her şeyin üstündedir: bildirim onun içinde görünür.
   ([...document.querySelectorAll("dialog[open]")].pop() || document.body).append(ui.toast);
-  ui.toast.className = "toast " + kind;
+  ui.toast.className = "toast " + kind + (is ? " tikla" : "");
+  ui.toast.onclick = is && (() => { ui.toast.hidden = true; is(); });
   ui.toast.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (ui.toast.hidden = true), 4200);
@@ -597,40 +598,67 @@ function clearPeople() {
 }
 
 // ── Sohbet ───────────────────────────────────────────────────
-const chat = { sira: 0, tab: false, unread: 0, last: null, files: new Map(), ticks: new Map(), busy: false };
+// Süren görüşmenin sohbeti. Listeyi, yazı kutusunu, emoji ve sesli mesajları sohbet.js çizer; buradakiler görüşmeye özgü:
+// dosya aktarımları ve teslim durumu. Ekip görüşmesinde yazılanlar ekibin ortak sohbetine gider, dosyalar görüşmedekilere.
+const chat = { sira: 0, tab: false, unread: 0, files: new Map(), ticks: new Map(), busy: false, akis: null, yazar: null };
 
-function setCallTab(sohbet) {
-  chat.tab = sohbet;
+function chatKur() {
+  chat.akis = new sohbet.Akis($("mesaj-liste"), {
+    kaydir: ui.mesajlar,
+    simdi: () => !sohbet.gorusmeYazismasi(),
+    gun: (m) => !m.canli || !!sohbet.gorusmeYazismasi(),
+    kaynak: (m) => (m.canli ? sohbet.GORUSME : sohbet.gorusmeYazismasi() || (m.kopya ? { tur: "gecmis", kim: m.kopya } : null)),
+    tepki: (m) => {
+      if (m.canli) return (e) => invoke("yazisma_tepki", { hedef: sohbet.GORUSME, kimden: m.kimden, zaman: m.zaman, benim: m.benim, ekip: false, e }).then(pollChat);
+      const h = sohbet.gorusmeYazismasi();
+      return h && sohbet.yazismaTepki(h, m);
+    },
+    dosya: (m, a) => (m.canli ? fileCard(m.dosya) : saklananDosya(m, a.urls)),
+    iste: (m) => { if (["hata", "teklif"].includes(chat.files.get(m.dosya.id)?.durum)) invoke("dosya_indir", { id: m.dosya.id }).catch(() => {}); },
+    kuruldu: (k) => {
+      const m = k.m;
+      if (!m.canli) return;
+      if (m.dosya?.ozel) chat.files.set(m.dosya.id, { f: m.dosya, durum: null });
+      if (!m.benim || m.metin === null) return;
+      const tk = el("span", "tick", t("gönderiliyor"));
+      tk.dataset.d = "gonderiliyor";
+      chat.ticks.set(m.sira, tk);
+      k.box.append(tk);
+    },
+  });
+  chat.yazar = new sohbet.Yazar(ui.sohbetKart.querySelector(".composer"), {
+    hedef: () => (room?.ekip && !ghost ? { tur: "ekip", kim: room.ekip } : sohbet.GORUSME),
+    gonderildi: (s) => { if (s) gorusmeMesaji(s); else pollChat(); },
+  });
+}
+
+function setCallTab(acik) {
+  chat.tab = acik;
   chatGorunur();
-  ui.gorusme.classList.toggle("chat-mode", sohbet);
-  document.body.classList.toggle("sohbette", sohbet);
-  if (!ANDROID) ui.gorusme.querySelector(sohbet ? ".controls" : ".footer-row").append(ui.bitir); // sohbette tek satır düğme
-  ui.tGorusme.setAttribute("aria-selected", String(!sohbet));
-  ui.tSohbet.setAttribute("aria-selected", String(sohbet));
-  ui.sohbetKart.hidden = !sohbet;
-  if (sohbet) {
+  ui.gorusme.classList.toggle("chat-mode", acik);
+  document.body.classList.toggle("sohbette", acik);
+  if (!ANDROID) ui.gorusme.querySelector(acik ? ".controls" : ".footer-row").append(ui.bitir); // sohbette tek satır düğme
+  ui.tGorusme.setAttribute("aria-selected", String(!acik));
+  ui.tSohbet.setAttribute("aria-selected", String(acik));
+  ui.sohbetKart.hidden = !acik;
+  if (acik) {
     chat.unread = 0;
     ui.okunmamis.hidden = true;
-    scrollChat(true);
+    chat.akis.asagi();
     if (!ANDROID) ui.yazi.focus(); // telefonda klavye ekranın yarısını kaplar: yalnızca dokununca açılsın
   }
 }
 
 function resetChat() {
-  chat.sira = 0; chat.unread = 0; chat.last = null;
-  chat.files.clear(); chat.ticks.clear();
+  chat.sira = 0; chat.unread = 0;
   gz.jeton++;
-  $("eski-mesajlar").replaceChildren();
-  for (const el of [...ui.mesajlar.querySelectorAll(".msg")]) el.remove();
-  for (const u of chatUrls) URL.revokeObjectURL(u);
-  chatUrls.length = 0;
+  sohbet.birak(chat.yazar, chat.akis);
+  chat.files.clear(); chat.ticks.clear();
   ui.sohbetBos.hidden = false;
   ui.okunmamis.hidden = true;
-  ui.yazi.value = "";
-  growInput();
+  chat.yazar.yaz("");
   setCallTab(false);
 }
-const chatUrls = [];
 
 function fmtSize(b) {
   const u = ["B", "KB", "MB", "GB"];
@@ -639,21 +667,6 @@ function fmtSize(b) {
   return (i ? b.toLocaleString(i18n.locale(), { maximumFractionDigits: b < 10 ? 1 : 0 }) : b) + " " + u[i];
 }
 const fmtClock = (ms) => new Date(ms).toLocaleTimeString(i18n.locale(), { hour: "2-digit", minute: "2-digit" });
-
-function nearBottom() {
-  const m = ui.mesajlar;
-  return m.scrollHeight - m.scrollTop - m.clientHeight < 80;
-}
-function scrollChat(force) {
-  if (force || nearBottom()) ui.mesajlar.scrollTop = ui.mesajlar.scrollHeight;
-}
-// Listenin boyu değişince (yazı kutusu uzar, telefonun klavyesi açılır) en alttaysak son mesaj görünür kalır
-let listeBoyu = 0;
-new ResizeObserver(() => {
-  const m = ui.mesajlar, b = m.clientHeight;
-  if (b && listeBoyu > b && m.scrollHeight - m.scrollTop - listeBoyu < 80) m.scrollTop = m.scrollHeight;
-  listeBoyu = b;
-}).observe(ui.mesajlar);
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -669,47 +682,18 @@ function iconBtn(icon, title, onClick) {
   return b;
 }
 
-const mesajDevam = (once, m) => !!once && once.kimden === m.kimden && m.zaman - once.zaman < 120000;
-
-/** Bir mesajın kutusu. `dosya`: dosya mesajıysa kartı. */
-function mesajKutusu(m, devam, dosya) {
-  const box = el("div", "msg " + (m.benim ? "mine" : "theirs") + (devam ? " cont" : ""));
-  const meta = el("div", "meta");
-  if (!m.benim) {
-    const b = el("b", "", m.ad);
-    b.setAttribute("translate", "no");
-    b.style.setProperty("--h", hue(m.ad));
-    meta.append(b);
-  }
-  meta.append(el("time", "", fmtClock(m.zaman)));
-  box.append(meta);
-  if (m.metin !== null) {
-    const bub = el("div", "bubble", m.metin);
-    bub.setAttribute("translate", "no"); // kullanıcının yazdığı, çevrilmez
-    box.append(bub);
-  } else if (dosya) box.append(dosya);
-  return box;
+/** Görüşmenin sohbetine yeni mesaj. `m.canli`: görüşmenin kendisinden; değilse ekip sohbetinden ya da doğrudan mesaj. */
+function gorusmeMesaji(m) {
+  chat.akis.ekle(m);
+  yeniMesaj(m);
 }
-
-function addMessage(m) {
-  const stick = nearBottom();
-  const box = mesajKutusu(m, mesajDevam(chat.last, m), m.metin === null && m.dosya ? fileCard(m.dosya) : null);
-  chat.last = m;
-  if (m.benim && m.metin !== null) {
-    const tk = el("span", "tick", t("gönderiliyor"));
-    tk.dataset.d = "gonderiliyor";
-    chat.ticks.set(m.sira, tk);
-    box.append(tk);
-  }
+function yeniMesaj(m) {
   ui.sohbetBos.hidden = true;
-  ui.mesajlar.append(box);
-  scrollChat(stick || m.benim);
-  if (!m.benim && (!chat.tab || document.hidden)) {
-    chat.unread++;
-    ui.okunmamis.textContent = chat.unread > 99 ? "99+" : String(chat.unread);
-    ui.okunmamis.hidden = false;
-    if (!chat.tab) toast(`${m.ad}: ${m.metin !== null ? m.metin.slice(0, 70) : "📎 " + m.dosya.ad}`, "", true);
-  }
+  if (m.benim || (chat.tab && !document.hidden)) return;
+  chat.unread++;
+  ui.okunmamis.textContent = chat.unread > 99 ? "99+" : String(chat.unread);
+  ui.okunmamis.hidden = false;
+  if (!chat.tab && m.canli) toast(`${m.ad}: ${sohbet.ozet(m)}`, "", true, () => setCallTab(true)); // ötekileri `ekipYenile` duyurur
 }
 
 function fileCard(f) {
@@ -751,6 +735,11 @@ function updateFile(a) {
   const x = chat.files.get(a.id);
   if (!x) return;
   const { f } = x;
+  if (f.ozel) { // sesli mesaj ya da çıkartma: kartı yok, inince çizilir
+    if (x.durum !== a.durum && a.durum === "tamam") chat.akis.ek(a.id);
+    x.durum = a.durum;
+    return;
+  }
   let sub = fmtSize(f.boyut);
   if (a.durum === "iniyor") {
     sub = `${fmtSize(a.alinan)} / ${fmtSize(f.boyut)}` + (a.hiz > 0 ? ` · ${fmtSize(a.hiz)}/sn` : "");
@@ -793,7 +782,7 @@ async function loadImage(x, id) {
   try {
     const buf = await invoke("dosya_bayt", { id });
     const url = URL.createObjectURL(new Blob([buf], { type: x.f.mime }));
-    chatUrls.push(url);
+    chat.akis.urls.push(url);
     const img = new Image();
     img.alt = "";
     img.title = t("Büyük aç");
@@ -815,15 +804,17 @@ async function pollChat() {
 }
 
 function renderChat(r) {
-  for (const m of r.mesajlar) {
-    if (m.sira <= chat.sira) continue;
-    chat.sira = m.sira;
-    addMessage(m);
-  }
+  const yeni = r.mesajlar.filter((m) => m.sira > chat.sira).map((m) => ({ ...m, canli: true }));
+  if (!chat.sira && yeni.length > 1) { // süren görüşmeye dönüldü (telefon.js, don)
+    chat.akis.zamanla(yeni);
+    yeni.forEach(yeniMesaj);
+  } else yeni.forEach(gorusmeMesaji);
+  if (yeni.length) chat.sira = yeni.at(-1).sira;
   // Kartlar sonradan uzayabilir (silinen bilgiler, indirme çubuğu): en alttaysak orada kalırız
-  const sonda = nearBottom(), boy = ui.mesajlar.scrollHeight;
+  const sonda = chat.akis.sonda(), boy = ui.mesajlar.scrollHeight;
   for (const a of r.aktarimlar) updateFile(a);
-  if (sonda && ui.mesajlar.scrollHeight !== boy) scrollChat(true);
+  if (sonda && ui.mesajlar.scrollHeight !== boy) chat.akis.asagi();
+  for (const x of r.tepkiler) chat.akis.tepki(x);
   for (const [sira, d] of r.teslim) {
     const tk = chat.ticks.get(sira);
     if (!tk || tk.dataset.d === d) continue;
@@ -859,25 +850,6 @@ async function dosyaYolla(ad, veri, secenek) {
     toast(String(e), "warn");
   }
   pollChat();
-}
-
-async function sendMessage() {
-  const metin = ui.yazi.value.trim();
-  if (!metin) return;
-  ui.yazi.value = "";
-  growInput();
-  try {
-    await invoke("mesaj_gonder", { metin });
-  } catch (e) {
-    ui.yazi.value = metin;
-    toast(String(e), "warn");
-  }
-  pollChat();
-}
-
-function growInput() {
-  ui.yazi.style.height = "auto";
-  ui.yazi.style.height = Math.min(140, ui.yazi.scrollHeight + 2) + "px";
 }
 
 async function pasteImage(file) {
@@ -1274,6 +1246,7 @@ function enterCall(b) {
   ekipCiz();
   hat.cizilen = "";
   hatCiz(hat.d);
+  sohbet.durumDegisti();
   chatGorunur();
   schedule(0);
   if (ANDROID) telefon.anlikDurum();
@@ -1363,7 +1336,8 @@ const aralik = (bagli) => (!bagli ? 500 : document.hasFocus() ? 200 : 400);
 /** Kurulan odadaki görüşme kendiliğinden bitti: nedeni */
 const ODA_BITTI = {
   cikarildin: "Odayı kuran kişi seni odadan çıkardı.",
-  ikioda: "Aynı anda başka biri de bu odayı kurdu, onunki açık kaldı. Girmek için \"Odaya katıl\"a bas.",
+  ikioda: "Bu odayı başka biri de kurmuş, onunki açık kaldı. Girmek için \"Odaya katıl\"a bas.",
+  odavar: "Bu ad ve parolayla kurulmuş bir oda zaten var. Girmek için \"Odaya katıl\"a bas.",
 };
 function odaBitti({ neden, eski }) {
   if (!eski) toast(ODA_BITTI[neden], "warn");
@@ -1789,13 +1763,6 @@ async function toggleMute() {
 // ── Olaylar ──────────────────────────────────────────────────
 ui.tGorusme.addEventListener("click", () => setCallTab(false));
 ui.tSohbet.addEventListener("click", () => setCallTab(true));
-ui.gonder.addEventListener("click", sendMessage);
-// Düğmeye basmak odağı yazı kutusundan almasın: telefonda klavye her mesajda kapanıyordu.
-for (const id of ["gonder", "dm-gonder"]) $(id).addEventListener("mousedown", (e) => e.preventDefault());
-ui.yazi.addEventListener("input", growInput);
-ui.yazi.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !ANDROID && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
-});
 ui.ekle.addEventListener("click", () => dosyaYolla("dosya_sec_gonder"));
 $("temizle").addEventListener("change", (e) => {
   if (!ghost) store.set("temizle", e.target.checked);
@@ -1912,14 +1879,24 @@ document.addEventListener("keydown", (e) => {
 });
 
 // Uygulama hissi: metin kutuları dışında sağ tık menüsünü kapat. Telefonda bu olay basılı tutunca gelir: engellenirse
-// mesajların metni seçilip kopyalanamaz.
+// kod ve oda adı gibi seçilebilen yazılar kopyalanamaz.
 document.addEventListener("contextmenu", (e) => {
   if (e.target.closest("input, textarea, code") || (ANDROID && getComputedStyle(e.target).userSelect === "text")) return;
   e.preventDefault();
 });
 
+/** Pencere yeniden görünüyor: görünmezken çizilmeyen ekip ve kişi listeleri ile sohbetler tazelenir. */
+function gorundu() {
+  ekipYenile();
+  sohbet.yenile();
+}
 // Pencere gizlenince / simge durumuna küçülünce sorgulamayı tamamen durdur.
-document.addEventListener("visibilitychange", () => { schedule(0); chatGorunur(); muzikGuncelle(); });
+document.addEventListener("visibilitychange", () => {
+  schedule(0);
+  chatGorunur();
+  muzikGuncelle();
+  if (!document.hidden) gorundu();
+});
 window.addEventListener("focus", chatGorunur);
 try {
   window.__TAURI__.event.listen("pencere-gorunur", (e) => {
@@ -1927,7 +1904,7 @@ try {
     schedule(0);
     chatGorunur();
     muzikGuncelle();
-    if (!pencereGizli) gosterildi();
+    if (!pencereGizli) { sohbet.yenile(); gosterildi(); }
   });
 } catch {}
 window.addEventListener("blur", chatGorunur);
@@ -1935,7 +1912,12 @@ try {
   const win = window.__TAURI__.window.getCurrentWindow();
   win.onResized(async () => {
     const m = await win.isMinimized().catch(() => false);
-    if (m !== minimized) { minimized = m; schedule(0); chatGorunur(); muzikGuncelle(); }
+    if (m === minimized) return;
+    minimized = m;
+    schedule(0);
+    chatGorunur();
+    muzikGuncelle();
+    if (!m) gorundu();
   });
 } catch {}
 
@@ -2061,6 +2043,17 @@ function gorselYaz(url) {
   store.set("gorsel", url);
   return syncGorsel();
 }
+/** Tuvaldeki resim, WebP olarak (baytlar); üretilemezse null. Linux'un sayfa motoru WebP üretemez: orada arka uç üretir. */
+async function webpYap(tuval, kalite) {
+  if (!LINUX) {
+    const b = await new Promise((r) => tuval.toBlob(r, "image/webp", kalite));
+    return b?.type === "image/webp" ? new Uint8Array(await b.arrayBuffer()) : null;
+  }
+  const { data, width, height } = tuval.getContext("2d").getImageData(0, 0, tuval.width, tuval.height);
+  try {
+    return new Uint8Array(await invoke("webp_yap", new Uint8Array(data.buffer), { headers: { en: `${width}`, boy: `${height}`, kalite: `${kalite}` } }));
+  } catch { return null; }
+}
 async function gorselSec(dosya) {
   const eski = gorselim.url;
   try {
@@ -2073,9 +2066,9 @@ async function gorselSec(dosya) {
     x.drawImage(r, (r.width - kenar) / 2, (r.height - kenar) / 2, kenar, kenar, 0, 0, GORSEL_BOY, GORSEL_BOY);
     r.close();
     for (const k of [0.9, 0.8, 0.65, 0.5, 0.3]) {
-      const url = c.toDataURL("image/webp", k);
-      if (!url.startsWith("data:image/webp")) break;
-      if ((url.length - 23) * 0.75 <= GORSEL_EN_COK) return await gorselYaz(url);
+      const b = await webpYap(c, k);
+      if (!b) break;
+      if (b.length <= GORSEL_EN_COK) return await gorselYaz(`data:image/webp;base64,${btoa(Array.from(b, (x) => String.fromCharCode(x)).join(""))}`);
     }
   } catch {}
   if (gorselim.url !== eski) gorselYaz(eski).catch(() => {}); // arka uç almadı: başkalarının görmediği görsel burada da durmasın
@@ -2355,6 +2348,7 @@ function sesAyar() {
 // Sohbet ekranda ve pencere öndeyse mesaj sesi çalmaz (zaten görüyorsun).
 let sohbetGorunurSon = null;
 function chatGorunur() {
+  sohbet.gorunenSoyle();
   const v = inCall && chat.tab && !gorunmuyor() && document.hasFocus();
   if (v === sohbetGorunurSon) return;
   sohbetGorunurSon = v;
@@ -2524,6 +2518,27 @@ $("ys-sonra").addEventListener("click", () => { ys.bekliyor = false; gunKartGizl
 $("ys-neler").addEventListener("click", () => invoke("guncelleme_sayfasi").catch(() => toast("GitHub açılamadı", "warn")));
 $("oto-guncel").checked = store.get("otoGuncelleme", true);
 $("oto-guncel").addEventListener("change", (e) => store.set("otoGuncelleme", e.target.checked));
+// ── Ekran görüntüsünün, video kaydının ve kameranın kalitesi (gui/src/anlik_ayar.rs, kamera.rs) ──
+/** Seçilen ayarlarla kaydın bir dakikası (`KayitAyari::hiz` ile aynı hesap) */
+function kayitNotu() {
+  const en = screen.width * devicePixelRatio, boy = screen.height * devicePixelRatio;
+  const k = Math.min(1, (+$("kayit-boy").value || Infinity) / (ANDROID ? Math.min(en, boy) : boy));
+  const oran = en * boy * k * k * +$("kayit-fps").value / (1920 * 1080 * 60);
+  const kbps = { en_iyi: 24000, yuksek: 12000, kucuk: 5000 }[$("kayit-kalite").value] * (oran > 1 ? oran ** 0.8 : Math.max(oran, 0.25));
+  put($("kayit-not"), t("Bu ayarlarla bir dakikalık kayıt en çok {0} MB kadar yer tutar.", Math.round(kbps * 60 / 8000)));
+}
+for (const [id, ad, ilk] of [["goruntu-boy", "goruntu_boy", 0], ["goruntu-kalite", "goruntu_kalite", "yuksek"], ["kayit-boy", "kayit_boy", 1080],
+  ["kayit-fps", "kayit_fps", 60], ["kayit-kalite", "kayit_kalite", "yuksek"], ["kamera-kalite", "kamera_kalite", "1080p60"]]) {
+  const s = $(id);
+  s.value = String(store.get(ad, ilk));
+  if (s.selectedIndex < 0) s.value = String(ilk);
+  s.addEventListener("change", () => { store.set(ad, typeof ilk === "number" ? +s.value : s.value); kayitNotu(); });
+}
+$("kayit-ses").checked = store.get("kayit_ses", true);
+$("kayit-ses").addEventListener("change", (e) => store.set("kayit_ses", e.target.checked));
+document.addEventListener("dil", kayitNotu);
+kayitNotu();
+
 // ── Kısayollar: ekran görüntüsü ve video kaydı (gui/src/anlik.rs) ──────────────
 // Tuş { vk: Windows sanal tuş kodu, mod: 1 Alt · 2 Ctrl · 4 Shift · 8 Win, ad: gösterilen ad }; false: kapalı.
 const TUS_VARSAYILAN = { goruntu: { vk: 123, mod: 0, ad: "F12" }, kayit: { vk: 121, mod: 0, ad: "F10" } };
@@ -2623,6 +2638,8 @@ invoke("surum").then((s) => gunYaz(`Sürüm ${s}`)).catch(() => gunYaz("")).then
 });
 
 // ── Başlangıç ────────────────────────────────────────────────
+chatKur();
+sohbet.basla();
 ui.bitrate.value = store.get("bitrate", "40");
 ui.gurultu.checked = store.get("gurultu", true);
 ui.agc.checked = store.get("agc", true);

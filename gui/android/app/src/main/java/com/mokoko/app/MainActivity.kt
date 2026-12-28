@@ -124,6 +124,10 @@ class MainActivity : IzinliActivity() {
     }
 
     private fun niyet(i: Intent) {
+        i.getStringExtra("yazisma")?.let {
+            i.removeExtra("yazisma")
+            Kopru.bildir("yazisma_ac", JSONObject().put("yazisma", it))
+        }
         val c = i.getStringExtra("cagri") ?: return
         i.removeExtra("cagri")
         Bildirimler.yanitla(c, true, if (i.hasExtra("kamera")) i.getBooleanExtra("kamera", false) else null)

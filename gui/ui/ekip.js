@@ -1,4 +1,4 @@
-// Ekipler: kur, katıl, çevrimiçi listesi, çaldırma. Bağlantı, çalma penceresi ve zil Rust'tadır (gui/src/ekip.rs);
+// Ekipler: kur, katıl, çevrimiçi listesi, çaldırma (sohbeti: sohbet.js). Bağlantı, çalma penceresi ve zil Rust'tadır (gui/src/ekip.rs);
 // burası yalnızca `ekip_durum`u çizer. Rust bir şey değişince "ekip" olayını yollar.
 // app.js'ten önce yüklenir; `ekipBasla()` onun sonunda çağrılır.
 "use strict";
@@ -30,10 +30,11 @@ async function ekipYenile() {
   for (const b of d.bildirimler) {
     if (b.tur === "katildi") toast(t("{0}, {1} ekibine katıldı", b.ad, b.ekip));
     else if (b.tur === "ayrildi") toast(t("{0}, {1} ekibinden ayrıldı", b.ad, b.ekip));
-    else if (b.tur === "mesaj" && !(rh.dm && $("dm-ad").textContent === b.ad)) dmBildir(b);
+    else sohbet.bildir(b);
   }
   ekipCiz();
   hatCiz(d.hat);
+  sohbet.durumDegisti();
   if (ANDROID) telefon.gelen(d.gelen);
   if (d.girilecek) ek.giris = ekipGir(d.girilecek);
   else if (d.hat_gir) ek.giris = hatGir(d.hat_goruntu);
@@ -163,10 +164,13 @@ function ekipOgesi(e) {
     store.set("ekipAcik", ek.acik);
     ekipCiz();
   });
+  const yaz = iconBtn("i-chat", "Ekip sohbeti", () => sohbet.yazismaAc({ tur: "ekip", kim: e.id }));
+  yaz.dataset.k = `sohbet/${e.id}`;
+  if (e.okunmamis) yaz.append(el("b", "unread" + (e.sessiz ? " sessiz" : ""), e.okunmamis > 99 ? "99+" : String(e.okunmamis)));
   const cal = iconBtn("i-bell", "Herkesi çaldır", () => ekipCal(e.id, null));
   cal.dataset.k = `hizli/${e.id}`;
   cal.disabled = !e.uyeler.some(ekipCalinir);
-  ust.append(bas, cal);
+  ust.append(bas, yaz, cal);
   li.append(ust);
   if (acik) li.append(ekipAyrinti(e));
   return li;
@@ -197,7 +201,8 @@ function ekipAyrinti(e) {
   const herkes = ekipDugme("btn primary", "i-bell", "Herkesi çaldır", `herkes/${e.id}`, () => ekipCal(e.id, null));
   herkes.disabled = !e.uyeler.some(ekipCalinir);
   const gir = ekipDugme("btn soft", "i-phone", oda ? t("Görüşmeye katıl ({0})", oda) : "Görüşmeye gir", `gir/${e.id}`, () => ekipGir(e.id));
-  d.append(herkes, gir);
+  const yaz = ekipDugme("btn soft tam", "i-chat", e.okunmamis ? t("Ekip sohbeti ({0} yeni)", e.okunmamis) : "Ekip sohbeti", `yaz/${e.id}`, () => sohbet.yazismaAc({ tur: "ekip", kim: e.id }));
+  d.append(yaz, herkes, gir);
   kart.append(d);
 
   const alt = el("div", "ek-alt");
@@ -248,10 +253,10 @@ function ekipCiz() {
   if (ozet === ek.cizilen) return;
   ek.cizilen = ozet;
 
-  const cevapsiz = ekipler.reduce((n, e) => n + e.cevapsiz.length, 0);
+  const yeni = ekipler.reduce((n, e) => n + e.cevapsiz.length + (e.sessiz ? 0 : e.okunmamis), 0);
   const rozet = $("ekip-rozet");
-  put(rozet, String(cevapsiz));
-  setHidden(rozet, !cevapsiz);
+  put(rozet, yeni > 99 ? "99+" : String(yeni));
+  setHidden(rozet, !yeni);
   $("ekip-rahatsiz").checked = rahatsiz;
   setHidden($("ekip-dnd"), !ekipler.length);
   setHidden($("ekip-tanit"), !!ekipler.length); // nasıl çalıştığı yalnızca ilk ekipten önce
@@ -277,9 +282,9 @@ async function ekipGorselim() {
     x.imageSmoothingQuality = "high";
     x.drawImage(img, 0, 0, 96, 96);
     for (const k of [0.8, 0.6, 0.4, 0.2]) {
-      const b = c.toDataURL("image/webp", k).split(",")[1] || "";
-      if (b.length * 0.75 > 8192) continue;
-      veri = Uint8Array.from(atob(b), (h) => h.charCodeAt(0));
+      const b = await webpYap(c, k);
+      if (!b || b.length > 8192) continue;
+      veri = b;
       break;
     }
   }
