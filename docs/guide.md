@@ -13,7 +13,7 @@
 <h1 align="center">User guide</h1>
 
 <p align="center">
-Every feature step by step, with pictures.<br>In a hurry? Open GOS, type your name, choose <b>Normal</b>, enter the room name and password you agreed on with your friends and press <b>Join room</b>.
+Every feature step by step, with pictures.<br>In a hurry? Open GOS, type your name, choose <b>Normal</b>, enter the name and password you agreed on with your friends and press <b>Go to the meeting point</b>.
 </p>
 
 <p align="center">
@@ -27,9 +27,10 @@ Every feature step by step, with pictures.<br>In a hurry? Open GOS, type your na
 <p align="center">
 <a href="#install">Installing</a> &nbsp;·&nbsp;
 <a href="#first">First start</a> &nbsp;·&nbsp;
-<a href="#rooms">Rooms</a> &nbsp;·&nbsp;
+<a href="#rooms">Meeting Point and rooms</a> &nbsp;·&nbsp;
 <a href="#teams">Teams</a> &nbsp;·&nbsp;
 <a href="#direct">Direct calls</a> &nbsp;·&nbsp;
+<a href="#video">Video calls</a> &nbsp;·&nbsp;
 <a href="#chat">Chat</a> &nbsp;·&nbsp;
 <a href="#screen">Screen sharing</a> &nbsp;·&nbsp;
 <a href="#voices">Voices</a> &nbsp;·&nbsp;
@@ -81,6 +82,7 @@ A few things are different from the computer:
 - Android asks for permission each time you share the phone's screen. The phone's sound can go along from Android 10 on, but some music and movie apps don't allow it.
 - *Record the screen* is under the share button. For a screenshot, open the notification panel during a call and tap *Screenshot* in the call notification.
 - Files from chats are in `Download/Ghost of 50cr4735`. The screenshots and recordings you send are in its subfolder `Kayıtlar`.
+- In [video calls](#video), your camera only runs while GOS is on the screen. Android asks for the camera permission the first time you use it.
 - RVC voices need a computer. The other voices work on the phone too.
 - Uninstalling deletes your data. [Export it](#data) first.
 
@@ -118,20 +120,42 @@ The gear at the top left opens the **settings**: sounds and music, updates, dire
 
 F12 and F10 also work while a game is in front. You can choose other keys in the settings.
 
-## <a id="rooms"></a>Rooms
+## <a id="rooms"></a>Meeting Point and rooms
 
 <p align="center">
-<img src="img/en/w-room.webp" width="400" alt="The Room tab with room name, room password and the Join room button">
-<img src="img/en/w-call.webp" width="400" alt="A room call with five people, their delays and volume sliders, and a shared screen to watch">
+<img src="img/en/w-room.webp" width="400" alt="The Meeting Point tab with name, password and the button Go to the meeting point">
+<img src="img/en/w-create.webp" width="400" alt="The Create Room tab with room name, room password and the buttons Create room and Join room">
 </p>
 
-1. Enter a **room name** and a **room password** and press **Join room**. Everyone who enters the same two is in the same call, up to 8 people.
-2. The dice button makes up a long random name and password. **Copy invite text** copies both, ready to be sent to your friends.
-3. The list shows who is connected and with how much delay. A green ring marks whoever is speaking. Everyone has a volume slider, and GOS remembers where you left it.
+There are two ways to meet under a name and a password, both for up to 8 people:
+
+| | Meeting Point | Create Room |
+|---|---|---|
+| **How it starts** | everyone enters the same name and password and presses **Go to the meeting point** | one person presses **Create room**, the others press **Join room** |
+| **How long it lasts** | as long as anyone is there | as long as its creator is there |
+| **Who is in charge** | nobody, everyone is equal | the creator can mute someone for everyone, remove them and lock the room |
+| **Older versions** | join as before; there it's called *Room* | everyone needs version 2.7.0 or newer |
+
+1. Open **Meeting Point** or **Create Room** and enter a name and a password. The dice button makes up long random ones. **Copy invite text** copies both, ready to be sent to your friends.
+2. Go in. The list shows who is connected and with how much delay. A green ring marks whoever is speaking.
+3. Everyone has a volume slider. It only changes what you hear yourself, and GOS remembers where you left it.
+
+<p align="center">
+<img src="img/en/w-call.webp" width="400" alt="A call at a meeting point with five people, their delays and volume sliders, and a shared screen to watch">
+<img src="img/en/w-powers.webp" width="400" alt="A created room as its creator sees it: under one person the buttons Mute for everyone and Remove, below the list Lock room">
+</p>
+
+**If you created the room,** the arrow next to each person opens two buttons, and a third one is below the list:
+
+- **Mute for everyone:** nobody hears this person until you press **Unmute**. They are told that they have been muted.
+- **Remove:** the call ends for this person right away. They know the password and could come back, so GOS offers to lock the room at the same time.
+- **Lock room:** whoever is inside stays, and newcomers wait at the door until you press **Unlock room**.
+
+When you leave, the room closes for everyone. If you create it again, the others reconnect by themselves.
 
 Good to know:
 
-- Someone who types a different password ends up in a different room, and you don't notice anything of each other.
+- Someone who types a different password ends up somewhere else, and you don't notice anything of each other. A meeting point and a created room are separate too, even with the same name and password.
 - If two people can't connect directly, someone else in the room passes their sound on. The list then says *via* and that person's name.
 - Headphones give the cleanest sound. If someone uses speakers, echo cancellation removes what GOS plays through them.
 - Under *Audio settings* you can change the microphone, headphones, quality, noise suppression, echo cancellation and automatic gain, even in the middle of a call.
@@ -168,13 +192,37 @@ A team is a fixed group of up to 8 people who can ring each other without a room
 Your **GOS ID** works like a phone number, for example `GH5T-2K7M-R4PX-9CVB`. Your device makes it up the first time you open GOS.
 
 1. In Normal mode, open **Direct** and copy your ID. Give it only to people you trust, because anyone who knows it can call you.
-2. Enter the other person's ID and press **Call**.
+2. Enter the other person's ID and press **Call** or [**Video call**](#video).
 3. It rings on their side, with your name and picture. If they decline, you see *Declined your call*. After 30 seconds without an answer, they find a missed call.
 
 - **Contacts:** *+ Add contact* saves an ID under any name you like. That name also appears when this person calls you.
 - **Messages:** you can write to someone without calling. The message waits on your device until both of you have GOS open, and then shows *✓ delivered*. It is never stored on a server.
 - **Recent calls** lists the last 30 calls.
 - **Being reachable:** until you copy your ID or call someone for the first time, GOS doesn't connect to the meeting servers for direct calls. From then on it stays connected so that it can ring. If you don't want that, turn off *Receive direct calls* in the settings. You can still call others.
+
+## <a id="video"></a>Video calls
+
+<p align="center">
+<img src="img/en/w-video.webp" width="780" alt="The video call window with four people, a green frame around whoever is speaking, and buttons for microphone, camera, switching cameras, full screen and hanging up">
+</p>
+
+1. **To call someone,** press **Video call** under *Direct*. The other person sees that it's a video call and answers **With camera** or **Without camera**.
+2. **During any call** (meeting point, room, team or direct call), the camera button next to the microphone turns your camera on. The others get a notice, and **View** opens the pictures.
+3. The pictures are in a window of their own. There you can also turn your microphone and camera off and on, switch cameras and go to full screen with **F** or a double-click. With two of you, your own picture sits in the corner. With more people everyone gets a tile, and a green frame marks whoever is speaking.
+
+<p align="center">
+<img src="img/en/w-video-ring.webp" width="330" alt="The small window for an incoming video call with the choices With camera, Without camera and Decline">
+</p>
+
+Good to know:
+
+- **Your camera only runs when you turn it on.** Closing the window turns it off, and the conversation goes on.
+- **Quality:** up to 720p at 30 FPS. There is no server in between, so your picture is sent to each viewer separately and gets smaller when there are many. The upload is at most 1.8 Mbps for one viewer, 1 Mbps each for two or three, and 400–600 kbps each for more.
+- **Your voice comes first:** when the line gets tight, the picture shrinks, not the conversation.
+- **Both sides need version 2.7.0 or newer.** On an older version, it rings as a voice call and shows no picture.
+- **No direct connection, no picture.** The sound still gets through.
+- **On the phone,** your camera pauses when you switch to another app or the screen locks, and turns on again by itself when you come back. The sound never stops.
+- **In Ghost mode** the picture is small, and GOS asks before your camera turns on ([here's why](#ghost)).
 
 ## <a id="chat"></a>Chat and files
 
@@ -187,6 +235,19 @@ Your **GOS ID** works like a phone number, for example `GH5T-2K7M-R4PX-9CVB`. Yo
 - **Sending files:** use the paper clip, drag files into the window or paste a picture with **Ctrl+V**. Each file can be up to 8 GB.
 - **Receiving files:** pictures up to 25 MB appear on their own. For everything else, you decide by pressing *Download*. Files are saved in `Downloads\Ghost of 50cr4735`.
 - **Safety:** a file is only saved if it arrived undamaged. Programs (`.exe`, `.bat` and so on) aren't opened from the chat, only shown in their folder.
+
+### <a id="metadata"></a>Removing file metadata
+
+Photos, videos and documents often carry details you don't notice: where, when and with which phone a photo was taken, or who wrote a document. While **Remove file metadata** above the message field is on, GOS takes them out on your own device before the file is sent. In Normal mode it's off at first and GOS remembers your choice. In Ghost mode it's on every time you start.
+
+- **What can be cleaned:** pictures (JPG, PNG, GIF, WebP, HEIC, AVIF, BMP), video and sound (MP4, MOV, MKV, WebM, AVI, MP3, M4A, FLAC, OGG, WAV), PDF, Word, Excel, PowerPoint and OpenDocument files, and plain text files.
+- **The quality stays the same,** because pictures and sound aren't compressed again. Your own file isn't touched, only the copy that is sent.
+- **The file name changes too:** phones name photos and videos after the moment they were taken, so the copy gets a neutral name such as *image-3f9c.jpg*. Documents keep their name.
+- **What was removed** is shown below the file you sent.
+- **If a file type can't be cleaned** (such as zip files, programs and old Office documents), GOS asks first. You decide whether to send it as it is or not at all.
+- **Everything you can see in the file stays,** for example a street sign in a photo or a name in a document.
+
+### <a id="history"></a>Chat history
 
 **Your chat history** stays on your device, encrypted. It's on by default. In the settings you choose which chats are kept (rooms, teams, direct calls, code connections), whether files are kept too, and whether old messages are deleted after 7, 30 or 90 days. **Open history** lets you read conversations, save files again and delete whatever you like.
 
@@ -290,13 +351,16 @@ What is different from Normal mode:
 
 - **Only rooms:** there are no teams and no direct calls. Ghost rooms and normal rooms are separate, even with the same name and password.
 - **Nothing is saved:** no room name, no volumes, no chat. Received files are kept in a temporary folder and deleted after the call. If you want to keep one, copy it somewhere else during the call.
-- **More delay, less picture:** sound needs about 300–700 ms there and back, and screens are shared at up to 720p and 30 FPS.
+- **The person who created the room** can mute people, remove them and lock the room, just like in [rooms created in Normal mode](#rooms).
+- **More delay, less picture:** sound needs about 300–700 ms there and back. Screens are shared at up to 720p and 30 FPS, cameras at up to 360p and 15 FPS.
+- **GOS asks before your camera turns on:** your address stays hidden, but your face and the place around you don't. The voice effect doesn't hide your picture.
+- **[Remove file metadata](#metadata)** is on every time you start.
 - **The [safety code](#rooms)** is shown right next to each person.
-- **Steady data use:** GOS sends the same amount of data all the time, so nobody can tell from outside when you are talking. That takes about 200 MB per hour in total, and for the person who created the room that much for everyone who joined. Keep an eye on this with mobile data.
+- **Steady data use:** GOS sends the same amount of data all the time, so nobody can tell from outside when you are talking. That takes about 200 MB per hour in total, and for the person who created the room that much for everyone who joined. Sharing your screen, sending files and using the camera add to it. Keep an eye on this with mobile data.
 
 ### What Ghost can't do
 
-- **Your voice, what you write and the screen you share can still give you away.** Tor only hides your network address.
+- **Your voice, what you write, your screen and your camera can still give you away.** Tor only hides your network address.
 - **The people in the room hear everything.** Only invite people you trust.
 - **Some networks block Tor,** for example at school, at work or in some countries. Bridges aren't supported yet.
 - **The beginning and end of a call can be seen** by someone who watches your connection, but not who you are talking to. A very powerful observer who can watch both sides at once could try to match the times.
@@ -339,7 +403,8 @@ Your code can change when you restart GOS. In that case, send the new one.
 
 | What you see | What helps |
 |---|---|
-| Nobody appears in the room | Check that everyone chose the same mode and typed the same room name and password. A single different letter makes a different room. |
+| Nobody appears | Check that everyone chose the same mode and the same tab (*Meeting Point* or *Create Room*) and typed the same name and password. A single different letter leads somewhere else. |
+| *"Room not found"* | The person who creates the room isn't there yet or has left. You connect by yourself as soon as they are back. |
 | It doesn't work at school, at work or in a hotel | These networks often block the meeting servers (TCP port 1883). Try another network or [connect without a server](#code). |
 | You see each other, but the connection doesn't come about | Allow GOS in the firewall. Mobile networks often block direct connections, so try Wi-Fi. A third person in the room can pass the sound on. |
 | *"Your network is difficult (symmetric NAT)"* | It often works anyway if your friend's network is suitable. The last resort is port forwarding. |
@@ -360,6 +425,15 @@ Your code can change when you restart GOS. In that case, send the new one.
 | Your friends can't ring you | GOS has to be running, but the icon next to the clock is enough. On the phone, allow notifications and battery use without restrictions. |
 | You hear the ringtone but see no window | A game in exclusive full screen can cover it. Set the game to a borderless window. |
 | Someone looks online but isn't | After a power cut it takes up to 2.5 minutes until others notice, for a phone waiting in the background up to 9 minutes. |
+
+### There is no picture in a video call
+
+| What happens | What helps |
+|---|---|
+| *"Another program is using the camera"* | Close the program or browser tab that uses it and try again. |
+| *"Windows is blocking the camera"* | In Windows, open *Settings → Privacy & security → Camera* and allow camera access, also for desktop apps. |
+| Your friend's camera is on, but you don't see them | Both of you need version 2.7.0 or newer. If the list says *via* and a name, there is no direct connection and only the sound gets through. |
+| Linux doesn't find your camera | GOS opens cameras through V4L2 (such as `/dev/video0`). Some new laptop cameras that only work with libcamera aren't supported. |
 
 ### Screen sharing causes trouble
 

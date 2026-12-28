@@ -31,6 +31,7 @@ GOS'un içinde ne var, görüşmeleri nasıl gizli tutuyor ve onu kendin nasıl 
 <a href="#rooms">Odalar ve aramalar</a> &nbsp;·&nbsp;
 <a href="#chat">Sohbet</a> &nbsp;·&nbsp;
 <a href="#screen">Ekran paylaşımı</a> &nbsp;·&nbsp;
+<a href="#video">Görüntülü arama</a> &nbsp;·&nbsp;
 <a href="#voices">Ses efektleri</a> &nbsp;·&nbsp;
 <a href="#data">Veri dosyası</a> &nbsp;·&nbsp;
 <a href="#resources">Kaynak kullanımı</a> &nbsp;·&nbsp;
@@ -57,10 +58,12 @@ GOS, Rust ile yazıldı. Uygulama (Tauri 2; arayüzü düz HTML, CSS ve JavaScri
 | **Kendi PLC'miz** (perde tekrarı) | Ardışık kayıplarda son sesin perde periyodu tekrarlanıp yumuşakça kısılır, gerçek sese geçişte yumuşak geçiş (crossfade) yapılır. Tık/patlama olmaz |
 | **Saat kayması düzeltmesi** | İki ses kartının saatleri farklıysa gecikme zamanla birikmez |
 | **Ses değiştirici** (14 efekt) | Kadın, robot, cyborg, iblis, telsiz, mağara… Görüşme sırasında anında değiştirilebilir; değişmiş sesi karşı taraf duyar |
-| **Odalar (8 kişiye kadar)** | Aynı oda adını ve parolayı yazan herkes aynı görüşmede. Herkes herkesi doğrudan duyar; doğrudan bağlanamayan iki kişinin sesi odadaki başka bir üye üzerinden otomatik aktarılır |
+| **Buluşma Noktası ve Oda Kur** (8 kişiye kadar) | Buluşma noktasında aynı adı ve parolayı yazan herkes aynı görüşmededir. Kurulan oda onu kuranın elindedir: birini susturabilir, çıkarabilir, odayı kilitleyebilir. Herkes herkesi doğrudan duyar; doğrudan bağlanamayan iki kişinin sesi odadaki başka bir üye üzerinden otomatik aktarılır |
 | **Doğrudan arama** | Herkesin bir **GOS kimliği** vardır (`XXXX-XXXX-XXXX-XXXX`). Birinin kimliğini yaz ve telefon gibi ara: karşıda çalar, açar ya da reddeder. *Rahatsız etme* açıkken çalmaz, cevapsız arama olarak görünür. Kişileri istediğin adla **rehbere** kaydet; tek tıkla ara ya da **mesaj** at |
 | **Ekipler** | Davet koduyla bir kez katıl; sonra kimin çevrimiçi olduğunu gör ve Discord'daki gibi **birbirinizi çaldırın**. Uygulama yalnızca simge alanında dururken de çalar |
 | **Sohbet** | Yazılı mesajlar, görseller (sohbette önizlemeli) ve 8 GB'a kadar dosyalar; doğrudan kişiden kişiye, uçtan uca şifreli, SHA-256 ile doğrulanarak |
+| **Dosya bilgilerini silme** | Resim, video, ses ve belgelerdeki konum, cihaz, tarih ve yazar bilgilerini gönderilmeden önce, dosyayı yeniden sıkıştırmadan ayıklar |
+| **Görüntülü arama** (720p 30 FPS'ye kadar) | Kamera görüntüsü izleyen herkese doğrudan, uçtan uca şifreli gider. Her görüşmenin ortasında açılabilir |
 | **Ekran paylaşımı** (30 FPS'de 720p'den 120 FPS'de 4K'ya) | Ekran kartında yakalama + seçtiğin sıkıştırmayla donanımda kodlama: H.264 (varsayılan), HEVC ya da AV1 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), izleyicide donanımda çözme. İstersen bilgisayar sesiyle birlikte |
 | **Ekran görüntüsü ve ekran kaydı** | Görüşmedeyken F12 ekran görüntüsü alır, F10 ekran kaydını başlatıp bitirir (bilgisayar sesiyle 1080p60'a kadar H.264 MP4; görüşmedeki sesler kayda girmez). Ekranın sağ altındaki küçük pencereden sohbete paylaşılır (`GOS.exe`'nin yanındaki `Kayıtlar` klasöründe kalır, oraya yazılamazsa Resimler ya da Videolar\Ghost of 50cr4735 klasöründe; Ghost modunda görüşme bitince silinir) ya da silinir; seçim yapılmazsa silinir. Arka planda ve oyundayken de çalışır; tuşlar ayarlardan değiştirilebilir |
 | **ChaCha20-Poly1305 + ileri gizlilik** | Parola Argon2id ile anahtara çevrilir; ses, sohbet, dosya ve görüntü her görüşmeye özel, düzenli yenilenen anahtarlarla şifrelenir; güvenlik koduyla araya giren olup olmadığı görülür |
@@ -94,9 +97,11 @@ Kayıp olmayan bir ağda ağızdan kulağa gecikme yaklaşık **60–100 ms** ol
 | Buluşma sunucusu (MQTT), STUN | Kullanılır | **Kullanılmaz** |
 | Ses gecikmesi (gidiş-dönüş) | ~20–80 ms | ~300–700 ms |
 | Ekran paylaşımı | 4K 120 FPS'ye kadar | 720p 30 FPS, ~0,5–1,5 Mbps |
+| Görüntülü arama | 720p 30 FPS'ye kadar | 360p 15 FPS'ye kadar; kamera açılmadan önce sorulur |
 | Ses paketleri | Değişken boyut (en iyi kalite) | **Sabit boyut** (48 kbps'ye kadar) |
 | Sahte trafik (sabit hızlı dolgu) | — | **Var**: konuşma/sessizlik trafikten okunmaz |
 | Gelen dosyalar, yapıştırılan görseller | İndirilenler'e kaydedilir | Geçici klasörde; görüşme bitince **silinir** |
+| Gönderdiğin dosyalardaki gizli bilgiler | Açarsan silinir | Kapatmazsan silinir |
 
 ## <a id="ghost"></a>Ghost modunun içi
 
@@ -114,12 +119,23 @@ Oda adı + paroladan (Argon2id) bir anahtar, ondan da odanın gizli **.onion adr
 
 ## <a id="rooms"></a>Odalar ve aramalar
 
-### Oda nasıl çalışır
+### Buluşma noktası nasıl çalışır
 
 - **Buluşma:** Odadakiler birbirinin adresini herkese açık MQTT sunucuları (broker.emqx.io, broker.hivemq.com, test.mosquitto.org; TCP 1883) üzerinden öğrenir. Her kişi 5 saniyede bir adreslerini (internet, yerel ağ) **oda anahtarıyla şifreleyip** yayınlar. Konu adı da oda adı ve paroladan türetilmiş bir özettir. Sunucular oda adını, parolayı, kimin kim olduğunu ya da adresleri göremez; yalnızca şifreli küçük mesajların gidip geldiğini görür. **Ses bu sunuculardan geçmez.** Üç sunucudan biri çalışıyorsa yeterli.
 - **Ses:** Herkes sesini bir kez kodlar ve odadaki herkese doğrudan UDP ile gönderir (UDP hole punching, bire bir görüşmedekiyle aynı). Kişi başı temiz hatta ~50–70, kayıp varken ~80–110 kbps; 8 kişilik dolu odada yükleme ~0,5–0,8 Mbps. Her kişinin kendi jitter tamponu ve çözücüsü vardır; sesler karıştırılıp sınırlayıcıdan geçer.
 - **Aktarma:** İki kişi arasında doğrudan yol kurulamazsa (ör. ikisi de simetrik NAT), ikisine de bağlı başka bir üye paketlerini aktarır. Listede *"… üzerinden"* yazar. Aktaran kişi odanın üyesi olduğu için aktardığı sesi çözebilir (zaten odadaki herkes herkesin sesini duyar); oda dışındakiler (sunucular, modemler) çözemez. Doğrudan yol yalnızca tek yönde çalışıyorsa da aynısı yapılır. Birinin sesi yine de bozuk ulaşıyorsa düzelene kadar ikinci bir kopya başka bir üye üzerinden de gider (Ghost odalarında değil).
 - **Ayrılma:** *Bitir* herkese "ayrıldım" der ve duyuruyu siler. Program çökerse odadakiler ~20 sn sonra o kişiyi listeden düşürür.
+
+### Kurulan oda nasıl çalışır
+
+**Oda Kur** insanları aynı yoldan bir araya getirir ama odada kimin olduğuna imzalı bir **oda durumu** karar verir. Üyeler, susturulanlar, çıkarılanlar ve odanın kilitli olup olmadığı burada yazar. Odayı kuranın cihazı bu durumu yalnızca bu oda için üretilen bir Ed25519 anahtarıyla imzalar; 2 saniyede bir ve her değişiklikte gönderir. Diğerleri ilk gördükleri kuranın anahtarına bağlı kalır. Yalnızca büyüyen bir sayaç, eski bir durumun yeniden yollanıp geçerli kılınmasını önler.
+
+- **Kapı:** cihazlar yalnızca imzalı listedekilerin paketlerini kabul eder. Parolayı bilen ama içeri alınmamış biri kimseyi duyamaz, kimse de onu duymaz. Her üye bu görüşmeye özel geçici anahtarıyla birlikte yazılır; çıkarılan kişi başka birinin kimliğiyle geri giremez.
+- **Susturma,** susturulanın iyi niyetine bağlı değildir. Diğerlerinin hepsi o sesi karışıma katmaz, susturulanın kendi GOS'u da onun yerine sessizlik gönderir.
+- **Kuran kişinin bağlantısı koparsa** konuşma 45 saniyeye kadar sürer. Sonra oda kapanmış sayılır ve yeniden kurulana kadar herkes kapıda bekler.
+- **Ghost modunda** paketlerin hepsi zaten kuran kişinin cihazından geçer, bu yüzden çıkarılan kişinin bağlantısını o kapatır. Kuranın anahtarını herkes Tor üzerinden doğrudan ondan alır.
+- **Sınırı:** çıkarılan kişi parolayı bildiği için, oda kilitli değilse yeni biri gibi geri gelebilir. Bunu istemiyorsan odayı kilitle ya da başka bir parolayla buluşun.
+- Ayrıntılar: `src/yonet.rs`.
 
 ### Ekipler
 
@@ -136,6 +152,15 @@ Aramalar odalar ve ekiplerle aynı herkese açık MQTT sunucularını kullanır.
 ## <a id="chat"></a>Sohbet ve dosyalar
 
 Mesajlar ses paketleriyle aynı şifreli UDP yolundan gider. Her mesaj onaylanır, onay gelmezse 600 ms'de bir yeniden gönderilir (30 sn'ye kadar), çift gelenler ayıklanır. Dosyayı **alan taraf ister**: parçalar (1150 bayt) bir pencere içinde istenir, kayıplar yeniden istenir. Pencere TCP gibi büyüyüp küçülür ve gecikme artmaya başlayınca (LEDBAT benzeri) yavaşlar. Böylece büyük bir dosya inerken bile konuşmalar takılmaz. %10 kayıplı test ağında 3 MB ~3 saniyede iner. Gönderen dosyayı diskten okur, belleğe almaz.
+
+### Dosya bilgilerini silmek
+
+`src/temiz/` her dosya türünün nasıl kurulduğunu bilir. Hiçbir şeyi yeniden sıkıştırmaz, geçici kopya da yazmaz. Yalnızca dosyanın hangi bölümlerinin kalacağını ve kalanın yerine ne konacağını not eder; sohbet dosyayı gönderirken bu notlara göre okur.
+
+- **Resimler:** yalnızca görüntüyü çizmek için gerekenler kalır. EXIF, XMP, açıklamalar, küçük resim, hareketli fotoğrafın arkasındaki video ve resim bittikten sonra gelen her şey gider. Görüntünün yönü ve renk profili kalır, yoksa fotoğraf farklı görünürdü; profilin içindeki cihaz adları ve tarihler silinir.
+- **Video ve ses:** etiketler, kapak resimleri, kaydeden program, oluşturulma zamanları, konum ve hareket izleri boşaltılır. Görüntüye ve sese dokunulmaz; bu yüzden kodlayıcının doğrudan video akışına yazdığı imza kalır.
+- **Belgeler:** yazar, program ve tarihler gider; Office ve OpenDocument dosyalarında yorumların ve değişikliklerin sahiplerinin adları ile bilgisayarındaki klasör adları da. Belgenin içindeki fotoğraf, video, tablo ve öbür dosyalar da temizlenir. Belgede yazanlar ve yorumların kendisi kalır.
+- **Kuşku varsa GOS sorar:** türü tanınmayan ya da beklendiği gibi kurulmamış bir dosya temizlenmiş sayılmaz. İmzalı, şifreli ya da makro içeren belgeler de böyledir.
 
 ## <a id="screen"></a>Ekran paylaşımı
 
@@ -161,6 +186,21 @@ Linux'ta görüntüyü X11 ya da PipeWire verir, GStreamer kodlar ve çözer, GO
 - **Gecikme** iyi bir ağda yaklaşık 100–200 ms'dir.
 
 Intel Iris Xe grafikli bir dizüstünde ölçüldü: 120 FPS'de 1920×1080 eksiksiz ulaşıyor (355 karenin 355'i) ve yayın yaklaşık 0,6 saniyede başlıyor. Aynı kart 120 FPS'de 2560×1440 ve 3840×2160 çözünürlüklerini de kabul ediyor.
+
+## <a id="video"></a>Görüntülü arama
+
+Kameranın ekran paylaşımının yanında kendi kanalı vardır ve aynı yoldan gider: eşit aralıklarla gönderilen küçük parçalar, kayıp bildirimleri, yeniden isteme. Ses her zaman önce gelir.
+
+1. **Yakalama:** Windows'ta Media Foundation, Linux'ta GStreamer üzerinden V4L2, Android'de Camera2; 30 FPS, Ghost odalarında 15.
+2. **Kodlama:** her cihaz çözebildiği için hep H.264. İşi ekran kartı ya da telefonun video çipi yapar, uygunu yoksa işlemci.
+3. **Uyarlama:** izleyen herkese ayrı bir kopya gider, bu yüzden kopya başına sınır izleyen sayısına bağlıdır: bir kişide 1,8 Mbps, 2–3 kişide 1 Mbps, 4–5 kişide 600 kbps, daha kalabalıkta 400 kbps. Ghost odalarında bir kişide 400, daha fazlasında 250 kbps. Görüntünün boyu hızı izler: 900 kbps'den itibaren 720p, 420'den itibaren 480p, 200'den itibaren 360p, altında 240p.
+4. **Gösterme:** görüntülü görüşme penceresi hepsini WebCodecs ile çözer. Linux'ta GStreamer çözer, GOS kendisi çizer.
+
+- **Görüntü yalnızca bakana gider:** görüntülü görüşme penceresi açık olanlara gönderilir. Kimseye gerekmiyorsa kodlanmaz bile.
+- **Doğrudan aramanın çalma mesajında** aramanın görüntülü olduğu yazar. Eski sürümler bunu yok sayar ve her zamanki gibi çalar.
+- **Pencereyi kapatınca kameran kapanır.** Android'de GOS ekranda değilken de durur, çünkü sistem kamerayı arkadaki uygulamalara bırakmaz.
+
+Aynı bilgisayardaki iki kopya arasında, deneme görüntüsüyle ölçüldü: pencere yaklaşık 0,4 saniyede açılır, ilk görüntü *Gör*'e bastıktan yaklaşık 1,5 saniye sonra gelir ve iki yön de 30 FPS'de akar.
 
 ## <a id="voices"></a>Ses efektleri
 
@@ -284,7 +324,7 @@ Anahtar `%USERPROFILE%\.ghost50-imza` klasöründedir. Yedeğini al ve depoya as
 `mokoko-cli.exe` penceresiz görüşme yapar. Yazıları ve seçenek adları Türkçedir.
 
 ```powershell
-# Odaya katıl (en fazla 8 kişi)
+# Buluşma noktasına gir (en fazla 8 kişi)
 mokoko-cli.exe --oda valheim-ekibi --sifre "parola" --ad Ayla
 
 # Birini koduyla, sunucusuz ara
@@ -349,7 +389,7 @@ Mikrofon ─► halka tampon ─► 48 kHz'e dönüştür ─► yankı engellem
 Hoparlör ◄─ halka tampon ◄─ cihaz hızına dönüştür ◄─ karıştır ◄─ kişi başına: Opus çöz / PLC ◄─ jitter ◄─ [çöz] ◄─────────────────────────┘
 ```
 
-Her paket şifrelidir ve içi `[tür:1][gönderen kimliği:8][…]` biçimindedir. Türler: 1 ses, 2 ping (ad ve ulaşılabilen kişilerle), 3 pong, 4 ve 5 aktarılan paketler, 6 ayrıldı; 7 mesaj, 8 onay, 9–11 dosyalar; 21–26 ekran paylaşımı; 27 sesin yedek kopyası açık ya da kapalı; 28 kişilerin görselleri. Eski sürümler bilmedikleri türleri yok sayar.
+Her paket şifrelidir ve içi `[tür:1][gönderen kimliği:8][…]` biçimindedir. Türler: 1 ses, 2 ping (ad ve ulaşılabilen kişilerle), 3 pong, 4 ve 5 aktarılan paketler, 6 ayrıldı; 7 mesaj, 8 onay, 9–11 dosyalar; 21–26 ekran paylaşımı; 27 sesin yedek kopyası açık ya da kapalı; 28 kişilerin görselleri; 29 kurulan odanın durumu; 30–34 kamera. Eski sürümler bilmedikleri türleri yok sayar.
 
 Ses geri çağrıları kilitsiz halka tamponlar kullanır; ağ ya da kodlayıcı yavaşlasa bile ses takılmaz.
 
@@ -359,8 +399,10 @@ Ses geri çağrıları kilitsiz halka tamponlar kullanır; ağ ya da kodlayıcı
 |---|---|
 | `engine.rs` | görüşmenin kalbi: kim var, herkese gönderme, aktarma, karıştırma, istatistikler |
 | `room.rs`, `signal.rs` | odalar ve birbirini bulma; üç sunucuyu aynı anda kullanan küçük bir MQTT istemcisi |
+| `yonet.rs` | kurulan odalar: imzalı durum, kapı, susturma, çıkarma ve kilitleme |
 | `ekip.rs`, `hat.rs` | ekipler ve doğrudan aramalar: davet kodları, GOS kimlikleri, şifreli çaldırma |
 | `chat.rs`, `gecmis.rs` | mesajlar, dosya aktarımı ve şifreli sohbet geçmişi |
+| `temiz/` | resim, video, ses ve belgelerdeki gizli bilgileri ayıklar |
 | `crypto.rs`, `keyring.rs` | paroladan anahtara, görüşmeye özel anahtarlar, güvenlik kodu |
 | `kasa.rs` | şifreli veri dosyası: dışa ve içe aktarma, üzerine yazarak silme |
 | `tor.rs` | Ghost modu: Tor (Arti), gizli adres, sabit hızlı trafik |
@@ -395,17 +437,19 @@ Ses geri çağrıları kilitsiz halka tamponlar kullanır; ağ ya da kodlayıcı
 | `loopback.rs`, `ses_win.rs` | GOS'un kendisi hariç bilgisayar sesi |
 | `anlik.rs`, `kayit.rs`, `pencere.rs` | ekran görüntüsü, kayıt, paylaşılabilecek pencereler |
 | `linux/` | aynısının Linux karşılığı: GStreamer, X11, Wayland portalı, PipeWire |
-| `android.rs` | telefonun ekranı |
+| `kamera.rs`, `kamera_win.rs`, `linux/kamera.rs` | görüntülü aramanın kamerası: açma, boyu seçme, kodlama |
+| `android.rs` | telefonun ekranı ve kamerası |
 
 ### Uygulama: `gui/`
 
 | Dosya | Ne yapar |
 |---|---|
-| `ui/` | arayüz; çeviriler `i18n.js` içinde, izleme penceresi `izle.*` |
+| `ui/` | arayüz; çeviriler `i18n.js` içinde, izleme penceresi `izle.*`, görüntülü görüşme `kamera.*` |
 | `src/lib.rs` | pencereler, bildirim alanı ve arayüz komutları |
 | `src/veri.rs`, `src/gecmis.rs` | kullanıcının veri dosyası ve sohbet geçmişi |
 | `src/ekip.rs`, `src/dm.rs` | çalma penceresi, kişiler ve mesajlar |
 | `src/yayin.rs`, `src/halka.rs`, `src/sahne.rs` | ekran paylaşımı; kareleri izleme penceresine verir (Windows) ya da çizer (Linux) |
+| `src/kamera.rs`, `src/duvar.rs` | görüntülü arama: kendi kameran ve herkesin görüntüsü; Linux'ta `duvar.rs` çizer |
 | `src/anlik.rs`, `src/kisayol_*.rs` | ekran görüntüsü ve kayıt, kısayollarıyla |
 | `src/guncelle.rs`, `src/imza.rs`, `src/sponsor.rs` | güncellemeler, imza denetimi, imzalı sponsor listesi |
 | `src/aises.rs`, `src/destek.rs` | AI sesleri ve RVC'nin ek dosyaları |
@@ -421,6 +465,7 @@ Ses geri çağrıları kilitsiz halka tamponlar kullanır; ağ ya da kodlayıcı
 | `CagriActivity.kt`, `Bildirimler.kt` | gelen arama ekranı ve bildirimler |
 | `Ekran.kt`, `EkranSes.kt`, `Kayit.kt` | ekranı ve sesini yakalama, kayıt |
 | `Goruntu.kt`, `IzleActivity.kt` | paylaşılan ekranı izleme |
+| `Kamera.kt`, `KameraActivity.kt` | telefonun kamerası ve görüntülü görüşme ekranı |
 | `Ses.kt` | sesin nereden çıkacağı: hoparlör, ahize, kulaklık |
 | `derle.sh` | APK'yı derler |
 
@@ -431,6 +476,8 @@ Ses geri çağrıları kilitsiz halka tamponlar kullanır; ağ ya da kodlayıcı
 | `fon_muzigi.py` | fon müziğini besteler |
 | `gurultu_modeli.py` | gürültü bastırma modelini GOS'un kendi biçimine çevirir (`src/dfn3ll.bin`) |
 | `rvc*.py`, `rmvpenet.py` | RVC'nin ağlarını hazırlar |
+
+`yamalar/rdrand`, Arti'nin kullandığı küçük bir kitaplığın yerine geçer. Aslı, Linux çekirdeği eski olan telefonlarda Ghost odası kurulurken GOS'u kapatıyordu.
 
 ## <a id="sponsors"></a>Sponsor listesi
 

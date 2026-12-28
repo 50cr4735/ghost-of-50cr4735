@@ -16,7 +16,7 @@
 <h1 align="center">Konuş. Yazış. Paylaş.<br>Aranızda kalsın.</h1>
 
 <p align="center">
-<b>GOS</b> (Ghost of 50cr4735) sesli görüşme, yazışma ve ekran paylaşımı için ücretsiz, açık kaynaklı bir uygulamadır.<br>Sesin, dosyaların ve ekranın uçtan uca şifreli olarak doğrudan cihazdan cihaza gider.<br><b>Hesap yok. Reklam yok. Kendi sunucumuz yok.</b>
+<b>GOS</b> (Ghost of 50cr4735) sesli ve görüntülü görüşme, yazışma ve ekran paylaşımı için ücretsiz, açık kaynaklı bir uygulamadır.<br>Sesin, görüntün, dosyaların ve ekranın uçtan uca şifreli olarak doğrudan cihazdan cihaza gider.<br><b>Hesap yok. Reklam yok. Kendi sunucumuz yok.</b>
 </p>
 
 <p align="center">
@@ -41,6 +41,7 @@
 <p align="center">
 <a href="#rooms">Odalar</a> ·
 <a href="#calls">Aramalar</a> ·
+<a href="#video">Görüntülü arama</a> ·
 <a href="#screen">Ekran paylaşımı</a> ·
 <a href="#chat">Sohbet</a> ·
 <a href="#voices">Sesler</a> ·
@@ -65,23 +66,24 @@
 <h2 align="center"><a id="start"></a>Bir dakikada hazır</h2>
 
 <p align="center">
-Üyelik yok, telefon numarası yok, e-posta adresi yok. GOS'u aç, adını yaz, modunu seç. Sonra arkadaşlarınla kararlaştırdığınız oda adı ve parolayla odaya gir.
+Üyelik yok, telefon numarası yok, e-posta adresi yok. GOS'u aç, adını yaz, modunu seç. Sonra arkadaşlarınla kararlaştırdığınız ad ve parolayla buluşun.
 </p>
 
 <p align="center">
-<img src="docs/img/tr/steps.webp" width="100%" alt="Üç adım: adını yaz, modunu seç, odaya gir">
+<img src="docs/img/tr/steps.webp" width="100%" alt="Üç adım: adını yaz, modunu seç, arkadaşlarınla buluş">
 </p>
 
-<h2 align="center"><a id="rooms"></a>Odalar ve ekipler</h2>
+<h2 align="center"><a id="rooms"></a>Buluşma Noktası, odalar ve ekipler</h2>
 
 <p align="center">
-Bir odada <b>8 kişiye kadar</b> konuşun: aynı oda adını ve parolayı yazan herkes aynı görüşmededir. Ya da bir <b>ekip</b> kur. Davet kodunu bir kez paylaşırsın; sonrasında kimin çevrimiçi olduğunu görür, birbirinizi tek tıkla çaldırırsınız.
+Bir ad ve parolayla <b>8 kişiye kadar</b> bir araya gelin. <b>Buluşma Noktası</b>'nda herkes eşittir, <b>Oda Kur</b> ile açtığın odayı ise sen yönetirsin. Ya da bir <b>ekip</b> kur: davet kodunu bir kez paylaşırsın; sonrasında kimin çevrimiçi olduğunu görür, birbirinizi tek tıkla çaldırırsınız.
 </p>
 
 <p align="center">
-<img src="docs/img/tr/rooms.webp" width="100%" alt="Yan yana ekip listesi ve oda görüşmesi, önde çaldıran bir ekip arkadaşı">
+<img src="docs/img/tr/rooms.webp" width="100%" alt="Ekip listesi ve yanında kuran kişinin yönettiği bir oda: Herkes için sustur ve Odadan çıkar düğmeleri; önde çaldıran bir ekip arkadaşı">
 </p>
 
+- **Kurduğun oda senin elinde:** birini herkes için susturabilir, odadan çıkarabilir ya da odayı kilitleyebilirsin.
 - **Bütün ekibi bir kerede çaldır.** GOS yalnızca simge alanında dururken de çalar.
 - **Herkesin ses kaydırıcısı ayrıdır,** GOS bıraktığın yeri hatırlar.
 - **İki kişi doğrudan bağlanamıyor mu?** Sesi odadaki başka biri kendiliğinden aktarır.
@@ -99,6 +101,20 @@ Herkesin telefon numarası gibi çalışan bir <b>GOS kimliği</b> vardır. Kend
 - **Telefon gibi çalar.** Bilgisayarda köşede küçük bir pencere açılır ve klavyeyi oyununa bırakır. Android'de arama kilit ekranında bile görünür.
 - **Mesajlar seni bekler.** İkinizde de GOS açık olduğu anda ulaşır.
 - **Rahatsız etme** açıkken hiçbir şey çalmaz, cevapsız aramalar listelenir.
+
+<h2 align="center"><a id="video"></a>Görüntülü arama</h2>
+
+<p align="center">
+Kameranı aç, arkadaşların seni görsün: doğrudan aramada, odada ya da ekipte, konuşmanın tam ortasında bile. Görüntün de sesin gibi doğrudan ve uçtan uca şifreli gider.
+</p>
+
+<p align="center">
+<img src="docs/img/tr/video.webp" width="100%" alt="Dört kişilik görüntülü görüşme penceresi, yanında telefonda bire bir görüntülü arama">
+</p>
+
+- **Kamerayla ya da kamerasız aç:** görüntülü arama geldiğinde seçim senin. Sen istemeden kameran açılmaz.
+- **720p 30 FPS'ye kadar.** Hat daralınca ya da kalabalık artınca görüntü kendiliğinden küçülür, konuşman etkilenmez.
+- **Bilgisayarda da telefonda da:** ön ve arka kamera arasında tek dokunuşla geç, görüntüyü tam ekran yap.
 
 <h2 align="center"><a id="screen"></a>Ekran paylaşımı</h2>
 
@@ -124,6 +140,7 @@ Yaz, görsel ekle, <b>8 GB'a kadar</b> dosya gönder. Hepsi önce bir yere yükl
 <img src="docs/img/tr/chat.webp" width="100%" alt="Bilgisayarda ve telefonda sohbet, bir görsel ve inmekte olan bir video dosyası">
 </p>
 
+- **Gizli bilgiler sende kalsın.** İstersen GOS konum, cihaz ve tarih gibi bilgileri dosyadan gönderilmeden önce siler. Ghost modunda bu baştan açıktır.
 - **Görseller sohbette hemen görünür.** Ctrl+V ile yapıştır ya da dosyaları pencereye sürükle.
 - **Ne gönderildiyse o ulaşır:** her dosya SHA-256 ile doğrulanır.
 - **Sohbet geçmişin kendi cihazında,** şifreli durur. Neyin ne kadar saklanacağına sen karar verirsin; istersen kapatırsın.
@@ -173,10 +190,11 @@ Kimin kiminle konuştuğunu kimsenin bilmemesi gerektiğinde. Ghost modunda <b>h
 | **IP adresini kim görür** | görüşmedekiler ve buluşma sunucuları | **kimse** |
 | **Ses gecikmesi (gidiş dönüş)** | yaklaşık 20–80 ms | yaklaşık 300–700 ms |
 | **Ekran paylaşımı** | 4K 120 FPS'ye kadar | 720p 30 FPS |
+| **Görüntülü arama** | 720p 30 FPS'ye kadar | 360p 15 FPS'ye kadar |
 | **Dışarıdan ne anlaşılır** | az ya da çok veri gönderdiğin | konuşsan da sussan da aynı düzenli akış |
 | **Sohbet geçmişi** | istersen kendi cihazında | asla kaydedilmez |
 
-Ghost'un yapamadıkları: seni sesinden yine tanıyabilirler ve bir görüşme saatte yaklaşık 200 MB harcar. [Kılavuz](docs/guide.tr.md#ghost) bütün sınırları açıkça anlatır.
+Ghost'un yapamadıkları: seni sesinden, kameranı açarsan yüzünden de tanıyabilirler ve sesli bir görüşme saatte yaklaşık 200 MB harcar. [Kılavuz](docs/guide.tr.md#ghost) bütün sınırları açıkça anlatır.
 
 <h2 align="center"><a id="how"></a>Nasıl çalışıyor?</h2>
 
@@ -195,14 +213,14 @@ GOS'un kendi sunucusu yoktur. Normal modda herkese açık buluşma sunucuları y
 <h2 align="center"><a id="android"></a>Telefonunda</h2>
 
 <p align="center">
-Aynı uygulama, aynı odalar, <b>Android 9 ve üstünde</b>. Ekran kapalıyken konuşmayı sürdür, kilit ekranından cevapla, arkadaşlarının paylaştığını izle ve kendi ekranını paylaş.
+Aynı uygulama, aynı odalar, <b>Android 9 ve üstünde</b>. Görüntülü konuş, ekran kapalıyken konuşmayı sürdür, kilit ekranından cevapla, arkadaşlarının paylaştığını izle ve kendi ekranını paylaş.
 </p>
 
 <p align="center">
 <img src="docs/img/tr/android.webp" width="100%" alt="Görüşmeyi, ses efektlerini, kişileri, Ghost modunu ve giriş ekranını gösteren beş telefon">
 </p>
 
-- **Neredeyse her şey var:** odalar, ekipler, doğrudan aramalar, sohbet, dosyalar, Ghost modu, ses efektleri ve Beatrice 2 sesleri. Yalnızca RVC sesleri için bilgisayar gerekir.
+- **Neredeyse her şey var:** odalar, ekipler, doğrudan ve görüntülü aramalar, sohbet, dosyalar, Ghost modu, ses efektleri ve Beatrice 2 sesleri. Yalnızca RVC sesleri için bilgisayar gerekir.
 - **Ekranı kaydet ya da ekran görüntüsü al,** görüşme sürerken doğrudan sohbete gönder.
 - **Hep ulaşılabilirsin:** GOS arka planda sessizce bekler, arada telefonun uyumasına izin verir.
 
@@ -271,6 +289,13 @@ Evet. Reklam, abonelik ve ücretli ek özellik yok. GOS, MIT lisanslı açık ka
 </details>
 
 <details>
+<summary><b>Buluşma Noktası ile Oda Kur arasındaki fark ne?</b></summary>
+
+Buluşma Noktası'nda kimse yönetici değildir: aynı adı ve parolayı yazan herkes girebilir, içinde biri olduğu sürece sürer. Oda Kur'da odayı bir kişi açar. Diğerlerini susturabilir, çıkarabilir ve odayı kilitleyebilir; o çıkınca oda kapanır. Ayrıntılar [kılavuzda](docs/guide.tr.md#rooms).
+
+</details>
+
+<details>
 <summary><b>Sunucu yoksa birbirimizi nasıl buluyoruz?</b></summary>
 
 Normal modda herkese açık buluşma sunucuları (MQTT) üzerinden. Cihazlarınız orada birbirine adreslerini içeren şifreli bir not bırakır, sonra doğrudan bağlanır. Ghost modunda oda, Tor ağında gizli bir adrestir; oda adı ve paroladan hesaplanır.
@@ -280,7 +305,7 @@ Normal modda herkese açık buluşma sunucuları (MQTT) üzerinden. Cihazların�
 <details>
 <summary><b>Biri bizi dinleyebilir mi?</b></summary>
 
-Ses, yazışma, dosyalar ve ekran uçtan uca şifrelidir. Ancak oda parolasını bilen herkes odaya girebilir; iyi bir parola seç ya da zar düğmesiyle GOS'a ürettir. Araya kimsenin girmediğinden emin olmak için güvenlik kodunu karşılaştırın.
+Ses, görüntü, yazışma, dosyalar ve ekran uçtan uca şifrelidir. Ancak parolayı bilen herkes girebilir; iyi bir parola seç ya da zar düğmesiyle GOS'a ürettir. Araya kimsenin girmediğinden emin olmak için güvenlik kodunu karşılaştırın.
 
 </details>
 

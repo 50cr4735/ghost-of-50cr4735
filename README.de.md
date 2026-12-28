@@ -16,7 +16,7 @@
 <h1 align="center">Reden. Schreiben. Teilen.<br>Es bleibt unter euch.</h1>
 
 <p align="center">
-<b>GOS</b> (Ghost of 50cr4735) ist eine kostenlose, quelloffene App für Sprachanrufe, Chat und Bildschirmfreigabe.<br>Gespräche, Dateien und Bildschirme gehen Ende-zu-Ende-verschlüsselt direkt von Gerät zu Gerät.<br><b>Kein Konto. Keine Werbung. Keine eigenen Server.</b>
+<b>GOS</b> (Ghost of 50cr4735) ist eine kostenlose, quelloffene App für Sprach- und Videoanrufe, Chat und Bildschirmfreigabe.<br>Gespräche, Dateien und Bildschirme gehen Ende-zu-Ende-verschlüsselt direkt von Gerät zu Gerät.<br><b>Kein Konto. Keine Werbung. Keine eigenen Server.</b>
 </p>
 
 <p align="center">
@@ -41,6 +41,7 @@
 <p align="center">
 <a href="#rooms">Räume</a> ·
 <a href="#calls">Anrufe</a> ·
+<a href="#video">Videoanrufe</a> ·
 <a href="#screen">Bildschirmfreigabe</a> ·
 <a href="#chat">Chat</a> ·
 <a href="#voices">Stimmen</a> ·
@@ -65,23 +66,24 @@
 <h2 align="center"><a id="start"></a>In einer Minute startklar</h2>
 
 <p align="center">
-Keine Anmeldung, keine Telefonnummer, keine E-Mail-Adresse. Öffne GOS, gib einen Namen ein und wähle einen Modus. Dann trittst du dem Raum bei, dessen Namen und Passwort du mit deinen Freunden ausgemacht hast.
+Keine Anmeldung, keine Telefonnummer, keine E-Mail-Adresse. Öffne GOS, gib einen Namen ein und wähle einen Modus. Dann triffst du deine Freunde unter dem Namen und Passwort, die ihr ausgemacht habt.
 </p>
 
 <p align="center">
-<img src="docs/img/de/steps.webp" width="100%" alt="Drei Schritte: Namen eingeben, Modus wählen, Raum beitreten">
+<img src="docs/img/de/steps.webp" width="100%" alt="Drei Schritte: Namen eingeben, Modus wählen, Freunde treffen">
 </p>
 
-<h2 align="center"><a id="rooms"></a>Räume und Teams</h2>
+<h2 align="center"><a id="rooms"></a>Treffpunkte, Räume und Teams</h2>
 
 <p align="center">
-Sprecht in einem Raum mit <b>bis zu 8 Personen</b>: Wer denselben Raumnamen und dasselbe Passwort eingibt, ist im selben Gespräch. Oder gründe ein <b>Team</b>. Den Einladungscode teilst du nur einmal; danach siehst du, wer online ist, und ihr ruft euch mit einem Klick an.
+Trefft euch mit <b>bis zu 8 Personen</b> unter einem Namen und einem Passwort. An einem <b>Treffpunkt</b> sind alle gleichberechtigt, einen Raum, den du mit <b>Raum erstellen</b> öffnest, leitest du selbst. Oder gründe ein <b>Team</b>: Den Einladungscode teilst du nur einmal; danach siehst du, wer online ist, und ihr ruft euch mit einem Klick an.
 </p>
 
 <p align="center">
-<img src="docs/img/de/rooms.webp" width="100%" alt="Teamliste und Raumanruf nebeneinander, davor ein Teammitglied, das gerade anruft">
+<img src="docs/img/de/rooms.webp" width="100%" alt="Teamliste neben einem Raum, den sein Ersteller leitet, mit den Schaltflächen Für alle stumm und Entfernen; davor ein Teammitglied, das gerade anruft">
 </p>
 
+- **Dein Raum, deine Regeln:** Du kannst jemanden für alle stummschalten, entfernen oder den Raum sperren.
 - **Das ganze Team auf einmal anrufen.** Es klingelt auch, wenn GOS nur im Infobereich läuft.
 - **Jede Person hat ihren eigenen Lautstärkeregler,** und GOS merkt sich die Einstellung.
 - **Kein direkter Weg zwischen zwei von euch?** Ein anderes Mitglied im Raum leitet den Ton automatisch weiter.
@@ -99,6 +101,20 @@ Jeder hat eine <b>GOS-ID</b>, die wie eine Telefonnummer funktioniert. Gib deine
 - **Klingelt wie ein Telefon.** Am Computer erscheint ein kleines Fenster in der Ecke und lässt die Tastatur deinem Spiel. Auf Android siehst du den Anruf sogar auf dem Sperrbildschirm.
 - **Nachrichten warten auf dich.** Sie kommen an, sobald ihr beide GOS geöffnet habt.
 - **„Nicht stören“** hält alles still und listet verpasste Anrufe auf.
+
+<h2 align="center"><a id="video"></a>Videoanrufe</h2>
+
+<p align="center">
+Schalte deine Kamera ein, und deine Freunde sehen dich: im direkten Anruf, im Raum oder im Team, auch mitten im Gespräch. Das Bild geht wie deine Stimme direkt und Ende-zu-Ende-verschlüsselt zu ihnen.
+</p>
+
+<p align="center">
+<img src="docs/img/de/video.webp" width="100%" alt="Fenster eines Videoanrufs mit vier Personen, daneben ein Videoanruf zu zweit auf dem Handy">
+</p>
+
+- **Mit oder ohne Kamera antworten:** Kommt ein Videoanruf, hast du die Wahl. Deine Kamera geht nie an, ohne dass du es willst.
+- **Bis zu 720p mit 30 FPS.** Wird die Leitung eng oder kommen mehr Leute dazu, wird das Bild von selbst kleiner, bevor das Gespräch leidet.
+- **Am Computer und auf dem Handy:** Wechsle mit einem Tipp zwischen Front- und Rückkamera oder geh ins Vollbild.
 
 <h2 align="center"><a id="screen"></a>Bildschirmfreigabe</h2>
 
@@ -124,6 +140,7 @@ Schreib, füge Bilder ein und verschicke Dateien mit <b>bis zu 8 GB</b>. Sie geh
 <img src="docs/img/de/chat.webp" width="100%" alt="Der Chat am Computer und auf dem Handy, mit einem Bild und einem Video, das gerade geladen wird">
 </p>
 
+- **Versteckte Angaben bleiben bei dir.** Wenn du möchtest, entfernt GOS Ort, Gerät und Datum aus einer Datei, bevor sie verschickt wird. Im Ghost-Modus ist das von Anfang an eingeschaltet.
 - **Bilder erscheinen gleich im Chat.** Füge sie mit Strg+V ein oder zieh Dateien ins Fenster.
 - **Es kommt genau das an, was gesendet wurde:** Jede Datei wird mit SHA-256 geprüft.
 - **Dein Chatverlauf bleibt auf deinem Gerät,** verschlüsselt. Du bestimmst, was wie lange aufbewahrt wird, oder schaltest ihn ab.
@@ -173,10 +190,11 @@ Für Gespräche, bei denen niemand wissen soll, wer mit wem spricht. Im Ghost-Mo
 | **Wer deine IP-Adresse sieht** | die Leute im Gespräch und die Treffpunkt-Server | **niemand** |
 | **Tonverzögerung (hin und zurück)** | etwa 20–80 ms | etwa 300–700 ms |
 | **Bildschirmfreigabe** | bis 4K mit 120 FPS | 720p mit 30 FPS |
+| **Videoanrufe** | bis 720p mit 30 FPS | bis 360p mit 15 FPS |
 | **Was man von außen erkennt** | dass du mehr oder weniger Daten sendest | denselben gleichmäßigen Datenstrom, ob du sprichst oder nicht |
 | **Chatverlauf** | auf deinem Gerät, wenn du willst | wird nie gespeichert |
 
-Was Ghost nicht kann: Deine Stimme erkennt man trotzdem, und ein Gespräch verbraucht etwa 200 MB pro Stunde. Die [Anleitung](docs/guide.de.md#ghost) nennt alle Grenzen offen.
+Was Ghost nicht kann: Deine Stimme erkennt man trotzdem, dein Gesicht auch, wenn du die Kamera einschaltest. Ein Sprachanruf verbraucht etwa 200 MB pro Stunde. Die [Anleitung](docs/guide.de.md#ghost) nennt alle Grenzen offen.
 
 <h2 align="center"><a id="how"></a>So funktioniert es</h2>
 
@@ -195,14 +213,14 @@ GOS hat keine eigenen Server. Im Normal-Modus helfen öffentliche Treffpunkt-Ser
 <h2 align="center"><a id="android"></a>Auf dem Handy</h2>
 
 <p align="center">
-Dieselbe App, dieselben Räume, ab <b>Android 9</b>. Sprich bei ausgeschaltetem Bildschirm weiter, nimm Anrufe auf dem Sperrbildschirm an, sieh dir an, was deine Freunde teilen, und teile deinen eigenen Bildschirm.
+Dieselbe App, dieselben Räume, ab <b>Android 9</b>. Führe Videoanrufe, sprich bei ausgeschaltetem Bildschirm weiter, nimm Anrufe auf dem Sperrbildschirm an, sieh dir an, was deine Freunde teilen, und teile deinen eigenen Bildschirm.
 </p>
 
 <p align="center">
 <img src="docs/img/de/android.webp" width="100%" alt="Fünf Handys mit Anruf, Stimmeffekten, Kontakten, Ghost-Modus und Startbildschirm">
 </p>
 
-- **Fast alles ist dabei:** Räume, Teams, direkte Anrufe, Chat, Dateien, Ghost-Modus, Stimmeffekte und Beatrice-2-Stimmen. Nur RVC-Stimmen brauchen einen Computer.
+- **Fast alles ist dabei:** Räume, Teams, direkte Anrufe, Videoanrufe, Chat, Dateien, Ghost-Modus, Stimmeffekte und Beatrice-2-Stimmen. Nur RVC-Stimmen brauchen einen Computer.
 - **Bildschirm aufnehmen oder Screenshot machen,** mitten im Gespräch, und direkt in den Chat schicken.
 - **Immer erreichbar:** GOS wartet still im Hintergrund und lässt das Handy zwischendurch schlafen.
 
@@ -271,6 +289,13 @@ Ja. Es gibt keine Werbung, kein Abo und keine kostenpflichtigen Extras. GOS ist 
 </details>
 
 <details>
+<summary><b>Was ist der Unterschied zwischen Treffpunkt und Raum erstellen?</b></summary>
+
+An einem Treffpunkt hat niemand das Sagen: Wer denselben Namen und dasselbe Passwort eingibt, kommt hinein, und er besteht, solange jemand da ist. Einen erstellten Raum öffnet eine Person. Sie kann andere stummschalten, entfernen und den Raum sperren. Geht sie, schließt sich der Raum. Mehr dazu in der [Anleitung](docs/guide.de.md#rooms).
+
+</details>
+
+<details>
 <summary><b>Wie finden wir uns ohne Server?</b></summary>
 
 Im Normal-Modus über öffentliche Treffpunkt-Server (MQTT). Eure Geräte hinterlassen dort verschlüsselt ihre Adressen und verbinden sich dann direkt. Im Ghost-Modus ist der Raum eine versteckte Adresse im Tor-Netzwerk, die aus Raumname und Passwort berechnet wird.
@@ -280,7 +305,7 @@ Im Normal-Modus über öffentliche Treffpunkt-Server (MQTT). Eure Geräte hinter
 <details>
 <summary><b>Kann jemand mithören?</b></summary>
 
-Ton, Chat, Dateien und Bildschirm sind Ende-zu-Ende-verschlüsselt. Wer das Raumpasswort kennt, kann allerdings beitreten; wähle also ein gutes oder lass GOS mit dem Würfel eines erzeugen. Wollt ihr sicher sein, dass niemand dazwischensitzt, vergleicht den Sicherheitscode.
+Ton, Video, Chat, Dateien und Bildschirm sind Ende-zu-Ende-verschlüsselt. Wer das Passwort kennt, kann allerdings beitreten; wähle also ein gutes oder lass GOS mit dem Würfel eines erzeugen. Wollt ihr sicher sein, dass niemand dazwischensitzt, vergleicht den Sicherheitscode.
 
 </details>
 

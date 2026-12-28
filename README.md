@@ -16,7 +16,7 @@
 <h1 align="center">Talk. Chat. Share.<br>It stays between you.</h1>
 
 <p align="center">
-<b>GOS</b> (Ghost of 50cr4735) is a free, open-source app for voice calls, chat and screen sharing.<br>Calls, files and screens travel straight from device to device, end-to-end encrypted.<br><b>No account. No ads. No servers of our own.</b>
+<b>GOS</b> (Ghost of 50cr4735) is a free, open-source app for voice and video calls, chat and screen sharing.<br>Calls, files and screens travel straight from device to device, end-to-end encrypted.<br><b>No account. No ads. No servers of our own.</b>
 </p>
 
 <p align="center">
@@ -41,6 +41,7 @@
 <p align="center">
 <a href="#rooms">Rooms</a> ·
 <a href="#calls">Calls</a> ·
+<a href="#video">Video calls</a> ·
 <a href="#screen">Screen sharing</a> ·
 <a href="#chat">Chat</a> ·
 <a href="#voices">Voices</a> ·
@@ -65,23 +66,24 @@
 <h2 align="center"><a id="start"></a>Ready in a minute</h2>
 
 <p align="center">
-No sign-up, no phone number, no e-mail address. Open GOS, type a name and pick a mode. Then join a room with the name and password you agreed on with your friends.
+No sign-up, no phone number, no e-mail address. Open GOS, type a name and pick a mode. Then meet your friends under the name and password you agreed on.
 </p>
 
 <p align="center">
-<img src="docs/img/en/steps.webp" width="100%" alt="Three steps: type your name, choose a mode, join a room">
+<img src="docs/img/en/steps.webp" width="100%" alt="Three steps: type your name, choose a mode, meet your friends">
 </p>
 
-<h2 align="center"><a id="rooms"></a>Rooms and teams</h2>
+<h2 align="center"><a id="rooms"></a>Meeting points, rooms and teams</h2>
 
 <p align="center">
-Talk in a room with <b>up to 8 people</b>: everyone who enters the same room name and password is in the same call. Or start a <b>team</b>. You share the invite code once, and from then on you see who is online and ring each other with one click.
+Get together with <b>up to 8 people</b> under a name and a password. At a <b>Meeting Point</b> everyone is equal, while a room you open with <b>Create Room</b> is yours to run. Or start a <b>team</b>: you share the invite code once, and from then on you see who is online and ring each other with one click.
 </p>
 
 <p align="center">
-<img src="docs/img/en/rooms.webp" width="100%" alt="The team list and a room call side by side, with a teammate ringing in front">
+<img src="docs/img/en/rooms.webp" width="100%" alt="The team list next to a room run by its creator, with the buttons Mute for everyone and Remove, and a teammate ringing in front">
 </p>
 
+- **Your room, your rules:** mute someone for everyone, remove them or lock the room.
 - **Ring the whole team at once.** It rings even while GOS is only sitting in the notification area.
 - **Everyone gets their own volume slider,** and GOS remembers where you left it.
 - **No direct path between two of you?** Another member of the room passes the sound on automatically.
@@ -99,6 +101,20 @@ Everyone has a <b>GOS ID</b> that works like a phone number. Give it to people y
 - **Rings like a phone.** On the computer a small window appears in the corner and leaves the keyboard to your game. On Android the call comes up even on the lock screen.
 - **Messages wait for you.** They arrive as soon as both of you have GOS open.
 - **Do not disturb** keeps things quiet and lists the calls you missed.
+
+<h2 align="center"><a id="video"></a>Video calls</h2>
+
+<p align="center">
+Turn on your camera and let your friends see you: in a direct call, a room or a team, even in the middle of a conversation. Like your voice, the picture goes straight to them, end-to-end encrypted.
+</p>
+
+<p align="center">
+<img src="docs/img/en/video.webp" width="100%" alt="A video call window with four people, next to a one-to-one video call on the phone">
+</p>
+
+- **Answer with or without camera:** when a video call comes in, the choice is yours. Your camera never turns on unless you want it to.
+- **Up to 720p at 30 FPS.** When the line gets tight or more people join, the picture shrinks by itself before the conversation suffers.
+- **On the computer and on the phone:** switch between front and back camera with one tap, or go full screen.
 
 <h2 align="center"><a id="screen"></a>Screen sharing</h2>
 
@@ -124,6 +140,7 @@ Write, drop in pictures and send files of <b>up to 8 GB</b>. They go directly to
 <img src="docs/img/en/chat.webp" width="100%" alt="The chat on the computer and on the phone, with a picture and a video file being downloaded">
 </p>
 
+- **Hidden details stay with you.** If you like, GOS takes the location, device and date out of a file before it is sent. In Ghost mode this is on from the start.
 - **Pictures show up right in the chat.** Paste them with Ctrl+V or drag files into the window.
 - **What arrives is exactly what was sent:** every file is checked with SHA-256.
 - **Your chat history stays on your own device,** encrypted. You decide what is kept and for how long, or switch it off.
@@ -173,10 +190,11 @@ For when nobody should know who is talking to whom. In Ghost mode <b>everything 
 | **Who sees your IP address** | the people in the call and the meeting servers | **nobody** |
 | **Sound delay (round trip)** | about 20–80 ms | about 300–700 ms |
 | **Screen sharing** | up to 4K at 120 FPS | 720p at 30 FPS |
+| **Video calls** | up to 720p at 30 FPS | up to 360p at 15 FPS |
 | **What can be seen from outside** | that you are sending more or less data | the same steady stream, whether you talk or not |
 | **Chat history** | on your device, if you want it | never saved |
 
-What Ghost can't do: people still recognise your voice, and a call uses about 200 MB per hour. The [guide](docs/guide.md#ghost) lists all the limits openly.
+What Ghost can't do: people still recognise your voice, and your face if you turn on the camera. A voice call uses about 200 MB per hour. The [guide](docs/guide.md#ghost) lists all the limits openly.
 
 <h2 align="center"><a id="how"></a>How it works</h2>
 
@@ -195,14 +213,14 @@ GOS has no servers of its own. In Normal mode, public meeting servers only help 
 <h2 align="center"><a id="android"></a>On your phone</h2>
 
 <p align="center">
-The same app and the same rooms on <b>Android 9 or newer</b>. Keep talking with the screen off, answer from the lock screen, watch what your friends share and share your own screen.
+The same app and the same rooms on <b>Android 9 or newer</b>. Make video calls, keep talking with the screen off, answer from the lock screen, watch what your friends share and share your own screen.
 </p>
 
 <p align="center">
 <img src="docs/img/en/android.webp" width="100%" alt="Five phones showing a call, the voice effects, the contacts, Ghost mode and the start screen">
 </p>
 
-- **Almost everything is there:** rooms, teams, direct calls, chat, files, Ghost mode, voice effects and Beatrice 2 voices. Only RVC voices need a computer.
+- **Almost everything is there:** rooms, teams, direct calls, video calls, chat, files, Ghost mode, voice effects and Beatrice 2 voices. Only RVC voices need a computer.
 - **Record the screen or take a screenshot** during a call and send it straight to the chat.
 - **Always reachable:** GOS waits quietly in the background and lets the phone sleep in between.
 
@@ -271,6 +289,13 @@ Yes. There are no ads, no subscription and no paid extras. GOS is open source un
 </details>
 
 <details>
+<summary><b>What is the difference between Meeting Point and Create Room?</b></summary>
+
+At a meeting point nobody is in charge: everyone who enters the same name and password can come in, and it lasts as long as anyone is there. A created room is opened by one person, who can mute the others, remove them and lock the room. When that person leaves, the room closes. The [guide](docs/guide.md#rooms) has the details.
+
+</details>
+
+<details>
 <summary><b>If there are no servers, how do we find each other?</b></summary>
 
 In Normal mode through public meeting servers (MQTT). Your devices leave each other an encrypted note there with their addresses, then connect directly. In Ghost mode the room is a hidden address in the Tor network, worked out from the room name and password.
@@ -280,7 +305,7 @@ In Normal mode through public meeting servers (MQTT). Your devices leave each ot
 <details>
 <summary><b>Can anyone listen in?</b></summary>
 
-Sound, chat, files and screens are end-to-end encrypted. Anyone who knows the room password can join, though, so choose a good one or let GOS make one with the dice button. To be sure that nobody is sitting between you, compare the safety code.
+Sound, video, chat, files and screens are end-to-end encrypted. Anyone who knows the password can join, though, so choose a good one or let GOS make one with the dice button. To be sure that nobody is sitting between you, compare the safety code.
 
 </details>
 

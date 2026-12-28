@@ -31,6 +31,7 @@ Was in GOS steckt, wie es Gespräche privat hält und wie du es selbst baust.<br
 <a href="#rooms">Räume und Anrufe</a> &nbsp;·&nbsp;
 <a href="#chat">Chat</a> &nbsp;·&nbsp;
 <a href="#screen">Bildschirmfreigabe</a> &nbsp;·&nbsp;
+<a href="#video">Videoanrufe</a> &nbsp;·&nbsp;
 <a href="#voices">Stimmeffekte</a> &nbsp;·&nbsp;
 <a href="#data">Datendatei</a> &nbsp;·&nbsp;
 <a href="#resources">Ressourcen</a> &nbsp;·&nbsp;
@@ -57,10 +58,12 @@ GOS ist in Rust geschrieben. Die App (Tauri 2, Oberfläche in schlichtem HTML, C
 | **Eigene PLC** (Tonhöhenwiederholung) | Bei aufeinanderfolgenden Verlusten wird die letzte Grundperiode wiederholt und sanft ausgeblendet, danach weich in echtes Audio übergeblendet. Kein Klicken oder Knacken |
 | **Taktdrift-Korrektur** | Die Latenz wächst nicht mit der Zeit, wenn zwei Soundkarten mit leicht unterschiedlichem Takt laufen |
 | **Stimmverzerrer** (14 Effekte) | Frau, Roboter, Cyborg, Dämon, Funkgerät, Höhle… Sofort umschaltbar während des Anrufs; die Gegenseite hört die veränderte Stimme |
-| **Räume (bis zu 8 Personen)** | Alle, die denselben Raumnamen und dasselbe Passwort eingeben, landen im selben Anruf. Jeder hört jeden direkt; können sich zwei nicht direkt verbinden, wird ihr Audio automatisch über ein anderes Mitglied weitergeleitet |
+| **Treffpunkt und Raum erstellen** (bis zu 8 Personen) | An einem Treffpunkt landen alle, die denselben Namen und dasselbe Passwort eingeben, im selben Anruf. Ein erstellter Raum liegt in der Hand seines Erstellers: Er kann stummschalten, entfernen und sperren. Jeder hört jeden direkt; können sich zwei nicht direkt verbinden, wird ihr Audio automatisch über ein anderes Mitglied weitergeleitet |
 | **Direkte Anrufe** | Jeder hat eine **GOS-ID** (`XXXX-XXXX-XXXX-XXXX`). Gib die ID einer Person ein und ruf sie an wie mit einem Telefon: Bei ihr klingelt es, sie nimmt an oder lehnt ab. Mit *Nicht stören* klingelt nichts, der Anruf erscheint als verpasst. Speichere Personen unter einem beliebigen Namen in deinen **Kontakten** und ruf sie mit einem Klick an oder **schreib** ihnen |
 | **Teams** | Einmal mit einem Einladungscode beitreten, dann sehen, wer online ist, und **einander anrufen** wie bei Discord. Es klingelt auch, wenn die App nur als Symbol im Infobereich läuft |
 | **Chat** | Textnachrichten, Bilder (mit Vorschau im Chat) und Dateien bis 8 GB, von Person zu Person, Ende-zu-Ende-verschlüsselt und mit SHA-256 geprüft |
+| **Datei-Metadaten entfernen** | Löscht Ort, Gerät, Datum und Autor aus Bildern, Videos, Tondateien und Dokumenten, bevor sie verschickt werden, ohne sie neu zu komprimieren |
+| **Videoanrufe** (bis 720p mit 30 FPS) | Das Kamerabild geht direkt und Ende-zu-Ende-verschlüsselt an alle, die zusehen. Es lässt sich in jedem Gespräch einschalten |
 | **Bildschirmfreigabe** (720p mit 30 FPS bis 4K mit 120 FPS) | GPU-Aufnahme + Hardware-Kodierung in der gewählten Komprimierung: H.264 (Standard), HEVC oder AV1 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), Hardware-Dekodierung bei den Zuschauern. Kann Computer-Audio einschließen |
 | **Bildschirmfotos und Bildschirmaufnahme** | Während eines Gesprächs macht F12 ein Bildschirmfoto, F10 startet und beendet eine Bildschirmaufnahme (H.264-MP4 bis 1080p60 mit Computer-Audio; Gesprächsstimmen werden nicht aufgenommen). Ein kleines Fenster unten rechts teilt sie im Chat (sie bleiben im Ordner `Kayıtlar` neben `GOS.exe`, ist er nicht beschreibbar, in Bilder bzw. Videos\Ghost of 50cr4735; im Ghost-Modus werden sie nach dem Gespräch gelöscht) oder löscht sie; ohne Auswahl wird gelöscht. Funktioniert im Hintergrund und in Spielen; die Tasten lassen sich in den Einstellungen ändern |
 | **ChaCha20-Poly1305 + Forward Secrecy** | Das Passwort wird mit Argon2id zu einem Schlüssel. Sprache, Chat, Dateien und Video werden mit anrufbezogenen Schlüsseln verschlüsselt, die regelmäßig erneuert werden. Ein Sicherheitscode zeigt, ob jemand dazwischensitzt |
@@ -94,9 +97,11 @@ In einem verlustfreien Netz liegt die Mund-zu-Ohr-Latenz bei etwa **60–100 ms*
 | Treffpunkt-Server (MQTT), STUN | Genutzt | **Nicht genutzt** |
 | Sprachlatenz (Hin und zurück) | ~20–80 ms | ~300–700 ms |
 | Bildschirmfreigabe | Bis 4K 120 FPS | 720p 30 FPS, ~0,5–1,5 Mbit/s |
+| Videoanrufe | Bis 720p 30 FPS | Bis 360p 15 FPS; vor dem Einschalten der Kamera wird gefragt |
 | Sprachpakete | Variable Größe (beste Qualität) | **Feste Größe** (bis 48 kbit/s) |
 | Deckverkehr (Auffüllen mit konstanter Rate) | — | **Ja**: Sprechen und Stille sind am Verkehr nicht zu unterscheiden |
 | Empfangene Dateien, eingefügte Bilder | Im Ordner „Downloads“ gespeichert | In einem temporären Ordner gehalten und am Ende des Anrufs **gelöscht** |
+| Metadaten in gesendeten Dateien | Werden entfernt, wenn du es einschaltest | Werden entfernt, außer du schaltest es ab |
 
 ## <a id="ghost"></a>Der Ghost-Modus von innen
 
@@ -114,12 +119,23 @@ Aus Raumname + Passwort wird ein Schlüssel abgeleitet (Argon2id), und aus diese
 
 ## <a id="rooms"></a>Räume und Anrufe
 
-### Wie ein Raum funktioniert
+### Wie ein Treffpunkt funktioniert
 
 - **Treffen:** Die Raummitglieder erfahren ihre Adressen über öffentliche MQTT-Server (broker.emqx.io, broker.hivemq.com, test.mosquitto.org; TCP 1883). Alle 5 Sekunden veröffentlicht jede Person ihre Adressen (Internet, lokales Netz) **mit dem Raumschlüssel verschlüsselt**. Auch der Topic-Name ist ein Hash aus Raumname und Passwort. Die Server sehen weder Raumnamen noch Passwort, noch wer wer ist, noch die Adressen; sie sehen nur kleine verschlüsselte Nachrichten hin und her gehen. **Audio läuft nie über diese Server.** Einer von drei funktionierenden Servern reicht.
 - **Audio:** Jeder kodiert seine Stimme einmal und sendet sie direkt per UDP an alle im Raum (UDP-Hole-Punching, wie bei Einzelgesprächen). ~50–70 kbit/s pro Person bei sauberer Leitung, ~80–110 kbit/s bei Paketverlust; in einem vollen Raum mit 8 Personen beträgt der Upload ~0,5–0,8 Mbit/s. Jede Person hat ihren eigenen Jitter-Puffer und Decoder; die Stimmen werden gemischt und durch einen Limiter geführt.
 - **Weiterleitung:** Können sich zwei Personen nicht direkt verbinden (z. B. beide hinter symmetrischem NAT), leitet ein anderes Mitglied, das mit beiden verbunden ist, ihre Pakete weiter. Die Liste zeigt *„über …“*. Weil die weiterleitende Person ein Raummitglied ist, kann sie das weitergeleitete Audio entschlüsseln (im Raum hört ohnehin jeder jeden); Außenstehende (Server, Router) nicht. Dasselbe geschieht, wenn der direkte Weg nur in eine Richtung funktioniert. Kommt eine Stimme trotzdem gestört an, geht eine zweite Kopie über ein anderes Mitglied, bis es wieder sauber ist (nicht in Ghost-Räumen).
 - **Verlassen:** *Beenden* teilt allen „Ich bin weg“ mit und entfernt die Ankündigung. Stürzt die App ab, entfernen die anderen diese Person nach ~20 s aus der Liste.
+
+### Wie ein erstellter Raum funktioniert
+
+**Raum erstellen** bringt die Leute auf demselben Weg zusammen, aber ein signierter **Raumzustand** bestimmt, wer dazugehört. Darin stehen die Mitglieder, wer stummgeschaltet oder entfernt wurde und ob der Raum gesperrt ist. Das Gerät des Erstellers signiert ihn mit einem Ed25519-Schlüssel, den es nur für diesen Raum erzeugt, und verschickt ihn alle 2 Sekunden und nach jeder Änderung. Die anderen bleiben beim ersten Erstellerschlüssel, den sie sehen, und ein Zähler, der nur wächst, verhindert, dass jemand einen alten Zustand wieder einspielt.
+
+- **Die Tür:** Geräte nehmen nur Pakete von Leuten an, die auf der signierten Liste stehen. Wer das Passwort kennt, aber nicht eingelassen wurde, hört nichts und wird nicht gehört. Jedes Mitglied steht dort mit seinem temporären Schlüssel für dieses Gespräch, deshalb kommt eine entfernte Person nicht unter fremder ID wieder herein.
+- **Das Stummschalten** hängt nicht vom guten Willen der Person ab. Alle anderen lassen diese Stimme aus der Mischung, und ihr eigenes GOS sendet stattdessen Stille.
+- **Fällt der Ersteller aus,** läuft das Gespräch bis zu 45 Sekunden weiter. Danach gilt der Raum als geschlossen, und alle warten vor der Tür, bis er wieder erstellt wird.
+- **Im Ghost-Modus** laufen ohnehin alle Pakete über das Gerät des Erstellers, deshalb schließt es die Verbindung einer entfernten Person. Den Schlüssel bekommen alle über Tor direkt von ihm.
+- **Die Grenze:** Solange der Raum nicht gesperrt ist, kann eine entfernte Person als jemand Neues zurückkommen, denn sie kennt das Passwort. Sperre den Raum oder trefft euch unter einem anderen Passwort, wenn sie draußen bleiben soll.
+- Details: `src/yonet.rs`.
 
 ### Teams
 
@@ -136,6 +152,15 @@ Zwei Personen können sich auch über einen Code verbinden, der eine IP-Adresse 
 ## <a id="chat"></a>Chat und Dateien
 
 Nachrichten reisen über denselben verschlüsselten UDP-Weg wie das Audio. Jede Nachricht wird bestätigt; ohne Bestätigung wird sie alle 600 ms erneut gesendet (bis zu 30 s), und Duplikate werden herausgefiltert. Bei Dateien **zieht der Empfänger**: Teile (1150 Byte) werden innerhalb eines Fensters angefordert, verlorene Teile erneut angefordert. Das Fenster wächst und schrumpft wie bei TCP und bremst, sobald die Latenz zu steigen beginnt (ähnlich LEDBAT), damit Gespräche auch beim Laden einer großen Datei nicht stocken. In einem Testnetz mit 10 % Verlust kommt eine 3-MB-Datei in ~3 Sekunden an. Der Sender liest die Datei von der Festplatte und lädt sie nicht in den Arbeitsspeicher.
+
+### Datei-Metadaten entfernen
+
+`src/temiz/` weiß, wie jeder Dateityp aufgebaut ist. Es komprimiert nichts neu und schreibt auch keine temporäre Kopie. Es merkt sich nur, welche Teile der Datei bleiben und was an die Stelle der übrigen kommt, und der Chat liest die Datei beim Senden nach diesen Notizen.
+
+- **Bilder:** Nur was zum Zeichnen nötig ist, bleibt. EXIF, XMP, Kommentare, das Vorschaubild, das Video hinter einem bewegten Foto und alles nach dem Ende des Bildes verschwinden. Ausrichtung und Farbprofil bleiben, weil das Foto sonst anders aussähe; Gerätenamen und Datumsangaben im Profil werden gelöscht.
+- **Video und Ton:** Tags, Titelbilder, das schreibende Programm, Erstellungszeiten und die Spuren für Ort und Bewegung werden geleert. Bild und Ton bleiben unberührt, also auch das, was der Kodierer selbst in den Videostrom geschrieben hat.
+- **Dokumente:** Autor, Programm und Datumsangaben verschwinden, in Office- und OpenDocument-Dateien auch die Namen an Kommentaren und Änderungen und die Ordnernamen von deinem Computer. Fotos, Videos, Tabellen und andere Dateien im Dokument werden ebenfalls bereinigt. Was im Dokument steht, bleibt, auch die Kommentare selbst.
+- **Im Zweifel fragt GOS:** Ist der Typ unbekannt oder die Datei anders aufgebaut als erwartet, gilt sie nicht als bereinigt. Dasselbe gilt für Dokumente, die signiert oder verschlüsselt sind oder Makros enthalten.
 
 ## <a id="screen"></a>Bildschirmfreigabe
 
@@ -161,6 +186,21 @@ Unter Linux liefert X11 oder PipeWire das Bild, GStreamer kodiert und dekodiert 
 - **Die Verzögerung** liegt in einem guten Netz bei etwa 100–200 ms.
 
 Gemessen auf einem Laptop mit Intel Iris Xe: 1920×1080 mit 120 FPS kommt vollständig an (355 von 355 Frames), und ein Stream startet in etwa 0,6 s. Dieselbe Karte nimmt auch 2560×1440 und 3840×2160 mit 120 FPS an.
+
+## <a id="video"></a>Videoanrufe
+
+Die Kamera hat neben der Bildschirmfreigabe einen eigenen Kanal und wird genauso verschickt: in kleinen Teilen in gleichmäßigen Abständen, mit Verlustmeldungen und erneutem Anfordern, und immer erst nach der Stimme.
+
+1. **Aufnehmen:** Media Foundation unter Windows, V4L2 über GStreamer unter Linux und Camera2 auf Android, mit 30 FPS, in Ghost-Räumen mit 15.
+2. **Kodieren:** immer H.264, weil jedes Gerät es dekodieren kann. Die Grafikkarte oder der Videochip des Handys übernimmt die Arbeit, und wenn es keinen passenden gibt, der Prozessor.
+3. **Anpassen:** Jeder Zuschauer bekommt eine eigene Kopie, deshalb hängt die Grenze pro Kopie von ihrer Zahl ab: 1,8 Mbps bei einer Person, 1 Mbps bei 2 oder 3, 600 kbps bei 4 oder 5 und 400 kbps bei mehr. In Ghost-Räumen sind es 400 kbps bei einer Person und 250 bei mehr. Die Bildgröße richtet sich nach der Rate: 720p ab 900 kbps, 480p ab 420, 360p ab 200 und darunter 240p.
+4. **Anzeigen:** Das Videofenster dekodiert alle Bilder mit WebCodecs. Unter Linux dekodiert GStreamer, und GOS zeichnet sie selbst.
+
+- **Das Bild bekommt nur, wer hinsieht:** Es geht nur an Leute, deren Videofenster offen ist. Braucht es niemand, wird es nicht einmal kodiert.
+- **In der Klingelnachricht** eines direkten Anrufs steht, dass es ein Videoanruf ist. Ältere Versionen übergehen das und klingeln wie immer.
+- **Schließt du das Fenster, geht deine Kamera aus.** Auf Android stoppt sie auch, solange GOS nicht auf dem Bildschirm ist, weil das System sie Apps im Hintergrund nicht überlässt.
+
+Gemessen zwischen zwei Kopien auf einem Computer mit einem Testbild: Das Fenster öffnet sich in etwa 0,4 s, das erste Bild kommt etwa 1,5 s nach *Ansehen*, und beide Richtungen laufen mit 30 FPS.
 
 ## <a id="voices"></a>Stimmeffekte
 
@@ -284,7 +324,7 @@ Der Schlüssel liegt in `%USERPROFILE%\.ghost50-imza`. Sichere ihn und halte ihn
 `mokoko-cli.exe` führt Anrufe ohne Fenster. Meldungen und Optionsnamen sind auf Türkisch.
 
 ```powershell
-# Einem Raum beitreten (bis zu 8 Personen)
+# Zu einem Treffpunkt gehen (bis zu 8 Personen)
 mokoko-cli.exe --oda valheim-gruppe --sifre "passwort" --ad Mia
 
 # Eine Person über ihren Code anrufen, ohne Server
@@ -351,7 +391,7 @@ Mikro ─► Ringpuffer ─► auf 48 kHz umtasten ─► Echounterdrückung ─
 Lautsprecher ◄─ Ringpuffer ◄─ auf Geräterate umtasten ◄─ mischen ◄─ pro Person: Opus dekodieren / PLC ◄─ Jitter ◄─ [entschlüsseln] ◄─────────────┘
 ```
 
-Jedes Paket ist verschlüsselt und sieht innen so aus: `[Typ:1][Absender-ID:8][…]`. Die Typen: 1 Audio, 2 Ping (mit Name und erreichbaren Personen), 3 Pong, 4 und 5 weitergeleitete Pakete, 6 verlassen; 7 Nachricht, 8 Bestätigung, 9 bis 11 Dateien; 21 bis 26 Bildschirmfreigabe; 27 Zweitkopie des Tons ein oder aus; 28 Bilder der Personen. Ältere Versionen ignorieren Typen, die sie nicht kennen.
+Jedes Paket ist verschlüsselt und sieht innen so aus: `[Typ:1][Absender-ID:8][…]`. Die Typen: 1 Audio, 2 Ping (mit Name und erreichbaren Personen), 3 Pong, 4 und 5 weitergeleitete Pakete, 6 verlassen; 7 Nachricht, 8 Bestätigung, 9 bis 11 Dateien; 21 bis 26 Bildschirmfreigabe; 27 Zweitkopie des Tons ein oder aus; 28 Bilder der Personen; 29 Zustand eines erstellten Raums; 30 bis 34 Kamera. Ältere Versionen ignorieren Typen, die sie nicht kennen.
 
 Die Audio-Callbacks arbeiten mit sperrfreien Ringpuffern. So stockt der Ton nicht, selbst wenn Netz oder Encoder langsamer werden.
 
@@ -361,8 +401,10 @@ Die Audio-Callbacks arbeiten mit sperrfreien Ringpuffern. So stockt der Ton nich
 |---|---|
 | `engine.rs` | das Herz eines Gesprächs: wer da ist, Senden an alle, Weiterleiten, Mischen, Statistik |
 | `room.rs`, `signal.rs` | Räume und wie man sich findet, mit einem kleinen MQTT-Client, der drei Server gleichzeitig nutzt |
+| `yonet.rs` | erstellte Räume: signierter Zustand, Tür, Stummschalten, Entfernen und Sperren |
 | `ekip.rs`, `hat.rs` | Teams und direkte Anrufe: Einladungscodes, GOS-IDs, verschlüsseltes Klingeln |
 | `chat.rs`, `gecmis.rs` | Nachrichten, Dateiübertragung und der verschlüsselte Chatverlauf |
+| `temiz/` | entfernt die Metadaten aus Bildern, Videos, Tondateien und Dokumenten |
 | `crypto.rs`, `keyring.rs` | vom Passwort zum Schlüssel, Schlüssel für jedes Gespräch, Sicherheitscode |
 | `kasa.rs` | die verschlüsselte Datendatei: Export, Import, Löschen durch Überschreiben |
 | `tor.rs` | Ghost-Modus: Tor (Arti), versteckte Adresse, Verkehr mit konstanter Rate |
@@ -397,17 +439,19 @@ Die Audio-Callbacks arbeiten mit sperrfreien Ringpuffern. So stockt der Ton nich
 | `loopback.rs`, `ses_win.rs` | Computerton ohne GOS selbst |
 | `anlik.rs`, `kayit.rs`, `pencere.rs` | Bildschirmfotos, Aufnahmen, Fenster, die sich freigeben lassen |
 | `linux/` | dasselbe für Linux: GStreamer, X11, Wayland-Portal, PipeWire |
-| `android.rs` | der Bildschirm des Handys |
+| `kamera.rs`, `kamera_win.rs`, `linux/kamera.rs` | die Kamera für Videoanrufe: öffnen, Größe wählen, kodieren |
+| `android.rs` | Bildschirm und Kamera des Handys |
 
 ### Die App: `gui/`
 
 | Datei | Was sie tut |
 |---|---|
-| `ui/` | die Oberfläche; `i18n.js` enthält die Übersetzungen, `izle.*` ist das Zuschauerfenster |
+| `ui/` | die Oberfläche; `i18n.js` enthält die Übersetzungen, `izle.*` ist das Zuschauerfenster, `kamera.*` der Videoanruf |
 | `src/lib.rs` | Fenster, Infobereich und die Befehle für die Oberfläche |
 | `src/veri.rs`, `src/gecmis.rs` | Datendatei und Chatverlauf |
 | `src/ekip.rs`, `src/dm.rs` | Klingelfenster, Kontakte und Nachrichten |
 | `src/yayin.rs`, `src/halka.rs`, `src/sahne.rs` | Bildschirmfreigabe; reicht Frames an das Zuschauerfenster weiter (Windows) oder zeichnet sie (Linux) |
+| `src/kamera.rs`, `src/duvar.rs` | Videoanrufe: deine Kamera und die Bilder aller; unter Linux zeichnet `duvar.rs` sie |
 | `src/anlik.rs`, `src/kisayol_*.rs` | Bildschirmfotos und Aufnahmen mit ihren Tastenkürzeln |
 | `src/guncelle.rs`, `src/imza.rs`, `src/sponsor.rs` | Updates, Signaturprüfung, signierte Sponsorenliste |
 | `src/aises.rs`, `src/destek.rs` | KI-Stimmen und die Zusatzdateien für RVC |
@@ -423,6 +467,7 @@ Die Audio-Callbacks arbeiten mit sperrfreien Ringpuffern. So stockt der Ton nich
 | `CagriActivity.kt`, `Bildirimler.kt` | Bildschirm für eingehende Anrufe und Benachrichtigungen |
 | `Ekran.kt`, `EkranSes.kt`, `Kayit.kt` | Bildschirm und Ton aufnehmen, Aufzeichnung |
 | `Goruntu.kt`, `IzleActivity.kt` | einen geteilten Bildschirm ansehen |
+| `Kamera.kt`, `KameraActivity.kt` | die Handykamera und der Bildschirm für Videoanrufe |
 | `Ses.kt` | wo der Ton herauskommt: Lautsprecher, Hörmuschel, Headset |
 | `derle.sh` | baut die APK |
 
@@ -433,6 +478,8 @@ Die Audio-Callbacks arbeiten mit sperrfreien Ringpuffern. So stockt der Ton nich
 | `fon_muzigi.py` | komponiert die Hintergrundmusik |
 | `gurultu_modeli.py` | wandelt das Modell der Rauschunterdrückung in das GOS-eigene Format um (`src/dfn3ll.bin`) |
 | `rvc*.py`, `rmvpenet.py` | bereiten die Netze für RVC vor |
+
+`yamalar/rdrand` ersetzt eine kleine Bibliothek, die Arti verwendet. Das Original ließ GOS auf Handys mit altem Linux-Kernel abstürzen, wenn jemand einen Ghost-Raum erstellte.
 
 ## <a id="sponsors"></a>Die Sponsorenliste
 

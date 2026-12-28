@@ -13,7 +13,7 @@
 <h1 align="center">Anleitung</h1>
 
 <p align="center">
-Alle Funktionen Schritt für Schritt, mit Bildern.<br>Keine Zeit? Öffne GOS, gib deinen Namen ein, wähle <b>Normal</b>, trage den Raumnamen und das Passwort ein, die ihr ausgemacht habt, und klicke auf <b>Raum beitreten</b>.
+Alle Funktionen Schritt für Schritt, mit Bildern.<br>Keine Zeit? Öffne GOS, gib deinen Namen ein, wähle <b>Normal</b>, trage den Namen und das Passwort ein, die ihr ausgemacht habt, und klicke auf <b>Zum Treffpunkt</b>.
 </p>
 
 <p align="center">
@@ -27,9 +27,10 @@ Alle Funktionen Schritt für Schritt, mit Bildern.<br>Keine Zeit? Öffne GOS, gi
 <p align="center">
 <a href="#install">Installation</a> &nbsp;·&nbsp;
 <a href="#first">Der erste Start</a> &nbsp;·&nbsp;
-<a href="#rooms">Räume</a> &nbsp;·&nbsp;
+<a href="#rooms">Treffpunkt und Räume</a> &nbsp;·&nbsp;
 <a href="#teams">Teams</a> &nbsp;·&nbsp;
 <a href="#direct">Direkte Anrufe</a> &nbsp;·&nbsp;
+<a href="#video">Videoanrufe</a> &nbsp;·&nbsp;
 <a href="#chat">Chat</a> &nbsp;·&nbsp;
 <a href="#screen">Bildschirmfreigabe</a> &nbsp;·&nbsp;
 <a href="#voices">Stimmen</a> &nbsp;·&nbsp;
@@ -81,6 +82,7 @@ Einiges ist anders als am Computer:
 - Android fragt jedes Mal nach, wenn du den Handybildschirm teilst. Ab Android 10 kann auch der Ton des Handys mitgehen, manche Musik- und Film-Apps erlauben das aber nicht.
 - *Bildschirm aufnehmen* findest du unter der Schaltfläche zum Teilen. Für ein Bildschirmfoto öffnest du im Gespräch die Benachrichtigungen und tippst in der Anrufbenachrichtigung auf *Bildschirmfoto*.
 - Dateien aus Chats liegen in `Download/Ghost of 50cr4735`. Verschickte Bildschirmfotos und Aufnahmen landen dort im Unterordner `Kayıtlar`.
+- Bei [Videoanrufen](#video) läuft deine Kamera nur, solange GOS auf dem Bildschirm ist. Android fragt nach der Kameraberechtigung, wenn du sie zum ersten Mal brauchst.
 - RVC-Stimmen brauchen einen Computer. Die anderen Stimmen funktionieren auch auf dem Handy.
 - Beim Deinstallieren werden deine Daten gelöscht. [Exportiere sie](#data) vorher.
 
@@ -118,20 +120,42 @@ Das Zahnrad oben links öffnet die **Einstellungen**: Töne und Musik, Updates, 
 
 F12 und F10 funktionieren auch, während ein Spiel im Vordergrund läuft. In den Einstellungen kannst du andere Tasten wählen.
 
-## <a id="rooms"></a>Räume
+## <a id="rooms"></a>Treffpunkt und Räume
 
 <p align="center">
-<img src="img/de/w-room.webp" width="400" alt="Der Reiter Raum mit Raumname, Raumpasswort und der Schaltfläche Raum beitreten">
-<img src="img/de/w-call.webp" width="400" alt="Ein Raumanruf mit fünf Personen, ihren Verzögerungen und Lautstärkereglern und einer Bildschirmfreigabe zum Ansehen">
+<img src="img/de/w-room.webp" width="400" alt="Der Reiter Treffpunkt mit Name, Passwort und der Schaltfläche Zum Treffpunkt">
+<img src="img/de/w-create.webp" width="400" alt="Der Reiter Raum erstellen mit Raumname, Raumpasswort und den Schaltflächen Raum erstellen und Raum beitreten">
 </p>
 
-1. Gib einen **Raumnamen** und ein **Raumpasswort** ein und klicke auf **Raum beitreten**. Wer dieselben beiden eingibt, ist im selben Gespräch, bis zu 8 Personen.
-2. Der Würfel denkt sich einen langen, zufälligen Namen und ein Passwort aus. **Einladungstext kopieren** kopiert beides, fertig zum Verschicken.
-3. In der Liste siehst du, wer verbunden ist und mit welcher Verzögerung. Ein grüner Ring zeigt, wer gerade spricht. Jede Person hat einen Lautstärkeregler, und GOS merkt sich deine Einstellung.
+Es gibt zwei Arten, sich mit Name und Passwort zu treffen, beide für bis zu 8 Personen:
+
+| | Treffpunkt | Raum erstellen |
+|---|---|---|
+| **So beginnt es** | alle geben denselben Namen und dasselbe Passwort ein und klicken auf **Zum Treffpunkt** | eine Person klickt auf **Raum erstellen**, die anderen auf **Raum beitreten** |
+| **So lange besteht er** | solange jemand da ist | solange der Ersteller da ist |
+| **Wer das Sagen hat** | niemand, alle sind gleichberechtigt | der Ersteller kann jemanden für alle stummschalten, entfernen und den Raum sperren |
+| **Ältere Versionen** | machen mit wie bisher; dort heißt er *Raum* | alle brauchen Version 2.7.0 oder neuer |
+
+1. Öffne **Treffpunkt** oder **Raum erstellen** und gib einen Namen und ein Passwort ein. Der Würfel denkt sich beides lang und zufällig aus. **Einladungstext kopieren** kopiert beides, fertig zum Verschicken.
+2. Geh hinein. In der Liste siehst du, wer verbunden ist und mit welcher Verzögerung. Ein grüner Ring zeigt, wer gerade spricht.
+3. Jede Person hat einen Lautstärkeregler. Er ändert nur, was du selbst hörst, und GOS merkt sich deine Einstellung.
+
+<p align="center">
+<img src="img/de/w-call.webp" width="400" alt="Ein Gespräch an einem Treffpunkt mit fünf Personen, ihren Verzögerungen und Lautstärkereglern und einer Bildschirmfreigabe zum Ansehen">
+<img src="img/de/w-powers.webp" width="400" alt="Ein erstellter Raum aus Sicht des Erstellers: unter einer Person die Schaltflächen Für alle stumm und Entfernen, unter der Liste Raum sperren">
+</p>
+
+**Hast du den Raum erstellt,** öffnet der Pfeil neben jeder Person zwei Schaltflächen, eine dritte steht unter der Liste:
+
+- **Für alle stumm:** Niemand hört diese Person mehr, bis du auf **Ton wieder an** klickst. Sie erfährt, dass sie stummgeschaltet wurde.
+- **Entfernen:** Für diese Person endet das Gespräch sofort. Sie kennt das Passwort und könnte zurückkommen, deshalb bietet GOS an, den Raum gleich mit zu sperren.
+- **Raum sperren:** Wer drin ist, bleibt. Neue warten vor der Tür, bis du auf **Raum entsperren** klickst.
+
+Gehst du, schließt sich der Raum für alle. Erstellst du ihn wieder, verbinden sich die anderen von selbst.
 
 Gut zu wissen:
 
-- Wer ein anderes Passwort eingibt, landet in einem anderen Raum, und ihr bemerkt voneinander nichts.
+- Wer ein anderes Passwort eingibt, landet woanders, und ihr bemerkt voneinander nichts. Auch ein Treffpunkt und ein erstellter Raum sind getrennt, selbst bei gleichem Namen und Passwort.
 - Können sich zwei Personen nicht direkt verbinden, leitet jemand anderes im Raum ihren Ton weiter. In der Liste steht dann *über* und der Name dieser Person.
 - Mit Kopfhörern klingt es am saubersten. Nutzt jemand Lautsprecher, entfernt die Echounterdrückung, was GOS darüber abspielt.
 - In den *Audioeinstellungen* änderst du Mikrofon, Kopfhörer, Qualität, Rauschunterdrückung, Echounterdrückung und automatische Verstärkung, auch mitten im Gespräch.
@@ -168,13 +192,37 @@ Ein Team ist eine feste Gruppe von bis zu 8 Personen, die sich ohne Raumnamen un
 Deine **GOS-ID** funktioniert wie eine Telefonnummer, zum Beispiel `GH5T-2K7M-R4PX-9CVB`. Dein Gerät erzeugt sie, wenn du GOS zum ersten Mal öffnest.
 
 1. Öffne im Normal-Modus **Direkt** und kopiere deine ID. Gib sie nur Leuten, denen du vertraust, denn wer sie kennt, kann dich anrufen.
-2. Gib die ID der anderen Person ein und klicke auf **Anrufen**.
+2. Gib die ID der anderen Person ein und klicke auf **Anrufen** oder [**Videoanruf**](#video).
 3. Bei ihr klingelt es, mit deinem Namen und Bild. Lehnt sie ab, siehst du *Hat deinen Anruf abgelehnt*. Nach 30 Sekunden ohne Antwort sieht sie einen verpassten Anruf.
 
 - **Kontakte:** *+ Kontakt hinzufügen* speichert eine ID unter einem Namen deiner Wahl. Diesen Namen siehst du auch, wenn die Person dich anruft.
 - **Nachrichten:** Du kannst jemandem schreiben, ohne anzurufen. Die Nachricht wartet auf deinem Gerät, bis ihr beide GOS geöffnet habt; dann steht dort *✓ zugestellt*. Sie wird nie auf einem Server gespeichert.
 - **Letzte Anrufe** zeigt die letzten 30 Anrufe.
 - **Erreichbar sein:** Bis du deine ID kopierst oder zum ersten Mal jemanden anrufst, verbindet sich GOS für direkte Anrufe gar nicht mit den Treffpunkt-Servern. Danach bleibt es verbunden, damit es klingeln kann. Möchtest du das nicht, schalte in den Einstellungen *Direkte Anrufe empfangen* aus. Andere anrufen kannst du trotzdem.
+
+## <a id="video"></a>Videoanrufe
+
+<p align="center">
+<img src="img/de/w-video.webp" width="780" alt="Das Fenster eines Videoanrufs mit vier Personen, einem grünen Rahmen um die sprechende Person und Schaltflächen für Mikrofon, Kamera, Kamerawechsel, Vollbild und Auflegen">
+</p>
+
+1. **Zum Anrufen** klickst du unter *Direkt* auf **Videoanruf**. Die andere Person sieht, dass es ein Videoanruf ist, und antwortet **Mit Kamera** oder **Ohne Kamera**.
+2. **Mitten in einem Gespräch** (Treffpunkt, Raum, Team oder direkter Anruf) schaltet die Kamerataste neben dem Mikrofon deine Kamera ein. Die anderen bekommen einen Hinweis, und **Ansehen** öffnet die Bilder.
+3. Die Bilder haben ein eigenes Fenster. Auch dort schaltest du Mikrofon und Kamera aus und ein, wechselst die Kamera und gehst mit **F** oder einem Doppelklick ins Vollbild. Zu zweit sitzt dein eigenes Bild in der Ecke. Sind es mehr, bekommt jeder eine Kachel, und ein grüner Rahmen zeigt, wer spricht.
+
+<p align="center">
+<img src="img/de/w-video-ring.webp" width="330" alt="Das kleine Fenster bei einem eingehenden Videoanruf mit den Möglichkeiten Mit Kamera, Ohne Kamera und Ablehnen">
+</p>
+
+Gut zu wissen:
+
+- **Deine Kamera läuft nur, wenn du sie einschaltest.** Schließt du das Fenster, geht sie aus, das Gespräch läuft weiter.
+- **Qualität:** bis zu 720p mit 30 FPS. Weil kein Server dazwischen ist, geht dein Bild an jeden Zuschauer einzeln und wird bei vielen kleiner. Der Upload liegt bei höchstens 1,8 Mbps für eine Person, je 1 Mbps bei zwei oder drei und je 400–600 kbps bei mehr.
+- **Deine Stimme hat Vorrang:** Wird die Leitung eng, schrumpft das Bild, nicht das Gespräch.
+- **Beide Seiten brauchen Version 2.7.0 oder neuer.** Mit einer älteren klingelt es als normaler Anruf, und es gibt kein Bild.
+- **Ohne direkte Verbindung kein Bild.** Der Ton kommt trotzdem an.
+- **Auf dem Handy** pausiert deine Kamera, wenn du die App wechselst oder der Bildschirm gesperrt wird, und geht von selbst wieder an, wenn du zurückkommst. Der Ton läuft immer weiter.
+- **Im Ghost-Modus** ist das Bild klein, und GOS fragt, bevor deine Kamera angeht ([warum](#ghost)).
 
 ## <a id="chat"></a>Chat und Dateien
 
@@ -187,6 +235,19 @@ Deine **GOS-ID** funktioniert wie eine Telefonnummer, zum Beispiel `GH5T-2K7M-R4
 - **Dateien senden:** mit der Büroklammer, durch Ziehen in das Fenster oder bei Bildern mit **Strg+V**. Jede Datei darf bis zu 8 GB groß sein.
 - **Dateien empfangen:** Bilder bis 25 MB erscheinen von selbst. Bei allem anderen entscheidest du mit *Herunterladen*. Gespeichert wird in `Downloads\Ghost of 50cr4735`.
 - **Sicherheit:** Eine Datei wird nur gespeichert, wenn sie unbeschädigt angekommen ist. Programme (`.exe`, `.bat` usw.) öffnet der Chat nicht, er zeigt sie nur in ihrem Ordner.
+
+### <a id="metadata"></a>Datei-Metadaten entfernen
+
+Fotos, Videos und Dokumente enthalten oft Angaben, die niemandem auffallen: wo, wann und mit welchem Handy ein Foto entstand oder wer ein Dokument geschrieben hat. Ist **Datei-Metadaten entfernen** über dem Nachrichtenfeld eingeschaltet, löscht GOS sie auf deinem Gerät, bevor die Datei verschickt wird. Im Normal-Modus ist es anfangs aus, und GOS merkt sich deine Wahl. Im Ghost-Modus ist es bei jedem Start an.
+
+- **Was sich bereinigen lässt:** Bilder (JPG, PNG, GIF, WebP, HEIC, AVIF, BMP), Video und Ton (MP4, MOV, MKV, WebM, AVI, MP3, M4A, FLAC, OGG, WAV), PDF, Word, Excel, PowerPoint und OpenDocument sowie reine Textdateien.
+- **Die Qualität bleibt gleich,** denn Bild und Ton werden nicht neu komprimiert. Deine eigene Datei bleibt, wie sie ist, nur die verschickte Kopie wird bereinigt.
+- **Auch der Dateiname ändert sich:** Handys benennen Fotos und Videos nach dem Aufnahmezeitpunkt, deshalb bekommt die Kopie einen neutralen Namen wie *image-3f9c.jpg*. Dokumente behalten ihren Namen.
+- **Was entfernt wurde,** steht unter der gesendeten Datei.
+- **Lässt sich ein Dateityp nicht bereinigen** (etwa ZIP-Dateien, Programme und alte Office-Dokumente), fragt GOS vorher. Du entscheidest, ob du ihn unverändert schickst oder gar nicht.
+- **Alles, was in der Datei zu sehen ist, bleibt,** zum Beispiel ein Straßenschild auf dem Foto oder ein Name im Text.
+
+### <a id="history"></a>Chatverlauf
 
 **Dein Chatverlauf** bleibt verschlüsselt auf deinem Gerät. Er ist von Anfang an eingeschaltet. In den Einstellungen bestimmst du, welche Chats bleiben (Räume, Teams, direkte Anrufe, Verbindungen per Code), ob auch Dateien aufbewahrt werden und ob alte Nachrichten nach 7, 30 oder 90 Tagen verschwinden. Mit **Verlauf öffnen** liest du Unterhaltungen, speicherst Dateien noch einmal und löschst, was du möchtest.
 
@@ -290,13 +351,16 @@ Das ist anders als im Normal-Modus:
 
 - **Nur Räume:** Teams und direkte Anrufe gibt es nicht. Ghost-Räume und normale Räume sind getrennt, auch bei gleichem Namen und Passwort.
 - **Nichts wird gespeichert:** kein Raumname, keine Lautstärken, kein Chat. Empfangene Dateien liegen in einem temporären Ordner und werden nach dem Gespräch gelöscht. Möchtest du eine behalten, kopiere sie während des Gesprächs an einen anderen Ort.
-- **Mehr Verzögerung, weniger Bild:** Der Ton braucht hin und zurück etwa 300–700 ms, Bildschirme gehen mit höchstens 720p und 30 FPS über die Leitung.
+- **Wer den Raum erstellt hat,** kann andere stummschalten, entfernen und den Raum sperren, genau wie bei [erstellten Räumen im Normal-Modus](#rooms).
+- **Mehr Verzögerung, weniger Bild:** Der Ton braucht hin und zurück etwa 300–700 ms. Bildschirme gehen mit höchstens 720p und 30 FPS über die Leitung, Kameras mit höchstens 360p und 15 FPS.
+- **GOS fragt, bevor deine Kamera angeht:** Deine Adresse bleibt verborgen, dein Gesicht und deine Umgebung nicht. Der Stimmeffekt versteckt dein Bild nicht.
+- **[Datei-Metadaten entfernen](#metadata)** ist bei jedem Start eingeschaltet.
 - **Der [Sicherheitscode](#rooms)** steht direkt neben jeder Person.
-- **Gleichmäßiger Datenverbrauch:** GOS sendet die ganze Zeit gleich viele Daten, damit niemand von außen erkennt, wann du sprichst. Das sind zusammen etwa 200 MB pro Stunde, bei der Person, die den Raum erstellt hat, so viel für jeden, der beigetreten ist. Behalte das bei mobilen Daten im Blick.
+- **Gleichmäßiger Datenverbrauch:** GOS sendet die ganze Zeit gleich viele Daten, damit niemand von außen erkennt, wann du sprichst. Das sind zusammen etwa 200 MB pro Stunde, bei der Person, die den Raum erstellt hat, so viel für jeden, der beigetreten ist. Bildschirmfreigabe, Dateien und Kamera kommen noch dazu. Behalte das bei mobilen Daten im Blick.
 
 ### Was Ghost nicht kann
 
-- **Deine Stimme, was du schreibst und der Bildschirm, den du teilst, können dich trotzdem verraten.** Tor verbirgt nur deine Netzwerkadresse.
+- **Deine Stimme, was du schreibst, dein Bildschirm und deine Kamera können dich trotzdem verraten.** Tor verbirgt nur deine Netzwerkadresse.
 - **Die Leute im Raum hören alles.** Lade nur ein, wem du vertraust.
 - **Manche Netze sperren Tor,** zum Beispiel in der Schule, bei der Arbeit oder in manchen Ländern. Bridges werden noch nicht unterstützt.
 - **Anfang und Ende eines Gesprächs sind erkennbar,** wenn jemand deine Verbindung beobachtet, aber nicht, mit wem du sprichst. Ein sehr mächtiger Beobachter, der beide Seiten zugleich sieht, könnte versuchen, die Zeiten abzugleichen.
@@ -339,7 +403,8 @@ Nach einem Neustart von GOS kann sich dein Code ändern. Schick dann den neuen.
 
 | Was du siehst | Was hilft |
 |---|---|
-| Im Raum erscheint niemand | Prüft, ob alle denselben Modus gewählt und denselben Raumnamen und dasselbe Passwort eingegeben haben. Schon ein anderer Buchstabe ergibt einen anderen Raum. |
+| Niemand erscheint | Prüft, ob alle denselben Modus und denselben Reiter (*Treffpunkt* oder *Raum erstellen*) gewählt und denselben Namen und dasselbe Passwort eingegeben haben. Schon ein anderer Buchstabe führt woandershin. |
+| *„Raum nicht gefunden“* | Wer den Raum erstellt, ist noch nicht da oder schon gegangen. Du wirst von selbst verbunden, sobald er wieder da ist. |
 | In der Schule, bei der Arbeit oder im Hotel geht es nicht | Solche Netze sperren oft die Treffpunkt-Server (TCP-Port 1883). Versuch ein anderes Netz oder die [Verbindung ohne Server](#code). |
 | Ihr seht euch, aber die Verbindung kommt nicht zustande | Erlaube GOS in der Firewall. Mobilfunknetze blockieren direkte Verbindungen oft, versuch es mit WLAN. Eine dritte Person im Raum kann den Ton weiterleiten. |
 | *„Dein Netzwerk ist schwierig (symmetrisches NAT)“* | Oft klappt es trotzdem, wenn das Netz deines Freundes geeignet ist. Der letzte Ausweg ist eine Portweiterleitung. |
@@ -360,6 +425,15 @@ Nach einem Neustart von GOS kann sich dein Code ändern. Schick dann den neuen.
 | Deine Freunde können dich nicht anrufen | GOS muss laufen, das Symbol neben der Uhr genügt. Erlaube auf dem Handy Benachrichtigungen und die uneingeschränkte Akkunutzung. |
 | Es klingelt, aber du siehst kein Fenster | Ein Spiel im exklusiven Vollbild kann es verdecken. Stell das Spiel auf randloses Fenster um. |
 | Jemand erscheint online, ist es aber nicht | Nach einem Stromausfall dauert es bis zu 2,5 Minuten, bis andere es bemerken, bei einem im Hintergrund wartenden Handy bis zu 9 Minuten. |
+
+### Im Videoanruf ist kein Bild zu sehen
+
+| Was passiert | Was hilft |
+|---|---|
+| *„Ein anderes Programm verwendet gerade die Kamera“* | Schließe das Programm oder den Browser-Tab, der sie benutzt, und versuche es noch einmal. |
+| *„Windows blockiert die Kamera“* | Öffne in Windows *Einstellungen → Datenschutz und Sicherheit → Kamera* und erlaube den Kamerazugriff, auch für Desktop-Apps. |
+| Die Kamera deines Freundes ist an, aber du siehst ihn nicht | Ihr braucht beide Version 2.7.0 oder neuer. Steht in der Liste *über* und ein Name, gibt es keine direkte Verbindung, und nur der Ton kommt an. |
+| Unter Linux wird deine Kamera nicht gefunden | GOS öffnet Kameras über V4L2 (etwa `/dev/video0`). Einige neue Laptop-Kameras, die nur mit libcamera laufen, werden nicht unterstützt. |
 
 ### Die Bildschirmfreigabe macht Ärger
 

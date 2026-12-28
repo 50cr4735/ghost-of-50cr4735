@@ -31,6 +31,7 @@ What is inside GOS, how it keeps calls private and how to build it yourself.<br>
 <a href="#rooms">Rooms and calls</a> &nbsp;·&nbsp;
 <a href="#chat">Chat</a> &nbsp;·&nbsp;
 <a href="#screen">Screen sharing</a> &nbsp;·&nbsp;
+<a href="#video">Video calls</a> &nbsp;·&nbsp;
 <a href="#voices">Voice changer</a> &nbsp;·&nbsp;
 <a href="#data">Data file</a> &nbsp;·&nbsp;
 <a href="#resources">Resource usage</a> &nbsp;·&nbsp;
@@ -57,10 +58,12 @@ GOS is written in Rust. The app (Tauri 2, with an interface in plain HTML, CSS a
 | **Custom PLC** (pitch repetition) | During consecutive losses, the last pitch period is repeated and gently faded out, then crossfaded back into real audio. No clicks or pops |
 | **Clock drift correction** | Latency doesn't build up over time when two sound cards run at slightly different clock rates |
 | **Voice changer** (14 effects) | Woman, robot, cyborg, demon, walkie-talkie, cave… Switch instantly during a call; the other side hears the changed voice |
-| **Rooms (up to 8 people)** | Everyone who enters the same room name and password ends up in the same call. Everyone hears everyone directly; if two people can't connect directly, their audio is relayed automatically through another member |
+| **Meeting Point and Create Room** (up to 8 people) | At a meeting point, everyone who enters the same name and password ends up in the same call. A created room is in the hands of the person who created it: they can mute, remove and lock. Everyone hears everyone directly; if two people can't connect directly, their audio is relayed automatically through another member |
 | **Direct calls** | Everyone has a **GOS ID** (`XXXX-XXXX-XXXX-XXXX`). Type someone's ID and call them like a phone: it rings on their side, they answer or decline. With *Do not disturb* it doesn't ring and shows up as a missed call. Save people in your **contacts** under any name, then call or **message** them with one click |
 | **Teams** | Join once with an invite code, then see who is online and **ring each other** like on Discord. It rings even while the app is just an icon in the notification area |
 | **Chat** | Text messages, images (previewed in the chat) and files up to 8 GB, sent person to person, end-to-end encrypted and verified with SHA-256 |
+| **Removing file metadata** | Takes location, device, dates and author out of pictures, videos, sound files and documents before they are sent, without compressing them again |
+| **Video calls** (up to 720p at 30 FPS) | The camera picture goes straight to everyone who watches, end-to-end encrypted. It can be switched on in any call |
 | **Screen sharing** (720p at 30 FPS to 4K at 120 FPS) | GPU capture + hardware encoding in the compression you choose: H.264 (default), HEVC or AV1 (Intel Quick Sync / NVIDIA NVENC / AMD AMF), hardware decoding for viewers. Can include computer audio |
 | **Screenshots and screen recording** | During a call, F12 takes a screenshot and F10 starts and stops a screen recording (H.264 MP4 up to 1080p60 with computer audio; call voices aren't recorded). A small window in the bottom right shares it to the chat (it's kept in a `Kayıtlar` folder next to `GOS.exe`, or in Pictures or Videos\Ghost of 50cr4735 if that folder isn't writable; in Ghost mode it's deleted after the call) or deletes it; if you don't choose, it's deleted. Works in the background and in games; the keys can be changed in the settings |
 | **ChaCha20-Poly1305 + forward secrecy** | The password is turned into a key with Argon2id. Voice, chat, files and video are encrypted with per-call keys that are renewed regularly. A safety code shows whether anyone is in the middle |
@@ -94,9 +97,11 @@ On a lossless network, mouth-to-ear latency is about **60–100 ms**.
 | Meeting server (MQTT), STUN | Used | **Not used** |
 | Voice latency (round trip) | ~20–80 ms | ~300–700 ms |
 | Screen sharing | Up to 4K 120 FPS | 720p 30 FPS, ~0.5–1.5 Mbps |
+| Video calls | Up to 720p 30 FPS | Up to 360p 15 FPS; asks before the camera turns on |
 | Voice packets | Variable size (best quality) | **Fixed size** (up to 48 kbps) |
 | Cover traffic (constant-rate padding) | — | **Yes**: speech and silence can't be told apart from the traffic |
 | Received files, pasted images | Saved to Downloads | Kept in a temporary folder and **deleted** when the call ends |
+| Metadata in files you send | Removed if you switch it on | Removed unless you switch it off |
 
 ## <a id="ghost"></a>Ghost mode under the hood
 
@@ -114,12 +119,23 @@ A key is derived from the room name + password (Argon2id), and the room's hidden
 
 ## <a id="rooms"></a>Rooms and calls
 
-### How a room works
+### How a meeting point works
 
 - **Meeting:** room members learn each other's addresses through public MQTT servers (broker.emqx.io, broker.hivemq.com, test.mosquitto.org; TCP 1883). Every 5 seconds each person publishes their addresses (internet, local network) **encrypted with the room key**. The topic name is also a hash derived from the room name and password. The servers can't see the room name, the password, who is who, or the addresses; they only see small encrypted messages going back and forth. **Audio never passes through these servers.** One working server out of three is enough.
 - **Audio:** everyone encodes their voice once and sends it directly over UDP to everyone in the room (UDP hole punching, same as in one-to-one calls). ~50–70 kbps per person on a clean line, ~80–110 kbps while there is packet loss; in a full room of 8 the upload is ~0.5–0.8 Mbps. Each person has their own jitter buffer and decoder; voices are mixed and passed through a limiter.
 - **Relaying:** if two people can't connect directly (e.g. both behind symmetric NAT), another member connected to both relays their packets. The list shows *"via …"*. Because the relaying person is a room member, they can decrypt the audio they relay (everyone in the room hears everyone anyway); outsiders (servers, routers) can't. The same happens when the direct path works in only one direction. And if someone's voice still arrives broken, a second copy is sent through another member until it clears up (not in Ghost rooms).
 - **Leaving:** *End* tells everyone "I left" and removes the announcement. If the app crashes, the others drop that person from the list after ~20 s.
+
+### How a created room works
+
+**Create Room** brings people together the same way, but a signed **room state** decides who belongs to the room. It lists the members, who is muted, who was removed and whether the room is locked. The creator's device signs it with an Ed25519 key made for this one room and sends it out every 2 seconds and after every change. The others hold on to the first creator key they see, and a counter that only grows keeps anyone from bringing back an older state.
+
+- **The door:** devices accept packets only from the people on the signed list. Someone who knows the password but hasn't been let in hears nothing and isn't heard. Each member is listed with their temporary key for this call, so a removed person can't slip back in under someone else's ID.
+- **Muting** doesn't depend on the muted person's goodwill. All the others leave that voice out of the mix, and the muted person's own GOS sends silence instead.
+- **If the creator drops out,** the conversation goes on for up to 45 seconds. After that the room counts as closed, and everyone waits at the door until it is created again.
+- **In Ghost mode** all packets run through the creator's device anyway, so it closes the connection of a removed person. Everyone gets the creator's key directly from the creator, through Tor.
+- **The limit:** as long as the room isn't locked, a removed person can come back as somebody new, because they know the password. Lock the room or meet under another password to keep them out.
+- Details: `src/yonet.rs`.
 
 ### Teams
 
@@ -136,6 +152,15 @@ Two people can also connect with a code that contains an IP address and a port. 
 ## <a id="chat"></a>Chat and files
 
 Messages travel over the same encrypted UDP path as the audio. Every message is acknowledged; without an acknowledgement it's resent every 600 ms (for up to 30 s), and duplicates are filtered out. For files **the receiver pulls**: chunks (1150 bytes) are requested within a window, and lost chunks are requested again. The window grows and shrinks like TCP and slows down as soon as latency starts rising (LEDBAT-like), so conversations don't stutter even while a large file downloads. On a test network with 10% loss a 3 MB file arrives in ~3 seconds. The sender reads the file from disk and doesn't load it into memory.
+
+### Removing file metadata
+
+`src/temiz/` knows how each file type is built. It doesn't compress anything again and writes no temporary copy. It only notes which parts of the file stay and what goes in place of the rest, and the chat reads the file through these notes while sending.
+
+- **Pictures:** only what is needed to draw the picture stays. EXIF, XMP, comments, the thumbnail, the video behind a motion photo and everything after the end of the picture go. The orientation and the colour profile stay, because the photo would look different without them; device names and dates inside the profile go.
+- **Video and sound:** tags, cover pictures, the writing program, creation times and the tracks for location and motion are blanked. Picture and sound aren't touched, so whatever the encoder wrote into the video stream itself stays.
+- **Documents:** author, program and dates go, in Office and OpenDocument files also the names on comments and tracked changes and the folder names from your computer. Photos, videos, tables and other files inside the document are cleaned too. What the document says stays, and so do the comments themselves.
+- **When in doubt, GOS asks:** if the type is unknown or the file isn't built as expected, it doesn't count as cleaned. The same goes for documents that are signed, encrypted or contain macros.
 
 ## <a id="screen"></a>Screen sharing
 
@@ -161,6 +186,21 @@ On Linux, X11 or PipeWire delivers the picture, GStreamer encodes and decodes it
 - **The delay** is about 100–200 ms on a good network.
 
 Measured on a laptop with Intel Iris Xe: 1920×1080 at 120 FPS arrives complete (355 of 355 frames), and a stream starts in about 0.6 s. The same card also accepts 2560×1440 and 3840×2160 at 120 FPS.
+
+## <a id="video"></a>Video calls
+
+The camera has a channel of its own next to screen sharing and is sent the same way: in small chunks at even intervals, with loss reports and repeated requests, and always after the voice.
+
+1. **Capture:** Media Foundation on Windows, V4L2 through GStreamer on Linux and Camera2 on Android, at 30 FPS, in Ghost rooms at 15.
+2. **Encode:** always H.264, because every device can decode it. The graphics card or the phone's video chip does the work, or the processor if there is no suitable one.
+3. **Adjust:** everyone who watches gets a copy of their own, so the limit for each copy depends on how many there are: 1.8 Mbps for one viewer, 1 Mbps for 2 or 3, 600 kbps for 4 or 5 and 400 kbps for more. In Ghost rooms it is 400 kbps for one and 250 for more. The size of the picture follows the rate: 720p from 900 kbps, 480p from 420, 360p from 200 and 240p below that.
+4. **Show:** the video window decodes all the pictures with WebCodecs. On Linux, GStreamer decodes them and GOS draws them itself.
+
+- **Only those who look get the picture:** it goes only to people whose video window is open. If nobody needs it, it isn't even encoded.
+- **The ringing message** of a direct call says that it's a video call. Older versions ignore that and ring as usual.
+- **Closing the window turns your camera off.** On Android the camera also stops while GOS isn't on the screen, because the system doesn't leave it to apps in the background.
+
+Measured between two copies on one computer with a test picture: the window opens in about 0.4 s, the first picture arrives about 1.5 s after *View*, and both directions run at 30 FPS.
 
 ## <a id="voices"></a>Voice changer
 
@@ -284,7 +324,7 @@ The key is in `%USERPROFILE%\.ghost50-imza`. Back it up and keep it out of the r
 `mokoko-cli.exe` makes calls without a window. Its messages and option names are in Turkish.
 
 ```powershell
-# Join a room (up to 8 people)
+# Go to a meeting point (up to 8 people)
 mokoko-cli.exe --oda valheim-crew --sifre "password" --ad Alice
 
 # Call one person by their code, without a server
@@ -351,7 +391,7 @@ Mic ─► ring buffer ─► resample to 48 kHz ─► echo cancellation ─►
 Speaker ◄─ ring buffer ◄─ resample to device rate ◄─ mix ◄─ per person: Opus decode / PLC ◄─ jitter ◄─ [decrypt] ◄─────────────────────────────┘
 ```
 
-Every packet is encrypted and looks like `[type:1][sender id:8][…]` inside. The types: 1 audio, 2 ping (with name and reachable people), 3 pong, 4 and 5 relayed packets, 6 left; 7 message, 8 acknowledgement, 9 to 11 files; 21 to 26 screen sharing; 27 spare copy of the audio on or off; 28 pictures of the people. Older versions ignore types they don't know.
+Every packet is encrypted and looks like `[type:1][sender id:8][…]` inside. The types: 1 audio, 2 ping (with name and reachable people), 3 pong, 4 and 5 relayed packets, 6 left; 7 message, 8 acknowledgement, 9 to 11 files; 21 to 26 screen sharing; 27 spare copy of the audio on or off; 28 pictures of the people; 29 state of a created room; 30 to 34 camera. Older versions ignore types they don't know.
 
 The audio callbacks use lock-free ring buffers, so the sound doesn't stutter even if the network or the encoder slows down.
 
@@ -361,8 +401,10 @@ The audio callbacks use lock-free ring buffers, so the sound doesn't stutter eve
 |---|---|
 | `engine.rs` | the heart of a call: who is there, sending to everyone, relaying, mixing, statistics |
 | `room.rs`, `signal.rs` | rooms and finding each other, with a small MQTT client that uses three servers at once |
+| `yonet.rs` | created rooms: the signed state, the door, muting, removing and locking |
 | `ekip.rs`, `hat.rs` | teams and direct calls: invite codes, GOS IDs, encrypted ringing |
 | `chat.rs`, `gecmis.rs` | messages, file transfer and the encrypted chat history |
+| `temiz/` | takes the metadata out of pictures, videos, sound files and documents |
 | `crypto.rs`, `keyring.rs` | from password to key, keys for each call, safety code |
 | `kasa.rs` | the encrypted data file: export, import, deletion by overwriting |
 | `tor.rs` | Ghost mode: Tor (Arti), hidden address, constant-rate traffic |
@@ -397,17 +439,19 @@ The **built-in PLC and FEC of `unsafe-libopus`** (an automatic C-to-Rust transla
 | `loopback.rs`, `ses_win.rs` | computer sound without GOS itself |
 | `anlik.rs`, `kayit.rs`, `pencere.rs` | screenshots, recordings, windows that can be shared |
 | `linux/` | the same for Linux: GStreamer, X11, Wayland portal, PipeWire |
-| `android.rs` | the screen of the phone |
+| `kamera.rs`, `kamera_win.rs`, `linux/kamera.rs` | the camera for video calls: opening it, choosing the size, encoding |
+| `android.rs` | the screen and the camera of the phone |
 
 ### The app: `gui/`
 
 | File | What it does |
 |---|---|
-| `ui/` | the interface; `i18n.js` holds the translations, `izle.*` is the viewer window |
+| `ui/` | the interface; `i18n.js` holds the translations, `izle.*` is the viewer window, `kamera.*` the video call |
 | `src/lib.rs` | windows, notification area and the commands for the interface |
 | `src/veri.rs`, `src/gecmis.rs` | the user's data file and chat history |
 | `src/ekip.rs`, `src/dm.rs` | ringing window, contacts and messages |
 | `src/yayin.rs`, `src/halka.rs`, `src/sahne.rs` | screen sharing; hands frames to the viewer window (Windows) or draws them (Linux) |
+| `src/kamera.rs`, `src/duvar.rs` | video calls: your camera and everyone's pictures; `duvar.rs` draws them on Linux |
 | `src/anlik.rs`, `src/kisayol_*.rs` | screenshots and recordings with their shortcuts |
 | `src/guncelle.rs`, `src/imza.rs`, `src/sponsor.rs` | updates, signature check, signed sponsor list |
 | `src/aises.rs`, `src/destek.rs` | AI voices and the extra files for RVC |
@@ -423,6 +467,7 @@ The **built-in PLC and FEC of `unsafe-libopus`** (an automatic C-to-Rust transla
 | `CagriActivity.kt`, `Bildirimler.kt` | incoming call screen and notifications |
 | `Ekran.kt`, `EkranSes.kt`, `Kayit.kt` | capturing the screen and its sound, recording |
 | `Goruntu.kt`, `IzleActivity.kt` | watching a shared screen |
+| `Kamera.kt`, `KameraActivity.kt` | the phone's camera and the video call screen |
 | `Ses.kt` | where the sound comes out: speaker, earpiece, headset |
 | `derle.sh` | builds the APK |
 
@@ -433,6 +478,8 @@ The **built-in PLC and FEC of `unsafe-libopus`** (an automatic C-to-Rust transla
 | `fon_muzigi.py` | composes the background music |
 | `gurultu_modeli.py` | converts the noise suppression model to GOS's own format (`src/dfn3ll.bin`) |
 | `rvc*.py`, `rmvpenet.py` | prepare the networks for RVC |
+
+`yamalar/rdrand` stands in for a small library that Arti uses. The original made GOS crash on phones with an old Linux kernel when someone created a Ghost room.
 
 ## <a id="sponsors"></a>The sponsor list
 

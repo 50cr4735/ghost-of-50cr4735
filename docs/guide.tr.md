@@ -13,7 +13,7 @@
 <h1 align="center">Kullanım kılavuzu</h1>
 
 <p align="center">
-Bütün özellikler adım adım, görsellerle.<br>Acelen mi var? GOS'u aç, adını yaz, <b>Normal</b>'i seç, arkadaşlarınla kararlaştırdığınız oda adını ve parolayı gir, <b>Odaya katıl</b>'a bas.
+Bütün özellikler adım adım, görsellerle.<br>Acelen mi var? GOS'u aç, adını yaz, <b>Normal</b>'i seç, arkadaşlarınla kararlaştırdığınız adı ve parolayı gir, <b>Buluşma noktasına gir</b>'e bas.
 </p>
 
 <p align="center">
@@ -27,9 +27,10 @@ Bütün özellikler adım adım, görsellerle.<br>Acelen mi var? GOS'u aç, adı
 <p align="center">
 <a href="#install">Kurulum</a> &nbsp;·&nbsp;
 <a href="#first">İlk açılış</a> &nbsp;·&nbsp;
-<a href="#rooms">Odalar</a> &nbsp;·&nbsp;
+<a href="#rooms">Buluşma Noktası ve odalar</a> &nbsp;·&nbsp;
 <a href="#teams">Ekipler</a> &nbsp;·&nbsp;
 <a href="#direct">Doğrudan aramalar</a> &nbsp;·&nbsp;
+<a href="#video">Görüntülü arama</a> &nbsp;·&nbsp;
 <a href="#chat">Sohbet</a> &nbsp;·&nbsp;
 <a href="#screen">Ekran paylaşımı</a> &nbsp;·&nbsp;
 <a href="#voices">Sesler</a> &nbsp;·&nbsp;
@@ -81,6 +82,7 @@ Bilgisayardan farklı olanlar:
 - Telefonun ekranını her paylaştığında Android izin sorar. Android 10'dan itibaren telefonda çalan ses de gidebilir, ancak bazı müzik ve film uygulamaları buna izin vermez.
 - *Ekranı kaydet* paylaş düğmesinin altındadır. Ekran görüntüsü için görüşme sırasında bildirim panelini aç, görüşme bildirimindeki *Ekran görüntüsü*'ne dokun.
 - Sohbetten gelen dosyalar `Download/Ghost of 50cr4735` klasöründedir. Gönderdiğin ekran görüntüleri ve kayıtlar onun içindeki `Kayıtlar` klasöründe durur.
+- [Görüntülü aramada](#video) kameran yalnızca GOS ekrandayken çalışır. Android kamera iznini ilk kullanışında sorar.
 - RVC sesleri için bilgisayar gerekir. Diğer sesler telefonda da çalışır.
 - Uygulamayı kaldırmak verilerini siler. Önce [dışa aktar](#data).
 
@@ -118,20 +120,42 @@ Sol üstteki çark **ayarları** açar: sesler ve müzik, güncellemeler, doğru
 
 F12 ve F10 bir oyun öndeyken de çalışır. Ayarlardan başka tuşlar seçebilirsin.
 
-## <a id="rooms"></a>Odalar
+## <a id="rooms"></a>Buluşma Noktası ve odalar
 
 <p align="center">
-<img src="img/tr/w-room.webp" width="400" alt="Oda adı, oda parolası ve Odaya katıl düğmesiyle Oda sekmesi">
-<img src="img/tr/w-call.webp" width="400" alt="Beş kişilik oda görüşmesi: gecikmeler, ses kaydırıcıları ve izlenebilecek bir ekran paylaşımı">
+<img src="img/tr/w-room.webp" width="400" alt="Ad, parola ve Buluşma noktasına gir düğmesiyle Buluşma Noktası sekmesi">
+<img src="img/tr/w-create.webp" width="400" alt="Oda adı, oda parolası, Odayı kur ve Odaya katıl düğmeleriyle Oda Kur sekmesi">
 </p>
 
-1. Bir **oda adı** ve **oda parolası** yaz, **Odaya katıl**'a bas. Aynı ikisini yazan herkes aynı görüşmededir; en fazla 8 kişi.
-2. Zar düğmesi uzun, rastgele bir ad ve parola üretir. **Davet metnini kopyala** ikisini birden kopyalar, arkadaşlarına göndermen yeter.
-3. Listede kimin bağlı olduğunu ve gecikmesini görürsün. Yeşil halka o an konuşanı gösterir. Herkesin bir ses kaydırıcısı vardır ve GOS bıraktığın yeri hatırlar.
+Bir ad ve parolayla buluşmanın iki yolu vardır, ikisi de en fazla 8 kişiliktir:
+
+| | Buluşma Noktası | Oda Kur |
+|---|---|---|
+| **Nasıl başlar** | herkes aynı adı ve parolayı yazar, **Buluşma noktasına gir**'e basar | bir kişi **Odayı kur**'a, diğerleri **Odaya katıl**'a basar |
+| **Ne kadar sürer** | içinde biri olduğu sürece | kuran kişi içinde olduğu sürece |
+| **Kim yönetir** | kimse, herkes eşittir | kuran kişi birini herkes için susturabilir, çıkarabilir ve odayı kilitleyebilir |
+| **Eski sürümler** | eskisi gibi katılır; onlarda adı *Oda*'dır | herkeste 2.7.0 ya da daha yenisi gerekir |
+
+1. **Buluşma Noktası**'nı ya da **Oda Kur**'u aç, bir ad ve parola yaz. Zar düğmesi uzun, rastgele bir ad ve parola üretir. **Davet metnini kopyala** ikisini birden kopyalar, arkadaşlarına göndermen yeter.
+2. İçeri gir. Listede kimin bağlı olduğunu ve gecikmesini görürsün. Yeşil halka o an konuşanı gösterir.
+3. Herkesin bir ses kaydırıcısı vardır. Yalnızca senin duyduğunu değiştirir ve GOS bıraktığın yeri hatırlar.
+
+<p align="center">
+<img src="img/tr/w-call.webp" width="400" alt="Bir buluşma noktasında beş kişilik görüşme: gecikmeler, ses kaydırıcıları ve izlenebilecek bir ekran paylaşımı">
+<img src="img/tr/w-powers.webp" width="400" alt="Kuran kişinin gözünden bir oda: bir kişinin altında Herkes için sustur ve Odadan çıkar düğmeleri, listenin altında Odayı kilitle">
+</p>
+
+**Odayı sen kurduysan** her kişinin yanındaki oka basınca iki düğme açılır, üçüncüsü listenin altındadır:
+
+- **Herkes için sustur:** **Sesini geri ver**'e basana kadar bu kişiyi kimse duymaz. Susturulduğu kendisine bildirilir.
+- **Odadan çıkar:** görüşmesi hemen biter. Parolayı bildiği için geri dönebilir, bu yüzden GOS aynı anda odayı kilitlemeyi de önerir.
+- **Odayı kilitle:** içeridekiler kalır, yeni gelenler **Kilidi aç**'a basana kadar kapıda bekler.
+
+Sen çıkınca oda herkes için kapanır. Yeniden kurarsan diğerleri kendiliğinden bağlanır.
 
 Bilmekte fayda var:
 
-- Farklı bir parola yazan kişi farklı bir odaya girer; birbirinizi hiç fark etmezsiniz.
+- Farklı bir parola yazan kişi başka bir yere girer; birbirinizi hiç fark etmezsiniz. Ad ve parola aynı olsa bile bir buluşma noktası ile kurulan bir oda birbirinden ayrıdır.
 - İki kişi doğrudan bağlanamıyorsa seslerini odadaki başka biri aktarır. Listede o zaman *Barış üzerinden* gibi bir yazı görünür.
 - En temiz ses kulaklıkla olur. Biri hoparlör kullanıyorsa yankı engelleme, GOS'un hoparlörden çaldığını mikrofondan çıkarır.
 - *Ses ayarları*'nda mikrofonu, kulaklığı, kaliteyi, gürültü bastırmayı, yankı engellemeyi ve otomatik ses yükseltmeyi görüşmenin ortasında bile değiştirebilirsin.
@@ -168,13 +192,37 @@ Ekip, oda adı ve parola olmadan birbirini çaldırabilen, en fazla 8 kişilik s
 **GOS kimliğin** telefon numarası gibidir, örneğin `GH5T-2K7M-R4PX-9CVB`. GOS'u ilk açtığında kendi cihazında üretilir.
 
 1. Normal modda **Doğrudan**'ı aç ve kimliğini kopyala. Yalnızca güvendiğin kişilere ver, çünkü onu bilen herkes seni arayabilir.
-2. Karşındakinin kimliğini yaz ve **Ara**'ya bas.
+2. Karşındakinin kimliğini yaz ve **Ara**'ya ya da [**Görüntülü ara**](#video)'ya bas.
 3. Onda adın ve görselinle birlikte zil çalar. Reddederse *Aramanı reddetti* yazar. 30 saniye cevap gelmezse onda cevapsız arama görünür.
 
 - **Kişiler:** *+ Kişi ekle* bir kimliği istediğin adla kaydeder. O kişi seni aradığında da bu adı görürsün.
 - **Mesajlar:** birine aramadan da yazabilirsin. Mesaj, ikinizde de GOS açık olana kadar senin cihazında bekler; ulaşınca *✓ iletildi* yazar. Hiçbir sunucuda saklanmaz.
 - **Son aramalar** son 30 aramayı listeler.
 - **Ulaşılabilir olmak:** kimliğini kopyalayana ya da birini arayana kadar GOS, doğrudan aramalar için buluşma sunucularına hiç bağlanmaz. Ondan sonra zil çalabilsin diye bağlı kalır. İstemiyorsan ayarlardan *Doğrudan aramaları al*'ı kapat; sen yine arayabilirsin.
+
+## <a id="video"></a>Görüntülü arama
+
+<p align="center">
+<img src="img/tr/w-video.webp" width="780" alt="Dört kişilik görüntülü görüşme penceresi: konuşanın çevresinde yeşil çerçeve; mikrofon, kamera, kamera değiştirme, tam ekran ve bitirme düğmeleri">
+</p>
+
+1. **Birini aramak için** *Doğrudan* bölümünde **Görüntülü ara**'ya bas. Karşındaki, aramanın görüntülü olduğunu görür ve **Kamerayla** ya da **Kamerasız** açar.
+2. **Süren bir görüşmede** (buluşma noktası, oda, ekip ya da doğrudan arama) mikrofonun yanındaki kamera düğmesi kameranı açar. Diğerlerine haber gider; **Gör**'e basınca görüntüler açılır.
+3. Görüntüler ayrı bir penceredir. Mikrofonunu ve kameranı oradan da açıp kapatır, kamerayı değiştirir, **F** ya da çift tıkla tam ekrana geçersin. İki kişiyken kendi görüntün köşede durur, kalabalıkta herkesin bir kutusu olur ve yeşil çerçeve konuşanı gösterir.
+
+<p align="center">
+<img src="img/tr/w-video-ring.webp" width="330" alt="Gelen görüntülü aramada açılan küçük pencere: Kamerayla, Kamerasız ve Reddet">
+</p>
+
+Bilmekte fayda var:
+
+- **Kameran yalnızca sen açınca çalışır.** Pencereyi kapatınca kameran da kapanır, konuşma sürer.
+- **Kalite:** en fazla 720p 30 FPS. Arada sunucu olmadığı için görüntün her izleyene ayrı gider ve kalabalıkta küçülür. Yükleme bir izleyicide en çok 1,8 Mbps, iki ya da üç kişide kişi başına 1 Mbps, daha kalabalıkta 400–600 kbps'dir.
+- **Önce sesin gelir:** hat daralınca görüntü küçülür, konuşma değil.
+- **İki tarafta da 2.7.0 ya da daha yenisi gerekir.** Daha eski bir sürümde arama sesli olarak çalar ve görüntü görünmez.
+- **Doğrudan bağlantı yoksa görüntü de yoktur;** ses yine gider.
+- **Telefonda** başka uygulamaya geçince ya da ekran kilitlenince kameran durur, dönünce kendiliğinden açılır. Ses hiç kesilmez.
+- **Ghost modunda** görüntü küçüktür ve kameran açılmadan önce sorulur ([nedeni](#ghost)).
 
 ## <a id="chat"></a>Sohbet ve dosyalar
 
@@ -187,6 +235,19 @@ Ekip, oda adı ve parola olmadan birbirini çaldırabilen, en fazla 8 kişilik s
 - **Dosya göndermek:** ataşa tıkla, dosyaları pencereye sürükle ya da bir görseli **Ctrl+V** ile yapıştır. Her dosya 8 GB'a kadar olabilir.
 - **Dosya almak:** 25 MB'a kadar görseller kendiliğinden görünür. Geri kalanına *İndir*'e basarak sen karar verirsin. Dosyalar `İndirilenler\Ghost of 50cr4735` klasörüne kaydedilir.
 - **Güvenlik:** bir dosya ancak bozulmadan ulaştıysa kaydedilir. Programlar (`.exe`, `.bat` vb.) sohbetten açılmaz, yalnızca klasörlerinde gösterilir.
+
+### <a id="metadata"></a>Dosya bilgilerini silmek
+
+Fotoğraflar, videolar ve belgeler çoğu zaman fark etmediğin bilgiler taşır: fotoğrafın nerede, ne zaman ve hangi telefonla çekildiği, belgeyi kimin yazdığı. Mesaj alanının üstündeki **Dosya bilgilerini sil** açıkken GOS bunları, dosya gönderilmeden önce senin cihazında ayıklar. Normal modda baştan kapalıdır ve seçimini hatırlar. Ghost modunda her açılışta açıktır.
+
+- **Temizlenebilen türler:** resimler (JPG, PNG, GIF, WebP, HEIC, AVIF, BMP), video ve ses (MP4, MOV, MKV, WebM, AVI, MP3, M4A, FLAC, OGG, WAV), PDF, Word, Excel, PowerPoint ve OpenDocument belgeleri, düz yazı dosyaları.
+- **Kalite değişmez:** görüntü ve ses yeniden sıkıştırılmaz. Sendeki dosya olduğu gibi kalır, yalnızca giden kopya temizlenir.
+- **Dosyanın adı da değişir:** telefonlar fotoğraf ve videolara çekim anını ad olarak verir, bu yüzden giden kopya *image-3f9c.jpg* gibi genel bir ad alır. Belgelerin adı kalır.
+- **Neyin silindiğini** gönderdiğin dosyanın altında görürsün.
+- **Temizlenemeyen türlerde** (zip, program, eski Office belgeleri gibi) GOS önce sorar. Olduğu gibi göndermek ya da vazgeçmek sana kalır.
+- **Dosyada görünen her şey kalır,** örneğin fotoğraftaki bir tabela ya da belgede yazan bir ad.
+
+### <a id="history"></a>Sohbet geçmişi
 
 **Sohbet geçmişin** kendi cihazında, şifreli durur. Baştan açıktır. Hangi sohbetlerin tutulacağını (oda, ekip, doğrudan arama, kodla bağlantı), dosyaların da saklanıp saklanmayacağını ve eski mesajların 7, 30 ya da 90 gün sonra silinip silinmeyeceğini ayarlardan seçersin. **Geçmişi aç** ile yazışmaları okur, dosyaları yeniden kaydeder, istediğini silersin.
 
@@ -290,13 +351,16 @@ Normal moddan farkları:
 
 - **Yalnızca odalar:** ekip ve doğrudan arama yoktur. Ghost odaları ile normal odalar, ad ve parola aynı olsa bile birbirinden ayrıdır.
 - **Hiçbir şey kaydedilmez:** ne oda adı, ne ses düzeyleri, ne sohbet. Gelen dosyalar geçici bir klasörde durur ve görüşme bitince silinir. Saklamak istediğini görüşme sırasında başka bir yere kopyala.
-- **Daha çok gecikme, daha sade görüntü:** sesin gidip gelmesi yaklaşık 300–700 ms sürer, ekran en fazla 720p 30 FPS paylaşılır.
+- **Odayı kuran kişi** birini susturabilir, çıkarabilir ve odayı kilitleyebilir, tıpkı [Normal moddaki kurulan odalarda](#rooms) olduğu gibi.
+- **Daha çok gecikme, daha sade görüntü:** sesin gidip gelmesi yaklaşık 300–700 ms sürer, ekran en fazla 720p 30 FPS, kamera en fazla 360p 15 FPS ile gider.
+- **Kameran açılmadan önce sorulur:** adresin gizli kalsa da yüzün ve bulunduğun yer görünür. Ses efekti görüntünü gizlemez.
+- **[Dosya bilgilerini sil](#metadata)** burada her açılışta açıktır.
 - **[Güvenlik kodu](#rooms)** herkesin hemen yanında görünür.
-- **Hep aynı veri akışı:** GOS sürekli aynı miktarda veri gönderir, böylece dışarıdan kimse ne zaman konuştuğunu anlayamaz. Bu toplamda saatte yaklaşık 200 MB demektir; odayı kuran kişide katılan her kişi için bu kadar. Mobil veride buna dikkat et.
+- **Hep aynı veri akışı:** GOS sürekli aynı miktarda veri gönderir, böylece dışarıdan kimse ne zaman konuştuğunu anlayamaz. Bu toplamda saatte yaklaşık 200 MB demektir; odayı kuran kişide katılan her kişi için bu kadar. Ekran, dosya ya da kamera görüntüsü gönderirken bu miktar yükselir. Mobil veride buna dikkat et.
 
 ### Ghost'un yapamadıkları
 
-- **Sesin, yazdıkların ve paylaştığın ekran yine de kim olduğunu ele verebilir.** Tor yalnızca ağ adresini gizler.
+- **Sesin, yazdıkların, ekranın ve kameran yine de kim olduğunu ele verebilir.** Tor yalnızca ağ adresini gizler.
 - **Odadakiler her şeyi duyar.** Yalnızca güvendiğin kişileri çağır.
 - **Bazı ağlar Tor'u engeller,** örneğin okulda, iş yerinde ya da bazı ülkelerde. Köprü (bridge) desteği henüz yok.
 - **Görüşmenin başı ve sonu görülebilir:** bağlantını izleyen biri bunu anlar, ama kiminle konuştuğunu anlamaz. İki tarafı aynı anda izleyebilen çok güçlü bir gözlemci zamanları eşleştirmeyi deneyebilir.
@@ -339,7 +403,8 @@ GOS'u yeniden başlatınca kodun değişebilir. O zaman yenisini gönder.
 
 | Ne görüyorsun | Ne işe yarar |
 |---|---|
-| Odada kimse görünmüyor | Herkesin aynı modu seçtiğini, aynı oda adını ve parolayı yazdığını denetleyin. Tek bir farklı harf başka bir oda demektir. |
+| Kimse görünmüyor | Herkesin aynı modu ve aynı sekmeyi (*Buluşma Noktası* ya da *Oda Kur*) seçtiğini, aynı adı ve parolayı yazdığını denetleyin. Tek bir farklı harf başka bir yer demektir. |
+| *"Oda bulunamadı"* | Odayı kuran kişi henüz gelmemiş ya da çıkmış. O gelince kendiliğinden bağlanırsın. |
 | Okulda, iş yerinde ya da otelde çalışmıyor | Bu ağlar çoğu zaman buluşma sunucularını engeller (TCP 1883). Başka bir ağ dene ya da [sunucusuz bağlan](#code). |
 | Birbirinizi görüyorsunuz ama bağlantı kurulmuyor | Güvenlik duvarında GOS'a izin ver. Mobil ağlar doğrudan bağlantıyı sık sık engeller, Wi-Fi dene. Odadaki üçüncü bir kişi sesi aktarabilir. |
 | *"Ağın zorlu (simetrik NAT)"* | Arkadaşının ağı uygunsa çoğu zaman yine de çalışır. Son çare port yönlendirmedir. |
@@ -360,6 +425,15 @@ GOS'u yeniden başlatınca kodun değişebilir. O zaman yenisini gönder.
 | Arkadaşların seni çaldıramıyor | GOS'un çalışıyor olması gerekir, saatin yanındaki simge yeter. Telefonda bildirimlere ve kısıtlamasız pil kullanımına izin ver. |
 | Zili duyuyorsun ama pencere yok | Tam ekranı tek başına kullanan bir oyun onu örtebilir. Oyunu kenarlıksız pencereye al. |
 | Biri çevrimiçi görünüyor ama değil | Elektrik kesilince diğerlerinin bunu fark etmesi 2,5 dakikayı, arka planda bekleyen telefonda 9 dakikayı bulabilir. |
+
+### Görüntülü aramada görüntü yok
+
+| Ne oluyor | Ne işe yarar |
+|---|---|
+| *"Kamera şu an başka bir programda açık"* | Kamerayı kullanan programı ya da tarayıcı sekmesini kapat, sonra yeniden dene. |
+| *"Windows kameraya izin vermiyor"* | Windows'ta *Ayarlar → Gizlilik ve güvenlik → Kamera*'yı aç, kamera erişimine ve masaüstü uygulamalarına izin ver. |
+| Arkadaşının kamerası açık ama onu göremiyorsun | İkinizde de 2.7.0 ya da daha yenisi olmalı. Listede *Barış üzerinden* gibi bir yazı varsa doğrudan bağlantı yoktur ve yalnızca ses gider. |
+| Linux'ta kameran bulunmuyor | GOS kameraları V4L2 ile (`/dev/video0` gibi) açar. Yalnızca libcamera ile çalışan bazı yeni dizüstü kameraları desteklenmiyor. |
 
 ### Ekran paylaşımı sorun çıkarıyor
 
