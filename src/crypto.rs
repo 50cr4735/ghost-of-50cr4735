@@ -55,7 +55,15 @@ pub struct RoomKeys {
 
 /// Oda anahtarları. Ghost odaları normal odalardan tamamen ayrıdır (aynı ad ve parola bile başka oda olur).
 pub fn room_keys(room: &str, password: &str, ghost: bool) -> RoomKeys {
-    let mode = if ghost { "ghost" } else { "normal" };
+    anahtarlar(room, password, if ghost { "ghost" } else { "normal" }, ghost)
+}
+
+/// Normal modda birinin kurduğu odanın ("Oda Kur") anahtarları: aynı ad ve parolalı Buluşma Noktası'ndan ayrıdır.
+pub fn kurulan_keys(room: &str, password: &str) -> RoomKeys {
+    anahtarlar(room, password, "kurulan", false)
+}
+
+fn anahtarlar(room: &str, password: &str, mode: &str, ghost: bool) -> RoomKeys {
     let k = stretch(password, &format!("g50-oda-v2:{mode}:{}", normalize_room(room)), ghost);
     let t = sub_key(&k, "konu");
     RoomKeys {

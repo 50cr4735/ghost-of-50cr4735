@@ -28,17 +28,41 @@ fun sayfayiYokEt(s: WebView) {
     s.destroy()
 }
 
-class MainActivity : TauriActivity() {
+/** Android'in izin sorusunu açabilen ekran */
+abstract class IzinliActivity : TauriActivity() {
     private lateinit var izinler: ActivityResultLauncher<String>
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        izinler = registerForActivityResult(ActivityResultContracts.RequestPermission()) { v -> bekleyen.also { bekleyen = null }?.invoke(v) }
+        super.onCreate(savedInstanceState)
+    }
+
+    fun izinIste(izin: String, son: (Boolean?) -> Unit) {
+        bekleyen?.invoke(null)
+        bekleyen = son
+        izinler.launch(izin)
+    }
+
+    private companion object {
+        // Ekran, soru açıkken yeniden kurulursa yanıt yine bekleyene ulaşsın
+        var bekleyen: ((Boolean?) -> Unit)? = null
+    }
+}
+
+class MainActivity : IzinliActivity() {
     private lateinit var secici: ActivityResultLauncher<Intent>
     private var sayfa: WebView? = null
+    private var onde = false
+    /** Bu dönüş yalnızca uygulamaya dönmek için (simge, görüşme bildirimi), bir mesaja ya da çağrıya değil */
+    private var sade = false
+    private var donecek = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
         Kopru.hazirla(this)
+        Kopru.ekranAcildi = true
         Kopru.cagriyla(intent.hasExtra("cagri"))
         niyet(intent) // yanıt, sayfanın yüklenmesini beklemeden gitsin
-        izinler = registerForActivityResult(ActivityResultContracts.RequestPermission()) { v -> bekleyenIzin.also { bekleyenIzin = null }?.invoke(v) }
         secici = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
             bekleyenSonuc.also { bekleyenSonuc = null }?.invoke(if (r.resultCode == RESULT_OK) r.data else null)
         }
@@ -71,13 +95,38 @@ class MainActivity : TauriActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        sade = intent.extras?.isEmpty != false
         niyet(intent)
+    }
+
+    /** Uygulamaya simgesinden dönünce Android, bu ekranın üstündeki görüşme ekranını kapatır (`singleTask`): yeniden açılır. */
+    fun goruntuSilindi() {
+        donecek = true
+        goruntuyeDon()
+    }
+
+    private fun goruntuyeDon() {
+        if (!donecek || !onde) return
+        donecek = false
+        if (sade) Kopru.bildir("kamera_don", JSONObject())
+    }
+
+    override fun onResume() {
+        super.onResume()
+        onde = true
+        goruntuyeDon()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        onde = false
+        sade = false
     }
 
     private fun niyet(i: Intent) {
         val c = i.getStringExtra("cagri") ?: return
         i.removeExtra("cagri")
-        Bildirimler.yanitla(c, true)
+        Bildirimler.yanitla(c, true, if (i.hasExtra("kamera")) i.getBooleanExtra("kamera", false) else null)
     }
 
     override fun onStart() {
@@ -88,7 +137,8 @@ class MainActivity : TauriActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) Kopru.bildir("gorunur", JSONObject().put("acik", false))
+        // Yerine yenisi açıldıysa görünen odur
+        if (!isChangingConfigurations && Kopru.ana === this) Kopru.bildir("gorunur", JSONObject().put("acik", false))
     }
 
     override fun onDestroy() {
@@ -98,21 +148,14 @@ class MainActivity : TauriActivity() {
         sayfa = null
     }
 
-    fun izinIste(izin: String, son: (Boolean?) -> Unit) {
-        bekleyenIzin?.invoke(null)
-        bekleyenIzin = son
-        izinler.launch(izin)
-    }
-
     fun sonucIcin(i: Intent, son: (Intent?) -> Unit) {
         bekleyenSonuc?.invoke(null)
         bekleyenSonuc = son
         secici.launch(i)
     }
 
-    companion object {
+    private companion object {
         // Ekran, seçici açıkken yeniden kurulursa yanıt yine bekleyene ulaşsın
-        private var bekleyenIzin: ((Boolean?) -> Unit)? = null
-        private var bekleyenSonuc: ((Intent?) -> Unit)? = null
+        var bekleyenSonuc: ((Intent?) -> Unit)? = null
     }
 }

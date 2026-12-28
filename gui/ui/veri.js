@@ -8,7 +8,8 @@ const gz = {
   urls: [], // geçmiş penceresindeki görseller
   acik: null, // geçmiş penceresinde açık konuşmanın kimliği
 };
-const gecmisTur = (o) => (o.tur === "ekip" ? "Ekip" : o.tur === "oda" ? "Oda" : o.tur === "hat" ? "Doğrudan arama" : "Bire bir");
+const GECMIS_AD = { ekip: "Ekip", oda: "Buluşma Noktası", kurulan: "Oda", hat: "Doğrudan arama" };
+const gecmisTur = (o) => GECMIS_AD[o.tur] || "Bire bir";
 
 // ── Pencereler ───────────────────────────────────────────────
 /** Kapatma düğmesi ve dışına tıklama, uygulamadaki bütün pencerelerde aynı çalışır. */
@@ -122,7 +123,7 @@ async function gecmisGoster() {
   const j = ++gz.jeton, kap = $("eski-mesajlar");
   kap.replaceChildren();
   setHidden($("gecmis-serit"), true);
-  put(ui.sohbetBos, ghost
+  put($("sohbet-bos-yazi"), ghost
     ? "Henüz mesaj yok. Yazdıkların, gönderdiğin görseller ve dosyalar yalnızca bu görüşmedekilere gider; kimse kaydetmez."
     : "Henüz mesaj yok. Yazdıkların, gönderdiğin görseller ve dosyalar yalnızca bu görüşmedekilere gider; sunucuda saklanmaz. Sohbet geçmişini açmış olanların kendi cihazında kalır.");
   if (ghost) return; // Ghost sohbeti asla kaydedilmez

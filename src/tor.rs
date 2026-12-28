@@ -18,9 +18,13 @@
 //!   azsa geri kalanı dolgudur. Böylece konuşup konuşmadığın, yazıp yazmadığın trafikten okunamaz. Düzey
 //!   (1, 2, 4 … 32 hücre) yalnızca ekran paylaşımı/dosya gibi büyük işlerde yükselir ve en az 10 sn aynı kalır.
 //!
+//! - **Odayı kuranın yetkileri** (`yonet`): yeni bağlanan yalnızca kurana ulaşır; motorun kapısı onu içeri alınca
+//!   diğerlerine duyurulur. Çıkarılanın akışı kapanır; oda kilitli ya da doluysa gelene nedeni söylenir.
+//!
 //! Akış çerçevesi: `[uzunluk:2][tür:1][kişi:4][veri]` (uzunluk = tür + kişi + veri).
-//! Türler: 1 VERİ (kurana giderken "kime", kurandan gelirken "kimden"), 2 HOŞGELDİN (senin numaran),
-//! 3 ÜYELER (numara listesi, 4'er bayt), 4 DOLGU. Uzunluğu 5'ten küçük çerçeve de dolgudur.
+//! Türler: 1 VERİ (kurana giderken "kime", kurandan gelirken "kimden"), 2 HOŞGELDİN (senin numaran ve kuranın imza
+//! anahtarı), 3 ÜYELER (numara listesi, 4'er bayt), 4 DOLGU, 5 RED (neden). Uzunluğu 5'ten küçük çerçeve de dolgudur.
+//! Eski sürümler bilmedikleri türü ve HOŞGELDİN'in verisini yok sayar.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,16 +36,20 @@ use std::time::{Duration, Instant};
 use arti_client::config::{BoolOrAuto, CfgPath};
 use tor_hsservice::config::OnionServiceConfigBuilder;
 use arti_client::{DataStream, StreamPrefs, TorClient, TorClientConfig};
+use futures::future::{select, Either};
 use futures::io::{AsyncReadExt, AsyncWriteExt};
 use futures::StreamExt;
 use safelog::DisplayRedacted;
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tor_cell::relaycell::msg::Connected;
 use tor_hscrypto::pk::{HsId, HsIdKey, HsIdKeypair};
 use tor_llcrypto::pk::ed25519;
+
+use crate::yonet::{Yonet, KAPANDI};
 
 /// Gizli hizmetteki sanal kapı
 const PORT: u16 = 7;
@@ -49,6 +57,10 @@ const T_DATA: u8 = 1;
 const T_WELCOME: u8 = 2;
 const T_MEMBERS: u8 = 3;
 const T_PAD: u8 = 4;
+const T_RED: u8 = 5;
+/// RED nedenleri
+const KILITLI: u8 = 1;
+const DOLU: u8 = 2;
 /// Tek Tor hücresine sığan veri (Arti hücre biçimine göre 488 ya da 498 bayt; 488 ikisinde de tek hücre)
 const CELL: usize = 488;
 /// Sabit hızlı gönderimin aralığı
@@ -59,6 +71,11 @@ const MAX_LEVEL: usize = 32;
 const HOLD: Duration = Duration::from_secs(10);
 /// Odada en fazla 8 kişi (kuran + 7)
 const MAX_CLIENTS: usize = 7;
+/// Kapıda aynı anda en çok bu kadar kişi bekler; içeri alınmayan bu sürelerden sonra geri çevrilir.
+const KAPIDA: usize = 4;
+const KAPI_BEKLE: Duration = Duration::from_secs(30);
+/// Oda kilitliyken kısa: bağlantısı kopup dönen tanınan biri ilk paketiyle içeri alınır.
+const KILIT_BEKLE: Duration = Duration::from_secs(10);
 /// Tor akışına yazılmayı bekleyen paket sınırı: aşılırsa (hat yetişmiyor) paket atılır, gecikme birikmez.
 /// Küçük paketler (ses, ping) öncelikli şeritten gider; büyükler (ekran, dosya) sıra beklerken sesi geciktirmez.
 const QUEUE_HI: usize = 64;
@@ -68,6 +85,8 @@ const SMALL: usize = 480;
 
 /// Uzak bir kişi için yerel adres açıldı (`true`) ya da kapandı (`false`): motor bu adrese ping atar.
 pub type MemberFn = Arc<dyn Fn(SocketAddr, bool) + Send + Sync>;
+/// Motor bu yerel adresteki kişiyi görüşmeye aldı mı (`Engine::adres_var`)?
+pub type OnayFn = Arc<dyn Fn(SocketAddr) -> bool + Send + Sync>;
 
 /// Oda tohumundan .onion anahtarı ve adresi.
 pub fn onion_of(seed: &[u8; 32]) -> (HsIdKeypair, String) {
@@ -251,6 +270,8 @@ struct Ctx {
     /// Tor akışlarına yazılan toplam bayt (dolgu dahil)
     sent: Arc<AtomicU64>,
     on_member: MemberFn,
+    onay: OnayFn,
+    yonet: Arc<Yonet>,
     status: Arc<Mutex<String>>,
 }
 
@@ -274,7 +295,8 @@ pub struct TorRoom {
 
 impl TorRoom {
     /// `seed`: `crypto::room_keys(..).onion`. `engine`: görüşme motorunun (127.0.0.1) adresi.
-    pub fn start(seed: &[u8; 32], host: bool, engine: SocketAddr, on_member: MemberFn) -> Result<TorRoom, String> {
+    pub fn start(seed: &[u8; 32], yonet: Arc<Yonet>, engine: SocketAddr, on_member: MemberFn, onay: OnayFn) -> Result<TorRoom, String> {
+        let host = yonet.kurdum();
         let (kp, address) = onion_of(seed);
         let dir = std::env::temp_dir().join(format!("g50-tor-{:016x}", u64::from_be_bytes(crate::keyring::random_bytes::<8>())));
         std::fs::create_dir_all(&dir).map_err(|e| format!("Geçici Tor klasörü: {e}"))?;
@@ -286,7 +308,7 @@ impl TorRoom {
             .map_err(|e| format!("Tor iş parçacıkları: {e}"))?;
         let status = Arc::new(Mutex::new("Tor ağına bağlanılıyor…".to_string()));
         let sent = Arc::new(AtomicU64::new(0));
-        let ctx = Ctx { engine, sent: sent.clone(), on_member, status: status.clone() };
+        let ctx = Ctx { engine, sent: sent.clone(), on_member, onay, yonet, status: status.clone() };
         let (d, a) = (dir.clone(), address.clone());
         rt.spawn(async move {
             if let Err(e) = run(ctx.clone(), &d, host, kp, &a).await {
@@ -370,20 +392,73 @@ async fn run(ctx: Ctx, dir: &Path, host: bool, kp: HsIdKeypair, address: &str) -
 struct Member {
     tx: Out,
     local: Local,
+    /// Motorun kapısı içeri aldı mı? Almadan yalnızca kuran kişiye ulaşır, kimseye duyurulmaz.
+    icerde: bool,
+    /// Kapıya geldiği ya da görüşmeden düştüğü an
+    an: Instant,
+    kapat: Arc<Notify>,
 }
 
 type Members = Arc<Mutex<HashMap<u32, Member>>>;
 
-fn broadcast_members(members: &Members) {
-    let m = members.lock().unwrap();
+fn broadcast_members(m: &HashMap<u32, Member>) {
     let mut list = 0u32.to_be_bytes().to_vec();
-    for id in m.keys() {
+    for (id, _) in m.iter().filter(|(_, c)| c.icerde) {
         list.extend_from_slice(&id.to_be_bytes());
     }
     let f = frame(T_MEMBERS, 0, &list);
-    for c in m.values() {
+    for c in m.values().filter(|c| c.icerde) {
         let _ = c.tx.hi.try_send(f.clone());
     }
+}
+
+/// Kapı: motorun içeri aldıkları diğerlerine duyurulur; çıkarılanların ve kapıda kalanların akışı kapanır.
+async fn kapici(ctx: Ctx, members: Members) {
+    loop {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let adresler: Vec<(u32, SocketAddr)> = members.lock().unwrap().iter().map(|(id, c)| (*id, c.local.addr)).collect();
+        if adresler.is_empty() {
+            continue;
+        }
+        // Motora kendi kilidimizi tutmadan sorulur.
+        let var: HashMap<u32, bool> = adresler.into_iter().map(|(id, a)| (id, (ctx.onay)(a))).collect();
+        let kilitli = ctx.yonet.bilgi().kilitli;
+        let mut m = members.lock().unwrap();
+        let mut degisti = false;
+        for (id, c) in m.iter_mut() {
+            match (c.icerde, var.get(id)) {
+                (false, Some(true)) => {
+                    c.icerde = true;
+                    degisti = true;
+                }
+                (true, Some(false)) => {
+                    c.icerde = false;
+                    c.an = Instant::now();
+                    c.kapat.notify_one();
+                    degisti = true;
+                }
+                (false, Some(false)) if c.an.elapsed() > if kilitli { KILIT_BEKLE } else { KAPI_BEKLE } => {
+                    if kilitli {
+                        let _ = c.tx.hi.try_send(frame(T_RED, 0, &[KILITLI]));
+                    }
+                    c.kapat.notify_one();
+                }
+                _ => {}
+            }
+        }
+        if degisti {
+            broadcast_members(&m);
+        }
+    }
+}
+
+/// Kapıda yer yok: nedeni söylenir, akış kapanır.
+async fn geri_cevir(ctx: Ctx, stream: DataStream) {
+    let (_r, w) = stream.split();
+    let (tx, writer) = spawn_writer(w, ctx.sent);
+    let _ = tx.hi.try_send(frame(T_RED, 0, &[DOLU]));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    writer.abort();
 }
 
 async fn serve(ctx: Ctx, client: Arc<TorClient<tor_rtcompat::PreferredRuntime>>, kp: HsIdKeypair) -> Result<(), String> {
@@ -416,14 +491,24 @@ async fn serve(ctx: Ctx, client: Arc<TorClient<tor_rtcompat::PreferredRuntime>>,
         });
     }
     let members: Members = Arc::new(Mutex::new(HashMap::new()));
+    tokio::spawn(kapici(ctx.clone(), members.clone()));
     let mut next_id = 1u32;
     let mut reqs = tor_hsservice::handle_rend_requests(rend);
     while let Some(req) = reqs.next().await {
-        if members.lock().unwrap().len() >= MAX_CLIENTS {
-            drop(req); // oda dolu
+        let (icerde, kapida) = {
+            let m = members.lock().unwrap();
+            let i = m.values().filter(|c| c.icerde).count();
+            (i, m.len() - i)
+        };
+        if kapida >= KAPIDA {
+            drop(req);
             continue;
         }
         let Ok(stream) = req.accept(Connected::new_empty()).await else { continue };
+        if icerde >= MAX_CLIENTS {
+            tokio::spawn(geri_cevir(ctx.clone(), stream));
+            continue;
+        }
         let id = next_id;
         next_id += 1;
         tokio::spawn(host_client(ctx.clone(), members.clone(), id, stream));
@@ -444,31 +529,40 @@ async fn host_client(ctx: Ctx, members: Members, id: u32, stream: DataStream) {
         Ok(l) => l,
         Err(_) => return,
     };
-    let addr = local.addr;
-    let _ = tx.hi.try_send(frame(T_WELCOME, id, &[]));
-    members.lock().unwrap().insert(id, Member { tx, local });
-    broadcast_members(&members);
+    let (addr, sock) = (local.addr, local.sock.clone());
+    let _ = tx.hi.try_send(frame(T_WELCOME, id, &ctx.yonet.pk().unwrap_or_default()));
+    let _ = tx.hi.try_send(frame(T_MEMBERS, 0, &0u32.to_be_bytes()));
+    let kapat = Arc::new(Notify::new());
+    members.lock().unwrap().insert(id, Member { tx, local, icerde: false, an: Instant::now(), kapat: kapat.clone() });
     (ctx.on_member)(addr, true);
 
-    while let Some((t, to, data)) = read_frame(&mut r).await {
+    loop {
+        let (t, to, data) = match select(std::pin::pin!(read_frame(&mut r)), std::pin::pin!(kapat.notified())).await {
+            Either::Left((Some(c), _)) => c,
+            Either::Left(_) => break,
+            Either::Right(_) => {
+                tokio::time::sleep(Duration::from_secs(1)).await; // son paketler (neden) yola çıksın
+                break;
+            }
+        };
         if t != T_DATA || data.is_empty() || data.len() > 1600 {
             continue;
         }
         if to == 0 {
-            let s = members.lock().unwrap().get(&id).map(|m| m.local.sock.clone());
-            if let Some(s) = s {
-                let _ = s.send_to(&data, ctx.engine).await;
-            }
+            let _ = sock.send_to(&data, ctx.engine).await;
         } else if to != id {
-            if let Some(m) = members.lock().unwrap().get(&to) {
+            let m = members.lock().unwrap();
+            if let (Some(_), Some(m)) = (m.get(&id).filter(|c| c.icerde), m.get(&to).filter(|c| c.icerde)) {
                 m.tx.send(frame(T_DATA, id, &data));
             }
         }
     }
-    members.lock().unwrap().remove(&id);
     writer.abort();
     (ctx.on_member)(addr, false);
-    broadcast_members(&members);
+    let mut m = members.lock().unwrap();
+    if m.remove(&id).is_some_and(|c| c.icerde) {
+        broadcast_members(&m);
+    }
 }
 
 // ───────────────────────────── Katılan ─────────────────────────────
@@ -478,36 +572,55 @@ async fn join(ctx: Ctx, client: Arc<TorClient<tor_rtcompat::PreferredRuntime>>, 
     prefs.connect_to_onion_services(BoolOrAuto::Explicit(true));
     let mut ever = false;
     loop {
-        ctx.set(if ever { "Odaya yeniden bağlanılıyor (Tor)…" } else { "Odaya Tor üzerinden bağlanılıyor…" });
+        ctx.set(match ever {
+            _ if ctx.yonet.kapandi() => KAPANDI,
+            true => "Odaya yeniden bağlanılıyor (Tor)…",
+            false => "Odaya Tor üzerinden bağlanılıyor…",
+        });
         let r = tokio::time::timeout(Duration::from_secs(120), client.connect_with_prefs((address, PORT), &prefs)).await;
         match r {
             Ok(Ok(stream)) => {
-                ever = true;
-                client_session(&ctx, stream).await;
-                ctx.set("Odayı kuran kişiyle bağlantı koptu. Yeniden deneniyor…");
-                tokio::time::sleep(Duration::from_secs(3)).await;
+                let red = client_session(&ctx, stream, &mut ever).await;
+                ctx.yonet.tor_koptu();
+                let (yazi, bekle) = match red {
+                    Some(KILITLI) => ("Oda kilitli: odayı kuran kişi yeni gelenleri almıyor. 15 sn sonra yeniden denenecek…", 15),
+                    Some(DOLU) => ("Oda dolu (8/8 kişi). 15 sn sonra yeniden denenecek…", 15),
+                    _ if ctx.yonet.kapandi() => (KAPANDI, 3),
+                    _ if !ever => ("Odaya girilemedi. 15 sn sonra yeniden denenecek…", 15),
+                    _ => ("Odayı kuran kişiyle bağlantı koptu. Yeniden deneniyor…", 3),
+                };
+                ctx.set(yazi);
+                tokio::time::sleep(Duration::from_secs(bekle)).await;
             }
             _ => {
-                ctx.set("Oda bulunamadı: odayı kuran kişi henüz açmamış olabilir (ya da ad/parola farklı). 15 sn sonra yeniden denenecek…");
+                ctx.set(if ctx.yonet.kapandi() { KAPANDI } else { "Oda bulunamadı: odayı kuran kişi henüz açmamış olabilir (ya da ad/parola farklı). 15 sn sonra yeniden denenecek…" });
                 tokio::time::sleep(Duration::from_secs(15)).await;
             }
         }
     }
 }
 
-async fn client_session(ctx: &Ctx, stream: DataStream) {
+/// `girdi`: içeri alındık mı? Dönen: geri çevrildiysek nedeni.
+async fn client_session(ctx: &Ctx, stream: DataStream, girdi: &mut bool) -> Option<u8> {
     let (mut r, w) = stream.split();
     let (tx, writer) = spawn_writer(w, ctx.sent.clone());
     let mut locals: HashMap<u32, Local> = HashMap::new();
     let mut me: Option<u32> = None;
+    let mut red = None;
     while let Some((t, id, data)) = read_frame(&mut r).await {
         match t {
             T_WELCOME => {
                 me = Some(id);
-                ctx.set("Odaya Tor üzerinden bağlandın. IP adresin kimseye görünmüyor.");
+                ctx.yonet.sabitle(data.as_slice().try_into().ok());
+                ctx.set("Odaya giriliyor…");
             }
+            T_RED => red = data.first().copied(),
             T_MEMBERS => {
                 let list: Vec<u32> = data.chunks_exact(4).map(|c| u32::from_be_bytes(c.try_into().unwrap())).collect();
+                if me.is_some_and(|m| list.contains(&m)) {
+                    *girdi = true;
+                    ctx.set("Odaya Tor üzerinden bağlandın. IP adresin kimseye görünmüyor.");
+                }
                 let gone: Vec<u32> = locals.keys().copied().filter(|k| !list.contains(k)).collect();
                 for k in gone {
                     if let Some(l) = locals.remove(&k) {
@@ -541,6 +654,17 @@ async fn client_session(ctx: &Ctx, stream: DataStream) {
     for (_, l) in locals.drain() {
         (ctx.on_member)(l.addr, false);
     }
+    red
+}
+
+/// Testler için: motoru `y`nin odasına Tor üzerinden bağlar.
+#[cfg(test)]
+pub(crate) fn dene_baslat(seed: &[u8; 32], y: &Arc<Yonet>, e: &Arc<crate::engine::Engine>, adres: SocketAddr) -> TorRoom {
+    let (e1, e2) = (e.clone(), e.clone());
+    let uye: MemberFn = Arc::new(move |a, on| if on { e1.add_target(a) } else { e1.remove_target(a) });
+    let tor = TorRoom::start(seed, y.clone(), adres, uye, Arc::new(move |a| e2.adres_var(a))).unwrap();
+    y.calistir(e.clone(), None, Box::new(|n| println!("görüşme bitti: {n:?}")));
+    tor
 }
 
 #[cfg(test)]
@@ -566,6 +690,7 @@ mod tests {
         use std::time::Instant;
         let seed = crate::keyring::random_bytes::<32>();
         let mk = |ad: &str, tone: bool| {
+            let y = Yonet::new(tone, true);
             let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
             let addr = sock.local_addr().unwrap();
             let out = Arc::new(Mutex::new(Vec::new()));
@@ -584,19 +709,17 @@ mod tests {
                     })),
                     output: out.clone(),
                 }),
+                yonet: Some(y.clone()),
                 ..Config::default()
             };
             let sess = Session { name: ad.into(), security: Security::RoomKey([9; 32]), targets: vec![] };
-            (Arc::new(Engine::start(sock, sess, cfg, Arc::new(|_| {})).unwrap()), addr, out)
+            (Arc::new(Engine::start(sock, sess, cfg, Arc::new(|_| {})).unwrap()), addr, out, y)
         };
-        let (ea, aa, _) = mk("Kuran", true);
-        let (eb, ab, out_b) = mk("Katılan", false);
-        let hook = |e: Arc<Engine>| -> MemberFn {
-            Arc::new(move |a, on| if on { e.add_target(a) } else { e.remove_target(a) })
-        };
+        let (ea, aa, _, ya) = mk("Kuran", true);
+        let (eb, ab, out_b, yb) = mk("Katılan", false);
         let t0 = Instant::now();
-        let host = TorRoom::start(&seed, true, aa, hook(ea.clone())).unwrap();
-        let cli = TorRoom::start(&seed, false, ab, hook(eb.clone())).unwrap();
+        let host = dene_baslat(&seed, &ya, &ea, aa);
+        let cli = dene_baslat(&seed, &yb, &eb, ab);
         println!("oda adresi: {}", host.address);
         let ok = |e: &Engine| e.stats().peers.first().is_some_and(|p| p.rtt_ms > 0);
         let mut last = String::new();
@@ -648,6 +771,7 @@ mod tests {
         let seed = crate::keyring::random_bytes::<32>();
         let talk = Arc::new(AtomicBool::new(false));
         let mk = |ad: &str, talk: Option<Arc<AtomicBool>>| {
+            let y = Yonet::new(talk.is_none(), true);
             let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
             let addr = sock.local_addr().unwrap();
             let out = Arc::new(Mutex::new(Vec::new()));
@@ -667,17 +791,17 @@ mod tests {
                     })),
                     output: out.clone(),
                 }),
+                yonet: Some(y.clone()),
                 ..Config::default()
             };
             let sess = Session { name: ad.into(), security: Security::RoomKey([9; 32]), targets: vec![] };
-            (Arc::new(Engine::start(sock, sess, cfg, Arc::new(|_| {})).unwrap()), addr, out)
+            (Arc::new(Engine::start(sock, sess, cfg, Arc::new(|_| {})).unwrap()), addr, out, y)
         };
-        let hook = |e: Arc<Engine>| -> MemberFn { Arc::new(move |a, on| if on { e.add_target(a) } else { e.remove_target(a) }) };
-        let (a, aa, out_a) = mk("Kuran", None);
-        let (b, ab, _) = mk("Konuşan", Some(talk.clone()));
+        let (a, aa, out_a, ya) = mk("Kuran", None);
+        let (b, ab, _, yb) = mk("Konuşan", Some(talk.clone()));
         let t0 = Instant::now();
-        let ta = TorRoom::start(&seed, true, aa, hook(a.clone())).unwrap();
-        let tb = TorRoom::start(&seed, false, ab, hook(b.clone())).unwrap();
+        let ta = dene_baslat(&seed, &ya, &a, aa);
+        let tb = dene_baslat(&seed, &yb, &b, ab);
         let ok = |e: &Engine| e.stats().peers.first().is_some_and(|p| p.rtt_ms > 0);
         while !(ok(&a) && ok(&b)) && t0.elapsed() < Duration::from_secs(480) {
             std::thread::sleep(Duration::from_millis(500));

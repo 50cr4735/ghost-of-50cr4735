@@ -36,7 +36,7 @@ async function ekipYenile() {
   hatCiz(d.hat);
   if (ANDROID) telefon.gelen(d.gelen);
   if (d.girilecek) ek.giris = ekipGir(d.girilecek);
-  else if (d.hat_gir) ek.giris = hatGir();
+  else if (d.hat_gir) ek.giris = hatGir(d.hat_goruntu);
 }
 
 /** Ekibin görüşmesine girer. Zaten oradaysak bir şey yapmaz; başka bir görüşmedeysek önce ondan çıkar. */

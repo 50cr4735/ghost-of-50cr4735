@@ -49,6 +49,8 @@ pub struct Yonetici {
     hat: Hat,
     /// Açılan doğrudan aramanın odası: arayüz girer
     hat_oda: Mutex<Option<hat::Oda>>,
+    /// O arama görüntülüyse: kameramız açılsın mı?
+    hat_goruntu: Mutex<Option<bool>>,
     /// Ad, rahatsız etme ve görsel (ekiplerin kendisi `ekipler`'dedir). Dosya bu kilit altında yazılır.
     tercih: Mutex<Dosya>,
     /// Ghost modu: ekip bağlantısı kapalı kalır
@@ -112,12 +114,14 @@ impl Yonetici {
         crate::android::uydur();
     }
 
-    /// Doğru: kabul edildi, arayüz görüşmeye girecek.
-    fn yanitla(&self, cagri: &str, ac: bool) -> bool {
-        if self.hat.gelen().is_some_and(|g| g.cagri == cagri) {
+    /// Doğru: kabul edildi, arayüz görüşmeye girecek. `kamera`: görüntülü aramada kendi kameramız da açılsın mı
+    /// (verilmezse görüntü penceresi hiç açılmaz: kilitli telefon).
+    fn yanitla(&self, cagri: &str, ac: bool, kamera: Option<bool>) -> bool {
+        if let Some(g) = self.hat.gelen().filter(|g| g.cagri == cagri) {
             let oda = self.hat.yanitla(cagri, ac);
             let kabul = oda.is_some();
             if kabul {
+                *self.hat_goruntu.lock().unwrap() = kamera.filter(|_| g.goruntulu);
                 *self.hat_oda.lock().unwrap() = oda;
             }
             return kabul;
@@ -234,6 +238,7 @@ fn kur(isle: impl Fn(&Yonetici, Olay) + Send + 'static) -> Arc<Yonetici> {
         ekipler,
         hat,
         hat_oda: Mutex::new(None),
+        hat_goruntu: Mutex::new(None),
         tercih: Mutex::new(d),
         ghost: AtomicBool::new(false),
         baglanti: Mutex::new(()),
@@ -365,6 +370,9 @@ pub fn tepsi_yazisi(app: &AppHandle, cevapsiz: bool) {
 const GENISLIK: f64 = 340.0;
 #[cfg(desktop)]
 const YUKSEKLIK: f64 = 148.0;
+/// Görüntülü aramada bir düğme sırası daha vardır.
+#[cfg(desktop)]
+const YUKSEKLIK_GORUNTULU: f64 = 194.0;
 #[cfg(desktop)]
 const KENAR: f64 = 14.0;
 
@@ -410,9 +418,10 @@ fn pencere_ac(app: &AppHandle, y: &Yonetici, g: &GelenBilgi) {
     pencere_kapat(app, y);
     let etiket = format!("cagri-{}", SIRA.fetch_add(1, Ordering::Relaxed));
     let bilgi = serde_json::to_string(g).unwrap_or_else(|_| "{}".into());
+    let yukseklik = if g.goruntulu { YUKSEKLIK_GORUNTULU } else { YUKSEKLIK };
     let mut b = WebviewWindowBuilder::new(app, &etiket, WebviewUrl::App("cagri.html".into()))
         .title("Ghost of 50cr4735")
-        .inner_size(GENISLIK, YUKSEKLIK)
+        .inner_size(GENISLIK, yukseklik)
         .resizable(false)
         .decorations(false)
         .always_on_top(true)
@@ -427,7 +436,7 @@ fn pencere_ac(app: &AppHandle, y: &Yonetici, g: &GelenBilgi) {
         let (s, a) = (m.scale_factor(), m.work_area());
         b = b.position(
             (a.position.x as f64 + a.size.width as f64) / s - GENISLIK - KENAR,
-            (a.position.y as f64 + a.size.height as f64) / s - YUKSEKLIK - KENAR,
+            (a.position.y as f64 + a.size.height as f64) / s - yukseklik - KENAR,
         );
     }
     // Aynı tarayıcı seçenekleri: ana pencereyle aynı WebView2 sürecini (ve dil ayarını) paylaşır.
@@ -440,19 +449,19 @@ fn pencere_ac(app: &AppHandle, y: &Yonetici, g: &GelenBilgi) {
     }
 }
 
-/// Çalma penceresindeki "Aç" / "Reddet"
+/// Çalma penceresindeki "Aç" / "Reddet". `kamera`: görüntülü arama kamerayla açıldı
 #[tauri::command]
-pub async fn cagri_yanit(app: AppHandle, cagri: String, ac: bool) -> Result<(), String> {
+pub async fn cagri_yanit(app: AppHandle, cagri: String, ac: bool, kamera: Option<bool>) -> Result<(), String> {
     blocking(move || {
-        yanitla(&app, &cagri, ac);
+        yanitla(&app, &cagri, ac, Some(kamera.unwrap_or(false)));
         Ok(())
     })
     .await
 }
 
-pub fn yanitla(app: &AppHandle, cagri: &str, ac: bool) {
+pub fn yanitla(app: &AppHandle, cagri: &str, ac: bool, kamera: Option<bool>) {
     let Ok(y) = yonetici(app) else { return };
-    if y.yanitla(cagri, ac) {
+    if y.yanitla(cagri, ac, kamera) {
         crate::pencereyi_goster(app);
         let _ = app.emit_to("main", "ekip", ()); // görünmese de: kilitli telefonda görüşmeye arkadaki sayfa girer
     }
@@ -460,9 +469,9 @@ pub fn yanitla(app: &AppHandle, cagri: &str, ac: bool) {
 
 /// Sayfa daha açılmadan yanıtlandı: açılınca görüşmeye girer.
 #[cfg(target_os = "android")]
-pub fn ekransiz_yanitla(cagri: &str, ac: bool) {
+pub fn ekransiz_yanitla(cagri: &str, ac: bool, kamera: Option<bool>) {
     if let Some(y) = KURULU.get() {
-        if y.yanitla(cagri, ac) {
+        if y.yanitla(cagri, ac, kamera) {
             if let Some(a) = crate::android::app() {
                 let _ = a.emit_to("main", "ekip", ());
             }
@@ -505,12 +514,12 @@ pub fn gorusme(app: &AppHandle, gorusmede: bool, oda: Option<&str>) {
 }
 
 /// Doğrudan arama: kimliği arar, görüşmenin odasını verir (arayan hemen girer).
-pub fn hat_ara(app: &AppHandle, no: &str) -> Result<hat::Oda, String> {
+pub fn hat_ara(app: &AppHandle, no: &str, goruntulu: bool) -> Result<hat::Oda, String> {
     let y = yonetici(app)?;
     if y.ghost.load(Ordering::SeqCst) {
         return Err("Doğrudan arama Ghost modunda kullanılamaz.".into());
     }
-    y.hat.ara(no)
+    y.hat.ara(no, goruntulu)
 }
 
 /// Aramamızın durumu (yoksa ya da sonucu çoktan gösterildiyse None)
@@ -587,6 +596,8 @@ pub struct Durum {
     hat: HatDurum,
     /// Doğrudan bir çağrı açıldı: arayüz görüşmeye girer
     hat_gir: bool,
+    /// O çağrı görüntülüyse: kameramız açılsın mı?
+    hat_goruntu: Option<bool>,
     rahatsiz: bool,
     girilecek: Option<String>,
     bildirimler: Vec<Bildirim>,
@@ -601,11 +612,12 @@ pub fn ekip_durum(app: AppHandle) -> Result<Durum, String> {
     let girilecek = y.girilecek.lock().unwrap().take();
     let bildirimler = std::mem::take(&mut *y.bildirim.lock().unwrap());
     let hat_gir = y.hat_oda.lock().unwrap().is_some();
+    let hat_goruntu = *y.hat_goruntu.lock().unwrap();
     #[cfg(target_os = "android")]
     let gelen = y.hat.gelen().or_else(|| y.ekipler.gelen()).filter(|_| !crate::android::bildirim_acik());
     #[cfg(desktop)]
     let gelen = None;
-    Ok(Durum { ekipler: y.ekipler.liste(), hat: y.hat.durum(), hat_gir, rahatsiz, girilecek, bildirimler, gelen })
+    Ok(Durum { ekipler: y.ekipler.liste(), hat: y.hat.durum(), hat_gir, hat_goruntu, rahatsiz, girilecek, bildirimler, gelen })
 }
 
 #[tauri::command]

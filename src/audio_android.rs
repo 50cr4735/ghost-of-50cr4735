@@ -117,7 +117,8 @@ pub fn start_output<K: Kaynak>(_name: Option<&str>, cikis: Uc<K>, koptu: Arc<Kop
         }));
     let a = ac(b, koptu)?;
     if !sakin {
-        let _ = a.0.set_buffer_size_in_frames(a.0.frames_per_burst() * 2);
+        // 20 ms: iki parçayla (4-10 ms) başlayınca görüşmenin ilk anlarında ses kesiliyor, her kesilme duyuluyordu.
+        let _ = a.0.set_buffer_size_in_frames((a.0.frames_per_burst() * 2).max(HIZ as i32 / 50));
     }
     Ok((a, HIZ, String::new()))
 }

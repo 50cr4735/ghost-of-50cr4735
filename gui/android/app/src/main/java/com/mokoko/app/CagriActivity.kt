@@ -28,7 +28,8 @@ import java.util.Locale
 
 /**
  * Gelen çağrı ekranı: kilit ekranının üstünde de açılır. Sayfa değil, yerel ekran: hemen görünmesi gerekir. Kilitli
- * telefonda yanıtlanınca kilit açılmadan konuşulur: bu ekran süre, sustur, hoparlör ve bitir düğmeleriyle kalır.
+ * telefonda yanıtlanınca kilit açılmadan konuşulur: bu ekran süre, sustur, hoparlör ve bitir düğmeleriyle kalır. Görüntülü
+ * görüşmek için kilit açılır.
  */
 class CagriActivity : Activity() {
     /** Yanıtlandı, görüşme bu ekrandan yürüyor */
@@ -97,7 +98,7 @@ class CagriActivity : Activity() {
         if (suren) {
             kok.addView(yazi(Bildirimler.metin("gos_ac"), 15f, 0xFF7FE3D0.toInt(), true).apply {
                 setPadding(dp(16), dp(12), dp(16), dp(12))
-                setOnClickListener { kilidiAc { anaEkran(null) } }
+                setOnClickListener { kilidiAc { anaEkran(null, null) } }
             }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(28) })
             kok.addView(LinearLayout(this).apply {
                 addView(dugme(R.drawable.mikrofon, GRI, Bildirimler.metin("mikrofon")) { Kopru.bildir("sustur") }.also { mik = resim(it) }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -109,7 +110,10 @@ class CagriActivity : Activity() {
         val cagri = c.getString("cagri")
         kok.addView(LinearLayout(this).apply {
             addView(dugme(R.drawable.telefon_kapat, 0xFFC53A49.toInt(), Bildirimler.metin("reddet")) { Bildirimler.yanitla(cagri, false) }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(dugme(R.drawable.telefon, 0xFF1F8F58.toInt(), Bildirimler.metin("cevapla")) { cevapla(cagri) }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (c.optBoolean("goruntulu")) {
+                addView(dugme(R.drawable.telefon, 0xFF1F8F58.toInt(), Bildirimler.metin("kamerasiz")) { cevapla(cagri, false) }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(dugme(R.drawable.kamera, 0xFF1F8F58.toInt(), Bildirimler.metin("kamerayla")) { cevapla(cagri, true) }, LinearLayout.LayoutParams(0, -2, 1f))
+            } else addView(dugme(R.drawable.telefon, 0xFF1F8F58.toInt(), Bildirimler.metin("cevapla")) { cevapla(cagri, null) }, LinearLayout.LayoutParams(0, -2, 1f))
         }, LinearLayout.LayoutParams(-1, -2))
         return kok
     }
@@ -155,10 +159,11 @@ class CagriActivity : Activity() {
         return s.uppercase(Locale.forLanguageTag(Bildirimler.metin("dil")))
     }
 
-    private fun cevapla(cagri: String) {
+    /** `kamera`: görüntülü aramada kameramız açılsın mı */
+    private fun cevapla(cagri: String, kamera: Boolean?) {
         val k = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-        // Görüşmeyi ana ekrandaki sayfa kurar; ekran yoksa ya da mikrofon izni sorulacaksa önce kilit açılmalı.
-        if (!k.isKeyguardLocked || Kopru.ana == null || !Kopru.mikrofonVar()) return kilidiAc { anaEkran(cagri) }
+        // Görüşmeyi ana ekrandaki sayfa kurar; ekran yoksa, kamera açılacaksa ya da mikrofon izni sorulacaksa önce kilit açılmalı.
+        if (!k.isKeyguardLocked || kamera == true || Kopru.ana == null || !Kopru.mikrofonVar()) return kilidiAc { anaEkran(cagri, kamera) }
         suren = true
         vazgecis = 0
         setContentView(ekran())
@@ -172,8 +177,11 @@ class CagriActivity : Activity() {
         finish()
     }
 
-    private fun anaEkran(cagri: String?) {
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).apply { cagri?.let { putExtra("cagri", it) } })
+    private fun anaEkran(cagri: String?, kamera: Boolean?) {
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).apply {
+            cagri?.let { putExtra("cagri", it) }
+            kamera?.let { putExtra("kamera", it) }
+        })
         finish()
     }
 

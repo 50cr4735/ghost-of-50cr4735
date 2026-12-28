@@ -7,5 +7,6 @@
 }
 # Tauri pencereleri ekran sınıfının adıyla açar.
 -keep class com.mokoko.app.IzleActivity
+-keep class com.mokoko.app.KameraActivity
 -dontwarn java.beans.**
 -dontwarn org.w3c.dom.bootstrap.**

@@ -1,4 +1,4 @@
-/* Çalma penceresi (340×148, sağ alt köşe) */
+/* Çalma penceresi (340×148, görüntülü aramada 340×194; sağ alt köşe) */
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #0c121e; color: #e8f6fa;
@@ -20,6 +20,7 @@ main { display: flex; flex-direction: column; justify-content: space-between; he
 .bitti #alt { color: #f6cf85; }
 #ekip { color: #8a9cb2; font-size: 12px; }
 .dugmeler { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.uclu .red { grid-column: 1 / -1; }
 button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 38px; border: 0; border-radius: 10px;
   font: inherit; font-weight: 650; color: #fff; cursor: pointer; transition: filter .15s; }
 button:hover { filter: brightness(1.12); }

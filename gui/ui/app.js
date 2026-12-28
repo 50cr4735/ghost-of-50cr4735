@@ -31,7 +31,7 @@ const ui = {
   oda: $("oda"), odaSifre: $("oda-sifre"), zar: $("zar"), goz2: $("goz2"),
   odaHata: $("oda-hata"), katil: $("katil"), kur: $("kur"), davet: $("davet"), torDurum: $("tor-durum"),
   odaKart: $("oda-kart"), odaAd: $("oda-ad"), odaSayi: $("oda-sayi"), sure2: $("sure2"),
-  kisiler: $("kisiler"), yalniz: $("yalniz"), davet2: $("davet2"), odaUyari: $("oda-uyari"),
+  kisiler: $("kisiler"), yalniz: $("yalniz"), davet2: $("davet2"), odaUyari: $("oda-uyari"), odaKilit: $("oda-kilit"),
   kisiKart: $("kisi-kart"), mHopAd: $("m-hop-ad"),
   tGorusme: $("t-gorusme"), tGorusmeAd: $("t-gorusme-ad"), tSohbet: $("t-sohbet"), okunmamis: $("okunmamis"),
   sohbetKart: $("sohbet-kart"), mesajlar: $("mesajlar"), sohbetBos: $("sohbet-bos"),
@@ -53,14 +53,14 @@ let testing = false;
 let meterDene = 0;
 let fxList = [];
 let mode = store_get_mode();
-let room = null; // { ad, sifre, en_fazla, ekip? } — odadaysak
+let room = null; // { ad, sifre, en_fazla, kurulan?, ekip?, hat? } — odadaysak
 const rows = new Map(); // kimlik → { li, av, name, state, vol, meter }
 const beklemeVarsayilan = ui.beklemeMetin.innerHTML;
 
 // ── Yardımcılar ──────────────────────────────────────────────
 function store_get_mode() {
   const m = window.ayar.get("mod", "oda");
-  return ["kod", "ekip"].includes(m) ? m : "oda";
+  return ["kod", "ekip", "kur"].includes(m) ? m : "oda";
 }
 const store = window.ayar; // ayar.js
 
@@ -187,12 +187,10 @@ function setPrivacy(g) {
   const simge = $("mod-simge");
   simge.firstElementChild.src = g ? "img/ghost.png" : "img/logo.png";
   simge.setAttribute("aria-label", tx(g ? "Ghost modu açık" : "Normal mod açık"));
-  // Ghost'ta yalnızca oda (Tor); bağlantı kodu IP adresini açığa vurur
-  setHidden(ui.tKod, g);
-  setHidden($("t-ekip"), g);
+  // Ghost'ta yalnızca kurulan oda (Tor); öbürlerinde IP adresi görünür
+  for (const b of [ui.tOda, ui.tKod, $("t-ekip")]) setHidden(b, g);
   invoke("ekip_ghost", { acik: g }).then(ekipYenile).catch(() => {});
-  setHidden(ui.kur, !g);
-  if (g && mode !== "oda") setMode("oda");
+  setMode(store_get_mode());
   // Bir modda yazılan oda adı ve parola öbürüne geçmesin
   ui.oda.value = g ? "" : store.get("oda", "");
   ui.odaSifre.value = "";
@@ -254,17 +252,30 @@ async function connect(waitOnly) {
 }
 
 // ── Oda ──────────────────────────────────────────────────────
+/** `m`: "oda" (Buluşma Noktası) | "kur" (Oda Kur) | "ekip" | "kod" (Doğrudan) */
 function setMode(m) {
-  if (ghost) m = "oda";
+  if (ghost) m = "kur";
+  else store.set("mod", m);
   mode = m;
-  store.set("mod", m);
-  ui.tOda.setAttribute("aria-selected", String(m === "oda"));
-  ui.tKod.setAttribute("aria-selected", String(m === "kod"));
-  ui.odaBolum.hidden = m !== "oda";
+  for (const [b, x] of [[ui.tOda, "oda"], [$("t-kur"), "kur"], [$("t-ekip"), "ekip"], [ui.tKod, "kod"]]) b.setAttribute("aria-selected", String(m === x));
+  ui.odaBolum.hidden = m !== "oda" && m !== "kur";
+  if (!ui.odaBolum.hidden) odaFormu(m === "kur");
   ui.kodBolum.hidden = m !== "kod";
-  $("t-ekip").setAttribute("aria-selected", String(m === "ekip"));
   $("ekip-bolum").hidden = m !== "ekip";
   if (typeof hat !== "undefined") { hat.cizilen = ""; hatCiz(hat.d); }
+}
+
+/** Buluşma Noktası ile Oda Kur aynı formu kullanır. */
+function odaFormu(kurulan) {
+  put($("oda-tanit"), kurulan
+    ? "Bir kişi odayı kurar, diğerleri aynı ad ve parolayla katılır. Kuran kişi odadakileri susturabilir, çıkarabilir ve odayı kilitleyebilir; o çıkınca oda kapanır."
+    : "Aynı adı ve parolayı yazan herkes burada buluşur. Kuran biri yoktur: kim ne zaman isterse girer, çıkar.");
+  put($("oda-etiket"), kurulan ? "Oda adı" : "Buluşma noktasının adı");
+  put($("sifre-etiket"), kurulan ? "Oda parolası" : "Parola");
+  setHidden(ui.kur, !kurulan);
+  put(ui.katil.lastElementChild, kurulan ? "Odaya katıl" : "Buluşma noktasına gir");
+  put(ui.davet, kurulan ? "Davet metnini kopyala (oda adı + parola)" : "Davet metnini kopyala (ad + parola)");
+  showRoomError("");
 }
 
 function showRoomError(msg, el) {
@@ -311,23 +322,25 @@ async function copyText(text, btn, msg) {
 
 function inviteText(oda, sifre) {
   if (ghost) return t("Ghost of 50cr4735 — Ghost odama gel!\nOda adı: {0}\nParola: {1}\n(Uygulamayı aç → \"Ghost\" modunu seç → bu oda adını ve parolayı yaz → \"Odaya katıl\". Bağlantı Tor üzerinden olur, ilk seferde 10–60 sn sürebilir.)\nBu mesajı güvenli bir yoldan gönder ve okuduktan sonra sil.", oda, sifre);
-  return t("Ghost of 50cr4735 odama gel!\nOda adı: {0}\nParola: {1}\n(Ghost of 50cr4735 uygulamasını aç → \"Oda\" → bu oda adını ve parolayı yaz → \"Odaya katıl\")", oda, sifre);
+  if (room ? room.kurulan : mode === "kur") return t("Ghost of 50cr4735 odama gel!\nOda adı: {0}\nParola: {1}\n(Ghost of 50cr4735 uygulamasını aç → \"Normal\" → \"Oda Kur\" → bu oda adını ve parolayı yaz → \"Odaya katıl\")", oda, sifre);
+  return t("Ghost of 50cr4735'te buluşalım!\nBuluşma noktası: {0}\nParola: {1}\n(Ghost of 50cr4735 uygulamasını aç → \"Normal\" → \"Buluşma Noktası\" → bu adı ve parolayı yaz → \"Buluşma noktasına gir\")", oda, sifre);
 }
 
 function copyInvite(btn) {
   const oda = room ? room.ad : ui.oda.value.trim();
   const sifre = room ? room.sifre : ui.odaSifre.value;
-  if (!oda) return showRoomError("Önce bir oda adı yaz (ya da 🎲 ile üret).", ui.oda);
+  if (!oda) return showRoomError("Önce bir ad yaz (ya da zarla rastgele üret).", ui.oda);
   copyText(inviteText(oda, sifre), btn, "Davet kopyalandı — arkadaşlarına gönder.");
 }
 
 async function joinRoom(kur) {
   kur = kur === true;
+  const kurulan = mode === "kur";
   const oda = ui.oda.value.trim();
   const sifre = ui.odaSifre.value;
   const ad = kullaniciAdi;
   if (!ad) { showIntro(); return introErr("Önce bir kullanıcı adı yaz — odadakiler seni bu adla görür."); }
-  if (!oda) return showRoomError("Oda adını yaz (ya da 🎲 ile rastgele üret).", ui.oda);
+  if (!oda) return showRoomError("Önce bir ad yaz (ya da zarla rastgele üret).", ui.oda);
   showRoomError("");
   if (!ghost) store.set("oda", oda);
   saveSettings();
@@ -335,13 +348,13 @@ async function joinRoom(kur) {
   const label = btn.lastElementChild.textContent;
   ui.katil.disabled = ui.kur.disabled = true;
   btn.classList.add("loading");
-  btn.lastElementChild.textContent = ghost ? "Hazırlanıyor" : "Odaya bağlanılıyor";
+  btn.lastElementChild.textContent = ghost ? "Hazırlanıyor" : kur ? "Oda kuruluyor" : "Bağlanılıyor";
   baglaniyor = true;
   try {
-    const b = await invoke("odaya_katil", { oda, sifre, ad, ayarlar: settings(), kur: ghost ? kur : null });
-    room = { ad: b.oda, sifre, en_fazla: b.en_fazla, benim: ad };
+    const b = await invoke("odaya_katil", { oda, sifre, ad, ayarlar: settings(), kur: kurulan ? kur : null });
+    room = { ad: b.oda, sifre, en_fazla: b.en_fazla, benim: ad, kurulan, kurdum: kur };
     enterCall(b);
-    if (!sifre) toast("Parola boş: oda adını bilen herkes katılabilir.", "warn");
+    if (!sifre) toast("Parola boş: adı bilen herkes katılabilir.", "warn");
   } catch (e) {
     showRoomError(String(e), String(e).includes("Oda adı") ? ui.oda : null);
   } finally {
@@ -373,7 +386,7 @@ function makeRow(id, me) {
   vol.type = "range"; vol.min = "0"; vol.max = "300"; vol.step = "5"; vol.value = "100"; vol.className = "p-vol";
   vol.style.setProperty("--p", "33.3%");
   li.append(av, info, vol, code);
-  const row = { li, av, name, state, code, vol, meter: 0, ad: "", sent: false, kod: "", acik: false };
+  const row = { id, li, av, info, name, state, code, vol, meter: 0, ad: "", sent: false, kod: "", acik: false, islem: null };
   if (!me) {
     vol.addEventListener("input", () => {
       const v = Number(vol.value);
@@ -382,16 +395,65 @@ function makeRow(id, me) {
       if (!ghost) store.set("kisi-ses." + row.ad, v);
       invoke("kisi_ses", { id, deger: v / 100 }).catch(() => {});
     });
-    if (ANDROID) li.addEventListener("click", (e) => {
-      if (e.target === vol) return;
-      row.acik = !row.acik;
-      kodCiz(row);
-    });
+    if (ANDROID) li.addEventListener("click", (e) => { if (e.target !== vol && !e.target.closest("button")) satirAc(row); });
   }
   return row;
 }
 
-/** Güvenlik kodu Ghost'ta hep görünür; normalde bilgisayarda fareyle üzerine gelince, telefonda kişiye dokununca. */
+/** Kişinin altındaki ayrıntılar: güvenlik kodu ve odayı biz kurduysak yetkilerimiz */
+function satirAc(r) {
+  r.acik = !r.acik;
+  kodCiz(r);
+  if (r.islem) islemCiz(r);
+}
+
+/** Odayı biz kurduysak: "herkes için sustur" ve "odadan çıkar" */
+function yonetimKur(r) {
+  const dugme = (sinif, ...ic) => { const b = document.createElement("button"); b.type = "button"; b.className = sinif; b.append(...ic); return b; };
+  const yazi = () => document.createElement("span");
+  r.ac = dugme("icon-btn ghost p-ac");
+  r.ac.innerHTML = `<svg><use href="#i-chevron"/></svg>`;
+  r.ac.addEventListener("click", () => satirAc(r));
+  r.sus = dugme("btn soft", yazi());
+  r.sus.addEventListener("click", () => odaYonet("sustur", r.id, !r.susturuldu));
+  r.at = dugme("btn danger", yazi());
+  put(r.at.firstChild, "Odadan çıkar");
+  r.at.addEventListener("click", () => cikarSor(r));
+  r.islem = document.createElement("div");
+  r.islem.className = "p-islem";
+  r.islem.append(r.sus, r.at);
+  r.li.insertBefore(r.ac, r.code);
+  r.li.append(r.islem);
+}
+function islemCiz(r) {
+  put(r.sus.firstChild, r.susturuldu ? "Sesini geri ver" : "Herkes için sustur");
+  setHidden(r.islem, !r.acik);
+  const ad = t("{0} için seçenekler", r.ad);
+  if (r.ac.title !== ad) { r.ac.title = ad; r.ac.setAttribute("aria-label", ad); }
+  if (r.ac.getAttribute("aria-expanded") !== String(r.acik)) r.ac.setAttribute("aria-expanded", String(r.acik));
+}
+async function odaYonet(islem, id, deger) {
+  try { await invoke("oda_yonet", { islem, id, deger }); } catch (e) { toast(String(e), "warn"); }
+  imza = null; // hemen yeniden çizilsin
+  schedule(0);
+}
+function cikarSor(r) {
+  const d = $("cikar");
+  put($("cikar-baslik"), t("{0} odadan çıkarılsın mı?", r.ad));
+  const kilitli = ui.odaKilit.getAttribute("aria-pressed") === "true";
+  setHidden($("cikar-kilit-satir"), kilitli);
+  $("cikar-kilit").checked = !kilitli;
+  d.returnValue = "";
+  d.showModal();
+  d.addEventListener("close", () => {
+    if (d.returnValue !== "evet" || !rows.has(r.id)) return;
+    if ($("cikar-kilit").checked) odaYonet("kilit", null, true);
+    odaYonet("cikar", r.id, true);
+  }, { once: true });
+}
+
+/** Güvenlik kodu Ghost'ta hep görünür; normalde bilgisayarda fareyle üzerine gelince, telefonda kişiye dokununca.
+ *  Odayı kuran kişide satır açılınca da görünür. */
 function kodCiz(r) {
   putRaw(r.code, r.acik ? r.li.title : r.kod);
   setHidden(r.code, !r.kod || !(ghost || r.acik));
@@ -458,8 +520,9 @@ function renderPeople(d) {
   const benim = (room && room.benim) || t("Sen");
   setRowName(me, benim, t("{0} (sen)", benim));
   setAvatar(me.av, gorselim.url, () => putRaw(me.av, initials(me.ad)));
-  put(me.state, d.sessiz ? "Mikrofonun kapalı" : "Sen");
-  me.meter = d.sessiz ? 0 : iner(level(d.mik_anlik), me.meter);
+  const oda = d.kurulan, benimOda = !!oda?.benim, sustum = !!oda?.sustum;
+  putRaw(me.state, tx(sustum ? "Susturuldun" : d.sessiz ? "Mikrofonun kapalı" : "Sen") + (benimOda ? " · " + tx("odayı kuran") : ""));
+  me.meter = d.sessiz || sustum ? 0 : iner(level(d.mik_anlik), me.meter);
   me.av.classList.toggle("talking", me.meter > 0.45);
 
   const seen = new Set(["ben"]);
@@ -479,10 +542,17 @@ function renderPeople(d) {
       if (v !== 100) invoke("kisi_ses", { id: k.id, deger: v / 100 }).catch(() => {});
     }
     if (r.li.dataset.durum !== k.durum) r.li.dataset.durum = k.durum;
-    let st = tx(DURUM_METNI[k.durum] || k.durum);
+    if (benimOda) {
+      if (!r.islem) yonetimKur(r);
+      r.susturuldu = k.susturuldu;
+      islemCiz(r);
+    }
+    const ek = [k.kuran && "odayı kuran", k.susturuldu && "susturuldu"].filter(Boolean);
+    if (k.durum !== "bagli" || !ek.length) ek.unshift(DURUM_METNI[k.durum] || k.durum); // satır kısa kalsın
+    let st = ek.map(tx).join(" · ");
     if (k.durum === "bagli" || k.durum === "aktarmali") {
       st += " · " + t("{0} ms", k.rtt).replace(" ", "\u00a0");
-      if (k.kayip >= 2) st += " · " + t("kayıp %{0}", k.kayip.toFixed(0));
+      if (k.kayip >= 2) st += " · " + t("kayıp %{0}", k.kayip.toFixed(0)).replace(/ /g, "\u00a0");
       if (k.durum === "aktarmali") st += " · " + t("{0} üzerinden", k.uzerinden || t("başka üye"));
     }
     putRaw(r.state, st);
@@ -498,12 +568,26 @@ function renderPeople(d) {
     if (!seen.has(id)) { r.li.remove(); rows.delete(id); if (id !== "ben") kisiGorseli({ id }); }
   }
   put(ui.odaSayi, `${d.kisiler.length + 1}/${room.hat ? 2 : d.en_fazla}`);
-  setHidden(ui.yalniz, d.kisiler.length > 0 || !!(room.ekip || room.hat));
+  setHidden(ui.yalniz, d.kisiler.length > 0 || !!(room.ekip || room.hat) || kapida(d) || !!oda?.kilitli);
+  setHidden($("yayin-kart"), kapida(d) && yui.acik.hidden);
   setHidden(ui.odaUyari, d.sunucu > 0);
-  put(ui.torDurum, d.tor || "");
-  setHidden(ui.torDurum, !d.tor);
+  const durum = d.tor || oda?.yazi || "";
+  put(ui.torDurum, durum);
+  setHidden(ui.torDurum, !durum);
+  ui.kisiler.classList.toggle("kurulan", !!oda);
+  ui.kisiler.classList.toggle("yonetim", benimOda);
+  setHidden($("oda-sustum"), !sustum);
+  setHidden(ui.odaKilit, !benimOda);
+  if (benimOda && ui.odaKilit.getAttribute("aria-pressed") !== String(oda.kilitli)) {
+    ui.odaKilit.setAttribute("aria-pressed", String(oda.kilitli));
+    ui.odaKilit.querySelector("use").setAttribute("href", oda.kilitli ? "#i-lock" : "#i-unlock");
+  }
+  if (benimOda) put(ui.odaKilit.lastElementChild, oda.kilitli ? "Kilidi aç" : "Odayı kilitle");
   put(ui.sure2, fmtTime(d.bekleme_ms));
 }
+
+/** Kurulan odanın kapısında bekliyoruz: oda henüz açılmadı, kilitli ya da dolu. (İçerideysek en az kuran kişi listededir.) */
+const kapida = (d) => !!d.kurulan && !d.kurulan.benim && !d.kisiler.length;
 
 function clearPeople() {
   for (const r of rows.values()) r.li.remove();
@@ -519,6 +603,8 @@ function setCallTab(sohbet) {
   chat.tab = sohbet;
   chatGorunur();
   ui.gorusme.classList.toggle("chat-mode", sohbet);
+  document.body.classList.toggle("sohbette", sohbet);
+  if (!ANDROID) ui.gorusme.querySelector(sohbet ? ".controls" : ".footer-row").append(ui.bitir); // sohbette tek satır düğme
   ui.tGorusme.setAttribute("aria-selected", String(!sohbet));
   ui.tSohbet.setAttribute("aria-selected", String(sohbet));
   ui.sohbetKart.hidden = !sohbet;
@@ -561,6 +647,13 @@ function nearBottom() {
 function scrollChat(force) {
   if (force || nearBottom()) ui.mesajlar.scrollTop = ui.mesajlar.scrollHeight;
 }
+// Listenin boyu değişince (yazı kutusu uzar, telefonun klavyesi açılır) en alttaysak son mesaj görünür kalır
+let listeBoyu = 0;
+new ResizeObserver(() => {
+  const m = ui.mesajlar, b = m.clientHeight;
+  if (b && listeBoyu > b && m.scrollHeight - m.scrollTop - listeBoyu < 80) m.scrollTop = m.scrollHeight;
+  listeBoyu = b;
+}).observe(ui.mesajlar);
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -647,6 +740,8 @@ function fileCard(f) {
   return card;
 }
 
+/** Gönderilmeden silinen bilgiler */
+const SILINEN_AD = { konum: "konum", cihaz: "cihaz ve program", tarih: "tarih", kisi: "yazar", diger: "diğer bilgiler" };
 const DOSYA_DURUM = {
   hazirlaniyor: "hazırlanıyor…", sunuluyor: "gönderildi", teklif: "", iniyor: "iniyor",
   dogrulaniyor: "doğrulanıyor…", tamam: "indi", hata: "",
@@ -666,6 +761,13 @@ function updateFile(a) {
     sub += " · " + DOSYA_DURUM[a.durum];
   }
   put(x.sub, sub);
+  if (a.silinen && !x.silinen) {
+    x.silinen = el("div", "fsub ftemiz");
+    x.silinen.innerHTML = `<svg><use href="#i-check"/></svg><span></span>`;
+    const l = Object.entries(SILINEN_AD).filter(([k]) => a.silinen[k]).map(([, ad]) => t(ad));
+    put(x.silinen.lastElementChild, l.length ? t("Silindi: {0}", l.join(", ")) : "Gizli bilgi yoktu");
+    x.sub.after(x.silinen);
+  }
   x.sub.classList.toggle("err", a.durum === "hata");
   setHidden(x.bar, a.durum !== "iniyor");
   if (x.durum === a.durum) return;
@@ -718,13 +820,45 @@ function renderChat(r) {
     chat.sira = m.sira;
     addMessage(m);
   }
+  // Kartlar sonradan uzayabilir (silinen bilgiler, indirme çubuğu): en alttaysak orada kalırız
+  const sonda = nearBottom(), boy = ui.mesajlar.scrollHeight;
   for (const a of r.aktarimlar) updateFile(a);
+  if (sonda && ui.mesajlar.scrollHeight !== boy) scrollChat(true);
   for (const [sira, d] of r.teslim) {
     const tk = chat.ticks.get(sira);
     if (!tk || tk.dataset.d === d) continue;
     tk.dataset.d = d;
     tk.textContent = t({ gonderiliyor: "gönderiliyor", iletildi: "✓ iletildi", kismen: "bazılarına iletilemedi", iletilemedi: "iletilemedi" }[d] || d);
   }
+}
+
+/** Anahtar Normal'de kapalı başlar ve hatırlanır; Ghost'ta her görüşmede açık başlar. */
+function temizleKur() {
+  $("temizle").checked = ghost || store.get("temizle", false) === true;
+  temizleSoyle();
+}
+const temizleSoyle = () => invoke("temizle_ayarla", { acik: $("temizle").checked }).catch(() => {});
+
+/** Dosya gönderen her yol buradan geçer: bilgileri silinemeyenler ancak kullanıcı isterse olduğu gibi gider. */
+async function dosyaYolla(ad, veri, secenek) {
+  const yolla = async (...a) => {
+    const r = await invoke(...a);
+    if (r.hata) toast(r.hata, "warn");
+    return r;
+  };
+  try {
+    const r = await yolla(ad, veri, secenek);
+    if (r.adet || r.kalan.length) setCallTab(true);
+    pollChat();
+    if (!r.kalan.length) return;
+    const adlar = r.kalan.map((k) => k.ad).join(", ");
+    const evet = await onayla("Dosyanın bilgileri silinemiyor",
+      t("İçindeki gizli bilgiler ayıklanamadı (türü tanınmıyor, parolalı, imzalı ya da bozuk olabilir): {0}. Olduğu gibi gönderirsen, varsa o bilgiler de gider.", adlar), "Yine de gönder");
+    if (evet) await yolla("dosya_gonder", { yollar: r.kalan.map((k) => k.yol), olduguGibi: true });
+  } catch (e) {
+    toast(String(e), "warn");
+  }
+  pollChat();
 }
 
 async function sendMessage() {
@@ -750,12 +884,7 @@ async function pasteImage(file) {
   const buf = new Uint8Array(await file.arrayBuffer());
   const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
   const ad = file.name && file.name !== "image." + ext ? file.name : `yapistirilan.${ext}`;
-  try {
-    await invoke("gorsel_yapistir", buf, { headers: { ad: encodeURIComponent(ad) } });
-  } catch (e) {
-    toast(String(e), "warn");
-  }
-  pollChat();
+  await dosyaYolla("gorsel_yapistir", buf, { headers: { ad: encodeURIComponent(ad) } });
 }
 
 // ── Ses efekti ───────────────────────────────────────────────
@@ -1075,7 +1204,11 @@ async function setTesting(on) {
 }
 
 // ── Görüşme ──────────────────────────────────────────────────
+/** Görüşmeye girerken kurulum ekranının kaydırıldığı yer (telefonda klavye de kaydırır) */
+let kurulumYeri = 0;
+
 function enterCall(b) {
+  kurulumYeri = window.scrollY; // kartlar taşınmadan önce: sayfa kısalınca değişir
   inCall = true;
   if (ANDROID) telefon.perdeKaldir();
   muzikGuncelle();
@@ -1092,13 +1225,15 @@ function enterCall(b) {
   meterMik = meterHop = 0;
   ui.kurulum.hidden = true;
   ui.gorusme.hidden = false;
+  window.scrollTo(0, 0);
   const inRoom = !!b.oda;
   resetChat();
+  temizleKur();
   gecmisGoster();
   resetShare();
-  const tur = inRoom ? (room.ekip ? "Ekip" : room.hat ? "Doğrudan arama" : "Oda") : "Görüşme";
+  const tur = !inRoom ? "Görüşme" : room.ekip ? "Ekip" : room.hat ? "Doğrudan arama" : room.kurulan ? "Oda" : "Buluşma Noktası";
   $("oda-tur").textContent = tur;
-  ui.tGorusmeAd.textContent = ANDROID && inRoom && room.hat ? "Görüşme" : tur; // telefonda sekme dar
+  ui.tGorusmeAd.textContent = ANDROID && inRoom && (room.hat || tur === "Buluşma Noktası") ? "Görüşme" : tur; // telefonda sekme dar
   if (!inRoom) room = null;
   ui.odaKart.hidden = !inRoom;
   ui.kisiKart.hidden = inRoom;
@@ -1108,8 +1243,9 @@ function enterCall(b) {
     ui.odaAd.textContent = b.oda;
     ui.odaSayi.textContent = `1/${b.en_fazla}`;
     ui.sure2.textContent = "00:00";
-    ui.yalniz.hidden = !!(room.ekip || room.hat);
-    ui.odaUyari.hidden = true;
+    ui.yalniz.hidden = !!(room.ekip || room.hat) || (!!room.kurulan && !room.kurdum);
+    ui.yalniz.firstElementChild.hidden = !!room.kurulan; // onu odanın durum yazısı söyler
+    for (const e of [ui.odaUyari, ui.torDurum, ui.odaKilit, $("oda-sustum")]) e.hidden = true;
   }
   ui.pDurum.textContent = b.hedef ? "Bağlanıyor…" : "Gelen bağlantı bekleniyor…";
   ui.pAdres.textContent = b.hedef || "—";
@@ -1131,14 +1267,16 @@ function enterCall(b) {
   if (!b.sifreli) toast("Parola girmediğin için görüşme şifresiz.", "warn");
   else if (inRoom && room.hat === "giden") toast(t("{0} aranıyor…", b.oda));
   else if (inRoom && room.hat) toast(t("{0} ile görüşmedesin.", b.oda));
-  else if (inRoom) toast(t(room.ekip ? "“{0}” ekibinin görüşmesindesin." : "“{0}” odasına katıldın.", b.oda));
+  else if (inRoom && (!room.kurulan || room.kurdum)) {
+    toast(t(room.ekip ? "“{0}” ekibinin görüşmesindesin." : room.kurulan ? "“{0}” odasını kurdun." : "“{0}” buluşma noktasındasın.", b.oda));
+  }
   if (inRoom) sfx("baglandi");
   ekipCiz();
   hat.cizilen = "";
   hatCiz(hat.d);
   chatGorunur();
   schedule(0);
-  if (ANDROID) telefon.gorusme(b);
+  if (ANDROID) telefon.anlikDurum();
 }
 
 /** `gecis` === true: hemen ardından başka bir görüşmeye giriliyor. `bitmis` === true: arka uç zaten bitirdi, sesini de çaldı. */
@@ -1156,9 +1294,11 @@ async function leaveCall(gecis, bitmis) {
   clearPeople();
   resetChat();
   resetShare();
+  goruntuCiz(null);
   ui.gorusme.hidden = true;
   ui.kurulum.hidden = false;
   placeFx(false);
+  window.scrollTo(0, kurulumYeri);
   meter(ui.mMik, 0);
   meter(ui.mHop, 0);
   if (gecis === true) return;
@@ -1220,6 +1360,15 @@ function iner(yeni, eski) {
 /** Bağlıyken göstergeler için 5 Hz, pencere arkadayken ya da beklerken daha seyrek. */
 const aralik = (bagli) => (!bagli ? 500 : document.hasFocus() ? 200 : 400);
 
+/** Kurulan odadaki görüşme kendiliğinden bitti: nedeni */
+const ODA_BITTI = {
+  cikarildin: "Odayı kuran kişi seni odadan çıkardı.",
+  ikioda: "Aynı anda başka biri de bu odayı kurdu, onunki açık kaldı. Girmek için \"Odaya katıl\"a bas.",
+};
+function odaBitti({ neden, eski }) {
+  if (!eski) toast(ODA_BITTI[neden], "warn");
+}
+
 async function poll() {
   const no = ++pollNo;
   let d;
@@ -1242,20 +1391,22 @@ async function poll() {
   }
   if (no !== pollNo) return; // bu arada yeni bir sorgu başladı (ör. pencere yeniden göründü)
   if (!d.aktif) { // karşı taraf kapattı, açmadı ya da bildirimden bitirildi
-    if (d.bitis) hatBitti(d.bitis);
+    if (d.bitis) (ODA_BITTI[d.bitis.neden] ? odaBitti : hatBitti)(d.bitis);
     return leaveCall(false, !!d.bitis);
   }
   imza = d.imza;
   oynuyor = false;
   aiDurumu(d.ai);
   renderShare(d);
+  goruntuCiz(d);
 
   if (room) {
     renderPeople(d);
     hatKisiler(d.kisiler);
     const n = d.kisiler.filter((k) => k.durum === "bagli" || k.durum === "aktarmali").length;
-    if (n > 0) setChip("live", (ANDROID ? "" : "Odada · ") + `${n + 1} kişi`); // telefonda yer dar
+    if (n > 0) setChip("live", (ANDROID || innerWidth < 400 ? "" : "Odada · ") + `${n + 1} kişi`); // telefonda ve dar pencerede yer yok
     else if (d.kisiler.length) setChip("busy", "Bağlanıyor");
+    else if (kapida(d)) setChip("busy", "Bekleniyor");
     else if (room.hat === "giden") setChip("busy", "Aranıyor…");
     else if (room.hat) setChip("busy", "Bağlanıyor");
     else setChip("ok", ANDROID ? "Yalnızsın" : "Odada yalnızsın");
@@ -1347,6 +1498,7 @@ function resetShare() {
   yui.acik.hidden = true;
   yui.paylas.hidden = false;
   yui.paylas.disabled = false;
+  $("yayin-kart").hidden = false;
 }
 
 const shortEnc = (n) => n.replace(/(\s*Hardware(\s+Accelerated)?)?\s*(H\.?26[45]|HEVC|AV1)?\s*Encoder(\s+MFT)?$/i, "").replace(/\s*Video$/i, "");
@@ -1644,9 +1796,10 @@ ui.yazi.addEventListener("input", growInput);
 ui.yazi.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !ANDROID && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
 });
-ui.ekle.addEventListener("click", async () => {
-  try { if (await invoke("dosya_sec_gonder")) setCallTab(true); } catch (e) { toast(String(e), "warn"); }
-  pollChat();
+ui.ekle.addEventListener("click", () => dosyaYolla("dosya_sec_gonder"));
+$("temizle").addEventListener("change", (e) => {
+  if (!ghost) store.set("temizle", e.target.checked);
+  temizleSoyle();
 });
 document.addEventListener("paste", (e) => {
   if (!inCall) return;
@@ -1668,11 +1821,14 @@ try {
       const yollar = ev.payload.paths || [];
       if (!yollar.length) return;
       setCallTab(true);
-      invoke("dosya_gonder", { yollar }).catch((e) => toast(String(e), "warn")).finally(pollChat);
+      dosyaYolla("dosya_gonder", { yollar });
     }
   });
 } catch {}
 ui.tOda.addEventListener("click", () => setMode("oda"));
+$("t-kur").addEventListener("click", () => setMode("kur"));
+ui.odaKilit.addEventListener("click", () => odaYonet("kilit", null, ui.odaKilit.getAttribute("aria-pressed") !== "true"));
+pencereKur($("cikar"));
 ui.tKod.addEventListener("click", () => setMode("kod"));
 $("t-ekip").addEventListener("click", () => setMode("ekip"));
 ui.katil.addEventListener("click", () => joinRoom(false));
@@ -1877,7 +2033,7 @@ async function gosterildi() {
 
 function focusSetup() {
   if (mode === "ekip" || ANDROID) return;
-  (mode === "oda" ? (ui.oda.value ? ui.odaSifre : ui.oda) : ui.hedef).focus({ preventScroll: true });
+  (mode !== "kod" ? (ui.oda.value ? ui.odaSifre : ui.oda) : ui.hedef).focus({ preventScroll: true });
 }
 function syncProfil() {
   const b = $("marka-ad");

@@ -9,6 +9,7 @@
 use mokoko::codec::{Decoder, FRAME};
 use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -210,8 +211,11 @@ struct Durum {
     /// İstenen parça henüz başlamadıysa: giriş videosunun nerede olduğu
     siradaki: Option<Option<(f64, Instant)>>,
     calanlar: Vec<Calan>,
-    /// Pencere görünmüyorsa 0'a iner; orada müzik olduğu yerde bekler.
+    /// Pencere görünmüyorsa ya da müzik susturulduysa 0'a iner; orada müzik olduğu yerde bekler.
     pencere: Duzey,
+    gorunur: bool,
+    /// Telefonda görüşme sürüyor ya da başlıyor
+    sus: bool,
     /// Hoparlör iş parçacığı çalışıyor
     calisiyor: bool,
 }
@@ -220,7 +224,8 @@ static DURUM: Mutex<Durum> = Mutex::new(Durum::yeni());
 
 impl Durum {
     const fn yeni() -> Durum {
-        Durum { istenen: None, siradaki: None, calanlar: Vec::new(), pencere: Duzey { su: 1.0, hedef: 1.0, adim: 1.0 }, calisiyor: false }
+        let pencere = Duzey { su: 1.0, hedef: 1.0, adim: 1.0 };
+        Durum { istenen: None, siradaki: None, calanlar: Vec::new(), pencere, gorunur: true, sus: false, calisiyor: false }
     }
 
     /// Dönen: hoparlör iş parçacığı başlatılmalı mı?
@@ -231,11 +236,18 @@ impl Durum {
             self.siradaki = parca.is_some().then(|| film.map(|sn| (sn, Instant::now())));
             self.istenen = parca;
         }
-        self.pencere.git(gorunur as u8 as f32, 0.15);
+        self.gorunur = gorunur;
+        self.ac_kapa(0.15)
+    }
+
+    /// Müzik `sn` saniyede susar ya da kaldığı yerden döner. Dönen: hoparlör iş parçacığı başlatılmalı mı?
+    fn ac_kapa(&mut self, sn: f32) -> bool {
+        let acik = self.gorunur && !self.sus;
+        self.pencere.git(acik as u8 as f32, sn);
         if self.calisiyor {
             return false;
         }
-        if !gorunur {
+        if !acik {
             self.pencere.su = 0.0;
         }
         self.calisiyor = self.calacak();
@@ -272,20 +284,52 @@ impl Durum {
 /// ve şu saniyesinde. `gorunur`: pencere görünmüyorsa müzik duraklar.
 #[tauri::command]
 pub fn muzik(parca: Option<String>, film: Option<f64>, gorunur: bool) {
-    if !DURUM.lock().unwrap().iste(parca, film, gorunur) {
-        return;
+    let basla = DURUM.lock().unwrap().iste(parca, film, gorunur);
+    if basla {
+        baslat();
     }
-    let _ = std::thread::Builder::new().name("gos-muzik".into()).spawn(|| {
-        while let Err(e) = mokoko::fon::cal(|x, once| DURUM.lock().unwrap().ver(x, once)) {
-            eprintln!("Fon müziği çalınamıyor: {e}");
-            std::thread::sleep(Duration::from_secs(5));
-            let mut d = DURUM.lock().unwrap();
-            d.calisiyor = d.calacak();
-            if !d.calisiyor {
-                break;
-            }
+}
+
+/// Müziğin açık tuttuğu hoparlör akışları
+static AKIS: AtomicUsize = AtomicUsize::new(0);
+
+fn baslat() {
+    let _ = std::thread::Builder::new().name("gos-muzik".into()).spawn(|| loop {
+        AKIS.fetch_add(1, Ordering::SeqCst);
+        let r = mokoko::fon::cal(|x, once| DURUM.lock().unwrap().ver(x, once));
+        AKIS.fetch_sub(1, Ordering::SeqCst);
+        let Err(e) = r else { break };
+        eprintln!("Fon müziği çalınamıyor: {e}");
+        std::thread::sleep(Duration::from_secs(5));
+        let mut d = DURUM.lock().unwrap();
+        d.calisiyor = d.calacak();
+        if !d.calisiyor {
+            break;
         }
     });
+}
+
+/// Telefonda görüşme başlarken ses yolu değişir; o anda çalan müzik cızırdıyor, bağlantı sesine karışıyordu. Bu yüzden
+/// önce müzik söner ve hoparlörü bırakır; `false`: görüşme bitti ya da başlayamadı, kaldığı yerden döner.
+#[cfg(target_os = "android")]
+pub fn sus(evet: bool) {
+    let basla = {
+        let mut d = DURUM.lock().unwrap();
+        d.sus = evet;
+        d.ac_kapa(0.09)
+    };
+    if basla {
+        baslat();
+    }
+}
+
+/// Susturulan müziğin akışı kapanana dek bekler.
+#[cfg(target_os = "android")]
+pub fn sustu() {
+    let son = Instant::now() + Duration::from_millis(600);
+    while AKIS.load(Ordering::SeqCst) > 0 && Instant::now() < son {
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[cfg(test)]
@@ -348,6 +392,15 @@ mod tests {
         assert!(!cal(&mut d, 0.3).1 && !d.calisiyor);
         let yer = d.calanlar[0].uzun.yer;
         assert!(d.iste(istek("ghost"), None, true));
+        assert!(cal(&mut d, 0.3).1 && d.calanlar[0].uzun.yer == yer + (0.3 * HIZ as f32) as usize);
+        // Telefonda görüşme başlarken hemen susar; başlayamazsa kaldığı yerden sürer
+        d.sus = true;
+        assert!(!d.ac_kapa(0.09));
+        assert!(!cal(&mut d, 0.2).1 && !d.calisiyor);
+        let yer = d.calanlar[0].uzun.yer;
+        assert!(!d.iste(istek("ghost"), None, true), "görüşme sürerken başlamaz");
+        d.sus = false;
+        assert!(d.ac_kapa(0.09));
         assert!(cal(&mut d, 0.3).1 && d.calanlar[0].uzun.yer == yer + (0.3 * HIZ as f32) as usize);
         // Görüşme başlayınca söner ve hoparlör kapanır
         d.iste(None, None, true);

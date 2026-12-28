@@ -15,14 +15,14 @@ function hatHata(m) {
   setHidden(h, !m);
 }
 
-/** Kimliği arar: önce görüşmenin odasına girilir, açan kişi oraya gelir. */
-async function hatAra(no) {
+/** Kimliği arar: önce görüşmenin odasına girilir, açan kişi oraya gelir. `goruntulu`: kameramız da açılır. */
+async function hatAra(no, goruntulu = false) {
   no = (no || "").trim();
   hatHata("");
   if (!no) { $("hat-hedef").focus(); return; }
   if (ghost || baglaniyor) return;
   if (!kullaniciAdi) { showIntro(); return introErr("Önce bir kullanıcı adı yaz — odadakiler seni bu adla görür."); }
-  const b = $("hat-ara");
+  const b = $(goruntulu ? "hat-goruntulu" : "hat-ara");
   b.classList.add("loading");
   b.disabled = true;
   baglaniyor = true;
@@ -31,9 +31,10 @@ async function hatAra(no) {
     ekranlariKapat();
     setChip("busy", "Bağlanıyor");
     saveSettings();
-    const r = await invoke("hat_ara", { no, ad: kullaniciAdi, ayarlar: settings() });
+    const r = await invoke("hat_ara", { no, ad: kullaniciAdi, ayarlar: settings(), goruntulu });
     room = { ad: r.oda, sifre: "", en_fazla: r.en_fazla, benim: kullaniciAdi, hat: "giden" };
     enterCall(r);
+    if (goruntulu) goruntuBasla(true);
     $("hat-hedef").value = "";
   } catch (e) {
     hatHata(String(e));
@@ -45,8 +46,8 @@ async function hatAra(no) {
   }
 }
 
-/** Açtığımız çağrının odasına girer. */
-async function hatGir() {
+/** Açtığımız çağrının odasına girer. `kamera`: görüntülü aramaysa kameramız açılsın mı (değilse null) */
+async function hatGir(kamera) {
   if (ghost || baglaniyor) return;
   baglaniyor = true;
   try {
@@ -59,6 +60,7 @@ async function hatGir() {
     const r = await invoke("hat_gir", { ad, ayarlar: settings() });
     room = { ad: r.oda, sifre: "", en_fazla: r.en_fazla, benim: ad, hat: "gelen" };
     enterCall(r);
+    if (kamera != null) goruntuBasla(kamera);
   } catch (e) {
     toast(String(e), "warn");
     if (!inCall) { setHidden($("ust-muzik"), false); muzikGuncelle(); prepare(); }
@@ -104,7 +106,10 @@ function hatSatir(g) {
     k.dataset.k = `kaydet/${g.no}/${g.z}`;
     dug.append(k);
   }
-  dug.append(b);
+  const v = iconBtn("i-video", "Görüntülü ara", () => hatAra(g.no, true));
+  v.dataset.k = `video/${g.no}/${g.z}`;
+  v.disabled = b.disabled;
+  dug.append(v, b);
   li.append(av, info, dug);
   return li;
 }
@@ -181,6 +186,7 @@ function hatBitti({ neden, eski }) {
 
 function hatBasla() {
   $("hat-ara").addEventListener("click", () => hatAra($("hat-hedef").value));
+  $("hat-goruntulu").addEventListener("click", () => hatAra($("hat-hedef").value, true));
   $("hat-hedef").addEventListener("keydown", (e) => { if (e.key === "Enter") hatAra($("hat-hedef").value); });
   $("hat-hedef").addEventListener("input", () => hatHata(""));
   $("hat-kopyala").addEventListener("click", (e) => {

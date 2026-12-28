@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -20,6 +21,9 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <!-- Honor ve Huawei'nin "Uygulama başlatma" ayarı (Kopru.baslatmaEkrani): bildirilmezse var olduğu görülemez -->
     <queries>
         <intent><action android:name="hihonor.intent.action.HSM_STARTUPAPP_MANAGER" /></intent>
@@ -38,6 +42,8 @@
         android:theme="@style/Gos"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/ag"
+        android:appComponentFactory="com.mokoko.app.Kurucu"
+        tools:replace="android:appComponentFactory"
         tools:targetApi="36">
         <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
         <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
@@ -48,7 +54,7 @@
             android:launchMode="singleTask"
             android:screenOrientation="userPortrait"
             android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|locale|layoutDirection|uiMode|density|fontScale|navigation"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|locale|layoutDirection|uiMode|colorMode|density|fontScale|fontWeightAdjustment|grammaticalGender|navigation|touchscreen|assetsPaths"
             tools:ignore="DiscouragedApi,LockedOrientationActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -60,7 +66,13 @@
             android:exported="false"
             android:screenOrientation="fullUser"
             android:theme="@style/Gos.Izle"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|locale|layoutDirection|uiMode|density|fontScale|navigation" />
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|locale|layoutDirection|uiMode|colorMode|density|fontScale|fontWeightAdjustment|grammaticalGender|navigation|touchscreen|assetsPaths" />
+        <activity
+            android:name=".KameraActivity"
+            android:exported="false"
+            android:screenOrientation="fullUser"
+            android:theme="@style/Gos.Kamera"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|locale|layoutDirection|uiMode|colorMode|density|fontScale|fontWeightAdjustment|grammaticalGender|navigation|touchscreen|assetsPaths" />
         <activity
             android:name=".CagriActivity"
             android:exported="false"

@@ -320,6 +320,7 @@ fn run(mut args: Args) -> Result<(), String> {
                     public: disc.as_ref().map(|d| d.public),
                     keepalive_server: disc.as_ref().map(|d| d.keepalive_server),
                     keys: None,
+                    yonet: None,
                 },
                 cfg,
                 events,

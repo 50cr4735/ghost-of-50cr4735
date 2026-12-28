@@ -199,7 +199,7 @@ pub struct Parca {
     pub zaman: Option<u64>,
 }
 
-/// Görüntü (yakalanan: BGRx). Boru hattına kopyalanmadan verilir: belleği, onu kullanan son tampon da bırakılınca
+/// Görüntü (yakalanan: BGRx, kameranın: I420). Boru hattına kopyalanmadan verilir: belleği, onu kullanan son tampon da bırakılınca
 /// serbest kalır.
 pub struct Kare {
     k: &'static Kitaplik,
@@ -257,7 +257,7 @@ impl Drop for Kare {
     }
 }
 
-/// `appsink`te bekleyen BGRx görüntü ve zamanı (beklemez, kopyalamaz)
+/// `appsink`te bekleyen görüntü ve zamanı (beklemez, kopyalamaz): BGRx ya da (genişliği 16'nın katı, dolgusuz) I420
 unsafe fn kare_al(k: &'static Kitaplik, oge: P) -> Option<(Kare, u64, bool)> {
     let s = (k.app_sink_try_pull_sample)(oge, 0);
     if s.is_null() {
@@ -278,7 +278,7 @@ unsafe fn kare_al(k: &'static Kitaplik, oge: P) -> Option<(Kare, u64, bool)> {
     let (kare, zaman, bozuk) = kare.flatten()?;
     let (satir, p) = (en as usize * 4, kare.piksel());
     let (n, adim) = (satir * boy as usize, p.len() / boy as usize);
-    if p.len() == n {
+    if p.len() == n || p.len() * 8 == n * 3 {
         return Some((kare, zaman, bozuk));
     }
     // Satır sonlarında dolgu var: sıkıştır
@@ -413,7 +413,7 @@ impl Boru {
         unsafe { (self.k.pipeline_use_clock)(self.boru, std::ptr::null_mut()) }
     }
 
-    /// `hedef`e (`appsink`) gelen her BGRx görüntü bekletilmeden `f`ye verilir (boru hattının iş parçacığında).
+    /// `hedef`e (`appsink`) gelen her görüntü bekletilmeden `f`ye verilir (boru hattının iş parçacığında).
     pub fn dinle(&self, hedef: &str, f: Dinleyen) {
         unsafe extern "C" fn geldi(oge: P, f: P) -> c_int {
             if let Some((kare, zaman, _)) = k().ok().and_then(|k| kare_al(k, oge)) {

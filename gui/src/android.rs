@@ -8,12 +8,13 @@ use jni::objects::{GlobalRef, JByteBuffer, JClass, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
 use jni::{AttachGuard, JNIEnv, JavaVM};
 use mokoko::video::android as ekran;
+use mokoko::video::kamera::KameraBilgi;
 use mokoko::video::pipeline::PipeInfo;
 use mokoko::video::{Bicim, Cozebilen, EncodedFrame};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 static KOPRU: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
@@ -31,10 +32,19 @@ static GEC: AtomicU32 = AtomicU32::new(0);
 /// Süren görüşmenin adı
 static GORUSME: Mutex<Option<String>> = Mutex::new(None);
 static SESSIZ: AtomicBool = AtomicBool::new(false);
-/// Sayfanın süren görüşme hakkında bildikleri: ekran kapanıp yeniden açılınca sayfa görüşmeye dönebilsin (diske yazılmaz)
+/// Sayfanın süren görüşme hakkında bilmesi gerekenler: ekran kapanıp yeniden açılınca sayfa görüşmeye dönebilsin (diske
+/// yazılmaz)
 static SAYFA: Mutex<Option<Value>> = Mutex::new(None);
+/// Kaçıncı ana sayfa açık (ekran yeniden açılınca sayfa da yenidir) ve süren görüşmeyi hangisi başlattı
+static SAYFA_NO: AtomicU32 = AtomicU32::new(0);
+static BASLATAN: AtomicU32 = AtomicU32::new(0);
+/// Kendisinden öncekinin kapanmasını bekleyen ekran
+static BEKLEYEN_EKRAN: Mutex<Option<i32>> = Mutex::new(None);
+/// Kapanan ekranın artıkları daha siliniyor (bkz. `arayuz_bitsin`)
+static SILINIYOR: AtomicBool = AtomicBool::new(false);
 /// Ekran, bir çağrı yanıtlandığı için açılıyor
 static CAGRIYLA: AtomicBool = AtomicBool::new(false);
+static KAMERA_GORUNUR: AtomicBool = AtomicBool::new(false);
 /// Sesin çıktığı yer: "hoparlor" | "kulak" | "kulaklik" | "bluetooth"
 static SES_YOLU: Mutex<String> = Mutex::new(String::new());
 
@@ -58,12 +68,63 @@ extern "system" fn Java_com_mokoko_app_Kopru_cagriyla(_: JNIEnv, _: JClass, evet
 /// Açılan sayfanın ilk betiği: bir çağrı yanıtlandıysa ya da görüşme sürüyorsa karşılama ekranı (videosu, müziği) hiç
 /// başlamaz. Süreç yaşarken yeniden açılan sayfada önceki açılışın bıraktığını da geri alır.
 pub fn sayfa_betigi() -> String {
+    SAYFA_NO.fetch_add(1, Ordering::SeqCst);
     let c = CAGRIYLA.load(Ordering::SeqCst) || GORUSME.lock().unwrap().is_some();
     format!("window.GOS_CAGRI={c};document.documentElement?.classList.toggle('cagriyla',{c});")
 }
 
+/// Süreç yaşarken ekran yeniden açıldı: sayfası kurulur. Hemen açılmışsa eskisi daha kapanmamıştır, o kapanınca kurulur
+/// (aynı adla iki sayfa olamaz; beklenmezse ekran boş kalıyordu).
+pub fn ekran_acildi(app: &AppHandle, no: i32) {
+    if app.get_webview_window("main").is_some() || SILINIYOR.load(Ordering::SeqCst) {
+        *BEKLEYEN_EKRAN.lock().unwrap() = Some(no);
+        return;
+    }
+    let Some(p) = app.config().app.windows.first() else { return };
+    sayfa_aciliyor(app);
+    let betik = crate::veri::simdiki_betik() + &sayfa_betigi();
+    let r = tauri::WebviewWindowBuilder::from_config(app, p).and_then(|b| b.initialization_script(betik).activity_id(no).build());
+    if let Err(e) = r {
+        // Bekleyen ekran da kapatılmış
+        eprintln!("Ekran yeniden açılamadı: {e}");
+        if !yasasin() {
+            crate::programi_kapat(app);
+        }
+    }
+}
+
+/// Ana ekran kapandı: artıkları silinince, yerine açılan varsa sırası gelir.
+pub fn ekran_kapandi(app: &AppHandle) {
+    SILINIYOR.store(true, Ordering::SeqCst);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        arayuz_bitsin();
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            SILINIYOR.store(false, Ordering::SeqCst);
+            let bekleyen = BEKLEYEN_EKRAN.lock().unwrap().take();
+            if let Some(no) = bekleyen {
+                ekran_acildi(&a, no);
+            }
+        });
+    });
+}
+
+/// Android'in arayüz iş parçacığı elindeki işleri bitirsin. wry kapanan ekranın kayıtlarını oradan ve adına göre siler:
+/// aynı adlı yeni ekran daha önce kurulursa onunkiler silinir, sayfası açılmazdı.
+fn arayuz_bitsin() {
+    iste("arayuz_bitsin", json!({}));
+}
+
 /// Sayfa kuruluyor. Bir çağrı yanıtlandıysa görüşmenin ağ hazırlığı sayfanın yüklenmesini beklemez.
 pub fn sayfa_aciliyor(app: &AppHandle) {
+    // Önceki sayfanın açık bıraktığı "Sesimi dene" sahipsiz kalmasın
+    let a = app.clone();
+    std::thread::spawn(move || {
+        if crate::deneme_bitir(&a) {
+            gorusme_bitti();
+        }
+    });
     if CAGRIYLA.load(Ordering::SeqCst) {
         tauri::async_runtime::spawn(crate::hazirla(app.clone()));
     }
@@ -74,8 +135,11 @@ extern "system" fn Java_com_mokoko_app_Kopru_olay(mut env: JNIEnv, _: JClass, ad
     let mut al = |s: &JString| env.get_string(s).map(|s| String::from(s)).unwrap_or_default();
     let (ad, veri) = (al(&ad), al(&veri));
     let veri: Value = serde_json::from_str(&veri).unwrap_or_default();
-    if ad == "gorunur" {
-        GORUNUR.store(veri["acik"] == true, Ordering::SeqCst); // sırası bozulmasın: hemen
+    // Sıraları bozulmasın: hemen
+    match ad.as_str() {
+        "gorunur" => GORUNUR.store(veri["acik"] == true, Ordering::SeqCst),
+        "kamera_gorunur" => KAMERA_GORUNUR.store(veri["acik"] == true, Ordering::SeqCst),
+        _ => {}
     }
     std::thread::spawn(move || {
         match APP.get() {
@@ -226,7 +290,7 @@ fn ekransiz_olay(ad: &str, veri: &Value) {
     match ad {
         "cagri" => {
             if let Some(c) = veri["cagri"].as_str() {
-                crate::ekip::ekransiz_yanitla(c, veri["ac"] == true);
+                crate::ekip::ekransiz_yanitla(c, veri["ac"] == true, veri["kamera"].as_bool());
             }
         }
         "ag" => mokoko::signal::ag_degisti(),
@@ -245,7 +309,7 @@ fn ekransiz_olay(ad: &str, veri: &Value) {
     }
 }
 
-// ── Ekran paylaşımı (Ekran.kt): Kotlin'in kendi iş parçacıklarından gelir, kareler kopyalanmadan okunur ──
+// ── Ekran paylaşımı ve kamera (`Yayin`, Ekran.kt): Kotlin'in kendi iş parçacıklarından gelir, kareler kopyalanmadan okunur ──
 
 /// `b`deki `[bas, bas + n)` baytları
 unsafe fn dilim<'a>(env: &JNIEnv, b: &'a JByteBuffer, bas: jint, n: jint) -> Option<&'a [u8]> {
@@ -255,26 +319,26 @@ unsafe fn dilim<'a>(env: &JNIEnv, b: &'a JByteBuffer, bas: jint, n: jint) -> Opt
 }
 
 #[no_mangle]
-extern "system" fn Java_com_mokoko_app_Kopru_yayinIstek(_: JNIEnv, _: JClass) -> jlong {
-    ekran::istek()
+extern "system" fn Java_com_mokoko_app_Kopru_yayinIstek(_: JNIEnv, _: JClass, kanal: jint) -> jlong {
+    ekran::istek(kanal as usize)
 }
 
 #[no_mangle]
-extern "system" fn Java_com_mokoko_app_Kopru_yayinKare(env: JNIEnv, _: JClass, b: JByteBuffer, bas: jint, n: jint, bayrak: jint, ms: jint) {
+extern "system" fn Java_com_mokoko_app_Kopru_yayinKare(env: JNIEnv, _: JClass, kanal: jint, b: JByteBuffer, bas: jint, n: jint, bayrak: jint, ms: jint) {
     // Güvenli: MediaCodec'in arabelleği bu çağrı bitene kadar bırakılmaz.
     if let Some(d) = unsafe { dilim(&env, &b, bas, n) } {
-        ekran::kare(d, bayrak & 1 != 0, bayrak & 2 != 0, ms as u32);
+        ekran::kare(kanal as usize, d, bayrak & 1 != 0, bayrak & 2 != 0, ms as u32);
     }
 }
 
 #[no_mangle]
-extern "system" fn Java_com_mokoko_app_Kopru_yayinBoyut(_: JNIEnv, _: JClass, en: jint, boy: jint, fps: jint) {
-    ekran::boyut(en as u32, boy as u32, fps as u32);
+extern "system" fn Java_com_mokoko_app_Kopru_yayinBoyut(_: JNIEnv, _: JClass, kanal: jint, en: jint, boy: jint, fps: jint) {
+    ekran::boyut(kanal as usize, en as u32, boy as u32, fps as u32);
 }
 
 #[no_mangle]
-extern "system" fn Java_com_mokoko_app_Kopru_yayinDurdu(mut env: JNIEnv, _: JClass, neden: JString) {
-    ekran::durdu(env.get_string(&neden).map(String::from).unwrap_or_default());
+extern "system" fn Java_com_mokoko_app_Kopru_yayinDurdu(mut env: JNIEnv, _: JClass, kanal: jint, neden: JString) {
+    ekran::durdu(kanal as usize, env.get_string(&neden).map(String::from).unwrap_or_default());
 }
 
 #[no_mangle]
@@ -349,6 +413,23 @@ impl ekran::Telefon for Telefon {
     fn yayin_sesi(&self, acik: bool) -> Result<(), String> {
         cagir("yayin_ses", json!({ "acik": acik })).map(drop)
     }
+
+    fn kameralar(&self) -> Result<Vec<KameraBilgi>, String> {
+        let v = cagir("kameralar", json!({}))?;
+        let s = |k: &Value, ad: &str| k[ad].as_str().unwrap_or_default().to_string();
+        Ok(v.as_array().into_iter().flatten().map(|k| KameraBilgi { id: s(k, "id"), ad: s(k, "ad") }).collect())
+    }
+
+    fn kamera_ac(&self, id: Option<&str>, kisa: u32, fps: u32, kbps: u32) -> Result<(), String> {
+        if cagir("izin", json!({ "ad": "kamera" }))? != true {
+            return Err("Kamera izni verilmedi. Android ayarlarında GOS'a kamera izni ver.".into());
+        }
+        cagir("kamera_ac", json!({ "id": id, "kisa": kisa, "fps": fps, "kbps": kbps })).map(drop)
+    }
+
+    fn kamera_kapat(&self) {
+        iste("kamera_kapat", json!({}));
+    }
 }
 
 /// Kotlin'den bir iş ister.
@@ -371,6 +452,21 @@ pub fn cagir(komut: &str, veri: Value) -> Result<Value, String> {
     match r["hata"].as_str() {
         Some(h) => Err(h.to_string()),
         None => Ok(r["tamam"].take()),
+    }
+}
+
+/// Android kapatılan izleme ya da görüşme ekranını hemen yok etmez. O arada yeniden açılması istenirse önce eskisinin
+/// gitmesi beklenir: yoksa istek, kapanmakta olan ekrana giderdi.
+pub fn eskisi_gitsin(app: &AppHandle, etiket: &str) {
+    let ekran = if etiket == crate::kamera::ETIKET { "kamera" } else { "izle" };
+    for _ in 0..200 {
+        if !cagir("gidiyor", json!({ "ekran": ekran })).is_ok_and(|v| v == true) {
+            return;
+        }
+        if app.get_webview_window(etiket).is_none() {
+            return arayuz_bitsin();
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -398,7 +494,7 @@ fn olay(app: &AppHandle, ad: &str, veri: &Value) {
         }
         "cagri" => {
             let (Some(c), ac) = (veri["cagri"].as_str(), veri["ac"] == true) else { return };
-            crate::ekip::yanitla(app, c, ac);
+            crate::ekip::yanitla(app, c, ac, veri["kamera"].as_bool());
         }
         "sustur" => {
             let e = app.state::<AppState>().inner.lock().unwrap().engine.clone();
@@ -415,6 +511,9 @@ fn olay(app: &AppHandle, ad: &str, veri: &Value) {
         }
         "cik" => crate::cik(app),
         "izin_kapali" if veri["ad"] == "mikrofon" => drop(app.emit_to("main", "mikrofon-izni", ())),
+        "izin_kapali" if veri["ad"] == "kamera" => drop(app.emit_to(crate::kamera::ETIKET, "kamera-izni", ())),
+        "kamera_gorunur" => crate::kamera::gorunur(app, kamera_gorunur()),
+        "kamera_don" => crate::kamera::don(app),
         "yayin_dur" => crate::yayin::durdur(app),
         "kayit_dur" => drop(crate::anlik::kayit_durdur()),
         "kayit_bitti" => crate::anlik::kayit_bitti(veri),
@@ -448,13 +547,25 @@ pub fn app() -> Option<&'static AppHandle> {
     APP.get()
 }
 
+/// Görüntülü görüşme ekranı görünüyor mu
+pub fn kamera_gorunur() -> bool {
+    KAMERA_GORUNUR.load(Ordering::SeqCst)
+}
+
+/// Görüntülü görüşmede telefon kulağa tutulmaz: ses oradaysa hoparlöre geçer.
+pub fn kulaktan_al() {
+    if *SES_YOLU.lock().unwrap() == "kulak" {
+        iste("hoparlor", json!({ "acik": true }));
+    }
+}
+
 pub fn gorunur() -> bool {
     GORUNUR.load(Ordering::SeqCst)
 }
 
-/// Ekran kapatılınca süreç yaşasın mı (görüşme sürüyor ya da çağrı bekleniyor)?
+/// Ekran kapatılınca süreç yaşasın mı (görüşme sürüyor, çağrı bekleniyor ya da ekran hemen yeniden açıldı)?
 pub fn yasasin() -> bool {
-    GORUSME.lock().unwrap().is_some() || (ARKA.load(Ordering::SeqCst) && crate::ekip::bekleme().var)
+    GORUSME.lock().unwrap().is_some() || (ARKA.load(Ordering::SeqCst) && crate::ekip::bekleme().var) || BEKLEYEN_EKRAN.lock().unwrap().is_some()
 }
 
 /// Bildirimlerin yazıları (dil değişince yeniden verilir)
@@ -491,19 +602,37 @@ pub fn metinler() {
         "mikrofon": metin(["Mikrofon", "Microphone", "Mikrofon", "Микрофон", "麦克风"]),
         "hoparlor": metin(["Hoparlör", "Speaker", "Lautsprecher", "Динамик", "扬声器"]),
         "reddet": metin(["Reddet", "Decline", "Ablehnen", "Отклонить", "拒接"]),
+        "kamerayla": metin(["Kamerayla", "With camera", "Mit Kamera", "С камерой", "开摄像头"]),
+        "kamerasiz": metin(["Kamerasız", "Without camera", "Ohne Kamera", "Без камеры", "不开摄像头"]),
+        "sesli": metin(["Sesli", "Voice", "Audio", "Голос", "语音"]), // bildirimdeki düğmeye uzunu sığmaz
     }));
 }
 
 /// Görüşme (ya da "Sesimi dene") başlamadan: mikrofon izni ve görüşme ses yolu. Motor açılmadan önce çağrılır.
 pub fn gorusme_basliyor(ad: &str) -> Result<(), String> {
+    BASLATAN.store(SAYFA_NO.load(Ordering::SeqCst), Ordering::SeqCst);
     if cagir("izin", json!({ "ad": "mikrofon" }))? != true {
         return Err("Mikrofon izni verilmedi. Android ayarlarında GOS'a mikrofon izni ver.".into());
     }
+    // Sırayla: müzik hoparlörü bırakır, ses yolu değişir, sonra görüşmenin akışları açılır. Hepsi aynı anda olunca
+    // bağlantı sesi takılıyor ve patlıyordu.
+    crate::muzik::sus(true);
+    crate::muzik::sustu();
     *GORUSME.lock().unwrap() = Some(ad.to_string());
     SESSIZ.store(false, Ordering::SeqCst);
     mokoko::audio::GORUSME.store(true, Ordering::SeqCst);
     uydur();
+    iste("ses_otursun", json!({ "gorusme": true }));
     Ok(())
+}
+
+/// Görüşmeye girildi: sayfanın bilmesi gerekenler saklanır. Başlatan sayfa bu sırada gitmişse (ekran yeniden açılmışsa)
+/// yenisi haber alıp devralır; görüşme arayüzsüz kalmaz.
+pub fn girildi(app: &AppHandle, veri: Value) {
+    *SAYFA.lock().unwrap() = Some(veri);
+    if BASLATAN.load(Ordering::SeqCst) != SAYFA_NO.load(Ordering::SeqCst) {
+        let _ = app.emit_to("main", "gorusme-var", ());
+    }
 }
 
 /// Görüşme bitti ya da başlayamadı.
@@ -513,6 +642,8 @@ pub fn gorusme_bitti() {
         iste("bildirim_sil", json!({ "no": SOHBET }));
         mokoko::audio::GORUSME.store(false, Ordering::SeqCst);
         uydur();
+        iste("ses_otursun", json!({ "gorusme": false }));
+        crate::muzik::sus(false);
     }
 }
 
@@ -530,7 +661,10 @@ pub fn cagri(g: &mokoko::ekip::GelenBilgi, gorsel: Option<Vec<u8>>) {
         "cagri": g.cagri,
         "ad": g.ad,
         "ekip": g.ekip_ad,
-        "alt": if hat {
+        "goruntulu": g.goruntulu,
+        "alt": if g.goruntulu {
+            metin(["Seni görüntülü arıyor", "Video calling you", "Videoanruf für dich", "Видеозвонок тебе", "邀请你视频通话"])
+        } else if hat {
             metin(["Seni arıyor", "Calling you", "Ruft dich an", "Звонит тебе", "正在呼叫你"])
         } else {
             metin(["Seni çaldırıyor", "Ringing you", "Klingelt bei dir", "Вызывает тебя", "正在呼叫你"])
@@ -613,18 +747,21 @@ pub async fn android_hazir() -> Result<bool, String> {
     crate::blocking(|| Ok(cagir("izin", json!({ "ad": "bildirim" }))? == true)).await
 }
 
+/// Önceki sayfanın başlattığı, süren görüşme (yoksa `null`). Daha giriliyorsa girilmesi beklenir.
 #[tauri::command]
-pub fn android_gorusme_yaz(app: AppHandle, veri: Value) {
-    if app.state::<AppState>().inner.lock().unwrap().engine.is_some() {
-        *SAYFA.lock().unwrap() = Some(veri);
-    }
-}
-
-/// Süren görüşme (yoksa `null`)
-#[tauri::command]
-pub fn android_gorusme(app: AppHandle) -> Option<Value> {
-    app.state::<AppState>().inner.lock().unwrap().engine.as_ref()?;
-    SAYFA.lock().unwrap().clone()
+pub async fn android_gorusme() -> Option<Value> {
+    let bekle = || {
+        let (bu, bas) = (SAYFA_NO.load(Ordering::SeqCst), Instant::now());
+        while GORUSME.lock().unwrap().is_some() && BASLATAN.load(Ordering::SeqCst) != bu && bas.elapsed() < Duration::from_secs(30) {
+            let g = SAYFA.lock().unwrap().clone();
+            if g.is_some() {
+                return Ok(g);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(None)
+    };
+    crate::blocking(bekle).await.ok().flatten()
 }
 
 #[derive(serde::Serialize)]

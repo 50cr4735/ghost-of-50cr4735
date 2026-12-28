@@ -1,0 +1,81 @@
+/* Görüntülü görüşme penceresi */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #080c14; color: #e8ecf3; user-select: none; cursor: default;
+  font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+.mono { font-family: "Cascadia Mono", Consolas, monospace; }
+.simgeler { position: absolute; }
+svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Kişiler: --s sütun, --r satır; eksik kalan son satır ortalanır. Tek kişi pencereyi doldurur, kendi görüntümüz köşede. */
+.sahne { position: fixed; inset: 0; display: flex; flex-wrap: wrap; justify-content: center; align-content: center; gap: 8px; padding: 8px; }
+.sahne.tek { padding: 0; }
+.kutu { position: relative; flex: none; width: calc((100% - (var(--s, 1) - 1) * 8px) / var(--s, 1)); height: calc((100% - (var(--r, 1) - 1) * 8px) / var(--r, 1)); overflow: hidden; border-radius: 14px; background: #101828; }
+.sahne.tek .kutu:not(.kose) { border-radius: 0; background: #080c14; }
+.kutu :is(video, canvas) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.kutu.doldur :is(video, canvas) { object-fit: cover; }
+.kutu.ayna :is(video, canvas) { transform: scaleX(-1); }
+.kutu:not(.canli) :is(video, canvas) { visibility: hidden; }
+.kutu:is(.canli, .ben) .yok { display: none; }
+.kutu::after { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 3px solid transparent; pointer-events: none; transition: border-color .15s; }
+.kutu.konusuyor::after { border-color: #3dd68c; }
+.sahne.tek .kutu:not(.kose)::after { display: none; }
+
+/* Kamerası kapalı kişi */
+.yok { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 12px; text-align: center; }
+.av { display: grid; place-items: center; width: clamp(56px, 24cqmin, 128px); height: clamp(56px, 24cqmin, 128px); border-radius: 50%; flex: none;
+  font-weight: 700; font-size: clamp(18px, 8cqmin, 42px); color: #071311; background: hsl(var(--h, 170) 55% 62%); overflow: hidden; }
+.kutu { container-type: size; }
+.av img { width: 100%; height: 100%; object-fit: cover; }
+.yok small { color: #9fb0c5; font-size: 13px; max-width: 420px; }
+.kose .yok small { display: none; }
+@container (max-height: 110px) { .yok small { display: none; } }
+.ad { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); padding: 3px 9px; border-radius: 8px; background: rgba(6, 10, 18, .62); font-size: 13px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sahne.tek .kutu:not(.kose) .ad { left: 14px; bottom: auto; top: calc(12px + env(safe-area-inset-top)); }
+
+/* Kendi görüntümüz (tek kişiyle): sağ altta, denetimlerin üstünde */
+.kose { position: absolute; right: 14px; bottom: calc(92px + env(safe-area-inset-bottom)); width: clamp(120px, 22vw, 260px); height: auto; aspect-ratio: var(--oran, 16/9); max-height: 38vh;
+  cursor: pointer; box-shadow: 0 6px 24px rgba(0, 0, 0, .55); outline: 1px solid rgba(255, 255, 255, .16); z-index: 2; }
+.kose .ad { display: none; }
+@media (max-width: 520px) { .kose { width: 31vw; } }
+
+.durum { position: fixed; left: 0; right: 0; top: 14%; display: flex; justify-content: center; padding: 0 18px; pointer-events: none; z-index: 3; }
+.durum p { margin: 0; padding: 8px 16px; border-radius: 999px; background: rgba(6, 10, 18, .66); font-size: 16px; font-weight: 600; text-align: center; text-wrap: balance; }
+.sure { position: fixed; right: 14px; top: calc(12px + env(safe-area-inset-top)); padding: 3px 9px; border-radius: 8px; background: rgba(6, 10, 18, .62); font-size: 13px; z-index: 3; }
+
+.denetim { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 12px; padding: 10px; border-radius: 999px;
+  background: rgba(10, 16, 28, .78); z-index: 4; transition: opacity .2s; }
+.d { display: grid; place-items: center; width: 48px; height: 48px; border: 0; border-radius: 50%; background: #24324a; color: #e8ecf3; cursor: pointer; }
+:where(html:not(.android)) .d:hover { background: #30425f; }
+.d svg { width: 22px; height: 22px; }
+.d[aria-pressed="true"] { background: #e8ecf3; color: #101828; }
+.d:disabled { opacity: .5; }
+.d:focus-visible, .soru button:focus-visible, .kose:focus-visible { outline: 2px solid #00f0ff; outline-offset: 2px; }
+.d.bitir { background: #d33a49; color: #fff; }
+.d.bitir:hover { background: #e24d5b; }
+.d.bitir svg { transform: rotate(135deg); }
+/* Görüntü varken fare durunca denetimler kaybolur */
+body.gizli .denetim, body.gizli .sure, body.gizli .sahne.tek .kutu:not(.kose) .ad { opacity: 0; pointer-events: none; }
+body.gizli { cursor: none; }
+body.gizli .kose { bottom: calc(18px + env(safe-area-inset-bottom)); }
+.sahne:not(.tek) { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+body.gizli .sahne:not(.tek) { padding-bottom: 8px; }
+
+.bildirim { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(100px + env(safe-area-inset-bottom)); max-width: min(520px, calc(100vw - 28px)); padding: 10px 16px; border-radius: 12px;
+  background: #22304a; box-shadow: 0 6px 24px rgba(0, 0, 0, .5); z-index: 6; text-wrap: pretty; }
+.bildirim.uyari { background: #5a4313; }
+
+.soru { width: min(420px, calc(100vw - 32px)); padding: 20px; border: 1px solid #2c3d57; border-radius: 16px; background: #121c2d; color: inherit; }
+.soru::backdrop { background: rgba(4, 7, 13, .7); }
+.soru h2 { margin: 0 0 8px; font-size: 18px; }
+.soru p { margin: 0 0 18px; color: #b9c6d8; }
+.soru form { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.soru button { min-height: 40px; padding: 0 16px; border: 0; border-radius: 10px; font: inherit; font-weight: 650; cursor: pointer; }
+.soru .sade { background: #22324a; color: #e8ecf3; }
+.soru .ana { background: #1f8f58; color: #fff; }
+
+html:not(.android) .yalniz-tel, html.android .yalniz-pc { display: none; }
+html.android .d { width: 54px; height: 54px; }
+/* Linux: görüntüleri arka uç sayfanın altına çizer; köşedekinin arkasında kalan büyük kutu da saydam olmalı */
+html.yerel, html.yerel body, html.yerel .kutu.canli, html.yerel .sahne.tek .kutu:not(.kose) { background: transparent !important; }

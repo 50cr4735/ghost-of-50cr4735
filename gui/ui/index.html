@@ -28,8 +28,10 @@
     <symbol id="i-volume-off" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14a6.5 6.5 0 0 1 3 6"/></symbol>
+    <symbol id="i-users-dolu" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><circle cx="16.8" cy="8.6" r="2.9"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0zM17.4 20c0-2.3-.8-4.2-2.2-5.7a5.4 5.4 0 0 1 6.8 5.7z"/></symbol>
     <symbol id="i-dice" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="8.5" cy="8.5" r=".6"/><circle cx="15.5" cy="8.5" r=".6"/><circle cx="12" cy="12" r=".6"/><circle cx="8.5" cy="15.5" r=".6"/><circle cx="15.5" cy="15.5" r=".6"/></symbol>
     <symbol id="i-screen" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8.5 21h7M12 17v4"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="m15.5 11 6-3.5v9l-6-3.5"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20.5 12a8 8 0 0 1-11.6 7.1L3.5 20.5l1.4-5A8 8 0 1 1 20.5 12z"/></symbol>
     <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20 11.5-8.2 8.2a5.3 5.3 0 0 1-7.5-7.5l8.5-8.5a3.5 3.5 0 0 1 5 5l-8.5 8.5a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8"/></symbol>
@@ -167,7 +169,7 @@
     <h3>Sohbet geçmişi</h3>
     <label class="toggle"><input type="checkbox" id="gecmis-acik" checked><span class="sw"></span><span class="t">Sohbet geçmişini kaydet<small>Yalnızca bu cihazda, şifreli durur. Ghost sohbetleri hiçbir zaman kaydedilmez</small></span></label>
     <div class="alt-ayar" role="group" aria-label="Kaydedilecek sohbetler">
-      <label class="toggle"><input type="checkbox" id="gecmis-oda" checked><span class="sw"></span><span class="t">Oda</span></label>
+      <label class="toggle"><input type="checkbox" id="gecmis-oda" checked><span class="sw"></span><span class="t">Buluşma Noktası ve Oda Kur</span></label>
       <label class="toggle"><input type="checkbox" id="gecmis-ekip" checked><span class="sw"></span><span class="t">Ekip</span></label>
       <label class="toggle"><input type="checkbox" id="gecmis-hat" checked><span class="sw"></span><span class="t">Doğrudan arama</span></label>
       <label class="toggle"><input type="checkbox" id="gecmis-kod" checked><span class="sw"></span><span class="t">Kodla bağlantı</span></label>
@@ -264,6 +266,7 @@
       <div id="dm-avatar" class="avatar" translate="no"></div>
       <div class="dm-kim"><h2 id="dm-ad" translate="no"></h2><small id="dm-no" class="mono" translate="no"></small></div>
       <button id="dm-ara" type="button" title="Ara" aria-label="Ara"><svg><use href="#i-phone"/></svg></button>
+      <button id="dm-goruntulu" type="button" title="Görüntülü ara" aria-label="Görüntülü ara"><svg><use href="#i-video"/></svg></button>
       <button id="dm-kisi" type="button" title="Rehbere kaydet" aria-label="Rehbere kaydet"><svg><use href="#i-user"/></svg></button>
       <button class="ua-kapat" type="button" title="Kapat" aria-label="Kapat"><svg><use href="#i-x"/></svg></button>
     </div>
@@ -290,13 +293,20 @@
       <div id="gelen-av" class="avatar" translate="no"></div>
       <div><b id="gelen-ad" translate="no"></b><span id="gelen-alt"></span><small id="gelen-ekip" translate="no"></small></div>
     </div>
-    <div class="ua-ikili"><button id="gelen-red" class="btn danger" type="button"><svg><use href="#i-x"/></svg><span>Reddet</span></button><button id="gelen-ac" class="btn primary" type="button"><svg><use href="#i-phone"/></svg><span>Yanıtla</span></button></div>
+    <div class="ua-ikili"><button id="gelen-kamera" class="btn primary" type="button" hidden><svg><use href="#i-video"/></svg><span>Kamerayla</span></button><button id="gelen-ac" class="btn primary" type="button"><svg><use href="#i-phone"/></svg><span id="gelen-ac-ad">Yanıtla</span></button><button id="gelen-red" class="btn danger" type="button"><svg><use href="#i-x"/></svg><span>Reddet</span></button></div>
   </dialog>
 
   <dialog id="onay" class="uyg-ayar koyu" aria-labelledby="onay-baslik">
     <div class="ua-ust"><h2 id="onay-baslik"></h2></div>
     <p id="onay-yazi" class="ua-not"></p>
     <form method="dialog" class="ua-ikili"><button id="onay-hayir" class="btn soft" value="">Vazgeç</button><button id="onay-evet" class="btn danger" value="evet"></button></form>
+  </dialog>
+
+  <dialog id="cikar" class="uyg-ayar" aria-labelledby="cikar-baslik">
+    <div class="ua-ust"><h2 id="cikar-baslik"></h2></div>
+    <p class="ua-not">Görüşmesi hemen biter. Parolayı bildiği için oda kilitli değilse yeniden katılabilir.</p>
+    <label id="cikar-kilit-satir" class="toggle"><input type="checkbox" id="cikar-kilit"><span class="sw"></span><span class="t">Odayı da kilitle<small>Kilidi açana dek yeni kimse giremez</small></span></label>
+    <form method="dialog" class="ua-ikili"><button class="btn soft" value="">Vazgeç</button><button class="btn danger" value="evet">Odadan çıkar</button></form>
   </dialog>
 
   <!-- ───────────── Mod seçimi: girişten sonra ───────────── -->
@@ -310,7 +320,7 @@
       <span class="simge"><img src="img/logo.png" alt=""></span>
       <b>Normal</b>
       <span class="alt">Performans ve kalite</span>
-      <span class="ozet"><span>En düşük gecikme</span><span>Akıcı ekran paylaşımı</span><span>Oda, ekip ve doğrudan arama</span></span>
+      <span class="ozet"><span>En düşük gecikme</span><span>Akıcı ekran paylaşımı</span><span>Oda, ekip ve görüntülü arama</span></span>
       <span class="sec">Seç</span>
     </button>
     <button id="sc-ghost" class="yan yan-ghost" type="button">
@@ -335,17 +345,20 @@
               <li class="on">Ses, görüntü ve mesajlar uçtan uca şifrelidir; doğrudan cihazlar arasında gider, sunucudan geçmez</li>
               <li class="on">En düşük gecikme ve en iyi ses kalitesi</li>
               <li class="on">4K 120 FPS'ye kadar ekran paylaşımı; yalnızca izleyenlere gönderilir</li>
-              <li class="on">Oda: aynı ad ve parolayı yazan herkes buluşur (8 kişiye kadar); odayı kuran biri yoktur, herkes istediği an girip çıkar</li>
+              <li class="on">Görüntülü görüşme: aramada ya da görüşme sürerken kameranı açabilirsin; görüntün de uçtan uca şifrelidir ve doğrudan karşı tarafa gider</li>
+              <li class="on">Buluşma Noktası: aynı ad ve parolayı yazan herkes buluşur (8 kişiye kadar); kuran biri yoktur, herkes istediği an girip çıkar</li>
+              <li class="on">Oda Kur: bir kişi odayı kurar, diğerleri ad ve parolayla katılır. Kuran kişi birini herkes için susturabilir, odadan çıkarabilir ve odayı kilitleyebilir; o çıkınca oda kapanır</li>
               <li class="on">Ekip: davet koduyla girilir; üyeler birbirinin çevrimiçi olduğunu görür ve çaldırır. Buluşma sunucuları ekip adını, üyeleri ve kimin kimi çaldırdığını göremez</li>
               <li class="on">Doğrudan arama: kişinin GOS kimliğini yazıp telefon gibi ararsın; rahatsız etme açıkken çalmaz. Buluşma sunucuları adları ve görüşme anahtarını göremez</li>
               <li class="on">Sunucusuz bağlantı: IP koduyla, buluşma sunucusu olmadan bire bir görüşme</li>
               <li class="on">Buluşma sunucuları yalnızca küçük şifreli mesajlar görür; oda adını, parolayı ve konuşmayı göremez</li>
               <li class="on yalniz-pc">Her görüşmeye özel anahtarlar, 30 dakikada bir yenilenir; güvenlik kodu kişinin üzerine gelince görünür</li>
               <li class="on yalniz-tel">Her görüşmeye özel anahtarlar, 30 dakikada bir yenilenir; güvenlik kodu kişiye dokununca görünür</li>
+              <li class="on">Sohbette “Dosya bilgilerini sil”i açarsan konum, cihaz, tarih, yazar gibi gizli bilgiler dosya gönderilmeden silinir</li>
               <li class="off">IP adresini görüştüğün kişiler ve bağlantıya yardım eden sunucular görebilir</li>
               <li class="off">Adın, ayarların ve ekiplerin GOS'un yanındaki şifreli dosyaya, gelen dosyalar İndirilenler'e kaydedilir. Sohbet geçmişi yalnızca sen açarsan tutulur</li>
             </ul>
-            <p class="gn-small" data-i18n>IP adresini gizlemek istiyorsan <b>Ghost</b>'u seç. Normal odalar Ghost odalarından ayrıdır: buluşmak için herkes aynı modu seçmeli.</p>
+            <p class="gn-small" data-i18n>IP adresini gizlemek istiyorsan <b>Ghost</b>'u seç. Normal odalar Ghost odalarından, Buluşma Noktası da kurulan odalardan ayrıdır: buluşmak için herkes aynı modu ve aynı sekmeyi seçmeli.</p>
           </div>
           <div id="ghost-not" hidden>
             <p class="gn-title">Ghost modu</p>
@@ -355,13 +368,15 @@
               <li class="on">Kişi listesinde güvenlik kodu: karşı tarafla sesli karşılaştırın, aynıysa araya giren yok</li>
               <li class="on">Oda adın, kişi ses ayarların ve sohbetin bu cihaza kaydedilmez (kullanıcı adın giriş ekranında kaydedilir)</li>
               <li class="on">Gelen dosyalar ve yapıştırdığın görseller geçici klasörde durur, görüşme bitince silinir (saklamak istediğini görüşme sırasında başka yere kopyala)</li>
+              <li class="on">Gönderdiğin dosyalardaki konum, cihaz, tarih, yazar gibi gizli bilgiler silinir; silinemeyen dosya türlerinde önce sorulur</li>
               <li class="on">Sahte trafik: ses sabit boyutlu paketlerle gider ve Tor'a hep aynı hızda veri akar; konuşup konuşmadığın, yazıp yazmadığın trafikten anlaşılmaz</li>
               <li class="on">Tüm trafik Tor ağından geçer: IP adresini odadakiler dahil kimse görmez; buluşma sunucusu kullanılmaz</li>
               <li class="on">Ekip bağlantısı Ghost'a geçince kesilir: çevrimdışı görünürsün ve kimse seni çaldıramaz</li>
               <li class="on">Oda, ad ve paroladan türetilen gizli bir .onion adresidir; adres bilinmeden bulunamaz</li>
+              <li class="off">Görüntülü görüşme çalışır ama Tor yavaş olduğu için görüntü küçük ve gecikmelidir; kamera açılmadan önce sorulur</li>
               <li class="off">Konuşulmasa da veri akar: saatte yaklaşık 200 MB; odayı kuranda, katılan her kişi için bu kadar. Mobil veride kotana dikkat et</li>
             </ul>
-            <p class="gn-small" data-i18n>Bir kişi <b>Odayı kur</b>'a basar, diğerleri aynı ad ve parolayla <b>Odaya katıl</b>'a. Oda, kuran kişi açık kaldıkça vardır. Tor yüzünden ses biraz gecikir (yaklaşık yarım saniye) ve ekran paylaşımı yavaştır. Ghost odaları normal odalardan ayrıdır.</p>
+            <p class="gn-small" data-i18n>Bir kişi <b>Odayı kur</b>'a basar, diğerleri aynı ad ve parolayla <b>Odaya katıl</b>'a. Oda, kuran kişi açık kaldıkça vardır; kuran kişi birini herkes için susturabilir, odadan çıkarabilir ve odayı kilitleyebilir. Tor yüzünden ses biraz gecikir (yaklaşık yarım saniye) ve ekran paylaşımı yavaştır. Ghost odaları normal odalardan ayrıdır.</p>
           </div>
         </div>
       </div>
@@ -376,29 +391,31 @@
     <!-- ───────────── Kurulum ───────────── -->
     <section id="kurulum" class="view">
       <div class="tabs tur" role="tablist" aria-label="Görüşme türü">
-        <button id="t-oda" role="tab" aria-selected="true" type="button"><svg><use href="#i-users"/></svg>Oda <small>8 kişiye kadar</small></button>
-        <button id="t-ekip" role="tab" aria-selected="false" type="button"><svg><use href="#i-bell"/></svg>Ekip <small>birbirini çaldır</small><b id="ekip-rozet" class="unread" hidden>0</b></button>
-        <button id="t-kod" role="tab" aria-selected="false" type="button"><svg><use href="#i-phone"/></svg>Doğrudan <small>bire bir arama</small><b id="hat-rozet" class="unread" hidden>0</b></button>
+        <button id="t-oda" role="tab" aria-selected="true" type="button"><svg><use href="#i-users"/></svg><span>Buluşma Noktası<small>herkes eşit</small></span></button>
+        <button id="t-kur" role="tab" aria-selected="false" type="button"><svg><use href="#i-crown"/></svg><span>Oda Kur<small>kuran kişi yönetir</small></span></button>
+        <button id="t-ekip" role="tab" aria-selected="false" type="button"><svg><use href="#i-bell"/></svg><span>Ekip<small>birbirini çaldır</small></span><b id="ekip-rozet" class="unread" hidden>0</b></button>
+        <button id="t-kod" role="tab" aria-selected="false" type="button"><svg><use href="#i-phone"/></svg><span>Doğrudan<small>bire bir arama</small></span><b id="hat-rozet" class="unread" hidden>0</b></button>
       </div>
 
       <div id="oda-bolum" class="card form">
+        <p id="oda-tanit" class="ek-not"></p>
         <label class="field">
-          <span>Oda adı</span>
+          <span id="oda-etiket">Oda adı</span>
           <div class="pw">
             <input id="oda" maxlength="64" placeholder="ör. valheim-ekibi" autocomplete="off" spellcheck="false">
-            <button id="zar" class="icon-btn ghost" type="button" title="Tahmin edilemez oda adı ve parola üret"><svg><use href="#i-dice"/></svg></button>
+            <button id="zar" class="icon-btn ghost" type="button" title="Tahmin edilemez ad ve parola üret"><svg><use href="#i-dice"/></svg></button>
           </div>
         </label>
         <label class="field">
-          <span>Oda parolası</span>
+          <span id="sifre-etiket">Oda parolası</span>
           <div class="pw">
-            <input id="oda-sifre" type="password" placeholder="Odadaki herkes aynısını yazar" autocomplete="off">
+            <input id="oda-sifre" type="password" placeholder="Herkes aynısını yazar" autocomplete="off">
             <button id="goz2" class="icon-btn ghost" type="button" title="Parolayı göster"><svg><use href="#i-eye"/></svg></button>
           </div>
         </label>
         <p id="oda-hata" class="err" hidden></p>
-        <button id="kur" class="btn primary" disabled hidden><svg><use href="#i-users"/></svg><span>Odayı kur</span></button>
-        <button id="katil" class="btn primary" disabled><svg><use href="#i-users"/></svg><span>Odaya katıl</span></button>
+        <button id="kur" class="btn primary" disabled hidden><svg><use href="#i-crown"/></svg><span>Odayı kur</span></button>
+        <button id="katil" class="btn primary" disabled><svg><use href="#i-users-dolu"/></svg><span>Odaya katıl</span></button>
         <button id="davet" class="btn link" type="button">Davet metnini kopyala (oda adı + parola)</button>
       </div>
 
@@ -435,8 +452,9 @@
 
         <div class="card form">
           <label class="field"><span>Arayacağın kişinin kimliği</span>
-            <span class="ek-satir"><input id="hat-hedef" class="mono" placeholder="ABCD-EFGH-JKMN-PQRS" autocomplete="off" spellcheck="false"><button id="hat-ara" class="btn primary" type="button"><svg><use href="#i-phone"/></svg><span>Ara</span></button></span>
+            <input id="hat-hedef" class="mono" placeholder="ABCD-EFGH-JKMN-PQRS" autocomplete="off" spellcheck="false">
           </label>
+          <div class="hat-dugme"><button id="hat-ara" class="btn primary" type="button"><svg><use href="#i-phone"/></svg><span>Ara</span></button><button id="hat-goruntulu" class="btn soft" type="button"><svg><use href="#i-video"/></svg><span>Görüntülü ara</span></button></div>
           <p id="hat-hata" class="err" hidden></p>
         </div>
 
@@ -573,18 +591,24 @@
         <button id="t-sohbet" role="tab" aria-selected="false" type="button"><svg><use href="#i-chat"/></svg>Sohbet<b id="okunmamis" class="unread" hidden>0</b></button>
       </div>
 
+      <div id="kamera-var" class="stream kamera-var" role="status" hidden>
+        <svg><use href="#i-video"/></svg>
+        <div class="s-info"><div id="kamera-kim" class="s-name" translate="no"></div></div>
+        <button id="kamera-gor" class="btn primary" type="button"><span>Gör</span></button>
+      </div>
+
       <div id="sohbet-kart" class="card chat" hidden>
         <div id="gecmis-serit" class="gecmis-serit" hidden><svg><use href="#i-lock"/></svg><span id="gecmis-serit-yazi"></span><button id="gecmis-serit-sil" class="btn link" type="button">Bu sohbetin geçmişini sil</button></div>
         <div id="mesajlar" class="msgs" aria-live="polite">
           <div id="eski-mesajlar" class="eski"></div>
-          <p id="sohbet-bos" class="chat-empty">Henüz mesaj yok. Yazdıkların, gönderdiğin görseller ve dosyalar yalnızca bu görüşmedekilere gider; sunucuda saklanmaz. Sohbet geçmişini açmış olanların kendi cihazında kalır.</p>
+          <p id="sohbet-bos" class="chat-empty"><span id="sohbet-bos-yazi">Henüz mesaj yok. Yazdıkların, gönderdiğin görseller ve dosyalar yalnızca bu görüşmedekilere gider; sunucuda saklanmaz. Sohbet geçmişini açmış olanların kendi cihazında kalır.</span><small class="yalniz-pc">Enter gönderir, Shift+Enter alt satır. Dosyaları pencereye sürükleyebilir, görselleri yapıştırabilirsin (Ctrl+V).</small></p>
         </div>
+        <label class="toggle temizle"><input type="checkbox" id="temizle"><span class="sw"></span><span class="t">Dosya bilgilerini sil<small>Konum, cihaz, tarih, yazar gibi gizli bilgiler gönderilmeden silinir</small></span></label>
         <div class="composer">
           <button id="ekle" class="icon-btn" type="button" title="Dosya ya da görsel gönder"><svg><use href="#i-clip"/></svg></button>
           <textarea id="yazi" rows="1" maxlength="4000" placeholder="Mesaj yaz…" spellcheck="true"></textarea>
           <button id="gonder" class="icon-btn send" type="button" title="Gönder (Enter)"><svg><use href="#i-send"/></svg></button>
         </div>
-        <p class="chat-hint yalniz-pc">Enter gönderir, Shift+Enter alt satır. Dosyaları pencereye sürükleyebilir, görselleri yapıştırabilirsin (Ctrl+V).</p>
       </div>
       <div id="birak" class="drop" hidden><svg><use href="#i-download"/></svg><span>Sohbete göndermek için bırak</span></div>
 
@@ -600,6 +624,7 @@
           </div>
         </div>
         <p id="tor-durum" class="tor-status" hidden></p>
+        <p id="oda-sustum" class="warn" role="status" hidden>Odayı kuran kişi seni susturdu: sesin kimseye gitmiyor.</p>
         <div id="hat-cagri" class="hat-cagri" role="status" hidden><svg><use href="#i-phone"/></svg><span id="hat-cagri-yazi"></span></div>
         <ul id="kisiler" class="people" aria-label="Odadakiler"></ul>
         <div id="ekip-cagir" class="ek-cagir" hidden>
@@ -607,9 +632,10 @@
           <ul id="ekip-cagir-liste" class="people"></ul>
         </div>
         <div id="yalniz" class="alone">
-          <p data-i18n>Odada şimdilik yalnızsın. Arkadaşlarına <b>oda adını</b> ve <b>parolayı</b> gönder; aynısını yazan herkes buraya katılır.</p>
+          <p data-i18n>Şimdilik yalnızsın. Arkadaşlarına <b>adı</b> ve <b>parolayı</b> gönder; aynısını yazan herkes buraya gelir.</p>
           <button id="davet2" class="btn soft" type="button"><svg><use href="#i-copy"/></svg><span>Davet metnini kopyala</span></button>
         </div>
+        <button id="oda-kilit" class="btn soft" type="button" aria-pressed="false" hidden><svg><use href="#i-unlock"/></svg><span></span></button>
         <p id="oda-uyari" class="warn" hidden>Oda sunucularıyla bağlantı koptu; odadakilerle konuşmaya devam edebilirsin ama yeni gelenler seni şu an bulamaz. Yeniden bağlanılıyor…</p>
       </div>
 
@@ -678,6 +704,7 @@
         <button id="mute" class="round" title="Mikrofonu sustur (M)" aria-pressed="false">
           <svg class="on"><use href="#i-mic"/></svg><svg class="off"><use href="#i-mic-off"/></svg>
         </button>
+        <button id="kamera" class="round" type="button" title="Görüntülü görüş: kameranı aç" aria-pressed="false"><svg><use href="#i-video"/></svg></button>
         <button id="hoparlor" class="round yalniz-tel" type="button" title="Hoparlör açık"><svg><use href="#i-volume"/></svg></button>
         <div class="vol">
           <div class="vol-head"><span><svg><use href="#i-volume"/></svg>Ses düzeyi</span><span id="vol-val" class="mono">%100</span></div>
@@ -719,5 +746,6 @@
   <script src="hat.js"></script>
   <script src="rehber.js"></script>
   <script src="app.js"></script>
+  <script src="goruntulu.js"></script>
 </body>
 </html>

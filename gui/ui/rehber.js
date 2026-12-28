@@ -56,11 +56,14 @@ function kisiSatir(x) {
   const ara = iconBtn("i-phone", "Ara", () => hatAra(x.no));
   ara.dataset.k = "ara/" + x.no;
   ara.disabled = inCall && !!room && !!room.hat;
+  const video = iconBtn("i-video", "Görüntülü ara", () => hatAra(x.no, true));
+  video.dataset.k = "video/" + x.no;
+  video.disabled = ara.disabled;
   const duz = x.kayitli
     ? iconBtn("i-gear", "Düzenle", () => kisiPencere({ no: x.no, ad: x.ad }, true))
     : iconBtn("i-user", "Rehbere kaydet", () => kisiPencere({ no: x.no, ad: x.s ? x.s.ad : "" }, false));
   duz.dataset.k = "duz/" + x.no;
-  dug.append(mesaj, ara, duz);
+  dug.append(mesaj, ara, video, duz);
   li.append(av, info, dug);
   return li;
 }
@@ -259,7 +262,9 @@ function rehberBasla() {
   $("dm-yazi").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !ANDROID && !e.shiftKey && !e.isComposing) { e.preventDefault(); dmGonder(); }
   });
-  $("dm-ara").addEventListener("click", () => { const no = rh.dm; $("dm-pencere").close(); hatAra(no); });
+  for (const [id, goruntulu] of [["dm-ara", false], ["dm-goruntulu", true]]) {
+    $(id).addEventListener("click", () => { const no = rh.dm; $("dm-pencere").close(); hatAra(no, goruntulu); });
+  }
   $("dm-kisi").addEventListener("click", () => {
     const no = rh.dm, ad = kisiAdi(no);
     const s = hat.d && hat.d.sohbetler.find((x) => x.no === no);

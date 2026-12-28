@@ -16,7 +16,7 @@ import java.nio.ByteOrder
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Yakalanan ekranı (ekran kartındaki doku) kodlayıcıların yüzeylerine ve resme çizer. Tek iş parçacığından kullanılır. */
+/** Yakalanan ekranı ya da kamerayı (ekran kartındaki doku) kodlayıcıların yüzeylerine ve resme çizer. Tek iş parçacığından kullanılır. */
 class Cizer {
     private val ekran: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
     private val ayar: EGLConfig
@@ -93,8 +93,8 @@ class Cizer {
         if (y != bos) EGL14.eglSwapInterval(ekran, 0)
     }
 
-    /** `en`×`boy` kaynağı oranını bozmadan `hen`×`hboy` yüzeye çizer (artan yer siyah). */
-    fun ciz(y: EGLSurface, hen: Int, hboy: Int, en: Int, boy: Int, zamanNs: Long) {
+    /** `en`×`boy` kaynağı oranını bozmadan `hen`×`hboy` yüzeye çizer (artan yer siyah). `kose`: bkz. `donuk` */
+    fun ciz(y: EGLSurface, hen: Int, hboy: Int, en: Int, boy: Int, zamanNs: Long, kose: ByteBuffer) {
         gec(y)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         val k = min(hen.toDouble() / en, hboy.toDouble() / boy)
@@ -106,7 +106,7 @@ class Cizer {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         }
         GLES20.glViewport((hen - w) / 2, (hboy - h) / 2, w, h)
-        dortgen(DUZ)
+        dortgen(kose)
         EGLExt.eglPresentationTimeANDROID(ekran, y, zamanNs)
         check(EGL14.eglSwapBuffers(ekran, y)) { "Kodlayıcı kareyi almadı" }
     }
@@ -156,16 +156,33 @@ class Cizer {
         // eglTerminate yok: ekran bağlantısı süreçte ortaktır (arayüz de kullanır)
     }
 
-    private companion object {
-        const val KOSE = "attribute vec4 k; uniform mat4 m; varying vec2 d; void main() { gl_Position = vec4(k.xy, 0.0, 1.0); d = (m * vec4(k.zw, 0.0, 1.0)).xy; }"
-        const val NOKTA = "#extension GL_OES_EGL_image_external : require\nprecision mediump float; varying highp vec2 d; uniform samplerExternalOES r; void main() { gl_FragColor = vec4(texture2D(r, d).rgb, 1.0); }"
+    companion object {
+        private const val KOSE = "attribute vec4 k; uniform mat4 m; varying vec2 d; void main() { gl_Position = vec4(k.xy, 0.0, 1.0); d = (m * vec4(k.zw, 0.0, 1.0)).xy; }"
+        private const val NOKTA = "#extension GL_OES_EGL_image_external : require\nprecision mediump float; varying highp vec2 d; uniform samplerExternalOES r; void main() { gl_FragColor = vec4(texture2D(r, d).rgb, 1.0); }"
 
-        /** (x, y, doku x, doku y) × 4 */
-        fun koseler(y: Float): ByteBuffer = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder()).apply {
-            for (v in floatArrayOf(-1f, -y, 0f, 0f, 1f, -y, 1f, 0f, -1f, y, 0f, 1f, 1f, y, 1f, 1f)) putFloat(v)
+        /** Dört köşenin yeri ve dokudaki karşılığı */
+        private fun koseler(y: Float = 1f, doku: (Float, Float) -> Pair<Float, Float> = ::Pair): ByteBuffer = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder()).apply {
+            for ((u, v) in listOf(0f to 0f, 1f to 0f, 0f to 1f, 1f to 1f)) {
+                val (s, t) = doku(u, v)
+                listOf(u * 2 - 1, (v * 2 - 1) * y, s, t).forEach(::putFloat)
+            }
             flip()
         }
-        val DUZ = koseler(1f)
-        val TERS = koseler(-1f)
+        val DUZ = koseler()
+        private val TERS = koseler(-1f)
+
+        /**
+         * Kameranın köşeleri. Android kareyi telefon dik tutuluyormuş gibi, ön kamerada ayna görüntüsü olarak verir:
+         * ekran `derece` dönmüşse görüntü ters yöne döndürülür, ayna düzeltilir.
+         */
+        fun donuk(derece: Int, ayna: Boolean) = koseler { u, v ->
+            val x = if (ayna) 1 - u else u
+            when (derece) {
+                90 -> v to 1 - x
+                180 -> 1 - x to 1 - v
+                270 -> 1 - v to x
+                else -> x to v
+            }
+        }
     }
 }

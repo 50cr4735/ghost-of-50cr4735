@@ -33,7 +33,7 @@ pub struct GecmisAyar {
     pub dosyalar: bool,
     /// Bundan eski mesajlar silinir (0: süresiz)
     pub gun: u32,
-    /// Hangi görüşmeler kaydedilsin (eski dosyalarda yoksa hepsi)
+    /// Hangi görüşmeler kaydedilsin (eski dosyalarda yoksa hepsi). `oda`: Buluşma Noktası ve kurulan odalar
     #[serde(default = "evet")]
     pub oda: bool,
     #[serde(default = "evet")]
@@ -58,11 +58,11 @@ impl Default for GecmisAyar {
 }
 
 impl GecmisAyar {
-    /// Bu türdeki görüşmenin sohbeti kaydedilsin mi (`tur`: oda, ekip, hat, kod)
+    /// Bu türdeki görüşmenin sohbeti kaydedilsin mi (`tur`: oda, kurulan, ekip, hat, kod)
     pub fn kaydet(&self, tur: &str) -> bool {
         self.acik
             && match tur {
-                "oda" => self.oda,
+                "oda" | "kurulan" => self.oda,
                 "ekip" => self.ekip,
                 "hat" => self.hat,
                 "kod" => self.kod,
@@ -403,7 +403,6 @@ pub fn ayar_sayi(ad: &str) -> Option<f64> {
 }
 
 /// Saklanan bir ayarın kendisi
-#[cfg(target_os = "android")]
 pub fn ayar(ad: &str) -> Option<Value> {
     ic().icerik.ayarlar.get(ad).cloned()
 }

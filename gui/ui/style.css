@@ -264,7 +264,8 @@ button:focus-visible, summary:focus-visible, .toggle input:focus-visible + .sw {
   transition: background-color .15s, border-color .15s, color .15s, transform .1s;
 }
 .round svg { width: 24px; height: 24px; }
-.round:hover { border-color: var(--accent); }
+/* Telefonda dokunulan düğmede yapışıp kalırdı: kapanmış kamera açık görünürdü */
+:where(html:not(.android)) .round:hover { border-color: var(--accent); }
 .round:active { transform: scale(.96); }
 .round .off { display: none; }
 .round[aria-pressed="true"] { background: rgb(var(--d1) / .14); border-color: rgb(var(--d1) / .45); color: var(--danger-text); }
@@ -403,11 +404,13 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .tabs button[aria-selected="true"] svg { color: var(--accent); }
 
 /* Üç görüşme türü: alt yazı ikinci satırda */
-.tabs.tur { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-.tabs.tur button { position: relative; flex-wrap: wrap; align-content: center; gap: 1px 6px; height: 50px; padding: 0 4px; font-size: 13px; line-height: 1.25; }
-.tabs.tur small { flex-basis: 100%; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tabs.tur svg { display: none; } /* üç sekmede her dilde sığsın */
+.tabs.tur button { position: relative; justify-content: flex-start; gap: 9px; height: auto; min-height: 50px; padding: 5px 8px 5px 12px; font-size: 13px; line-height: 1.25; text-align: left; }
+.tabs.tur button > span { min-width: 0; }
+.tabs.tur small { display: block; font-size: 11px; }
+.tabs.tur svg { flex: none; width: 18px; height: 18px; }
 .tabs.tur .unread { position: absolute; top: -5px; right: -3px; }
+.tema-ghost .tabs.tur { grid-template-columns: 1fr; }
+.tema-ghost .tabs.tur button { justify-content: center; }
 
 .room { display: flex; flex-direction: column; gap: 12px; }
 .room-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -431,10 +434,24 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .person[data-durum="aktarmali"] .p-state { color: var(--accent-2); }
 .person[data-durum="koptu"] .p-state { color: var(--warn); }
 .person.me { background: none; border-style: dashed; }
-.person.me .p-vol { visibility: hidden; }
+.person.me .p-vol { display: none; }
+.person.me .p-info { grid-column: 2 / -1; }
 .p-vol { height: 20px; }
+/* Odayı kuran kişide her satırın sonunda aç/kapa düğmesi ve altında yetkileri */
+.people.yonetim .person { grid-template-columns: 40px 1fr 96px 30px; }
+@media (max-width: 400px) { .people.yonetim .person { grid-template-columns: 40px 1fr 72px 30px; } }
+.p-ac { width: 30px; height: 30px; }
+.p-ac svg { width: 16px; height: 16px; transition: transform .15s; }
+.p-ac[aria-expanded="true"] svg { transform: rotate(180deg); }
+.p-islem { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.p-islem .btn { height: auto; min-height: 36px; padding: 5px 8px; font-size: 12.5px; line-height: 1.25; }
+.people.kurulan .p-state { white-space: normal; }
+.people.kurulan .p-state::first-letter { text-transform: uppercase; }
+#oda-kilit { height: 38px; font-size: 13px; }
+#oda-kilit[aria-pressed="true"] { color: var(--warn-text); border-color: rgba(242, 184, 75, .45); }
 .alone { display: grid; gap: 10px; justify-items: start; }
 .alone p { margin: 0; color: var(--muted); font-size: 13.5px; }
+.alone .btn { justify-self: stretch; }
 .alone b { color: var(--text); font-weight: 600; }
 
 /* ── Ekip ────────────────────────────────────── */
@@ -490,7 +507,17 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .call-tabs button { height: 36px; }
 .unread { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: #fff;
           font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; margin-left: 2px; }
-.chat { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+/* Sohbet ekranı pencereye sığar: mesaj listesi artan yeri doldurur; yazı kutusu ve görüşme düğmeleri hep görünür */
+body.sohbette { display: flex; flex-direction: column; height: auto; min-height: 100%; }
+.sohbette :is(.top, main) { width: 100%; }
+.sohbette main { flex: 1; display: flex; flex-direction: column; }
+#gorusme.chat-mode { flex: 1; }
+.chat-mode .controls { padding: 8px 12px; gap: 12px; }
+.chat-mode .controls .round { width: 48px; height: 48px; }
+.chat-mode :is(.vol-head, .footer-row) { display: none; }
+.chat { display: flex; flex-direction: column; gap: 10px; padding: 12px; flex: 1; }
+.chat .msgs { flex: 1 1 0; height: auto; min-height: 160px; }
+.sohbette .toast { top: 14px; bottom: auto; } /* altta yazı kutusunun ve düğmelerin üstünü örterdi */
 .msgs { height: calc(100vh - 420px); min-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
         padding-right: 4px; user-select: text; }
 .eski { display: flex; flex-direction: column; gap: 6px; }
@@ -501,6 +528,8 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .gecmis-serit svg { width: 13px; height: 13px; flex: none; }
 .gecmis-serit .btn { width: auto; height: 22px; margin-left: auto; padding: 0; font-size: 12px; }
 .chat-empty { margin: auto 0; text-align: center; color: var(--faint); font-size: 13px; padding: 0 12px; }
+.chat-empty small { display: block; margin-top: 12px; font-size: 11.5px; }
+@media (max-height: 680px) { .chat-empty small { display: none; } }
 .msg { display: flex; flex-direction: column; align-items: flex-start; max-width: 86%; }
 .msg.mine { align-self: flex-end; align-items: flex-end; }
 .msg .meta { display: flex; gap: 6px; align-items: baseline; font-size: 11.5px; color: var(--faint); margin: 4px 6px 2px; }
@@ -526,6 +555,8 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .fi { min-width: 0; }
 .fsub { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
 .fsub.err { color: var(--danger-text); }
+.ftemiz { display: flex; align-items: flex-start; gap: 4px; color: var(--ok); }
+.ftemiz svg { flex: none; width: 12px; height: 12px; margin-top: 3px; }
 .fbtns { display: flex; gap: 4px; min-width: 68px; justify-content: flex-end; }
 .fbtns .icon-btn { width: 32px; height: 32px; }
 .fbtns svg { width: 16px; height: 16px; }
@@ -536,7 +567,12 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .composer textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(var(--a1) / .14); }
 .composer .icon-btn { width: 40px; height: 40px; }
 .icon-btn.send { background: var(--grad); color: var(--on-accent); border: 0; }
-.chat-hint { margin: -2px 2px 0; font-size: 11px; color: var(--faint); }
+.temizle { padding: 0 2px; gap: 10px; }
+.temizle .sw { width: 32px; height: 19px; }
+.temizle .sw::after { width: 13px; height: 13px; }
+.temizle input:checked + .sw::after { transform: translateX(13px); }
+.temizle .t { font-size: 12.5px; line-height: 1.3; }
+.temizle small { font-size: 11px; }
 .drop { position: fixed; inset: 10px; z-index: 50; display: grid; place-items: center; align-content: center; gap: 10px;
         border: 2px dashed var(--accent); border-radius: 18px; background: var(--drop); color: var(--text); font-weight: 600; }
 .drop svg { width: 40px; height: 40px; color: var(--accent); }
@@ -569,6 +605,10 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .stream .btn { height: 34px; padding: 0 14px; font-size: 13px; }
 .stream .btn svg { width: 14px; height: 14px; fill: currentColor; stroke: none; }
 #gorusme.chat-mode #yayin-kart { display: none; }
+/* Görüntülü görüşme: düğmesi ve kamerasını açanların haberi */
+.round.acik { background: rgb(var(--a1) / .16); border-color: rgb(var(--a1) / .5); color: var(--accent); }
+.kamera-var { background: rgb(var(--a1) / .08); border-color: rgb(var(--a1) / .32); }
+.kamera-var > svg { width: 20px; height: 20px; flex: none; color: var(--accent); }
 
 .share-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 /* Dar pencerede üç seçim yan yana sığmaz ("1080p (Full HD)" kesilir): Sıkıştırma alt satıra iner. */
@@ -582,6 +622,7 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .top-right { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
 .top-right .chip { min-width: 0; }
 .top-right .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 400px) { .top-right .chip { gap: 5px; padding: 5px 7px 5px 6px; font-size: 12px; } }
 /* Seçili modun simgesi: marka adının altında, ortada */
 .mod-simge { display: grid; place-items: center; width: 50px; height: 50px; border-radius: 50%;
   background: radial-gradient(circle at 50% 35%, var(--surface-2), var(--bg) 78%);
@@ -852,7 +893,18 @@ body.intro-acik { overflow: hidden; }
 .hat-kart .code { font-size: 22px; letter-spacing: 1px; }
 .hat-kart .ek-not { margin-top: 10px; font-size: 12.5px; }
 #kod-bolum > label.card.toggle { padding: 12px 16px; }
+.hat-dugme { display: flex; flex-wrap: wrap; gap: 8px; }
+.hat-dugme .btn { flex: 1 1 auto; height: 42px; padding: 0 12px; }
+/* Kimlik, düğmelerin altına da uzanan kendi satırında: bölünmeden sığar */
 .hat-liste .person { grid-template-columns: 40px minmax(0, 1fr) auto; }
+.hat-liste .p-info { display: contents; }
+.hat-liste .avatar { grid-area: 1 / 1 / span 2; }
+.hat-liste .p-name { grid-area: 1 / 2; align-self: end; }
+.hat-liste .p-state { grid-area: 2 / 2; align-self: start; }
+.hat-liste .p-name:has(+ .p-state:empty) { grid-row: 1 / span 2; align-self: center; }
+.hat-liste .p-state:empty { display: none; }
+.hat-liste .kisi-dugme { grid-area: 1 / 3 / span 2; }
+.hat-liste .p-no { grid-column: 2 / -1; }
 .hat-oge .p-state { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; }
 .hat-oge .p-state time { color: var(--faint); }
 .hat-oge .p-no { font-size: 11px; color: var(--faint); letter-spacing: .4px; }
@@ -1116,9 +1168,8 @@ html:not(.android) .yalniz-tel, .android .yalniz-pc, .android .yalniz-win { disp
   padding: 10px 16px; background: var(--bg); border-top: 1px solid var(--border-strong); }
 .tel-cubuk .round { width: 52px; height: 52px; }
 .tel-cubuk .btn { flex: 1; height: 52px; font-size: 15px; }
-.android body:has(#gorusme:not([hidden])) .toast { bottom: 88px; }
-.android #gorusme.chat-mode :is(.controls, .footer-row) { display: none; }
-.android .chat .msgs { height: calc(100vh - 417px); } /* sayfa kaymadan yazı kutusu çubuğun üstünde kalır */
+.android body:not(.sohbette):has(#gorusme:not([hidden])) .toast { bottom: 88px; }
+.android #gorusme.chat-mode .controls { display: none; }
 @media (max-height: 560px) { #gorusme.chat-mode .tel-cubuk { position: static; } } /* klavye açık */
 .android .muzik-btn { width: 38px; height: 38px; }
 /* Telefonun yazı boyu büyütülmüşse iki satıra geçen düğmeler yazıyla birlikte büyür */
@@ -1139,8 +1190,8 @@ html:not(.android) .yalniz-tel, .android .yalniz-pc, .android .yalniz-win { disp
 .android .ss-yazi { font-size: 9.5px; letter-spacing: .3px; line-height: 1.15; white-space: normal; text-align: center; text-wrap: balance; padding-block: .3em; margin-block: -.3em; }
 .android .ss-defne { width: 14px; height: 14px; }
 /* Telefonun yazı boyu büyütülünce de sığsın: sığmayan yazı kesilmez, alt satıra iner */
-.android .tabs.tur button { height: auto; min-height: 50px; padding: 5px 3px; }
-.android .tabs.tur small { font-size: 10.5px; line-height: 1.2; white-space: normal; }
+.android .tabs.tur button { padding: 5px 6px 5px 9px; gap: 7px; }
+.android .tabs.tur small { font-size: 10.5px; line-height: 1.2; }
 .android .lang-grid { display: flex; flex-wrap: wrap; }
 .android .lang-grid button { flex: 1 0 auto; padding-inline: 1px; }
 .android .stats { display: flex; flex-wrap: wrap; }
@@ -1149,7 +1200,6 @@ html:not(.android) .yalniz-tel, .android .yalniz-pc, .android .yalniz-win { disp
 .android .hat-oge .btn span { display: none; }
 .android .ek-satir { flex-wrap: wrap; }
 .android .ek-satir input { flex: 1000 1 150px; }
-.android .ek-satir #hat-hedef { flex-basis: calc(19ch + 30px); }
 .android .ek-satir .btn { flex: 1 0 auto; }
 /* Bildirim izni yokken: çağrı bekleyen sekmelerde uyarı ve sayfanın içinde gelen çağrı */
 #bildirim-uyari { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; color: var(--warn-text); font: inherit; font-size: 13px; line-height: 1.4; text-align: left; }
@@ -1163,6 +1213,7 @@ html:not(.android) .yalniz-tel, .android .yalniz-pc, .android .yalniz-win { disp
 .gelen-kim small { color: var(--faint); font-size: 12.5px; }
 .gelen-kim .avatar { flex: none; width: 56px; height: 56px; border: 0; color: #071311; background: hsl(var(--h, 170) 55% 62%); font-size: 19px; font-weight: 700; }
 #gelen .ua-ikili .btn { height: 48px; font-size: 14.5px; }
+#gelen-kamera:not([hidden]) ~ #gelen-red { grid-column: 1 / -1; }
 #tel-kayit .mono { margin-left: 4px; font-variant-numeric: tabular-nums; }
 #tel-kayit:not(.danger) .rec { box-shadow: none; }
 #tel-kayit.danger .rec { background: #fff; box-shadow: none; }

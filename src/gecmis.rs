@@ -37,7 +37,7 @@ fn gecerli_kimlik(id: &str) -> Result<(), String> {
 /// Konuşmanın ne olduğu
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Konusma {
-    /// "oda" | "ekip" | "kod"
+    /// "oda" (Buluşma Noktası) | "kurulan" | "ekip" | "hat" | "kod"
     pub tur: String,
     pub ad: String,
 }

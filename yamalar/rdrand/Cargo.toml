@@ -1,0 +1,10 @@
+[package]
+name = "rdrand"
+version = "0.9.0"
+edition = "2021"
+description = "Stands in for the rdrand crate that Arti uses (see src/lib.rs)"
+license = "MIT"
+publish = false
+
+[dependencies]
+rand_core = { version = "0.10", default-features = false }

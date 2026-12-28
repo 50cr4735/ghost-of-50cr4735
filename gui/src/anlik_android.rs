@@ -191,7 +191,7 @@ pub fn sec(no: u32, paylas: bool) {
             Err(e) => soyle("uyari", format!("Dosya kalıcı klasöre taşınamadı ({e}); görüşme bitince silinecek.")),
         }
     }
-    match chat_of(&st).and_then(|c| c.send_file(&yol)) {
+    match chat_of(&st).and_then(|c| c.send_file(&yol, !st.bilgili.load(Ordering::Relaxed)).map_err(|e| e.to_string())) {
         Ok(()) if yol != b.yol => soyle("bilgi", "Kaydedildi: İndirilenler/Ghost of 50cr4735/Kayıtlar".into()),
         Ok(()) => {}
         Err(e) => soyle("uyari", format!("Paylaşılamadı: {e}")),

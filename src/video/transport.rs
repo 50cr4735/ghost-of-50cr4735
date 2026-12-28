@@ -8,6 +8,8 @@
 //! - 25 EKSİK    `[yayın:4][n:1]{[kare:4][k:1][parça:2 × k]}`             k = 0: karenin tamamı
 //! - 26 BİLDİRİM `[yayın:4][alınan:4][kayıp:4][bayt:4][anahtar iste:1][kuyruk gecikmesi ms:2][süre ms:2]`
 //!
+//! Ekran paylaşımı ve kamera aynı biçimi ayrı türlerle kullanır (`Kanal`; kamera: 30–34), ikisi aynı anda sürebilir.
+//!
 //! Bit hızı denetimi kayba ve **gecikmeye** bakar: her parçada gönderim anı vardır; izleyici, yolun en kısa
 //! gecikmesine göre ne kadar fazladan beklendiğini (modemde/hatta biriken kuyruk) ölçer. Kuyruk büyümeye
 //! başlayınca bit hızı düşürülür; böylece yükleme hattı dolmaz ve aynı hattan giden **ses** takılmaz.
@@ -20,11 +22,20 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-pub const KIND_INFO: u8 = 22;
-pub const KIND_WATCH: u8 = 23;
-pub const KIND_VIDEO: u8 = crate::engine::KIND_VIDEO_DATA;
-pub const KIND_NACK: u8 = 25;
-pub const KIND_FEEDBACK: u8 = 26;
+/// Bir görüntü kanalının paket türleri ve hız sınırları.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Kanal {
+    pub bilgi: u8,
+    pub izle: u8,
+    pub goruntu: u8,
+    pub eksik: u8,
+    pub bildirim: u8,
+    /// Yayın bu hızla (kbps) başlar, ağ elverdikçe en yüksek hıza çıkar; bundan aşağı inmez.
+    pub bas_kbps: u32,
+    pub en_az_kbps: u32,
+}
+pub static EKRAN: Kanal = Kanal { bilgi: 22, izle: 23, goruntu: crate::engine::KIND_VIDEO_DATA, eksik: 25, bildirim: 26, bas_kbps: 8_000, en_az_kbps: 400 };
+pub static KAMERA: Kanal = Kanal { bilgi: 30, izle: 31, goruntu: crate::engine::KIND_KAMERA_DATA, eksik: 33, bildirim: 34, bas_kbps: 700, en_az_kbps: 120 };
 
 /// Parça başına görüntü verisi (UDP paketi ~1200 bayt kalsın).
 pub const FRAG: usize = 1120;
@@ -36,8 +47,6 @@ const INFO_EVERY: Duration = Duration::from_secs(1);
 /// Kuyruktaki paketler bu aralıklarla yola çıkar. Telefonda daha seyrek uyanılır: saniyede bin uyanma pili tüketir;
 /// birkaç paketin art arda çıkması (WebRTC de 5 ms'de bir yollar) Wi-Fi'da ayrıca hava süresi kazandırır.
 const ADIM: Duration = Duration::from_millis(if cfg!(target_os = "android") { 4 } else { 1 });
-/// Yayın bu hızla başlar, ağ elverdikçe en yüksek hıza çıkar.
-const START_KBPS: u32 = 8_000;
 const WATCH_TIMEOUT: Duration = Duration::from_millis(3500);
 /// "İzliyorum" bildirimi bu aralıkla yinelenir.
 const WATCH_EVERY: Duration = Duration::from_secs(1);
@@ -49,7 +58,6 @@ const SAKLA_MS: u32 = 2_700;
 const HEVC_ORAN: f64 = 0.75;
 /// AV1 en az HEVC kadar verimli (donanım kodlayıcılarında ölçülmedi; HEVC ile aynı oran kullanılır).
 const AV1_ORAN: f64 = 0.75;
-pub const MIN_KBPS: u32 = 400;
 /// İZLE paketindeki bayrak: bu izleyici HEVC çözebiliyor (biçimi değiştirmez; yayıncıya çözemeyenler gösterilir)
 const COZER_HEVC: u8 = 1;
 /// Büyük HEVC görüntünün tamamını gösterebiliyor (1.5.0'ın izleme penceresi yalnızca 1280×720'lik köşesini gösterir)
@@ -274,6 +282,8 @@ pub(crate) struct OutState {
     produced: usize,
     /// Yalnızca kendi önizlememiz varken en yüksek hızla kodlanır; ağ için ayarlanmış hız burada bekler.
     ag_hizi: Option<u32>,
+    /// Bilgi paketi sırası beklenmeden gitsin
+    duyur: bool,
 }
 
 /// Yolda bu kadar (ms) kuyruk sürüyorsa hat doluyor demektir
@@ -392,6 +402,7 @@ struct Onizleme {
 
 pub(crate) struct OutInner {
     net: Net,
+    kanal: &'static Kanal,
     pub(crate) st: Mutex<OutState>,
     /// (kilit sırası: önce `st`, sonra bu)
     onizleme: Mutex<Option<Onizleme>>,
@@ -415,12 +426,17 @@ pub struct StreamOut {
 }
 
 impl StreamOut {
-    /// `info.kbps` en yüksek (başlangıç) bit hızıdır.
+    /// Ekran paylaşımı. `info.kbps` en yüksek bit hızıdır.
     pub fn start(net: Net, info: StreamInfo) -> StreamOut {
+        StreamOut::kanalda(&EKRAN, net, info)
+    }
+
+    pub fn kanalda(kanal: &'static Kanal, net: Net, info: StreamInfo) -> StreamOut {
         let now = Instant::now();
         let inner = Arc::new(OutInner {
             net,
-            target_kbps: AtomicU32::new(info.kbps.min(START_KBPS).max(MIN_KBPS)),
+            kanal,
+            target_kbps: AtomicU32::new(info.kbps.min(kanal.bas_kbps).max(kanal.en_az_kbps)),
             st: Mutex::new(OutState {
                 max_kbps: info.kbps,
                 info,
@@ -440,6 +456,7 @@ impl StreamOut {
                 yeniden: HashMap::new(),
                 produced: 0,
                 ag_hizi: None,
+                duyur: false,
             }),
             onizleme: Mutex::new(None),
             onizleniyor: AtomicBool::new(false),
@@ -537,17 +554,30 @@ impl StreamOut {
         self.inner.st.lock().unwrap().watchers.keys().copied().collect()
     }
 
+    /// En yüksek hız değişti (kamerada izleyici sayısına göre). Hedef üstündeyse hemen iner.
+    pub fn set_en_cok(&self, kbps: u32) {
+        let i = &self.inner;
+        let mut st = i.st.lock().unwrap();
+        st.max_kbps = kbps;
+        i.target_kbps.fetch_min(kbps.max(i.kanal.en_az_kbps), Ordering::Relaxed);
+        if let Some(k) = &mut st.ag_hizi {
+            *k = (*k).min(kbps);
+        }
+    }
+
     /// Yayında bilgisayar sesi var mı (duyuruda gösterilir).
     pub fn set_audio(&self, on: bool) {
         self.inner.st.lock().unwrap().info.audio = on;
     }
 
-    /// Çözünürlük ya da kare hızı değişti (bir sonraki bilgi paketinde duyurulur).
+    /// Çözünürlük ya da kare hızı değişti. İlk kez belli olduysa (yayın yeni başladı) beklemeden duyurulur.
     pub fn set_format(&self, width: u16, height: u16, fps: u8) {
         let mut st = self.inner.st.lock().unwrap();
+        st.duyur |= st.info.width == 0;
         st.info.width = width;
         st.info.height = height;
         st.info.fps = fps;
+        self.inner.uyandir.notify_one();
     }
 
     /// Kodlanmış kareyi gönderir (izleyici yoksa atar).
@@ -576,7 +606,7 @@ impl StreamOut {
         if i.queue_ms(st.queued_bytes) > FLUSH_MS {
             st.queue.clear();
             st.queued_bytes = 0;
-            let k = (i.target_kbps.load(Ordering::Relaxed) / 2).max(MIN_KBPS);
+            let k = (i.target_kbps.load(Ordering::Relaxed) / 2).max(i.kanal.en_az_kbps);
             i.target_kbps.store(k, Ordering::Relaxed);
             st.last_rate_change = Instant::now();
             i.key_wanted.store(true, Ordering::Release);
@@ -630,7 +660,7 @@ impl StreamOut {
         info.ended = true;
         let all: Vec<u64> = i.net.peers().iter().map(|p| p.id).collect();
         for _ in 0..3 {
-            i.net.send_many(&all, KIND_INFO, &info.encode());
+            i.net.send_many(&all, i.kanal.bilgi, &info.encode());
         }
     }
 
@@ -793,7 +823,7 @@ impl OutInner {
             let now = Instant::now();
             let dt = (now - last).as_secs_f64();
             last = now;
-            if now - last_info >= INFO_EVERY {
+            if now - last_info >= INFO_EVERY || std::mem::take(&mut self.st.lock().unwrap().duyur) {
                 last_info = now;
                 let info = {
                     let mut st = self.st.lock().unwrap();
@@ -801,7 +831,7 @@ impl OutInner {
                     st.info.encode()
                 };
                 let all: Vec<u64> = self.net.peers().iter().map(|p| p.id).collect();
-                self.net.send_many(&all, KIND_INFO, &info);
+                self.net.send_many(&all, self.kanal.bilgi, &info);
             }
             let mut batch: Vec<Pkt> = Vec::new();
             let watchers: Vec<u64>;
@@ -825,7 +855,7 @@ impl OutInner {
                             self.target_kbps.store(k, Ordering::Relaxed);
                         }
                     } else {
-                        let k = self.target_kbps.swap(tavan.max(MIN_KBPS), Ordering::Relaxed);
+                        let k = self.target_kbps.swap(tavan.max(self.kanal.en_az_kbps), Ordering::Relaxed);
                         st.ag_hizi.get_or_insert(k);
                     }
                     let fresh: Vec<&Watcher> = st.watchers.values().filter(|w| w.goruyor() && now - w.fb_at < Duration::from_millis(1500)).collect();
@@ -862,7 +892,8 @@ impl OutInner {
                         } else if now - st.ses_kisma > Duration::from_secs(10) {
                             st.ses_tavan = (st.ses_tavan * 1.02).min(t);
                         }
-                        let next = (next.min(st.ses_tavan) as u32).clamp(MIN_KBPS, tavan.max(MIN_KBPS));
+                        let alt = self.kanal.en_az_kbps;
+                        let next = (next.min(st.ses_tavan) as u32).clamp(alt, tavan.max(alt));
                         if next != cur as u32 {
                             self.target_kbps.store(next, Ordering::Relaxed);
                         }
@@ -895,12 +926,12 @@ impl OutInner {
                     Pkt::All(x) => {
                         let mut v = x.as_ref().clone();
                         v[STAMP_AT..STAMP_AT + 4].copy_from_slice(&stamp);
-                        self.net.send_many_direct(&watchers, KIND_VIDEO, &v) * x.len()
+                        self.net.send_many_direct(&watchers, self.kanal.goruntu, &v) * x.len()
                     }
                     Pkt::To(to, x) => {
                         let mut v = x.as_ref().clone();
                         v[STAMP_AT..STAMP_AT + 4].copy_from_slice(&stamp);
-                        self.net.send_many_direct(&[*to], KIND_VIDEO, &v) * x.len()
+                        self.net.send_many_direct(&[*to], self.kanal.goruntu, &v) * x.len()
                     }
                 };
                 self.sent_bytes.fetch_add(n, Ordering::Relaxed);
@@ -910,6 +941,9 @@ impl OutInner {
             let st = self.st.lock().unwrap();
             if !self.running.load(Ordering::Relaxed) {
                 break;
+            }
+            if st.duyur {
+                continue;
             }
             if st.queue.is_empty() && st.urgent.is_empty() {
                 let is = (last_ctl + FEEDBACK_EVERY).min(last_info + INFO_EVERY);
@@ -981,6 +1015,7 @@ pub type FrameSink = Box<dyn FnMut(EncodedFrame) + Send>;
 
 pub(crate) struct InInner {
     net: Net,
+    kanal: &'static Kanal,
     from: u64,
     st: Mutex<InState>,
     sink: Mutex<FrameSink>,
@@ -1009,9 +1044,10 @@ pub struct InStats {
 }
 
 impl StreamIn {
-    pub fn start(net: Net, from: u64, cozer: Cozebilen, sink: FrameSink) -> StreamIn {
+    pub fn start(kanal: &'static Kanal, net: Net, from: u64, cozer: Cozebilen, sink: FrameSink) -> StreamIn {
         let inner = Arc::new(InInner {
             net,
+            kanal,
             from,
             st: Mutex::new(InState {
                 stream: None,
@@ -1106,7 +1142,7 @@ impl StreamIn {
         if let Some(s) = i.st.lock().unwrap().stream {
             let mut b = s.to_be_bytes().to_vec();
             b.push(0);
-            i.net.send(i.from, KIND_WATCH, &b);
+            i.net.send(i.from, i.kanal.izle, &b);
         }
     }
 
@@ -1331,7 +1367,7 @@ impl InInner {
             st.fb_last = Instant::now();
         }
         drop(st);
-        self.net.send(self.from, KIND_FEEDBACK, &b);
+        self.net.send(self.from, self.kanal.bildirim, &b);
     }
 
     /// "İzliyorum" bildirimi (yayının kimliğini hub, bilgi paketinden öğrenip `set_stream` ile verir).
@@ -1341,7 +1377,7 @@ impl InInner {
             let mut b = s.to_be_bytes().to_vec();
             b.push(1);
             b.push(self.cozer.load(Ordering::Relaxed) | if self.gizli.load(Ordering::Relaxed) { GIZLI } else { 0 });
-            self.net.send(self.from, KIND_WATCH, &b);
+            self.net.send(self.from, self.kanal.izle, &b);
         }
     }
 
@@ -1435,7 +1471,7 @@ impl InInner {
                         let mut p = id.to_be_bytes().to_vec();
                         p.push(*n);
                         p.extend_from_slice(b);
-                        self.net.send(self.from, KIND_NACK, &p);
+                        self.net.send(self.from, self.kanal.eksik, &p);
                     }
                     b.clear();
                     *n = 0;

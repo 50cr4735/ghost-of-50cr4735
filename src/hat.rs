@@ -237,8 +237,8 @@ pub struct Bekleyen {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 enum Mesaj {
-    /// `k`: görüşme anahtarı (hex)
-    Cal { z: u64, c: String, ad: String, k: String },
+    /// `k`: görüşme anahtarı (hex), `v`: görüntülü (2.6.3 ve öncesi bilmez, sesli çalar)
+    Cal { z: u64, c: String, ad: String, k: String, #[serde(default, skip_serializing_if = "std::ops::Not::not")] v: bool },
     Iptal { z: u64, c: String },
     /// `ad`: açanın adı (arayan kimi aradığını görsün)
     Yanit { z: u64, c: String, y: Yanit, #[serde(default)] ad: String },
@@ -264,6 +264,7 @@ struct Giden {
     durum: AramaDurum,
     bitti: Option<An>,
     sinyal: Arc<Signal>,
+    goruntulu: bool,
 }
 
 /// Bizi arayan
@@ -277,6 +278,7 @@ struct Gelen {
     son: An,
     yanit_son: An,
     gorsel: Option<Arc<Vec<u8>>>,
+    goruntulu: bool,
 }
 
 struct Durum {
@@ -504,7 +506,7 @@ impl Hat {
     }
 
     /// Kimliği arar. Görüşmenin odasını verir: arayan hemen girer ve orada bekler.
-    pub fn ara(&self, metin: &str) -> Result<Oda, String> {
+    pub fn ara(&self, metin: &str, goruntulu: bool) -> Result<Oda, String> {
         let no = no_oku(metin).ok_or("Bu bir GOS kimliği değil. 16 karakterlik kimliğin tamamını yapıştır.")?;
         let mut st = self.ic.st.lock().unwrap();
         if !st.normal {
@@ -536,6 +538,7 @@ impl Hat {
             durum: AramaDurum::Araniyor,
             bitti: None,
             sinyal,
+            goruntulu,
         };
         st.giden = Some(g);
         drop(st);
@@ -598,6 +601,7 @@ impl Hat {
             uye: g.c.clone(),
             ad: g.ad.clone(),
             gorsel: g.gorsel.as_ref().map(|_| g.c.clone()),
+            goruntulu: g.goruntulu,
         })
     }
 
@@ -906,7 +910,7 @@ impl Durum {
                     olaylar.extend([Olay::Iletildi { no: yaz, z: zm }, Olay::Kaydet]);
                 }
             }
-            Mesaj::Cal { c, ad, k, .. } => {
+            Mesaj::Cal { c, ad, k, v, .. } => {
                 let Some(anahtar) = unhex::<32>(&k) else { return };
                 let ad = match clip_name(&ad, 40) {
                     a if a.is_empty() => "Misafir".to_string(),
@@ -950,8 +954,9 @@ impl Durum {
                         uye: c.clone(),
                         ad: ad.clone(),
                         gorsel: gorsel.as_ref().map(|_| c.clone()),
+                        goruntulu: v,
                     }));
-                    self.gelen = Some(Gelen { no, pk, c, ad, anahtar, bas: now, son: now, yanit_son: now, gorsel });
+                    self.gelen = Some(Gelen { no, pk, c, ad, anahtar, bas: now, son: now, yanit_son: now, gorsel, goruntulu: v });
                 } else {
                     self.gecmise(&no, &ad, Tur::Cevapsiz, true);
                     olaylar.push(Olay::Kaydet);
@@ -1238,9 +1243,9 @@ impl Ic {
                     } else if now - a.bas >= CAL_SURE {
                         sonuc = Some((AramaDurum::Cevapsiz, true));
                     } else if let Some(pk) = a.pk.filter(|_| a.son.is_none_or(|s| now - s >= CAL_ARA)) {
-                        let (c, k, kac) = (a.c.clone(), hex(&a.anahtar), a.kac);
+                        let (c, k, kac, v) = (a.c.clone(), hex(&a.anahtar), a.kac, a.goruntulu);
                         let g = gorsel.as_deref().map(|v| v.as_slice()).filter(|_| kac < GORSEL_KAC);
-                        let m = st.muhurle(&pk, &Mesaj::Cal { z: unix_ms(), c, ad, k }, g);
+                        let m = st.muhurle(&pk, &Mesaj::Cal { z: unix_ms(), c, ad, k, v }, g);
                         let a = st.giden.as_mut().unwrap();
                         a.sinyal.yayinla(&m.0, &m.1, false);
                         a.son = Some(now);
@@ -1572,7 +1577,7 @@ mod tests {
         assert!(bekle(5, || b.ic.bagli() == 3));
         b.arkada(Some(Duration::from_secs(240)));
 
-        a.ara(&b.no()).unwrap();
+        a.ara(&b.no(), false).unwrap();
         assert!(bekle(5, || b.gelen().is_some_and(|g| g.ad == "Ayla")), "çalmadı");
         assert!(a.calisiyor() && b.calisiyor());
         assert!(bekle(5, || a.durum().arama.is_some_and(|x| x.durum == AramaDurum::Caliyor)));
@@ -1581,7 +1586,7 @@ mod tests {
         assert!(!a.calisiyor() && !b.calisiyor());
 
         // B açar; A, B daha odaya girmeden vazgeçer
-        a.ara(&b.no()).unwrap();
+        a.ara(&b.no(), false).unwrap();
         assert!(bekle(5, || b.gelen().is_some()));
         assert!(b.yanitla(&b.gelen().unwrap().cagri, true).is_some());
         assert!(bekle(5, || a.durum().arama.is_some_and(|x| x.durum == AramaDurum::Acti)));
@@ -1617,6 +1622,14 @@ mod tests {
         b.stop();
     }
 
+    /// Görüntülü aramayı bilmeyen eski sürümle: onun çağrısı sesli çalar, bizim sesli çağrımız eskisiyle aynı görünür.
+    #[test]
+    fn eski_surum_cagrisi() {
+        let m: Mesaj = serde_json::from_str(r#"{"t":"cal","z":1,"c":"x","ad":"A","k":"00"}"#).unwrap();
+        assert!(matches!(m, Mesaj::Cal { v: false, .. }));
+        assert!(!serde_json::to_string(&m).unwrap().contains("\"v\""));
+    }
+
     /// Gerçek sunucularla: A, B'yi arar; B açar, ikisi aynı odanın anahtarlarını alır. Sonra reddetme,
     /// rahatsız etme ve olmayan kimlik. (İnternet gerekir.)
     #[test]
@@ -1635,10 +1648,10 @@ mod tests {
         assert!(bekle(15, || a.durum().bagli && b.durum().bagli), "sunuculara bağlanılamadı");
         thread::sleep(Duration::from_secs(2)); // anahtar duyurusu yerleşsin
 
-        let oda_a = a.ara(&b.no()).unwrap();
+        let oda_a = a.ara(&b.no(), true).unwrap();
         assert!(bekle(20, || b.gelen().is_some()), "B'de çalmadı: {:?}", a.durum().arama);
         let g = b.gelen().unwrap();
-        assert_eq!((g.ad.as_str(), g.ekip_ad.as_str()), ("Ayla", a.no().as_str()));
+        assert_eq!((g.ad.as_str(), g.ekip_ad.as_str(), g.goruntulu), ("Ayla", a.no().as_str(), true));
         assert!(bekle(5, || a.durum().arama.is_some_and(|x| x.durum == AramaDurum::Caliyor)));
         let oda_b = b.yanitla(&g.cagri, true).unwrap();
         assert_eq!(oda_a.keys.topic, oda_b.keys.topic);
@@ -1648,21 +1661,22 @@ mod tests {
         assert_eq!(a.durum().gecmis.last().map(|g| (g.tur, g.ad.clone())), Some((Tur::Giden, "Barış".into())));
 
         // Reddetme
-        a.ara(&b.no()).unwrap();
+        a.ara(&b.no(), false).unwrap();
         assert!(bekle(20, || b.gelen().is_some()));
+        assert!(!b.gelen().unwrap().goruntulu);
         assert!(b.yanitla(&b.gelen().unwrap().cagri, false).is_none());
         assert!(bekle(5, || a.durum().arama.is_some_and(|x| x.durum == AramaDurum::Red)));
 
         // Rahatsız etme: çalmaz, cevapsız olarak yazılır
         b.rahatsiz(true);
-        a.ara(&b.no()).unwrap();
+        a.ara(&b.no(), false).unwrap();
         assert!(bekle(20, || a.durum().arama.is_some_and(|x| x.durum == AramaDurum::Rahatsiz)));
         assert!(b.gelen().is_none());
         assert!(b.durum().gecmis.last().is_some_and(|g| g.tur == Tur::Cevapsiz && g.yeni));
         b.rahatsiz(false);
 
         // Vazgeçme: B'de cevapsız olur
-        a.ara(&b.no()).unwrap();
+        a.ara(&b.no(), false).unwrap();
         assert!(bekle(20, || b.gelen().is_some()));
         a.iptal();
         assert!(bekle(10, || b.gelen().is_none()));
@@ -1670,9 +1684,9 @@ mod tests {
 
         // Olmayan kimlik
         let yok = no_yaz(&random_bytes());
-        a.ara(&yok).unwrap();
+        a.ara(&yok, false).unwrap();
         assert!(bekle(15, || a.durum().arama.is_some_and(|x| x.durum == AramaDurum::Ulasilamiyor)));
-        assert!(a.ara(&a.no()).is_err());
+        assert!(a.ara(&a.no(), false).is_err());
         a.stop();
         b.stop();
     }

@@ -7,7 +7,12 @@ const c = window.CAGRI || {};
 
 $("ad").textContent = c.ad || "";
 $("ekip").textContent = c.ekip_ad || "";
-if (c.ekip === "hat") $("alt").textContent = "Seni arıyor";
+if (c.ekip === "hat") $("alt").textContent = c.goruntulu ? "Seni görüntülü arıyor" : "Seni arıyor";
+if (c.goruntulu) {
+  $("kamera").hidden = false;
+  $("calan").classList.add("uclu");
+  $("ac").querySelector("span").textContent = "Kamerasız";
+}
 $("av").textContent = i18n.basHarf(c.ad || "");
 let h = 0;
 for (const x of c.ad || "") h = (h * 31 + x.codePointAt(0)) >>> 0;
@@ -21,10 +26,11 @@ if (c.gorsel) {
   }).catch(() => {});
 }
 
-function yanitla(ac) {
-  $("ac").disabled = $("red").disabled = true;
-  invoke("cagri_yanit", { cagri: c.cagri, ac }).catch(() => {});
+function yanitla(ac, kamera = false) {
+  $("kamera").disabled = $("ac").disabled = $("red").disabled = true;
+  invoke("cagri_yanit", { cagri: c.cagri, ac, kamera }).catch(() => {});
 }
+$("kamera").addEventListener("click", () => yanitla(true, true));
 $("ac").addEventListener("click", () => yanitla(true));
 $("red").addEventListener("click", () => yanitla(false));
 $("goster").addEventListener("click", () => invoke("cagri_kapat", { goster: true }));

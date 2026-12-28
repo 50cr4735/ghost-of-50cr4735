@@ -286,7 +286,7 @@ object Ekran {
 
     fun yayinBaslat(v: JSONObject): JSONObject = ile(null) {
         yap {
-            val y = Yayin(cizer ?: throw Exception("Ekran yakalanamadı"), v.getInt("kisa"), v.getInt("fps"), v.getInt("kbps"), v.getString("bicim"))
+            val y = Yayin(cizer ?: throw Exception("Ekran yakalanamadı"), Yayin.EKRAN, v.getInt("kisa"), v.getInt("fps"), v.getInt("kbps"), v.getString("bicim"))
             y.boyut(en, boy)
             yayin?.kapat()
             yayin = y
@@ -308,7 +308,7 @@ object Ekran {
 
     private fun yayinHata(neden: String) {
         if (yayin == null) return
-        Kopru.yayinDurdu(neden)
+        Kopru.yayinDurdu(Yayin.EKRAN, neden)
         yayinBitir()
     }
 
@@ -366,9 +366,14 @@ object Ekran {
     private const val BOSTA_KAPAT = 2_000_000_000L
 }
 
-/** Ekranı izleyicilere gönderen hedef. Hız, anahtar kare ve izleyici bilgisi Rust'tan (`Kopru.yayinIstek`) gelir. */
-class Yayin(private val cizer: Cizer, private val kisa: Int, private val istenenFps: Int, kbps: Int, private val bicim: String) : Hedef() {
+/**
+ * Ekranı ya da kamerayı (`kanal`) izleyicilere gönderen hedef. Hız, anahtar kare ve izleyici bilgisi Rust'tan
+ * (`Kopru.yayinIstek`) gelir.
+ */
+class Yayin(private val cizer: Cizer, private val kanal: Int, private var kisa: Int, private val istenenFps: Int, kbps: Int, bicim: String) : Hedef() {
     private val tur = Kodlayici.TURLER[bicim] ?: throw Exception("Bilinmeyen sıkıştırma biçimi")
+    /** Kaynağın yönü (bkz. `Cizer.donuk`) */
+    var kose = Cizer.DUZ
     private var kod: Kodlayici? = null
     @Volatile private var sira = 0
     private var kbps = kbps
@@ -406,18 +411,23 @@ class Yayin(private val cizer: Cizer, private val kisa: Int, private val istenen
         kod = Kodlayici(cizer, tur, w, h, f, kbps, true, { b, i ->
             if (sira == no) {
                 val bayrak = (if (i.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0) 1 else 0) or (if (i.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) 2 else 0)
-                if (i.size > 0) Kopru.yayinKare(b, i.offset, i.size, bayrak, ((i.presentationTimeUs * 1000 - bas) / 1_000_000).toInt())
+                if (i.size > 0) Kopru.yayinKare(kanal, b, i.offset, i.size, bayrak, ((i.presentationTimeUs * 1000 - bas) / 1_000_000).toInt())
             }
         }, {}, { if (sira == no) bozuk = true })
         anahtar = true
-        Kopru.yayinBoyut(w, h, f)
+        Kopru.yayinBoyut(kanal, w, h, f)
     }
 
     fun bilgi(): JSONObject = kod!!.let { JSONObject().put("en", it.en).put("boy", it.boy).put("fps", it.fps).put("kodlayici", Kodlayici.bul(tur)!!.name) }
 
     override fun yokla(simdi: Long): Boolean {
-        val i = Kopru.yayinIstek()
+        val i = Kopru.yayinIstek(kanal)
         if (i < 0) return false
+        val yeniKisa = (i shr 40).toInt()
+        if (yeniKisa != 0 && yeniKisa != kisa) {
+            kisa = yeniKisa
+            boyut(ken, kboy)
+        }
         val k = kod ?: return false
         kbps = (i and 0xffffffffL).toInt()
         val once = izleniyor
@@ -449,7 +459,7 @@ class Yayin(private val cizer: Cizer, private val kisa: Int, private val istenen
         if (!yer || !k.alir()) return false // hat ya da kodlayıcı dolu: kare kodlanmadan atlanır
         if (anahtar) k.anahtar()
         anahtar = false
-        k.ciz(ken, kboy, simdi)
+        k.ciz(ken, kboy, simdi, kose)
         return true
     }
 
@@ -457,5 +467,10 @@ class Yayin(private val cizer: Cizer, private val kisa: Int, private val istenen
         sira++
         kod?.kapat()
         kod = null
+    }
+
+    companion object {
+        const val EKRAN = 0
+        const val KAMERA = 1
     }
 }

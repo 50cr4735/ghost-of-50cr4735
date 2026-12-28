@@ -118,3 +118,7 @@ opt-level = 3
 
 [workspace]
 members = ["gui"]
+
+# Ghost'ta oda kuran eski telefonlarda uygulamayı kapatan bir kitaplığın yerine bizimki (yamalar/rdrand/src/lib.rs)
+[patch.crates-io]
+rdrand = { path = "yamalar/rdrand" }

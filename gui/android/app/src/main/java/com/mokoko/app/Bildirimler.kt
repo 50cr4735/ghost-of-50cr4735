@@ -87,11 +87,14 @@ object Bildirimler {
         Hizmet.tazele()
     }
 
+    /** Uygulamayı açar. Ek bilgisi olmayan niyet, açık görüntülü görüşmeye de döndürür (MainActivity `sade`). */
     private fun ekran(no: Int, f: Intent.() -> Unit = {}): PendingIntent = PendingIntent.getActivity(
         Kopru.uyg, no,
         Intent(Kopru.uyg, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).apply(f),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
+
+    private val ana: Intent.() -> Unit = { putExtra("ana", true) }
 
     private fun is_(no: Int, ad: String, cagri: String? = null, anlik: Int = 0): PendingIntent = PendingIntent.getBroadcast(
         Kopru.uyg, no, Intent(Kopru.uyg, Alici::class.java).setAction(ad).putExtra("cagri", cagri).putExtra("no", anlik),
@@ -135,7 +138,7 @@ object Bildirimler {
     fun anlik(v: JSONObject) {
         val no = v.getInt("no")
         yon.notify(K_ANLIK, no, kur(K_ANLIK).setContentTitle(v.getString("baslik")).setContentText(v.getString("metin"))
-            .setContentIntent(ekran(25)).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(ekran(25, ana)).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(0, metin("anlik_gonder"), is_(1000 + 2 * no, "anlik_gonder", null, no))
             .addAction(0, metin("sil"), is_(1001 + 2 * no, "anlik_sil", null, no)).build())
     }
@@ -152,11 +155,17 @@ object Bildirimler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val kisi = Person.Builder().setName(v.getString("ad").ifEmpty { "?" }).setImportant(true).build()
-        val n = kur(if (v.optBoolean("sesli", true)) K_CAGRI else K_CAGRI_SESSIZ)
+        val goruntulu = v.optBoolean("goruntulu")
+        val b = kur(if (v.optBoolean("sesli", true)) K_CAGRI else K_CAGRI_SESSIZ)
             .setContentText(v.optString("alt")).setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX)
             .setOngoing(true).setAutoCancel(false).setContentIntent(tam).setFullScreenIntent(tam, true)
-            .setStyle(NotificationCompat.CallStyle.forIncomingCall(kisi, is_(21, "reddet", c), ekran(22) { putExtra("cagri", c) }))
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).build()
+            .setStyle(NotificationCompat.CallStyle.forIncomingCall(kisi, is_(21, "reddet", c), ekran(22) {
+                putExtra("cagri", c)
+                if (goruntulu) putExtra("kamera", true) else removeExtra("kamera")
+            }).setIsVideo(goruntulu))
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        if (goruntulu) b.addAction(R.drawable.telefon, metin("sesli"), ekran(26) { putExtra("cagri", c); putExtra("kamera", false) })
+        val n = b.build()
         n.flags = n.flags or Notification.FLAG_INSISTENT // açılana kadar çalar
         yon.notify(CAGRI, n)
         if (v.optBoolean("ekranda") && v.optBoolean("sesli", true) && !acik()) zilCal(true)
@@ -169,23 +178,23 @@ object Bildirimler {
         CagriActivity.kapat()
         if (v.optBoolean("cevapsiz")) {
             yon.notify(CEVAPSIZ, kur(K_MESAJ).setContentTitle(v.optString("ad")).setContentText(metin("cevapsiz"))
-                .setCategory(NotificationCompat.CATEGORY_MISSED_CALL).setContentIntent(ekran(23)).setAutoCancel(true).build())
+                .setCategory(NotificationCompat.CATEGORY_MISSED_CALL).setContentIntent(ekran(23, ana)).setAutoCancel(true).build())
         }
     }
 
-    /** Kullanıcı çağrıyı yanıtladı: gerisi Rust'ta */
-    fun yanitla(cagri: String, ac: Boolean) {
+    /** Kullanıcı çağrıyı yanıtladı: gerisi Rust'ta. `kamera`: görüntülü aramada kameramız açılsın mı (null: yalnızca ses) */
+    fun yanitla(cagri: String, ac: Boolean, kamera: Boolean? = null) {
         calan = null
         zilCal(false)
         yon.cancel(CAGRI)
         CagriActivity.kapat()
-        Kopru.bildir("cagri", JSONObject().put("cagri", cagri).put("ac", ac))
+        Kopru.bildir("cagri", JSONObject().put("cagri", cagri).put("ac", ac).put("kamera", kamera))
     }
 
     fun goster(v: JSONObject) {
         val no = v.getInt("no")
         yon.notify(no, kur(K_MESAJ).setContentTitle(v.getString("baslik")).setContentText(v.getString("metin"))
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setContentIntent(ekran(24)).setAutoCancel(true).setSilent(v.optBoolean("sessiz")).build())
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setContentIntent(ekran(24, ana)).setAutoCancel(true).setSilent(v.optBoolean("sessiz")).build())
     }
 
     fun sil(no: Int) {

@@ -9,6 +9,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import org.json.JSONObject
 
 /**
@@ -17,7 +18,9 @@ import org.json.JSONObject
  */
 object Ses {
     private val yon get() = Kopru.uyg.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private var gorusmede = false
+    @Volatile private var gorusmede = false
+    /** İstenen ses aygıtının numarası (Android 12+) */
+    @Volatile private var aygit: Int? = null
     private var hoparlor = true
     private var odak: AudioFocusRequest? = null
     private var yakin: PowerManager.WakeLock? = null
@@ -59,6 +62,19 @@ object Ses {
         }
     }
 
+    /**
+     * Android ses yolunu sonradan, kendi iş parçacığında değiştirir; o sırada açık olan akış kopar ya da çatırdar. Yol
+     * yerine oturana dek bekler (Bluetooth geç bağlanır: çok uzatılmaz). Arayüz iş parçacığından çağrılmaz.
+     */
+    fun otursun(gorusme: Boolean) {
+        val a = yon
+        val son = SystemClock.uptimeMillis() + 700
+        fun oturdu() = gorusmede == gorusme && if (!gorusme) a.mode != AudioManager.MODE_IN_COMMUNICATION
+            else a.mode == AudioManager.MODE_IN_COMMUNICATION && (Build.VERSION.SDK_INT < 31 || aygit == null || a.communicationDevice?.id == aygit)
+        while (!oturdu() && SystemClock.uptimeMillis() < son) Thread.sleep(15)
+        Thread.sleep(80)
+    }
+
     /** Ses şu an hoparlörden mi çıkıyor */
     var hoparlorde = true
         private set
@@ -70,6 +86,11 @@ object Ses {
         uygula()
     }
 
+    /** Görüntülü görüşme ekranı açıldı, telefona bakılıyor: ses kulaktaysa hoparlöre geçer, yakınlıktan ekran kapanmaz. */
+    fun goruntulu() {
+        if (!hoparlor) hoparlor(true)
+    }
+
     private fun uygula() {
         if (!gorusmede) return
         val a = yon
@@ -79,6 +100,7 @@ object Ses {
             val s = d.find { it.type in BLUETOOTH } ?: d.find { it.type in KABLOLU }
                 ?: d.find { it.type == if (hoparlor) AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
                 ?: d.find { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            aygit = s?.id
             if (s != null && a.communicationDevice?.id != s.id) a.setCommunicationDevice(s)
             yol = ad(s?.type)
         } else {

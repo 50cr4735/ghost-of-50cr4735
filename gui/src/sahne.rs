@@ -193,7 +193,7 @@ impl Sahne {
 }
 
 /// Sayfayı WebKitGTK'nın kendi çizim işleviyle çizer.
-fn sayfayi_ciz(g: &WebView, cr: &cairo::Context) {
+pub(crate) fn sayfayi_ciz(g: &WebView, cr: &cairo::Context) {
     use glib::translate::ToGlibPtr;
     unsafe {
         let w: *mut gtk::ffi::GtkWidget = g.upcast_ref::<gtk::Widget>().to_glib_none().0;
@@ -206,16 +206,15 @@ fn sayfayi_ciz(g: &WebView, cr: &cairo::Context) {
 
 /// Yayın izlenirken ekranın kararmasını önler (Windows'ta bunu video oynatan WebView2 yapar). Bırakılınca biter;
 /// masaüstü bunu desteklemiyorsa bir şey yapmaz.
-struct Uyanik(DBusConnection, u32);
+pub(crate) struct Uyanik(DBusConnection, u32);
 
 impl Uyanik {
     fn cagir(bag: &DBusConnection, yontem: &str, v: glib::Variant) -> Option<glib::Variant> {
         const AD: &str = "org.freedesktop.ScreenSaver";
         bag.call_sync(Some(AD), "/org/freedesktop/ScreenSaver", AD, yontem, Some(&v), None, DBusCallFlags::NO_AUTO_START, 1000, Cancellable::NONE).ok()
     }
-    fn al() -> Option<Uyanik> {
+    pub(crate) fn al(neden: &str) -> Option<Uyanik> {
         let bag = gio::bus_get_sync(BusType::Session, Cancellable::NONE).ok()?;
-        let neden = crate::metin(["Ekran paylaşımı izleniyor", "Watching a screen share", "Bildschirmfreigabe wird angesehen", "Просмотр показа экрана", "正在观看屏幕共享"]);
         let y = Self::cagir(&bag, "Inhibit", ("Ghost of 50cr4735", neden).to_variant())?;
         let no = y.try_child_value(0)?.get()?;
         Some(Uyanik(bag, no))
@@ -251,7 +250,7 @@ fn calis(sahne: &Arc<Sahne>, kuyruk: &Weak<Kuyruk>, alici: &Alici, bilgi: Option
         let (kareler, anahtar) = q.al(Duration::from_millis(250));
         if !kareler.is_empty() {
             if son_kare.replace(Instant::now()).is_none() {
-                _uyanik = Uyanik::al();
+                _uyanik = Uyanik::al(crate::metin(["Ekran paylaşımı izleniyor", "Watching a screen share", "Bildschirmfreigabe wird angesehen", "Просмотр показа экрана", "正在观看屏幕共享"]));
             }
         } else if son_kare.is_some_and(|t| t.elapsed() > KARARMA) {
             (son_kare, _uyanik) = (None, None);

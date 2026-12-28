@@ -47,7 +47,13 @@ object Kopru {
     val arayuz = Handler(Looper.getMainLooper())
 
     @Volatile var ana: MainActivity? = null
+    /** Ana ekran bu süreçte bir kez olsun açıldı (bkz. Kurucu.kt) */
+    @Volatile var ekranAcildi = false
     @Volatile var izle: IzleActivity? = null
+    @Volatile var kamera: KameraActivity? = null
+    /** Bu ekran kapatıldı ama Android onu daha yok etmemiş olabilir; yenisi kurulunca biter (android.rs, `eskisi_gitsin`) */
+    @Volatile var izleGidiyor = false
+    @Volatile var kameraGidiyor = false
 
     /** Bu sınıfı Rust'a tanıtır ve klasörleri bildirir (satır satır AD=yol). Rust'ın ana işlevi başlamadan önce çağrılır. */
     @JvmStatic private external fun kur(ortam: String)
@@ -59,13 +65,16 @@ object Kopru {
     @JvmStatic external fun nabiz(gec: Long): Long
     @JvmStatic fun uyanik(ms: Long) = Nabiz.uyanik(ms)
 
-    // Ekran paylaşımı (Ekran.kt): kareler ve ses kopyalanmadan geçer
-    /** Yayının istedikleri: kbps | izleniyor << 32 | anahtar kare << 33 | hatta yer var << 34. Yayın yoksa -1. */
-    @JvmStatic external fun yayinIstek(): Long
+    // Ekran paylaşımı ve kamera (`Yayin`, Ekran.kt): kareler ve ses kopyalanmadan geçer. `kanal`: `Yayin.EKRAN`, `Yayin.KAMERA`
+    /**
+     * Yayının istedikleri: kbps | izleniyor << 32 | anahtar kare << 33 | hatta yer var << 34 | görüntünün kısa kenarı << 40
+     * (0: baştaki). Yayın yoksa -1.
+     */
+    @JvmStatic external fun yayinIstek(kanal: Int): Long
     /** `bayrak`: 1 anahtar kare, 2 kodlayıcının ayar bilgisi (kare değil) */
-    @JvmStatic external fun yayinKare(b: ByteBuffer, bas: Int, n: Int, bayrak: Int, ms: Int)
-    @JvmStatic external fun yayinBoyut(en: Int, boy: Int, fps: Int)
-    @JvmStatic external fun yayinDurdu(neden: String)
+    @JvmStatic external fun yayinKare(kanal: Int, b: ByteBuffer, bas: Int, n: Int, bayrak: Int, ms: Int)
+    @JvmStatic external fun yayinBoyut(kanal: Int, en: Int, boy: Int, fps: Int)
+    @JvmStatic external fun yayinDurdu(kanal: Int, neden: String)
     @JvmStatic external fun yayinSes(b: ByteBuffer, n: Int)
 
     // İzlenen yayın (Goruntu.kt). `b` yalnızca çağrı sürerken geçerlidir.
@@ -120,6 +129,12 @@ object Kopru {
         "yayin_baslat" -> Ekran.yayinBaslat(v)
         "yayin_durdur" -> Ekran.yayinDurdur()
         "yayin_ses" -> EkranSes.yayin(v.getBoolean("acik"))
+        "kameralar" -> Kamera.liste()
+        "kamera_ac" -> Kamera.ac(v)
+        "kamera_kapat" -> Kamera.kapat()
+        "kamera_ekrani_kapat" -> arayuzde { kamera?.finish() }
+        "gidiyor" -> if (v.getString("ekran") == "kamera") kameraGidiyor else izleGidiyor
+        "arayuz_bitsin" -> arayuzBitsin()
         "kayit_baslat" -> Ekran.kayitBaslat(v)
         "kayit_durdur" -> Ekran.kayitDurdur()
         "anlik_bildir" -> Bildirimler.anlik(v)
@@ -129,6 +144,7 @@ object Kopru {
         "bildirim" -> Bildirimler.goster(v)
         "bildirim_sil" -> Bildirimler.sil(v.getInt("no"))
         "hoparlor" -> Ses.hoparlor(v.getBoolean("acik"))
+        "ses_otursun" -> Ses.otursun(v.getBoolean("gorusme"))
         "dosya_sec" -> dosyaSec(v)
         "belge_yeri" -> belgeYeri(v.getString("ad"))
         "belge_yaz" -> belgeYaz(Uri.parse(v.getString("uri")), File(v.getString("yol")))
@@ -151,13 +167,24 @@ object Kopru {
             else -> uygulamaAyari()
         }
         "yeniden_baslat" -> yenidenBaslat()
-        "cik" -> cik()
+        "cik" -> cik(v.optBoolean("ekransiz"))
         "her_seyi_sil" -> (uyg.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).clearApplicationUserData()
         else -> throw IllegalArgumentException("Bilinmeyen komut: $komut")
     }
 
     fun arayuzde(f: () -> Unit) {
         arayuz.post(f)
+    }
+
+    /** wry'nin arayüz iş parçacığındaki sırasında en çok 8 iş bekler, her turda biri yapılır: hepsi bitene dek bekler. */
+    private fun arayuzBitsin() {
+        val kalan = CountDownLatch(10)
+        fun tur() {
+            kalan.countDown()
+            if (kalan.count > 0) arayuz.post(::tur)
+        }
+        arayuz.post(::tur)
+        kalan.await(5, TimeUnit.SECONDS)
     }
 
     // ── İzinler ──────────────────────────────────────────────────────────────
@@ -168,18 +195,21 @@ object Kopru {
     private fun izin(ad: String): Boolean {
         val i = when (ad) {
             "mikrofon" -> android.Manifest.permission.RECORD_AUDIO
+            "kamera" -> android.Manifest.permission.CAMERA
             "bildirim" -> if (Build.VERSION.SDK_INT >= 33) android.Manifest.permission.POST_NOTIFICATIONS else return true
             // Android 10 ve öncesinde ortak İndirilenler klasörüne yazmak izin ister
             "depo" -> if (Build.VERSION.SDK_INT <= 29) android.Manifest.permission.WRITE_EXTERNAL_STORAGE else return true
             else -> throw IllegalArgumentException(ad)
         }
         if (uyg.checkSelfPermission(i) == android.content.pm.PackageManager.PERMISSION_GRANTED) return true
+        // Öndeki ekran sorar: arkadakine Android yanıtı ancak öne gelince verirdi.
+        val ekran: IzinliActivity? = kamera ?: ana
         // İki kez reddedilen izni Android bir daha sormaz, hemen "hayır" der: artık yalnızca ayarlardan açılabilir. İlk ret
         // `yineSorar`dan anlaşılır (hiç sorulmamışken ve ikinci retten sonra yanlıştır).
-        val yineSorar = { ana?.shouldShowRequestPermissionRationale(i) == true }
+        val yineSorar = { ekran?.shouldShowRequestPermissionRationale(i) == true }
         if (yineSorar()) birKez("$ad-reddedildi")
         val bas = SystemClock.elapsedRealtime()
-        val tamam = bekle<Boolean>(180) { a, son -> a.izinIste(i, son) } ?: return false
+        val tamam = bekle<IzinliActivity, Boolean>(180, ekran) { a, son -> a.izinIste(i, son) } ?: return false
         val sorulmadi = SystemClock.elapsedRealtime() - bas < 700
         if (!tamam && !yineSorar() && (sorulmadi || kayit.getBoolean("$ad-reddedildi", false))) bildir("izin_kapali", JSONObject().put("ad", ad))
         return tamam
@@ -222,9 +252,12 @@ object Kopru {
         return true
     }
 
-    /** Ana ekrana bir iş yaptırıp sonucunu bekler. Ekran yoksa ya da süre dolarsa null. */
-    private fun <T> bekle(sn: Long, f: (MainActivity, (T?) -> Unit) -> Unit): T? {
-        val a = ana ?: return null
+    /** Ana ekrandan bir başkasını açtırıp sonucunu bekler. */
+    private fun sonuc(sn: Long, i: Intent): Intent? = bekle<MainActivity, Intent>(sn, ana) { a, son -> a.sonucIcin(i, son) }
+
+    /** Bir ekrana iş yaptırıp sonucunu bekler. Ekran yoksa ya da süre dolarsa null. */
+    private fun <A, T> bekle(sn: Long, a: A?, f: (A, (T?) -> Unit) -> Unit): T? {
+        if (a == null) return null
         val sonuc = AtomicReference<T?>()
         val kilit = CountDownLatch(1)
         arayuz.post {
@@ -245,7 +278,7 @@ object Kopru {
         val hedef = File(v.getString("hedef"))
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, v.optBoolean("coklu"))
-        val r = bekle<Intent>(3600) { a, son -> a.sonucIcin(i, son) }
+        val r = sonuc(3600, i)
         val adresler = ArrayList<Uri>()
         r?.clipData?.let { c -> for (n in 0 until c.itemCount) adresler.add(c.getItemAt(n).uri) }
         if (adresler.isEmpty()) r?.data?.let { adresler.add(it) }
@@ -265,7 +298,7 @@ object Kopru {
 
     private fun belgeYeri(ad: String): String? {
         val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(tur(ad)).putExtra(Intent.EXTRA_TITLE, ad)
-        return bekle<Intent>(3600) { a, son -> a.sonucIcin(i, son) }?.data?.toString()
+        return sonuc(3600, i)?.data?.toString()
     }
 
     private fun belgeYaz(u: Uri, f: File): String? {
@@ -380,7 +413,7 @@ object Kopru {
         if (p.isIgnoringBatteryOptimizations(uyg.packageName)) return true
         if (!iste) return false
         val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${uyg.packageName}"))
-        bekle<Intent>(600) { a, son -> a.sonucIcin(i, son) }
+        sonuc(600, i)
         return p.isIgnoringBatteryOptimizations(uyg.packageName)
     }
 
@@ -392,17 +425,20 @@ object Kopru {
         }
     }
 
-    fun cik() {
+    /** `ekransiz`: ekranı kapatıldığı için bitiyor. O arada yeniden açılmışsa baştan başlatılır, yeni ekran da kapanmasın. */
+    private fun cik(ekransiz: Boolean) {
         arayuz.post {
-            izle?.finish()
-            ana?.finishAndRemoveTask()
-            oldur()
+            if (!ekransiz) {
+                izle?.finish()
+                kamera?.finish()
+                ana?.finishAndRemoveTask()
+            }
+            Hizmet.durdur()
+            Bildirimler.hepsiniSil()
+            arayuz.postDelayed({
+                val a = ana
+                if (ekransiz && a != null) YenidenActivity.ac(a) else Process.killProcess(Process.myPid())
+            }, 300)
         }
-    }
-
-    private fun oldur() {
-        Hizmet.durdur()
-        Bildirimler.hepsiniSil()
-        arayuz.postDelayed({ Process.killProcess(Process.myPid()) }, 300)
     }
 }

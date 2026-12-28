@@ -516,12 +516,19 @@ function wake() {
   ustBildir();
   clearTimeout(hideTimer);
   hideTimer = setTimeout(() => {
-    if (ANDROID || !$("ust").matches(":hover")) document.body.classList.add("gizli");
+    if (dokunus || !$("ust").matches(":hover")) document.body.classList.add("gizli");
     ustBildir();
   }, 2500);
 }
-document.addEventListener("mousemove", wake);
-document.addEventListener("mousedown", wake);
+// Dokunmatik ekranda gizli düğmeler parmağın altında belirip basılmasın: gizliyken dokunuş bitince uyanılır. ":hover" da
+// dokunmada sayılmaz, son dokunulan düğmede takılı kalır.
+let dokunus = ANDROID;
+for (const o of ["pointerdown", "pointermove"]) document.addEventListener(o, (e) => {
+  dokunus = e.pointerType === "touch";
+  if (dokunus && !document.body.classList.contains("gizli")) wake();
+}, true);
+document.addEventListener("mousemove", () => { if (!dokunus) wake(); });
+document.addEventListener("click", wake);
 
 async function toggleFull() {
   const full = !(await win.isFullscreen());

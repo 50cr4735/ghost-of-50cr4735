@@ -47,6 +47,13 @@ sisteme_ozgu! {
     pub mod pipeline = "pipeline.rs", "linux/pipeline.rs";
     pub(crate) mod ses = "ses_win.rs", "linux/ses.rs";
 }
+#[cfg(windows)]
+mod kamera_win;
+#[cfg(target_os = "linux")]
+#[path = "linux/kamera.rs"]
+mod kamera_linux;
+/// Görüntülü arama
+pub mod kamera;
 pub mod loopback;
 #[cfg(target_os = "android")]
 pub mod android;
@@ -58,7 +65,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 pub use transport::{Bicim, Cozebilen, EncodedFrame, FrameSink, StreamIn, StreamInfo, StreamOut};
-use transport::{KIND_FEEDBACK, KIND_INFO, KIND_NACK, KIND_VIDEO, KIND_WATCH};
+use transport::{Kanal, EKRAN, KAMERA};
 
 /// Yayın kalitesi seçenekleri: (kimlik, ad, yükseklik, fps, en yüksek kbps).
 /// Bit hızları ekran/oyun görüntüsü için H.264'te iyi kaliteye göre; ağ elvermezse kendiliğinden düşer.
@@ -77,18 +84,29 @@ pub const QUALITIES: &[(&str, &str, u16, u8, u32)] = &[
     ("2160p120", "4K · 120 FPS", 2160, 120, 45_000),
 ];
 
-/// Bir görüşmedeki yayınlar: bizimki (varsa) ve izlediklerimiz.
+/// Bir görüşmedeki yayınlar: bizimki (varsa) ve izlediklerimiz. Ekran paylaşımı ve kameralar için birer tane vardır.
 pub struct VideoHub {
     net: Net,
+    kanal: &'static Kanal,
     remote: Mutex<HashMap<u64, (StreamInfo, Instant)>>,
     out: Mutex<Option<Arc<StreamOut>>>,
     ins: Mutex<HashMap<u64, Arc<StreamIn>>>,
 }
 
 impl VideoHub {
+    /// Ekran paylaşımları
     pub fn start(net: Net) -> Arc<VideoHub> {
+        VideoHub::kanalda(&EKRAN, net)
+    }
+
+    pub fn kameralar(net: Net) -> Arc<VideoHub> {
+        VideoHub::kanalda(&KAMERA, net)
+    }
+
+    fn kanalda(kanal: &'static Kanal, net: Net) -> Arc<VideoHub> {
         let hub = Arc::new(VideoHub {
             net: net.clone(),
+            kanal,
             remote: Mutex::new(HashMap::new()),
             out: Mutex::new(None),
             ins: Mutex::new(HashMap::new()),
@@ -102,11 +120,11 @@ impl VideoHub {
                 }
             })
         };
-        net.set_handler(KIND_INFO, h(VideoHub::on_info));
-        net.set_handler(KIND_WATCH, h(|s, f, b| s.with_out(|o| o.on_watch(f, b))));
-        net.set_handler(KIND_NACK, h(|s, f, b| s.with_out(|o| o.on_nack(f, b))));
-        net.set_handler(KIND_FEEDBACK, h(|s, f, b| s.with_out(|o| o.on_feedback(f, b))));
-        net.set_handler(KIND_VIDEO, h(|s, f, b| {
+        net.set_handler(kanal.bilgi, h(VideoHub::on_info));
+        net.set_handler(kanal.izle, h(|s, f, b| s.with_out(|o| o.on_watch(f, b))));
+        net.set_handler(kanal.eksik, h(|s, f, b| s.with_out(|o| o.on_nack(f, b))));
+        net.set_handler(kanal.bildirim, h(|s, f, b| s.with_out(|o| o.on_feedback(f, b))));
+        net.set_handler(kanal.goruntu, h(|s, f, b| {
             let i = s.ins.lock().unwrap().get(&f).cloned();
             if let Some(i) = i {
                 i.on_video(b);
@@ -130,7 +148,10 @@ impl VideoHub {
         let Some(info) = StreamInfo::decode(b) else { return };
         let mut r = self.remote.lock().unwrap();
         if info.ended {
-            r.remove(&from);
+            // Yenisi başladıysa (kamera değiştirildi, hemen yeniden açıldı) geç gelen bu haber eskisinindir
+            if r.get(&from).is_some_and(|(i, _)| i.id == info.id) {
+                r.remove(&from);
+            }
         } else {
             if let Some(i) = self.ins.lock().unwrap().get(&from) {
                 i.set_stream(info.id);
@@ -158,6 +179,12 @@ impl VideoHub {
         }
     }
 
+    /// `o`yu durdurur; yerine yenisi bağlandıysa ona dokunmaz.
+    pub fn birak(&self, o: &Arc<StreamOut>) {
+        self.out.lock().unwrap().take_if(|e| Arc::ptr_eq(e, o));
+        o.stop();
+    }
+
     pub fn out(&self) -> Option<Arc<StreamOut>> {
         self.out.lock().unwrap().clone()
     }
@@ -165,7 +192,7 @@ impl VideoHub {
     /// `from` kişisinin yayınını izlemeye başlar; kareler sırayla `sink`'e gelir.
     /// `cozer`: bu bilgisayarın çözebildiği biçimler (yayıncıya bildirilir; çözemeyenler ona gösterilir).
     pub fn watch(&self, from: u64, cozer: Cozebilen, sink: FrameSink) -> Arc<StreamIn> {
-        let i = Arc::new(StreamIn::start(self.net.clone(), from, cozer, sink));
+        let i = Arc::new(StreamIn::start(self.kanal, self.net.clone(), from, cozer, sink));
         if let Some(info) = self.stream_of(from) {
             i.set_stream(info.id);
         }
@@ -177,8 +204,9 @@ impl VideoHub {
     }
 
     pub fn stop(&self) {
-        for k in [KIND_INFO, KIND_WATCH, KIND_NACK, KIND_FEEDBACK, KIND_VIDEO] {
-            self.net.remove_handler(k);
+        let k = self.kanal;
+        for t in [k.bilgi, k.izle, k.eksik, k.bildirim, k.goruntu] {
+            self.net.remove_handler(t);
         }
         self.set_out(None);
         let ins: Vec<_> = self.ins.lock().unwrap().drain().map(|(_, v)| v).collect();
@@ -191,6 +219,7 @@ impl VideoHub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use transport::KAMERA;
     use crate::engine::{self, Config, Engine, Security, Session, VirtualIo};
     use std::net::SocketAddr;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -225,6 +254,115 @@ mod tests {
             assert!(t.elapsed() < Duration::from_secs(10), "{ad}");
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// Ekran paylaşımıyla kamera aynı anda sürer, kareleri birbirine karışmaz.
+    #[test]
+    fn ekran_ve_kamera() {
+        let (a, pa) = kisi("a", vec![], 0);
+        let (b, _) = kisi("b", vec![SocketAddr::from(([127, 0, 0, 1], pa))], 0);
+        bekle(&|| a.net().peers().len() == 1 && b.net().peers().len() == 1, "bağlanamadı");
+        let mut izler = Vec::new();
+        for (kanal, no) in [(&EKRAN, 100u32), (&KAMERA, 900)] {
+            let (ha, hb) = (VideoHub::kanalda(kanal, a.net()), VideoHub::kanalda(kanal, b.net()));
+            let info = StreamInfo { id: no, width: 640, height: 360, fps: 30, kbps: 1000, audio: false, ended: false };
+            let out = Arc::new(StreamOut::kanalda(kanal, a.net(), info));
+            ha.set_out(Some(out.clone()));
+            bekle(&|| hb.stream_of(a.net().my_id()).is_some_and(|i| i.id == no), "duyurulmadı");
+            let gelen = Arc::new(Mutex::new(Vec::new()));
+            let g = gelen.clone();
+            hb.watch(a.net().my_id(), Cozebilen::default(), Box::new(move |f| g.lock().unwrap().push(u32::from_be_bytes(f.data[..4].try_into().unwrap()))));
+            bekle(&|| out.watchers() == 1, "izlenmiyor");
+            izler.push((ha, hb, out, gelen, no));
+        }
+        for i in 0..30 {
+            for (_, _, out, _, no) in &izler {
+                out.push(sahte(no + i, i == 0, 2000));
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+        for (ha, hb, out, gelen, no) in izler {
+            bekle(&|| gelen.lock().unwrap().len() == 30, "kareler gelmedi");
+            assert_eq!(*gelen.lock().unwrap(), (no..no + 30).collect::<Vec<_>>());
+            // Kalabalıkta en yüksek hız hemen iner, kameranınki ekran paylaşımının alt sınırının altına inebilir
+            out.set_en_cok(150);
+            assert_eq!(out.target_kbps(), if no == 900 { 150 } else { 400 });
+            ha.stop();
+            hb.stop();
+        }
+        a.stop();
+        b.stop();
+    }
+
+    /// Hızla kapatılıp açılan kameranın geç biten kapanışı yenisini durdurmaz.
+    #[test]
+    fn eskisi_yenisini_durdurmaz() {
+        let (a, pa) = kisi("a", vec![], 0);
+        let (b, _) = kisi("b", vec![SocketAddr::from(([127, 0, 0, 1], pa))], 0);
+        bekle(&|| a.net().peers().len() == 1 && b.net().peers().len() == 1, "bağlanamadı");
+        let (ha, hb) = (VideoHub::kameralar(a.net()), VideoHub::kameralar(b.net()));
+        let gorunen = || hb.stream_of(a.net().my_id()).map(|i| i.id);
+        let ac = |id| {
+            let info = StreamInfo { id, width: 640, height: 360, fps: 30, kbps: 1000, audio: false, ended: false };
+            let o = Arc::new(StreamOut::kanalda(&KAMERA, a.net(), info));
+            bekle(&|| gorunen() == Some(id), "duyurulmadı");
+            ha.set_out(Some(o.clone()));
+            o
+        };
+        let (eski, yeni) = (ac(1), ac(2));
+        ha.birak(&eski);
+        for _ in 0..40 {
+            assert_eq!(gorunen(), Some(2));
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ha.out().is_some_and(|o| Arc::ptr_eq(&o, &yeni)));
+        ha.birak(&yeni);
+        assert!(ha.out().is_none());
+        bekle(&|| gorunen().is_none(), "bitmedi");
+        a.stop();
+        b.stop();
+    }
+
+    /// Deneme kamerası yerel ağda uçtan uca. `SN`: süre, `GOS_HAT`: yükleme hattı (kbps), `GOS_CIKIS`: gelen akış dosyası
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    #[ignore]
+    fn kamera_uctan_uca() {
+        let sayi = |ad: &str, yoksa: u32| std::env::var(ad).ok().and_then(|x| x.parse().ok()).unwrap_or(yoksa);
+        if std::env::var_os("GOS_KAMERA").is_none() {
+            std::env::set_var("GOS_KAMERA", "desen");
+        }
+        let (a, pa) = kisi_hat("a", vec![], 0, sayi("GOS_HAT", 0), 300);
+        let (b, _) = kisi("b", vec![SocketAddr::from(([127, 0, 0, 1], pa))], 0);
+        bekle(&|| a.net().peers().len() == 1 && b.net().peers().len() == 1, "bağlanamadı");
+        let (ha, hb) = (VideoHub::kameralar(a.net()), VideoHub::kameralar(b.net()));
+        let info = StreamInfo { id: 5, width: 0, height: 0, fps: 30, kbps: 1800, audio: false, ended: false };
+        let out = Arc::new(StreamOut::kanalda(&KAMERA, a.net(), info));
+        let t = Instant::now();
+        let k = kamera::Kamera::ac(out.clone(), None, false).unwrap();
+        println!("kameralar: {:?}, açılış {:?}", kamera::kameralar(), t.elapsed());
+        ha.set_out(Some(out.clone()));
+        let gelen = Arc::new(Mutex::new(Vec::<(Instant, EncodedFrame)>::new()));
+        let g = gelen.clone();
+        hb.watch(a.net().my_id(), Cozebilen::default(), Box::new(move |f| g.lock().unwrap().push((Instant::now(), f))));
+        let mut once = 0;
+        for i in 0..sayi("SN", 12) {
+            thread::sleep(Duration::from_secs(1));
+            let g = gelen.lock().unwrap();
+            let bayt: usize = g[once..].iter().map(|f| f.1.data.len()).sum();
+            let (info, anahtar) = (out.info(), g[once..].iter().filter(|f| f.1.key).count());
+            println!("{i:2}. sn: {}×{} hedef {} kbps, giden {} kbps, {} kare ({anahtar} anahtar), kuyruk {:.0} ms", info.width, info.height, out.target_kbps(), bayt * 8 / 1000, g.len() - once, out.queue_ms());
+            once = g.len();
+        }
+        let g = gelen.lock().unwrap();
+        if let Some(yol) = std::env::var_os("GOS_CIKIS") {
+            std::fs::write(yol, g.iter().flat_map(|f| f.1.data.iter().copied()).collect::<Vec<u8>>()).unwrap();
+        }
+        assert!(g[0].1.key && k.hata.lock().unwrap().is_none(), "{:?}", k.hata.lock().unwrap());
+        assert!(g.len() as u32 > sayi("SN", 12) * 20, "yalnızca {} kare", g.len());
+        let t = Instant::now();
+        k.kapat();
+        println!("kapanış {:?}", t.elapsed());
     }
 
     /// Sahte kare: ilk 4 bayt kare numarası, gerisi numaradan türetilen desen. Boyut, gerçek kodlayıcı gibi
@@ -355,9 +493,10 @@ mod tests {
     #[test]
     #[ignore]
     fn tor_uc_kisi_ve_yayin() {
-        use crate::tor::{MemberFn, TorRoom};
+        use crate::tor::dene_baslat;
         let seed = crate::keyring::random_bytes::<32>();
         let mk = |ad: &str, tone: bool| {
+            let y = crate::yonet::Yonet::new(tone, true);
             let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
             let addr = sock.local_addr().unwrap();
             let out = Arc::new(Mutex::new(Vec::new()));
@@ -376,19 +515,19 @@ mod tests {
                     })),
                     output: out.clone(),
                 }),
+                yonet: Some(y.clone()),
                 ..Config::default()
             };
             let sess = Session { name: ad.into(), security: Security::RoomKey([9; 32]), targets: vec![] };
-            (Arc::new(Engine::start(sock, sess, cfg, Arc::new(|_| {})).unwrap()), addr, out)
+            (Arc::new(Engine::start(sock, sess, cfg, Arc::new(|_| {})).unwrap()), addr, out, y)
         };
-        let hook = |e: Arc<Engine>| -> MemberFn { Arc::new(move |a, on| if on { e.add_target(a) } else { e.remove_target(a) }) };
-        let (a, aa, _) = mk("Kuran", true);
-        let (b, ab, _) = mk("Bir", false);
-        let (c, ac, out_c) = mk("İki", false);
+        let (a, aa, _, ya) = mk("Kuran", true);
+        let (b, ab, _, yb) = mk("Bir", false);
+        let (c, ac, out_c, yc) = mk("İki", false);
         let t0 = Instant::now();
-        let ta = TorRoom::start(&seed, true, aa, hook(a.clone())).unwrap();
-        let tb = TorRoom::start(&seed, false, ab, hook(b.clone())).unwrap();
-        let tc = TorRoom::start(&seed, false, ac, hook(c.clone())).unwrap();
+        let ta = dene_baslat(&seed, &ya, &a, aa);
+        let tb = dene_baslat(&seed, &yb, &b, ab);
+        let tc = dene_baslat(&seed, &yc, &c, ac);
         let full = |e: &Engine| {
             let p = e.stats().peers;
             p.len() == 2 && p.iter().all(|p| p.rtt_ms > 0)

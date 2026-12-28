@@ -18,7 +18,9 @@ class IzleActivity : TauriActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) return super.finish() // Android ekranı kendi başına yeniden kurdu: penceresi yok
         Kopru.izle = this
+        Kopru.izleGidiyor = false
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -46,7 +48,17 @@ class IzleActivity : TauriActivity() {
         return bizim || super.dispatchTouchEvent(e)
     }
 
+    override fun finish() {
+        gidiyor()
+        super.finish()
+    }
+
+    private fun gidiyor() {
+        if (Kopru.izle === this) Kopru.izleGidiyor = true
+    }
+
     override fun onDestroy() {
+        gidiyor()
         if (Kopru.izle === this) Kopru.izle = null
         goruntu?.kapat()
         super.onDestroy()

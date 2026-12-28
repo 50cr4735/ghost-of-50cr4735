@@ -1,12 +1,13 @@
-//! Android: telefonun ekranı. Yakalama ve kodlama Kotlin'dedir (`gui/android/…/Ekran.kt`: MediaProjection + MediaCodec);
-//! burası onu diğer sistemlerin yayın hattıyla aynı arayüze bağlar. Kodlanmış kareler ve ses `kare` ve `ses` ile gelir;
-//! Kotlin hızı, anahtar kare isteğini ve izleyen olup olmadığını `istek` ile sorar.
+//! Android: telefonun ekranı ve kamerası. Yakalama ve kodlama Kotlin'dedir (`gui/android/…/Ekran.kt`, `Kamera.kt`:
+//! MediaProjection, Camera2, MediaCodec); burası onları diğer sistemlerin yayın hattıyla aynı arayüze bağlar. Kodlanmış
+//! kareler ve ses `kare` ve `ses` ile gelir; Kotlin hızı, anahtar kare isteğini ve izleyen olup olmadığını `istek` ile sorar.
 
+use super::kamera::{Basamak, KameraBilgi};
 use super::transport::{ayar_ekle, ENCODE_HOLD_MS};
 use super::{Bicim, EncodedFrame, StreamOut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Kotlin'den istenenler (gui/src/android.rs). İşler Kotlin'i bekler.
 pub trait Telefon: Send + Sync {
@@ -18,6 +19,11 @@ pub trait Telefon: Send + Sync {
     fn yayin_baslat(&self, kisa: u32, fps: u32, kbps: u32, bicim: Bicim) -> Result<pipeline::PipeInfo, String>;
     fn yayin_durdur(&self);
     fn yayin_sesi(&self, acik: bool) -> Result<(), String>;
+    /// İlki öntanımlıdır (ön kamera)
+    fn kameralar(&self) -> Result<Vec<KameraBilgi>, String>;
+    /// Gerekirse Android'in izin sorusunu açar. `id` verilmezse ilk kamera açılır.
+    fn kamera_ac(&self, id: Option<&str>, kisa: u32, fps: u32, kbps: u32) -> Result<(), String>;
+    fn kamera_kapat(&self);
 }
 
 static TELEFON: OnceLock<Box<dyn Telefon>> = OnceLock::new();
@@ -36,30 +42,69 @@ struct Suren {
     out: Arc<StreamOut>,
     hata: Arc<Mutex<Option<String>>>,
     fps_now: Arc<AtomicU32>,
-    sayilan: (u32, Instant),
+    /// Son saniyede: kare, bayt, başladığı an
+    sayilan: (u32, usize, Instant),
     /// Kodlayıcının ayar bilgisi (SPS, PPS…): anahtar karelerin başına eklenir
     ayar: Vec<u8>,
+    kamera: Option<KameraHali>,
 }
 
-/// Kotlin'i beklerken kilitli tutulmaz: kareler ve `istek` de bu kilidi alır.
-static YAYIN: Mutex<Option<Suren>> = Mutex::new(None);
+/// Kameranın görüntüsü ağa ve izleyen sayısına göre büyür, küçülür (bkz. `kamera`).
+struct KameraHali {
+    ghost: bool,
+    basamak: Basamak,
+    /// En yüksek hızın son ayarlandığı an
+    sinir: Option<Instant>,
+}
 
-/// Yayının kodlayıcıdan istedikleri: kbps | izleniyor << 32 | anahtar kare << 33 | hatta yer var << 34. Yayın yoksa -1.
-pub fn istek() -> i64 {
-    let mut y = YAYIN.lock().unwrap();
+impl Suren {
+    fn yeni(out: Arc<StreamOut>, kamera: Option<KameraHali>) -> Suren {
+        Suren { out, hata: Arc::default(), fps_now: Arc::default(), sayilan: (0, 0, Instant::now()), ayar: vec![], kamera }
+    }
+}
+
+/// Kotlin'deki yayınların numaraları (`Yayin`, Ekran.kt)
+const EKRAN: usize = 0;
+const KAMERA: usize = 1;
+
+/// Kotlin'i beklerken kilitli tutulmaz: kareler ve `istek` de bu kilidi alır.
+static SUREN: [Mutex<Option<Suren>>; 2] = [const { Mutex::new(None) }; 2];
+
+/// Süren yayın `out`'unkiyse unutulur.
+fn birak(kanal: usize, out: &Arc<StreamOut>) -> bool {
+    let mut y = SUREN[kanal].lock().unwrap();
+    let bizim = y.as_ref().is_some_and(|y| Arc::ptr_eq(&y.out, out));
+    if bizim {
+        *y = None;
+    }
+    bizim
+}
+
+/// Yayının kodlayıcıdan istedikleri: kbps | izleniyor << 32 | anahtar kare << 33 | hatta yer var << 34 | görüntünün kısa
+/// kenarı << 40 (0: baştaki). Yayın yoksa -1.
+pub fn istek(kanal: usize) -> i64 {
+    let mut y = SUREN[kanal].lock().unwrap();
     let Some(y) = y.as_mut() else { return -1 };
     let o = &y.out;
     let izleniyor = o.izleniyor();
     if !izleniyor {
         y.fps_now.store(0, Ordering::Relaxed);
-        y.sayilan = (0, Instant::now());
+        y.sayilan = (0, 0, Instant::now());
     }
-    o.target_kbps() as i64 | (izleniyor as i64) << 32 | (o.take_key_request() as i64) << 33 | ((o.queue_ms() < ENCODE_HOLD_MS) as i64) << 34
+    let mut kisa = 0;
+    if let Some(k) = &mut y.kamera {
+        if k.sinir.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+            k.sinir = Some(Instant::now());
+            o.set_en_cok(super::kamera::en_cok(o.watchers(), k.ghost));
+        }
+        kisa = k.basamak.kisa();
+    }
+    o.target_kbps() as i64 | (izleniyor as i64) << 32 | (o.take_key_request() as i64) << 33 | ((o.queue_ms() < ENCODE_HOLD_MS) as i64) << 34 | (kisa as i64) << 40
 }
 
 /// Kodlanmış kare (`ayar`: kare değil, kodlayıcının ayar bilgisi)
-pub fn kare(veri: &[u8], anahtar: bool, ayar: bool, ts_ms: u32) {
-    let mut g = YAYIN.lock().unwrap();
+pub fn kare(kanal: usize, veri: &[u8], anahtar: bool, ayar: bool, ts_ms: u32) {
+    let mut g = SUREN[kanal].lock().unwrap();
     let Some(y) = g.as_mut() else { return };
     if ayar {
         y.ayar = veri.to_vec();
@@ -67,10 +112,14 @@ pub fn kare(veri: &[u8], anahtar: bool, ayar: bool, ts_ms: u32) {
     }
     let data = if anahtar { ayar_ekle(&y.ayar, veri) } else { veri.to_vec() };
     y.sayilan.0 += 1;
-    let gecen = y.sayilan.1.elapsed();
+    y.sayilan.1 += data.len();
+    let gecen = y.sayilan.2.elapsed();
     if gecen.as_millis() >= 1000 {
         y.fps_now.store((y.sayilan.0 as f64 / gecen.as_secs_f64()).round() as u32, Ordering::Relaxed);
-        y.sayilan = (0, Instant::now());
+        if let Some(k) = &mut y.kamera {
+            k.basamak.guncelle(y.out.target_kbps(), (y.sayilan.1 as u128 * 8 / gecen.as_millis()) as u32, Instant::now());
+        }
+        y.sayilan = (0, 0, Instant::now());
     }
     let o = y.out.clone();
     drop(g);
@@ -78,19 +127,62 @@ pub fn kare(veri: &[u8], anahtar: bool, ayar: bool, ts_ms: u32) {
 }
 
 /// Görüntünün boyutu belli oldu ya da değişti (telefon döndü)
-pub fn boyut(en: u32, boy: u32, fps: u32) {
-    if let Some(y) = YAYIN.lock().unwrap().as_mut() {
+pub fn boyut(kanal: usize, en: u32, boy: u32, fps: u32) {
+    if let Some(y) = SUREN[kanal].lock().unwrap().as_mut() {
         y.ayar.clear();
         y.out.set_format(en as u16, boy as u16, fps as u8);
     }
 }
 
 /// Android yakalamayı bitirdi ya da kodlayıcı arızalandı.
-pub fn durdu(neden: String) {
-    let y = YAYIN.lock().unwrap().take();
+pub fn durdu(kanal: usize, neden: String) {
+    let y = SUREN[kanal].lock().unwrap().take();
     if let Some(y) = y {
         *y.hata.lock().unwrap() = Some(neden);
         y.out.stop();
+    }
+}
+
+/// Görüntülü görüşmenin kamerası (Kamera.kt); masaüstündekiyle aynı arayüz
+pub mod kamera {
+    use super::*;
+    use crate::video::kamera::kare_hizi;
+
+    pub fn kameralar() -> Vec<KameraBilgi> {
+        telefon().and_then(|t| t.kameralar()).unwrap_or_default()
+    }
+
+    pub struct Kamera {
+        pub hata: Arc<Mutex<Option<String>>>,
+        pub fps: Arc<AtomicU32>,
+        out: Arc<StreamOut>,
+    }
+
+    impl Kamera {
+        pub fn ac(out: Arc<StreamOut>, id: Option<String>, ghost: bool) -> Result<Kamera, String> {
+            let kbps = out.target_kbps();
+            let basamak = Basamak::yeni(kbps, ghost, Instant::now());
+            let kisa = basamak.kisa();
+            let yeni = Suren::yeni(out.clone(), Some(KameraHali { ghost, basamak, sinir: None }));
+            let k = Kamera { hata: yeni.hata.clone(), fps: yeni.fps_now.clone(), out };
+            *SUREN[KAMERA].lock().unwrap() = Some(yeni);
+            telefon().and_then(|t| t.kamera_ac(id.as_deref(), kisa, kare_hizi(ghost), kbps))?; // olmazsa `k` bırakılırken kapanır
+            Ok(k)
+        }
+
+        pub fn kapat(&self) {
+            if birak(KAMERA, &self.out) {
+                if let Ok(t) = telefon() {
+                    t.kamera_kapat();
+                }
+            }
+        }
+    }
+
+    impl Drop for Kamera {
+        fn drop(&mut self) {
+            self.kapat();
+        }
     }
 }
 
@@ -181,9 +273,9 @@ pub mod pipeline {
     impl Pipeline {
         /// `max_h`: görüntünün kısa kenarının üst sınırı
         pub fn start(out: Arc<StreamOut>, _: Kaynak, max_h: u32, fps: u32, kbps: u32, bicim: Bicim) -> Result<Pipeline, String> {
-            let (error, fps_now) = (Arc::new(Mutex::new(None)), Arc::new(AtomicU32::new(0)));
-            let yeni = Suren { out: out.clone(), hata: error.clone(), fps_now: fps_now.clone(), sayilan: (0, Instant::now()), ayar: vec![] };
-            *YAYIN.lock().unwrap() = Some(yeni);
+            let yeni = Suren::yeni(out.clone(), None);
+            let (error, fps_now) = (yeni.hata.clone(), yeni.fps_now.clone());
+            *SUREN[EKRAN].lock().unwrap() = Some(yeni);
             out.set_bicim(bicim);
             let r = telefon().and_then(|t| {
                 let hz = t.ekran()?.2;
@@ -193,29 +285,19 @@ pub mod pipeline {
             match r {
                 Ok(info) => Ok(p(info)),
                 Err(e) => {
-                    birak(&out);
+                    birak(EKRAN, &out);
                     Err(e)
                 }
             }
         }
 
         pub fn stop(&self) {
-            if birak(&self.out) {
+            if birak(EKRAN, &self.out) {
                 if let Ok(t) = telefon() {
                     t.yayin_durdur();
                 }
             }
         }
-    }
-
-    /// Süren yayın `out`'unkiyse unutulur.
-    fn birak(out: &Arc<StreamOut>) -> bool {
-        let mut y = YAYIN.lock().unwrap();
-        let bizim = y.as_ref().is_some_and(|y| Arc::ptr_eq(&y.out, out));
-        if bizim {
-            *y = None;
-        }
-        bizim
     }
 
     impl Drop for Pipeline {

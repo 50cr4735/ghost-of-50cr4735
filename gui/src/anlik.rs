@@ -522,7 +522,7 @@ pub async fn anlik_sec(window: WebviewWindow, paylas: bool) -> Result<(), String
                 Err(e) => uyari(d, format!("Dosya kalıcı klasöre taşınamadı ({e}); görüşme bitince silinecek.")),
             }
         }
-        match chat_of(&st).and_then(|c| c.send_file(&yol)) {
+        match chat_of(&st).and_then(|c| c.send_file(&yol, !st.bilgili.load(Ordering::Relaxed)).map_err(|e| e.to_string())) {
             Ok(()) if yol != b.yol => {
                 let klasor = yol.parent().map(|p| p.display().to_string()).unwrap_or_default();
                 bilgi(d, format!("Kaydedildi: {klasor}"));

@@ -22,6 +22,7 @@ use crate::stun;
 use crate::yanki;
 use crate::ai::{AiDurum, AiGosterge, AiSes, AiStream};
 use crate::voice::{VoiceChanger, VoiceSettings};
+use crate::yonet::Yonet;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::HeapRb;
 use std::collections::HashMap;
@@ -52,6 +53,7 @@ pub const KIND_STREAM_AUDIO: u8 = 21;
 pub const KIND_EXT_MIN: u8 = 7;
 /// Ekran görüntüsü parçaları (video::transport): başkası üzerinden aktarılmaz.
 pub const KIND_VIDEO_DATA: u8 = 24;
+pub const KIND_KAMERA_DATA: u8 = 32;
 /// `[bayrak:1][sustuğum sıra:4]` b0 = bana sesin yedek kopyasını da yolla, b1 = yedek yetmiyor: aynı sesi başka üye
 /// üzerinden ve biraz sonra bir daha da yolla, b2 = uzun sessizlikte ses paketi yollaman gerekmez. Sıra yalnızca
 /// susarken vardır: bu ve sonraki kareleri yollamıyorum. Saniyede bir ve durum değişince hemen gönderilir.
@@ -120,6 +122,8 @@ pub struct Config {
     pub ghost: bool,
     /// Testler için: uzun sessizliği anlamayan eski sürüm gibi davran
     pub surekli: bool,
+    /// Kurulan oda ("Oda Kur"): yalnızca odayı kuranın içeri aldıkları kabul edilir
+    pub yonet: Option<Arc<Yonet>>,
 }
 
 impl Default for Config {
@@ -144,6 +148,7 @@ impl Default for Config {
             virtual_net: None,
             ghost: false,
             surekli: false,
+            yonet: None,
         }
     }
 }
@@ -242,6 +247,8 @@ pub struct PeerStats {
     pub volume: f32,
     /// Bu kişiyle aramızdaki güvenlik kodu (iki tarafta aynı olmalı); şifresiz görüşmede yok
     pub safety: Option<String>,
+    /// Odayı kuran onu herkes için susturdu
+    pub susturuldu: bool,
 }
 
 /// Anlık durum.
@@ -330,6 +337,8 @@ struct Peer {
     /// Geçici X25519 açık anahtarı (ping'den) ve güvenlik kodu
     dh_pub: Option<[u8; 32]>,
     safety: Option<String>,
+    /// Odayı kuran onu herkes için susturdu
+    susturuldu: bool,
 }
 
 impl Peer {
@@ -363,6 +372,7 @@ impl Peer {
             ulasmayan: 0,
             dh_pub: None,
             safety: None,
+            susturuldu: false,
         }
     }
     /// Ondan doğrudan paket geliyor mu?
@@ -451,6 +461,9 @@ struct Shared {
     muted: AtomicBool,
     /// Susturulduğu an (ms)
     muted_an: AtomicU64,
+    /// Odayı kuran bizi susturdu
+    oda_sustur: AtomicBool,
+    yonet: Option<Arc<Yonet>>,
     /// Görüşmede en son ne zaman ses olduğu (ms): gelen ses paketi, uygulama sesi ya da kendi konuşmamız
     ses_an: AtomicU64,
     /// En son ne zaman görüntü yolladığımız (ms)
@@ -481,6 +494,8 @@ struct Shared {
     relay_budget: Mutex<HashMap<u64, (f64, u64)>>,
     /// Mikrofon ve hoparlörün örnekleme hızı (cihaz kopup başkası açılırsa değişebilir)
     hizlar: [AtomicU32; 2],
+    /// Hoparlör kaç kez açıldı
+    hop_acilis: AtomicU32,
     /// Test: yavaş hat benzetimi
     shaper: Option<Arc<Shaper>>,
     voice: Mutex<VoiceSettings>,
@@ -769,6 +784,12 @@ impl Shared {
         true
     }
 
+    fn yeni_kisi(&self, id: u64, now: u64) -> Peer {
+        let mut p = Peer::new(id, now, self.jitter_ms);
+        p.susturuldu = self.yonet.as_ref().is_some_and(|y| y.kapi().sustu(id));
+        p
+    }
+
     /// Kişiyi bulur ya da (izin varsa) ekler. Dizini döner.
     fn find_or_add(&self, peers: &mut Vec<Peer>, id: u64, src: SocketAddr, direct: bool, now: u64) -> Option<usize> {
         if let Some(i) = peers.iter().position(|p| p.id == id) {
@@ -792,7 +813,7 @@ impl Shared {
             }
             return None;
         }
-        let mut p = Peer::new(id, now, self.jitter_ms);
+        let mut p = self.yeni_kisi(id, now);
         if direct {
             p.candidates.push(src);
         }
@@ -830,7 +851,8 @@ impl Shared {
         }
     }
 
-    fn handle(&self, plain: &[u8], src: SocketAddr, via: Option<u64>) {
+    /// `sahip`: paketi şifreleyen gönderici anahtarının sahibi (geçici açık anahtarı)
+    fn handle(&self, plain: &[u8], src: SocketAddr, via: Option<u64>, sahip: Option<[u8; 32]>) {
         if plain.len() < HDR {
             return;
         }
@@ -838,6 +860,12 @@ impl Shared {
         let from = read_u64(&plain[1..]);
         if from == self.my_id && !self.echo_test {
             return;
+        }
+        if let Some(y) = &self.yonet {
+            let anahtar = if kind == KIND_PING { ping_anahtari(plain) } else { sahip };
+            if !y.girebilir(from, anahtar.as_ref()) {
+                return;
+            }
         }
         let now = self.now_ms().max(1);
         let mut peers = self.peers.lock().unwrap();
@@ -859,7 +887,7 @@ impl Shared {
                 // Görüntü hiç aktarılmaz; ses dışındaki veri (dosya vb.) sınırlı aktarılır:
                 // başkalarının aktarımı bizim yükleme hattımızı doldurup kendi sesimizi bozmasın.
                 let k = inner[0];
-                if k == KIND_VIDEO_DATA
+                if matches!(k, KIND_VIDEO_DATA | KIND_KAMERA_DATA)
                     || (k >= KIND_EXT_MIN && k != KIND_STREAM_AUDIO && !self.relay_allow(to, inner.len(), now))
                 {
                     return;
@@ -873,7 +901,7 @@ impl Shared {
                 let inner = plain[HDR..].to_vec();
                 drop(peers);
                 if inner.len() >= HDR && inner[0] != KIND_RELAY && inner[0] != KIND_RELAYED {
-                    self.handle(&inner, src, Some(from));
+                    self.handle(&inner, src, Some(from), None);
                 }
             }
             return;
@@ -971,6 +999,8 @@ impl Shared {
                     peers[i].rtt = (now - t) as u32;
                 }
             }
+            // Kurulan odada, çıkarılmış biri başkasının ağzından "ayrıldım" diyemesin
+            KIND_BYE if self.yonet.is_some() && via.is_none() && peers[i].addr != Some(src) => {}
             KIND_BYE => {
                 self.departed.lock().unwrap().push((from, now));
                 let p = peers.remove(i);
@@ -1168,6 +1198,12 @@ impl Shaper {
         drop(g);
         self.cv.notify_one();
     }
+}
+
+/// PING'i yollayanın geçici açık anahtarı
+fn ping_anahtari(plain: &[u8]) -> Option<[u8; 32]> {
+    let n = *plain.get(HDR + 8)? as usize;
+    plain.get(HDR + 9 + n * 8..)?.get(..32)?.try_into().ok()
 }
 
 /// Oda anahtarıyla şifrelenen el sıkışma paketleri
@@ -1391,6 +1427,9 @@ impl Engine {
         };
         let crypto = room_key.map(|k| Mutex::new(Keyring::new(&k, cfg.ghost, cfg.echo_test)));
         let room_mode = matches!(session.security, Security::RoomKey(_)) || crypto.is_some();
+        if let (Some(y), Some(c)) = (&cfg.yonet, &crypto) {
+            y.basla(my_id, c.lock().unwrap().public());
+        }
         let shared = Arc::new(Shared {
             socket,
             my_id,
@@ -1410,6 +1449,8 @@ impl Engine {
             full_warned: AtomicBool::new(false),
             muted: AtomicBool::new(false),
             muted_an: AtomicU64::new(0),
+            oda_sustur: AtomicBool::new(false),
+            yonet: cfg.yonet.clone(),
             ses_an: AtomicU64::new(0),
             goruntu_an: AtomicU64::new(0),
             uyusun: Default::default(),
@@ -1442,6 +1483,7 @@ impl Engine {
             handlers: std::sync::RwLock::new(HashMap::new()),
             relay_budget: Mutex::new(HashMap::new()),
             hizlar: [AtomicU32::new(0), AtomicU32::new(0)],
+            hop_acilis: AtomicU32::new(0),
             shaper: (cfg.shaper_kbps > 0 || cfg.virtual_net.is_some())
                 .then(|| Shaper::start(&socket_clone, cfg.shaper_kbps, cfg.shaper_queue_ms, cfg.virtual_net.clone())),
         });
@@ -1527,10 +1569,59 @@ impl Engine {
         self.shared.my_id
     }
 
+    /// Görüşmeye özel geçici açık anahtarımız
+    pub fn dh_pub(&self) -> Option<[u8; 32]> {
+        Some(self.shared.crypto.as_ref()?.lock().unwrap().public())
+    }
+
+    /// Bağlı olan ya da bağlanılmaya çalışılan herkes
+    pub(crate) fn kimler(&self) -> Vec<u64> {
+        self.shared.peers.lock().unwrap().iter().map(|p| p.id).collect()
+    }
+
+    /// Bu adresteki kişi görüşmede mi? (Ghost: Tor köprüsünün yerel adresleri)
+    pub fn adres_var(&self, a: SocketAddr) -> bool {
+        self.shared.peers.lock().unwrap().iter().any(|p| p.addr == Some(a))
+    }
+
+    /// Odayı kuranın susturdukları (biz de olabiliriz)
+    pub(crate) fn sustur_uygula(&self) {
+        let s = &self.shared;
+        let Some(k) = s.yonet.as_ref().map(|y| y.kapi()) else { return };
+        s.oda_sustur.store(k.sustu(s.my_id), Ordering::Relaxed);
+        s.peers.lock().unwrap().iter_mut().for_each(|p| p.susturuldu = k.sustu(p.id));
+    }
+
+    /// Kurulan odanın durumu değişti: içeride olmayanlar bırakılır, anahtarları unutulur.
+    pub(crate) fn kapi_uygula(&self) {
+        let s = &self.shared;
+        let Some(k) = s.yonet.as_ref().map(|y| y.kapi()) else { return };
+        self.sustur_uygula();
+        let mut disari = Vec::new();
+        s.peers.lock().unwrap().retain_mut(|p| {
+            let kalir = k.icerde(p.id);
+            if !kalir {
+                disari.push((p.id, p.display(), p.joined, p.dh_pub));
+            }
+            kalir
+        });
+        if disari.is_empty() {
+            return;
+        }
+        if let Some(c) = &s.crypto {
+            let mut c = c.lock().unwrap();
+            disari.iter().filter_map(|d| d.3).for_each(|pk| c.unut(&pk));
+            c.yenile();
+        }
+        for (id, name, ..) in disari.into_iter().filter(|d| d.2) {
+            (s.events)(Event::PeerLeft { id, name });
+        }
+    }
+
     /// Buluşma sunucusundan gelen bilgi: `id` kimlikli kişi şu adreslerde olabilir.
     pub fn add_hint(&self, id: u64, name: &str, addrs: &[SocketAddr]) {
         let s = &self.shared;
-        if id == s.my_id {
+        if id == s.my_id || s.yonet.as_ref().is_some_and(|y| !y.girebilir(id, None)) {
             return;
         }
         let now = s.now_ms().max(1);
@@ -1541,7 +1632,7 @@ impl Engine {
                 if peers.len() + 1 >= MAX_PEOPLE {
                     return;
                 }
-                peers.push(Peer::new(id, now, s.jitter_ms));
+                peers.push(s.yeni_kisi(id, now));
                 s.biri_geldi.store(true, Ordering::Relaxed);
                 peers.len() - 1
             }
@@ -1765,6 +1856,7 @@ impl Engine {
                 level: p.level,
                 volume: p.volume,
                 safety: p.safety.clone(),
+                susturuldu: p.susturuldu,
             });
         }
         if st.peer.is_none() {
@@ -1846,7 +1938,7 @@ fn rms(x: &[f32]) -> f32 {
 }
 
 /// Kopan ses cihazı bu aralıkla yeniden açılır.
-const YENIDEN_AC: Duration = Duration::from_millis(700);
+const YENIDEN_AC: Duration = Duration::from_millis(if cfg!(target_os = "android") { 300 } else { 700 });
 /// Telefonda bu kadar süre susturulan mikrofon kapatılır (`SUS_SONRA`dan uzun: o ana dek sessizlik yollanır)
 const MIK_UYKU_MS: u64 = 12_000;
 /// Telefonda bu kadar süre kimse konuşmazsa hoparlör kapatılır. (Karşıdakiler zaten 10 sn sustuktan sonra ses paketi
@@ -1877,9 +1969,13 @@ fn device_loop(
     };
     let cikis = |ad: Option<&str>| {
         koptu[1].sil();
+        if let Ok(mut c) = cikis_uc.lock() {
+            ringbuf::traits::Consumer::clear(&mut c.ses); // önceki akışta çalınamadan kalan parça
+        }
         let (os, r, ad) = audio::start_output(ad, cikis_uc.clone(), koptu[1].clone())?;
         os.play()?;
         s.hizlar[1].store(r, Ordering::Relaxed);
+        s.hop_acilis.fetch_add(1, Ordering::SeqCst);
         Ok::<_, String>((os, r, ad))
     };
     let opened = (|| {
@@ -2134,7 +2230,7 @@ fn capture_loop(
                 }
             }
 
-            if s.muted.load(Ordering::Relaxed) {
+            if s.muted.load(Ordering::Relaxed) || s.oda_sustur.load(Ordering::Relaxed) {
                 frame.fill(0.0);
                 // Efektin iç durumu (yankı kuyrukları vb.) sessizlikle ilerlesin ama hiçbir şey sızmasın.
                 if let Some(a) = ai.as_mut() {
@@ -2225,15 +2321,15 @@ fn receiver_loop(s: Arc<Shared>) {
         if n < 2 || s.stun_yaniti(&buf[..n], src) {
             continue;
         }
-        let plain: Vec<u8> = match (buf[0], &s.crypto) {
+        let (plain, sahip): (Vec<u8>, _) = match (buf[0], &s.crypto) {
             // Görüşmeye özel anahtar henüz gelmediyse (ilk saniye) sessizce atılır.
             (TAG_SK, Some(c)) => match c.lock().unwrap().open(&buf[1..n]) {
-                Some(p) => p,
+                Some((p, sahip)) => (p, Some(sahip)),
                 None => continue,
             },
             (TAG_ENC, Some(c)) => match c.lock().unwrap().open_room(&buf[1..n]) {
                 // Oda anahtarıyla yalnızca el sıkışma kabul edilir: içerik hep görüşmeye özel anahtarla gelmeli.
-                Some(p) if !p.is_empty() && handshake_kind(p[0]) => p,
+                Some(p) if !p.is_empty() && handshake_kind(p[0]) => (p, None),
                 Some(_) => continue,
                 None => {
                     if !warned && !s.room_mode {
@@ -2245,7 +2341,7 @@ fn receiver_loop(s: Arc<Shared>) {
                     continue;
                 }
             },
-            (TAG_PLAIN, None) => buf[1..n].to_vec(),
+            (TAG_PLAIN, None) => (buf[1..n].to_vec(), None),
             (TAG_ENC | TAG_SK, None) | (TAG_PLAIN, Some(_)) => {
                 if !warned {
                     (s.events)(Event::Warning(format!(
@@ -2257,7 +2353,7 @@ fn receiver_loop(s: Arc<Shared>) {
             }
             _ => continue, // STUN yanıtları vb.
         };
-        s.handle(&plain, src, None);
+        s.handle(&plain, src, None, sahip);
     }
 }
 
@@ -2266,24 +2362,38 @@ const BLOK: usize = 240;
 /// Ses kartı tamponunda tutulan ses (ms). Windows uykudan geç uyandırır ya da kart büyük parça isterse kendiliğinden büyür.
 const KART_MS: usize = 30;
 const KART_EN_COK_MS: usize = 80;
+/// Telefonda hoparlör yeni açılınca: görüşme başlarken işlemci en meşgul anındadır.
+const KART_ACILIS_MS: usize = if cfg!(any(target_os = "android", test)) { 60 } else { KART_MS };
+/// Telefonda uygulama sesleri, hoparlör açıldıktan sonra bu kadar bekler (ilk açılış, sonrakiler). Akış yeni açılırken
+/// çalınan ses takılıyor, patlıyordu: tampon daha dolmamış, hoparlörün yükselteci daha uyanmamış oluyor.
+const SES_ONCESI_MS: [usize; 2] = if cfg!(target_os = "android") { [300, 150] } else { [0, 0] };
 
 /// Ses kartı tamponunun hedefi: her boşalmada 10 ms büyür, uzun süre boşalmazsa küçülür.
 struct KartTampon {
     ms: usize,
     bosalma: u64,
     an: Instant,
+    /// Hoparlör yeni açıldı: geniş başlayan tampon, boşalmadıkça çabuk küçülür.
+    yeni: bool,
 }
 
 impl KartTampon {
+    fn acildi(&mut self) {
+        self.ms = self.ms.max(KART_ACILIS_MS);
+        self.an = Instant::now();
+        self.yeni = true;
+    }
+
     fn guncelle(&mut self, bosalma: u64) {
         if bosalma > self.bosalma {
             // İlk saniyede tampon zaten boştur; peş peşe boşalmalar tek sayılır.
             if self.an.elapsed() > Duration::from_secs(1) {
                 self.ms = (self.ms + 10).min(KART_EN_COK_MS);
                 self.an = Instant::now();
+                self.yeni = false;
             }
             self.bosalma = bosalma;
-        } else if self.ms > KART_MS && self.an.elapsed() > Duration::from_secs(300) {
+        } else if self.ms > KART_MS && self.an.elapsed() > Duration::from_secs(if self.yeni { 2 } else { 300 }) {
             self.ms -= 10;
             self.an = Instant::now();
         }
@@ -2326,7 +2436,10 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, zil: Arc<audio
     let mut duzey: HashMap<u64, f32> = HashMap::new();
     let mut toplam = [0f32; 2];
     let mut sayac = 0;
-    let mut kart = KartTampon { ms: KART_MS, bosalma: audio::UNDERRUNS.load(Ordering::Relaxed), an: Instant::now() };
+    let mut kart = KartTampon { ms: KART_MS, bosalma: audio::UNDERRUNS.load(Ordering::Relaxed), an: Instant::now(), yeni: false };
+    let mut acilis = 0;
+    // Uygulama seslerinin beklediği blok sayısı
+    let mut bekle = 0;
 
     while s.running.load(Ordering::Relaxed) {
         if s.uyuyor[HOP].load(Ordering::SeqCst) {
@@ -2335,6 +2448,13 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, zil: Arc<audio
             continue;
         }
         kart.guncelle(audio::UNDERRUNS.load(Ordering::Relaxed));
+        let a = s.hop_acilis.load(Ordering::SeqCst);
+        if a != acilis {
+            bekle = SES_ONCESI_MS[(acilis > 0) as usize] / (BLOK * 1000 / SAMPLE_RATE as usize);
+            acilis = a;
+            kart.acildi();
+            crate::cue::kesildi();
+        }
         let h = s.hizlar[1].load(Ordering::Relaxed);
         if h > 0 && h != out_rate {
             out_rate = h;
@@ -2347,7 +2467,7 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, zil: Arc<audio
             {
                 let mut peers = s.peers.lock().unwrap();
                 for p in peers.iter_mut() {
-                    akislar.push((p.id, false, p.volume));
+                    akislar.push((p.id, false, if p.susturuldu { 0.0 } else { p.volume }));
                     if p.stream_jitter.is_some() && (now as u64).saturating_sub(p.stream_last) > 3000 {
                         p.stream_jitter = None; // yayın bitti ya da izlemeyi bıraktık
                     }
@@ -2419,8 +2539,12 @@ fn playout_loop(s: Arc<Shared>, mut prod: ringbuf::HeapProd<f32>, zil: Arc<audio
                 }
             }
             // Uygulama sesleri: hoparlör kısıksa onlar da kısık, ama %100'ün üstüne çıkmaz.
-            let [sol, sag] = &mut mix;
-            crate::cue::mix_into(sol, sag, target_vol.min(1.0));
+            if bekle > 0 {
+                bekle -= 1;
+            } else {
+                let [sol, sag] = &mut mix;
+                crate::cue::mix_into(sol, sag, target_vol.min(1.0));
+            }
             for x in mix.iter_mut().flatten() {
                 *x = agc::soft_limit(*x);
             }
@@ -2642,6 +2766,31 @@ mod tests {
             a.stop();
             b.stop();
         }
+    }
+
+    /// Telefonda yeni açılan hoparlörün tamponu geniş başlar, boşalmadıkça çabuk küçülür; boşaldıysa öyle kalır.
+    #[test]
+    fn hoparlor_acilis_tamponu() {
+        let once = |k: &mut KartTampon, sn: u64| k.an = Instant::now().checked_sub(Duration::from_secs(sn)).unwrap();
+        let mut k = KartTampon { ms: KART_MS, bosalma: 5, an: Instant::now(), yeni: false };
+        k.acildi();
+        k.guncelle(9); // açılırken boşalması olağandır
+        assert_eq!(k.ms, KART_ACILIS_MS);
+        for ms in [50, 40, 30, 30] {
+            once(&mut k, 3);
+            k.guncelle(9);
+            assert_eq!(k.ms, ms);
+        }
+        k.acildi();
+        once(&mut k, 3);
+        k.guncelle(10);
+        assert_eq!(k.ms, KART_ACILIS_MS + 10);
+        once(&mut k, 30);
+        k.guncelle(10);
+        assert_eq!(k.ms, KART_ACILIS_MS + 10, "boşalan tampon çabuk küçülmez");
+        once(&mut k, 301);
+        k.guncelle(10);
+        assert_eq!(k.ms, KART_ACILIS_MS);
     }
 
     /// Telefonda kullanılmayan ses cihazı uyur; ikisi birden asla (Android arama modunu kaldırırdı).

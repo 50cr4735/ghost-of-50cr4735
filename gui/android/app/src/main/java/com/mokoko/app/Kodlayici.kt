@@ -20,8 +20,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
 
 /**
- * Ekranın görüntü kodlayıcısı (telefonun donanımı). Kareler `yuzey`e çizilir; kodlanmışı `cikti`ya kendi iş parçacığında
- * gelir. Ekran.kt'nin iş parçacığından kullanılır.
+ * Ekranın ve kameranın görüntü kodlayıcısı (telefonun donanımı). Kareler `yuzey`e çizilir; kodlanmışı `cikti`ya kendi iş
+ * parçacığında gelir. `cizer`in iş parçacığından kullanılır.
  */
 class Kodlayici(
     private val cizer: Cizer, tur: String, val en: Int, val boy: Int, val fps: Int, kbps: Int, sabitHiz: Boolean,
@@ -116,9 +116,9 @@ class Kodlayici(
     /** Kodlayıcı yetişiyor mu (yetişmiyorsa çizmek ekran iş parçacığını bekletirdi) */
     fun alir() = icerde.get() < 4
 
-    fun ciz(ken: Int, kboy: Int, zamanNs: Long) {
+    fun ciz(ken: Int, kboy: Int, zamanNs: Long, kose: ByteBuffer = Cizer.DUZ) {
         icerde.incrementAndGet()
-        cizer.ciz(yuzey, en, boy, ken, kboy, zamanNs)
+        cizer.ciz(yuzey, en, boy, ken, kboy, zamanNs, kose)
     }
 
     /** Kodlayıcı son kareyi tutuyor olabilir (bazıları yenisi gelene dek çıkarmaz): sayaç takılı kalmasın. */

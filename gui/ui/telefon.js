@@ -15,7 +15,7 @@ const telefon = ANDROID && (() => {
   const dugme = el("hoparlor");
   const cubuk = document.createElement("div");
   cubuk.className = "tel-cubuk";
-  cubuk.append(el("mute"), dugme, el("bitir"));
+  cubuk.append(el("mute"), el("kamera"), dugme, el("bitir"));
   el("gorusme").append(cubuk);
   // Dar ekranda durum etiketine yer kalsın: müzik düğmesi üst çubukta sola, "Geri"nin yanına geçer
   const geriDugme = el("profil"), sol = document.createElement("div");
@@ -95,7 +95,9 @@ const telefon = ANDROID && (() => {
     }
     if (calan === g.cagri) return;
     calan = g.cagri;
-    put(el("gelen-alt"), g.ekip === "hat" ? "Seni arıyor" : "Seni çaldırıyor");
+    put(el("gelen-alt"), g.goruntulu ? "Seni görüntülü arıyor" : g.ekip === "hat" ? "Seni arıyor" : "Seni çaldırıyor");
+    el("gelen-kamera").hidden = !g.goruntulu;
+    put(el("gelen-ac-ad"), g.goruntulu ? "Kamerasız" : "Yanıtla");
     putRaw(el("gelen-ad"), g.ad);
     putRaw(el("gelen-ekip"), g.ekip_ad);
     const av = el("gelen-av");
@@ -111,11 +113,11 @@ const telefon = ANDROID && (() => {
     }
     if (!cagri.open) cagri.showModal();
   }
-  for (const ac of [true, false]) {
-    el(ac ? "gelen-ac" : "gelen-red").addEventListener("click", () => {
+  for (const [id, ac, kamera] of [["gelen-kamera", true, true], ["gelen-ac", true, false], ["gelen-red", false, false]]) {
+    el(id).addEventListener("click", () => {
       const c = calan;
       gelen(null);
-      if (c) cagir("cagri_yanit", { cagri: c, ac }).catch((e) => toast(String(e), "warn"));
+      if (c) cagir("cagri_yanit", { cagri: c, ac, kamera }).catch((e) => toast(String(e), "warn"));
     });
   }
 
@@ -204,15 +206,29 @@ const telefon = ANDROID && (() => {
     document.documentElement.classList.remove("cagriyla");
   }
 
+  /** Önceki sayfanın girdiği (ya da tam girerken bıraktığı) görüşmeyi devralır: ekran kapanıp yeniden açılmış olabilir. */
+  async function don() {
+    const g = await cagir("android_gorusme").catch(() => null);
+    if (!g || inCall || baglaniyor) return false;
+    perdeKaldir();
+    if (g.ghost) setPrivacy(true);
+    ekranlariKapat();
+    room = g.room;
+    enterCall(g.b);
+    return true;
+  }
+
   const dinle = (ad, f) => window.__TAURI__.event.listen(ad, (e) => f(e.payload));
   /** Uygulama açılırken (app.js'in sonunda). Süren bir görüşme varsa (ekran kapanmış, hizmet yaşatmış) ona döner. */
   async function basla() {
     dinle("ses-yolu", yolYaz);
     dinle("sessiz", (s) => syncMute(s));
     dinle("gorusme-bitti", () => { if (inCall) leaveCall(); });
+    dinle("gorusme-var", don);
     dinle("mikrofon-izni", async () => {
       if (await onayla("Mikrofon izni kapalı", "GOS'un sesini iletebilmesi için mikrofon izni gerekiyor. Android artık sormuyor: açılacak sayfada İzinler bölümünden mikrofona izin ver, sonra yeniden dene.", "Ayarları aç", "soru")) ayarAc("uygulama");
     });
+    dinle("sohbet-ac", () => { if (inCall) setCallTab(true); }); // görüntülü görüşmeden dönüldü
     dinle("ag-degisti", () => { if (!inCall && !baglaniyor && !testing) prepare(); });
     dinle("anlik", anlikDurum);
     dinle("pencere-gorunur", (g) => { if (g) { durum(); anlikDurum(); } }); // izin ekranından dönülmüş olabilir
@@ -223,20 +239,14 @@ const telefon = ANDROID && (() => {
     }
     durum();
     anlikDurum();
-    const g = await cagir("android_gorusme").catch(() => null);
-    if (window.GOS_CAGRI && !g) {
+    if (await don()) return;
+    if (window.GOS_CAGRI) {
       // Görüşmeye ekipYenile() girer; çağrı bu arada bittiyse beklenmez
       for (let i = 0; !ek.giris && i < 15; i++) await new Promise((r) => setTimeout(r, 100));
       await ek.giris;
     }
     const girilmedi = window.GOS_CAGRI;
     perdeKaldir();
-    if (g) {
-      if (g.ghost) setPrivacy(true);
-      ekranlariKapat();
-      room = g.room;
-      return enterCall(g.b);
-    }
     if (inCall || baglaniyor) return; // açılır açılmaz bir çağrı yanıtlandı
     if (ek.giris) return muzikGuncelle(); // girilemedi: ekip ekranında kalınır, nedeni yazıyor
     if (girilmedi) showIntro();
@@ -246,11 +256,7 @@ const telefon = ANDROID && (() => {
   return {
     basla,
     perdeKaldir,
-    /** Görüşmeye girildi: sayfa yeniden açılırsa dönebilsin (yalnızca bellekte tutulur). */
-    gorusme(b) {
-      cagir("android_gorusme_yaz", { veri: { b, room, ghost } }).catch(() => {});
-      anlikDurum();
-    },
+    anlikDurum,
     gelen,
     /** Giriş ekranı geçildi: gelen çağrılar için gerekenler sırayla istenir (bildirim izni, pil, uygulama başlatma). */
     async girildi() {

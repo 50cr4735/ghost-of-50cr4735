@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Görüntülü görüşme · Ghost of 50cr4735</title>
+  <link rel="stylesheet" href="kamera.css">
+</head>
+<body>
+  <svg class="simgeler" width="0" height="0" aria-hidden="true">
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
+    <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M9 9.5V6a3 3 0 0 1 6 0v5.5M5.5 11.5a6.5 6.5 0 0 0 10.4 5.2M18.5 11.5c0 .8-.1 1.5-.4 2.2M12 18v3M4 4l16 16"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="m15.5 11 6-3.5v9l-6-3.5"/></symbol>
+    <symbol id="i-video-off" viewBox="0 0 24 24"><path d="M10 6h3a2.5 2.5 0 0 1 2.5 2.5V11l6-3.5v9l-3-1.7M15.5 15.5A2.5 2.5 0 0 1 13 18H5a2.5 2.5 0 0 1-2.5-2.5v-7A2.5 2.5 0 0 1 5 6M4 3.5l16 17"/></symbol>
+    <symbol id="i-cevir" viewBox="0 0 24 24"><path d="M4 9a8.5 8.5 0 0 1 15-2.5M20 3v4h-4M20 15a8.5 8.5 0 0 1-15 2.5M4 21v-4h4"/><circle cx="12" cy="12" r="2.5"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+    <symbol id="i-unfull" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M21 15.5v3a2 2 0 0 1-2.2 2 19 19 0 0 1-8.3-3 18.6 18.6 0 0 1-5.7-5.7 19 19 0 0 1-3-8.3A2 2 0 0 1 3.8 1.5h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L7.8 9.2a15 15 0 0 0 5.7 5.7l1.2-1.2a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.5 2z"/></symbol>
+    <symbol id="i-sohbet" viewBox="0 0 24 24"><path d="M20 12a7.5 7.5 0 0 1-7.5 7.5c-1.3 0-2.5-.3-3.6-.9L4 20l1.4-4.4A7.5 7.5 0 1 1 20 12z"/></symbol>
+  </svg>
+
+  <main id="sahne" class="sahne"></main>
+
+  <div id="durum" class="durum" role="status"><p id="durum-yazi">Bağlanılıyor…</p></div>
+  <div id="sure" class="sure mono" hidden>00:00</div>
+
+  <footer id="denetim" class="denetim">
+    <button id="mik" class="d" type="button" aria-pressed="false" title="Mikrofonu sustur (M)"><svg><use href="#i-mic"/></svg></button>
+    <button id="kam" class="d" type="button" aria-pressed="false" title="Kamerayı aç (V)"><svg><use href="#i-video-off"/></svg></button>
+    <button id="cevir" class="d" type="button" title="Kamerayı değiştir" hidden><svg><use href="#i-cevir"/></svg></button>
+    <button id="yazis" class="d yalniz-tel" type="button" title="Sohbete dön"><svg><use href="#i-sohbet"/></svg></button>
+    <button id="tam" class="d yalniz-pc" type="button" title="Tam ekran (F ya da çift tıkla)"><svg><use href="#i-full"/></svg></button>
+    <button id="bitir" class="d bitir" type="button" title="Görüşmeyi bitir"><svg><use href="#i-phone"/></svg></button>
+  </footer>
+
+  <div id="bildirim" class="bildirim" role="status" hidden></div>
+
+  <dialog id="soru" class="soru" aria-labelledby="soru-baslik">
+    <h2 id="soru-baslik"></h2>
+    <p id="soru-metin"></p>
+    <form method="dialog">
+      <button value="hayir" type="submit" class="sade">Vazgeç</button>
+      <button id="soru-evet" value="evet" type="submit" class="ana"></button>
+    </form>
+  </dialog>
+
+  <script src="i18n.js"></script>
+  <script src="kamera.js"></script>
+</body>
+</html>

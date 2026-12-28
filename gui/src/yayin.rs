@@ -34,7 +34,7 @@ impl Yayin {
         }
         self.pipe.stop();
         match hub {
-            Some(h) => h.set_out(None),
+            Some(h) => h.birak(&self.out),
             None => self.out.stop(),
         }
     }
@@ -118,7 +118,7 @@ pub(crate) enum Alici {
 }
 
 impl Alici {
-    fn birak(&self) {
+    pub(crate) fn birak(&self) {
         match self {
             Alici::Ag(r) => r.stop(),
             Alici::Ben(o) => o.onizle(None),
@@ -131,7 +131,7 @@ impl Alici {
         }
     }
     /// İzleme penceresi gizlendi (simge durumunda, başka pencerelerin arkasında) ya da yeniden göründü
-    fn gizli(&self, gizli: bool) {
+    pub(crate) fn gizli(&self, gizli: bool) {
         match self {
             Alici::Ag(r) => r.set_gizli(gizli),
             Alici::Ben(o) => o.onizleme_gizle(gizli),
@@ -283,6 +283,12 @@ pub struct YayinBilgi {
     ses_hatasi: Option<String>,
 }
 
+/// Yeni bir yayının kimliği: izleyiciler yeniden başlayan yayını bundan anlar.
+pub(crate) fn yeni_kimlik() -> u32 {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    (t.subsec_nanos() ^ (t.as_secs() as u32).rotate_left(16) ^ std::process::id()).max(1)
+}
+
 /// `pencere` verilirse ("pencere:işlem") yalnızca o pencere ve o programın sesi, yoksa tüm ekran paylaşılır.
 /// `bicim`: "h264", "hevc" ya da "av1" (verilmezse H.264).
 #[tauri::command]
@@ -313,10 +319,7 @@ pub async fn yayin_baslat(app: AppHandle, ekran: usize, pencere: Option<String>,
             }
         };
         let q = QUALITIES.iter().find(|q| q.0 == kalite).ok_or("Bilinmeyen kalite")?;
-        let id = {
-            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-            (t.subsec_nanos() ^ (t.as_secs() as u32).rotate_left(16) ^ std::process::id()).max(1)
-        };
+        let id = yeni_kimlik();
         // Ghost odası (Tor): yol saniyede ~0,5–1,5 megabit taşır; görüntü 720p / 30 FPS / 1,5 Mbps ile sınırlı.
         let (yuk, fps, kbps) = if tor { (q.2.min(720), q.3.min(30), q.4.min(1500)) } else { (q.2, q.3, q.4) };
         let out = Arc::new(StreamOut::start(
@@ -493,6 +496,13 @@ pub fn imza(benim: &Option<Yayinim>, digerleri: &[BaskaYayin], h: &mut impl std:
     }
 }
 
+/// Ekran kartı kullanan pencerelerin (izleme, görüntülü görüşme) tarayıcı seçenekleri. Aynı veri klasöründeki
+/// pencerelerin seçenekleri de aynı olmalıdır.
+#[cfg(windows)]
+pub(crate) const TARAYICI: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication \
+     --disable-background-networking --disable-component-update --disable-sync --disable-extensions --no-pings";
+
 fn etiket(kimlik: u64) -> String {
     format!("yayin-{kimlik:016x}")
 }
@@ -516,6 +526,11 @@ pub async fn yayin_ac(app: AppHandle, id: Option<String>) -> Result<(), String> 
         }
     };
     let label = etiket(from);
+    #[cfg(target_os = "android")]
+    {
+        let (app, label) = (app.clone(), label.clone());
+        blocking(move || Ok(crate::android::eskisi_gitsin(&app, &label))).await?;
+    }
     if let Some(w) = app.get_webview_window(&label) {
         #[cfg(desktop)]
         let _ = w.unminimize();
@@ -559,10 +574,7 @@ pub async fn yayin_ac(app: AppHandle, id: Option<String>) -> Result<(), String> 
         .data_directory(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("izleyici"))
         // Tüm ekran paylaşılırken kendi yayınını gösteren pencere yayına girmez: yoksa iç içe sonsuz görüntü oluşurdu.
         .content_protected(kendi == Some(false))
-        .additional_browser_args(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication \
-             --disable-background-networking --disable-component-update --disable-sync --disable-extensions --no-pings",
-        );
+        .additional_browser_args(TARAYICI);
     pencere.build().map_err(|e| e.to_string())?;
     Ok(())
 }

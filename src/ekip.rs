@@ -418,6 +418,8 @@ pub struct GelenBilgi {
     pub uye: String,
     pub ad: String,
     pub gorsel: Option<String>,
+    /// Görüntülü arama (yalnızca doğrudan aramada)
+    pub goruntulu: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1020,6 +1022,7 @@ impl Durum {
             uye: g.uye.clone(),
             ad: e.ad_of(&g.uye),
             gorsel: e.canli.get(&g.uye).and_then(|c| c.gorsel.as_ref()).map(|g| g.0.clone()),
+            goruntulu: false,
         })
     }
 

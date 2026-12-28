@@ -11,7 +11,7 @@ use std::mem::ManuallyDrop;
 use windows::core::{Interface, GUID, PWSTR};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Variant::VARIANT;
 
 pub struct HwEncoder {
@@ -48,7 +48,7 @@ fn deney(ad: &str, varsayilan: u32) -> u32 {
     std::env::var(ad).ok().and_then(|x| x.parse().ok()).unwrap_or(varsayilan)
 }
 
-fn pack(hi: u32, lo: u32) -> u64 {
+pub(super) fn pack(hi: u32, lo: u32) -> u64 {
     ((hi as u64) << 32) | lo as u64
 }
 
@@ -289,24 +289,7 @@ impl HwEncoder {
                 let _ = c.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &VARIANT::from(deney("MOKOKO_KALITE", kalite)));
             }
 
-            let out = MFCreateMediaType().map_err(|e| err("Ortam türü", e))?;
-            out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| err("Ortam türü", e))?;
-            out.SetGUID(&MF_MT_SUBTYPE, &altbicim(bicim)).map_err(|e| err("Ortam türü", e))?;
-            out.SetUINT32(&MF_MT_AVG_BITRATE, kbps * 1000).map_err(|e| err("Ortam türü", e))?;
-            out.SetUINT64(&MF_MT_FRAME_SIZE, pack(width, height)).map_err(|e| err("Ortam türü", e))?;
-            out.SetUINT64(&MF_MT_FRAME_RATE, pack(fps, 1)).map_err(|e| err("Ortam türü", e))?;
-            out.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1)).map_err(|e| err("Ortam türü", e))?;
-            out.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(|e| err("Ortam türü", e))?;
-            let profil = match bicim {
-                Bicim::H264 => eAVEncH264VProfile_High.0 as u32,
-                Bicim::Hevc => eAVEncH265VProfile_Main_420_8.0 as u32,
-                Bicim::Av1 => eAVEncAV1VProfile_Main_420_8.0 as u32,
-            };
-            out.SetUINT32(&MF_MT_MPEG2_PROFILE, profil).map_err(|e| err("Ortam türü", e))?;
-            let _ = out.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32);
-            let _ = out.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32);
-            let _ = out.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32);
-            let _ = out.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32);
+            let out = cikis_turu(bicim, width, height, fps, kbps).map_err(|e| err("Ortam türü", e))?;
             mft.SetOutputType(0, &out, 0)
                 .map_err(|e| err(&format!("Kodlayıcı {width}×{height} {fps} FPS'yi desteklemiyor"), e))?;
 
@@ -389,46 +372,8 @@ impl HwEncoder {
     }
 
     fn take_output(&mut self) -> Result<Option<EncodedFrame>, String> {
-        unsafe {
-            let sample = if self.provides_samples {
-                None
-            } else {
-                let s = MFCreateSample().map_err(|e| err("Örnek", e))?;
-                let b = MFCreateMemoryBuffer(self.out_size).map_err(|e| err("Tampon", e))?;
-                s.AddBuffer(&b).map_err(|e| err("Tampon", e))?;
-                Some(s)
-            };
-            let mut buf = [MFT_OUTPUT_DATA_BUFFER { dwStreamID: 0, pSample: ManuallyDrop::new(sample), dwStatus: 0, pEvents: ManuallyDrop::new(None) }];
-            let mut status = 0u32;
-            let r = self.mft.ProcessOutput(0, &mut buf, &mut status);
-            let [mut b] = buf;
-            let sample = ManuallyDrop::take(&mut b.pSample);
-            ManuallyDrop::drop(&mut b.pEvents);
-            match r {
-                Ok(()) => {}
-                Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
-                    // Çıkış türü yeniden anlaşılmalı (bazı sürücüler başta yapar).
-                    if let Ok(t) = self.mft.GetOutputAvailableType(0, 0) {
-                        let _ = self.mft.SetOutputType(0, &t, 0);
-                    }
-                    self.seq_header = out_seq_header(&self.mft, self.bicim);
-                    return Ok(None);
-                }
-                Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(None),
-                Err(e) => return Err(err("Kodlama", e)),
-            }
-            let Some(sample) = sample else { return Ok(None) };
-            let key = sample.GetUINT32(&MFSampleExtension_CleanPoint).unwrap_or(0) != 0;
-            let time = sample.GetSampleTime().unwrap_or(0);
-            let buffer = sample.ConvertToContiguousBuffer().map_err(|e| err("Çıktı", e))?;
-            let mut p = std::ptr::null_mut();
-            let mut len = 0u32;
-            buffer.Lock(&mut p, None, Some(&mut len)).map_err(|e| err("Çıktı", e))?;
-            let bytes = std::slice::from_raw_parts(p, len as usize);
-            let data = if key { baslik_ekle(bytes, self.bicim, &self.seq_header) } else { bytes.to_vec() };
-            let _ = buffer.Unlock();
-            Ok(Some(EncodedFrame { data, key, ts_ms: (time / 10_000).max(0) as u32 }))
-        }
+        let kendi = (!self.provides_samples).then_some(self.out_size);
+        cikti_al(&self.mft, kendi, self.bicim, &mut self.seq_header)
     }
 
     /// NV12 dokusunu kodlamaya verir. `wants_input()` doğruyken çağrılmalı.
@@ -487,6 +432,161 @@ impl HwEncoder {
 
     pub fn bitrate(&self) -> u32 {
         self.kbps
+    }
+}
+
+/// Kodlanmış akışın türü
+fn cikis_turu(bicim: Bicim, width: u32, height: u32, fps: u32, kbps: u32) -> windows::core::Result<IMFMediaType> {
+    unsafe {
+        let out = MFCreateMediaType()?;
+        out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        out.SetGUID(&MF_MT_SUBTYPE, &altbicim(bicim))?;
+        out.SetUINT32(&MF_MT_AVG_BITRATE, kbps * 1000)?;
+        out.SetUINT64(&MF_MT_FRAME_SIZE, pack(width, height))?;
+        out.SetUINT64(&MF_MT_FRAME_RATE, pack(fps, 1))?;
+        out.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
+        out.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+        let profil = match bicim {
+            Bicim::H264 => eAVEncH264VProfile_High.0 as u32,
+            Bicim::Hevc => eAVEncH265VProfile_Main_420_8.0 as u32,
+            Bicim::Av1 => eAVEncAV1VProfile_Main_420_8.0 as u32,
+        };
+        out.SetUINT32(&MF_MT_MPEG2_PROFILE, profil)?;
+        let _ = out.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32);
+        let _ = out.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32);
+        let _ = out.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32);
+        let _ = out.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32);
+        Ok(out)
+    }
+}
+
+/// Kodlayıcının hazır karesi (yoksa `None`). `kendi`: çıktının belleğini biz veriyoruz (boyu).
+fn cikti_al(mft: &IMFTransform, kendi: Option<u32>, bicim: Bicim, baslik: &mut Vec<u8>) -> Result<Option<EncodedFrame>, String> {
+    unsafe {
+        let sample = match kendi {
+            None => None,
+            Some(n) => {
+                let s = MFCreateSample().map_err(|e| err("Örnek", e))?;
+                let b = MFCreateMemoryBuffer(n).map_err(|e| err("Tampon", e))?;
+                s.AddBuffer(&b).map_err(|e| err("Tampon", e))?;
+                Some(s)
+            }
+        };
+        let mut buf = [MFT_OUTPUT_DATA_BUFFER { dwStreamID: 0, pSample: ManuallyDrop::new(sample), dwStatus: 0, pEvents: ManuallyDrop::new(None) }];
+        let mut status = 0u32;
+        let r = mft.ProcessOutput(0, &mut buf, &mut status);
+        let [mut b] = buf;
+        let sample = ManuallyDrop::take(&mut b.pSample);
+        ManuallyDrop::drop(&mut b.pEvents);
+        match r {
+            Ok(()) => {}
+            Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                // Çıkış türü yeniden anlaşılmalı (bazı sürücüler başta yapar).
+                if let Ok(t) = mft.GetOutputAvailableType(0, 0) {
+                    let _ = mft.SetOutputType(0, &t, 0);
+                }
+                *baslik = out_seq_header(mft, bicim);
+                return Ok(None);
+            }
+            Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(None),
+            Err(e) => return Err(err("Kodlama", e)),
+        }
+        let Some(sample) = sample else { return Ok(None) };
+        let key = sample.GetUINT32(&MFSampleExtension_CleanPoint).unwrap_or(0) != 0;
+        let time = sample.GetSampleTime().unwrap_or(0);
+        let buffer = sample.ConvertToContiguousBuffer().map_err(|e| err("Çıktı", e))?;
+        let mut p = std::ptr::null_mut();
+        let mut len = 0u32;
+        buffer.Lock(&mut p, None, Some(&mut len)).map_err(|e| err("Çıktı", e))?;
+        let bytes = std::slice::from_raw_parts(p, len as usize);
+        let data = if key { baslik_ekle(bytes, bicim, baslik) } else { bytes.to_vec() };
+        let _ = buffer.Unlock();
+        Ok(Some(EncodedFrame { data, key, ts_ms: (time / 10_000).max(0) as u32 }))
+    }
+}
+
+/// Windows'un işlemciyle çalışan H.264 kodlayıcısı: ekran kartı kodlayamayan bilgisayarlarda kamera için.
+pub struct Yazilim {
+    mft: IMFTransform,
+    codec: Option<ICodecAPI>,
+    baslik: Vec<u8>,
+    en_buyuk: u32,
+    kare_suresi: i64,
+    hazir: Vec<EncodedFrame>,
+    pub kbps: u32,
+}
+
+unsafe impl Send for Yazilim {}
+
+impl Yazilim {
+    pub fn yeni(w: u32, h: u32, fps: u32, kbps: u32) -> Result<Yazilim, String> {
+        let kur = || -> windows::core::Result<Yazilim> {
+            unsafe {
+                let mft: IMFTransform = CoCreateInstance(&CLSID_MSH264EncoderMFT, None, CLSCTX_INPROC_SERVER)?;
+                let codec: Option<ICodecAPI> = mft.cast().ok();
+                if let Some(c) = &codec {
+                    let _ = c.SetValue(&CODECAPI_AVEncCommonRateControlMode, &VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32));
+                    let _ = c.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(kbps * 1000));
+                    let _ = c.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
+                    let _ = c.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(fps * 300));
+                    let _ = c.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &VARIANT::from(0u32));
+                }
+                mft.SetOutputType(0, &cikis_turu(Bicim::H264, w, h, fps, kbps)?, 0)?;
+                let g = MFCreateMediaType()?;
+                g.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+                g.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
+                g.SetUINT64(&MF_MT_FRAME_SIZE, pack(w, h))?;
+                g.SetUINT64(&MF_MT_FRAME_RATE, pack(fps, 1))?;
+                g.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
+                g.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+                mft.SetInputType(0, &g, 0)?;
+                let en_buyuk = mft.GetOutputStreamInfo(0)?.cbSize.max(w * h * 3 / 2);
+                let baslik = out_seq_header(&mft, Bicim::H264);
+                mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
+                mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+                Ok(Yazilim { mft, codec, baslik, en_buyuk, kare_suresi: 10_000_000 / fps.max(1) as i64, hazir: Vec::new(), kbps })
+            }
+        };
+        kur().map_err(|e| err("H.264 kodlayıcı açılamadı", e))
+    }
+
+    /// NV12 kareyi kodlar.
+    pub fn ver(&mut self, nv12: &[u8], ts_ms: u64, anahtar: bool) -> Result<(), String> {
+        let ornek = || -> windows::core::Result<IMFSample> {
+            unsafe {
+                let b = MFCreateMemoryBuffer(nv12.len() as u32)?;
+                let mut p = std::ptr::null_mut();
+                b.Lock(&mut p, None, None)?;
+                std::ptr::copy_nonoverlapping(nv12.as_ptr(), p, nv12.len());
+                b.Unlock()?;
+                b.SetCurrentLength(nv12.len() as u32)?;
+                let s = MFCreateSample()?;
+                s.AddBuffer(&b)?;
+                s.SetSampleTime(ts_ms as i64 * 10_000)?;
+                s.SetSampleDuration(self.kare_suresi)?;
+                Ok(s)
+            }
+        };
+        let ornek = ornek().map_err(|e| err("Örnek", e))?;
+        if let Some(c) = self.codec.as_ref().filter(|_| anahtar) {
+            let _ = unsafe { c.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32)) };
+        }
+        unsafe { self.mft.ProcessInput(0, &ornek, 0) }.map_err(|e| err("Kodlayıcıya kare verilemedi", e))?;
+        while let Some(f) = cikti_al(&self.mft, Some(self.en_buyuk), Bicim::H264, &mut self.baslik)? {
+            self.hazir.push(f);
+        }
+        Ok(())
+    }
+
+    pub fn al(&mut self) -> Result<Vec<EncodedFrame>, String> {
+        Ok(std::mem::take(&mut self.hazir))
+    }
+
+    pub fn hiz(&mut self, kbps: u32) {
+        if let Some(c) = &self.codec {
+            let _ = unsafe { c.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(kbps * 1000)) };
+        }
+        self.kbps = kbps;
     }
 }
 

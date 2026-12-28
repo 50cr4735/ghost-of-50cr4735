@@ -7,10 +7,12 @@
 //!   Gecikme artmaya başlayınca pencere küçülür: dosya inerken sesli görüşme takılmaz.
 //!   Bitince SHA-256 doğrulanır ve dosya `İndirilenler\Ghost of 50cr4735` klasörüne konur.
 //! - Görseller (25 MB'a kadar) kendiliğinden iner ve sohbette görünür; diğer dosyalar "İndir" ile.
+//! - İstenirse dosyanın içindeki gizli bilgiler (konum, cihaz, tarih, yazar…) gönderilmeden silinir (`temiz`).
 //!
 //! Her şey ses motorunun şifreli kanalından (`engine::Net`) geçer; sunucu yok.
 
 use crate::engine::{Net, NetPeer};
+use crate::temiz::{self, Dosya, Silinen};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -104,6 +106,30 @@ pub struct Aktarim {
     /// bayt/sn
     pub hiz: f64,
     pub hata: Option<String>,
+    /// Bizim dosyamızsa ve bilgileri silindiyse nelerin silindiği
+    pub silinen: Option<Silinen>,
+}
+
+/// Dosya neden gönderilemedi
+pub enum Engel {
+    /// Bilgileri silinemiyor (türü tanınmıyor ya da içi açılamadı): olduğu gibi gönderilsin mi diye sorulmalı
+    Temizlenemez,
+    Hata(String),
+}
+
+impl From<String> for Engel {
+    fn from(e: String) -> Engel {
+        Engel::Hata(e)
+    }
+}
+
+impl std::fmt::Display for Engel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Engel::Temizlenemez => f.write_str("Dosyanın bilgileri silinemedi, gönderilmedi."),
+            Engel::Hata(e) => f.write_str(e),
+        }
+    }
 }
 
 struct Out {
@@ -118,10 +144,6 @@ struct In {
     parts: Vec<Option<Vec<u8>>>,
     got: usize,
     t: Instant,
-}
-
-struct Offered {
-    file: Arc<File>,
 }
 
 struct Download {
@@ -166,6 +188,7 @@ struct FileState {
     alinan: u64,
     hiz: f64,
     hata: Option<String>,
+    silinen: Option<Silinen>,
 }
 
 #[derive(Default)]
@@ -174,7 +197,7 @@ struct State {
     outgoing: HashMap<u64, Out>,
     incoming: HashMap<(u64, u64), In>,
     seen: HashMap<(u64, u64), Instant>,
-    offered: HashMap<u64, Offered>,
+    offered: HashMap<u64, Arc<Dosya>>,
     files: HashMap<u64, FileState>,
     order: Vec<u64>,
     downloads: HashMap<u64, Download>,
@@ -338,12 +361,12 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
 }
 
 #[cfg(windows)]
-fn read_at(f: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
+pub(crate) fn read_at(f: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
     use std::os::windows::fs::FileExt;
     f.seek_read(buf, off)
 }
 #[cfg(not(windows))]
-fn read_at(f: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
+pub(crate) fn read_at(f: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
     use std::os::unix::fs::FileExt;
     f.read_at(buf, off)
 }
@@ -418,18 +441,27 @@ impl Chat {
     }
 
     /// Dosya gönderir (sohbete teklif yazar; isteyenler indirir). SHA-256 arka planda hesaplanır.
-    pub fn send_file(&self, path: &Path) -> Result<(), String> {
-        let meta = std::fs::metadata(path).map_err(|e| format!("Dosya açılamadı: {e}"))?;
+    /// `temizle`: içindeki bilgiler silinerek gönderilir (diskteki dosya değişmez).
+    pub fn send_file(&self, path: &Path, temizle: bool) -> Result<(), Engel> {
+        let acilamadi = |e: std::io::Error| format!("Dosya açılamadı: {e}");
+        let meta = std::fs::metadata(path).map_err(acilamadi)?;
         if !meta.is_file() {
-            return Err("Klasör gönderilemez; önce sıkıştır (zip).".into());
+            return Err("Klasör gönderilemez; önce sıkıştır (zip).".to_string().into());
         }
         if meta.len() > MAX_FILE {
-            return Err(format!("Dosya çok büyük (en fazla {} GB).", MAX_FILE >> 30));
+            return Err(format!("Dosya çok büyük (en fazla {} GB).", MAX_FILE >> 30).into());
         }
-        let ad = safe_name(&path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+        let mut ad = safe_name(&path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+        let (dosya, silinen) = if temizle {
+            let t = temiz::temizle(path, &ad).map_err(acilamadi)?.ok_or(Engel::Temizlenemez)?;
+            ad = t.ad;
+            (t.dosya, Some(t.silinen))
+        } else {
+            (File::open(path).and_then(Dosya::oldugu_gibi).map_err(acilamadi)?, None)
+        };
         let mime = mime_of(&ad).to_string();
         let id = rand_u64();
-        let info = DosyaBilgi { id: format!("{id:016x}"), ad: ad.clone(), boyut: meta.len(), mime: mime.clone(), gorsel: is_image(&mime) };
+        let info = DosyaBilgi { id: format!("{id:016x}"), ad, boyut: dosya.boyut(), mime: mime.clone(), gorsel: is_image(&mime) };
         let i = self.inner.clone();
         {
             let mut st = i.st.lock().unwrap();
@@ -444,19 +476,19 @@ impl Chat {
                     alinan: 0,
                     hiz: 0.0,
                     hata: None,
+                    silinen,
                 },
             );
             st.order.push(id);
         }
         let zaman = unix_ms();
         i.push_log(i.net.my_id(), &i.net.my_name(), true, zaman, None, Some(info.clone()));
-        let path = path.to_path_buf();
         thread::spawn(move || {
-            let res = sha256_file(&path).and_then(|sha| File::open(&path).map(|f| (sha, f)));
+            let res = dosya.ozet();
             let mut st = i.st.lock().unwrap();
             match res {
-                Ok((sha, f)) => {
-                    st.offered.insert(id, Offered { file: Arc::new(f) });
+                Ok(sha) => {
+                    st.offered.insert(id, Arc::new(dosya));
                     if let Some(fs) = st.files.get_mut(&id) {
                         fs.durum = "sunuluyor";
                         fs.sha = sha.clone();
@@ -518,6 +550,7 @@ impl Chat {
                 boyut: f.info.boyut,
                 hiz: f.hiz,
                 hata: f.hata.clone(),
+                silinen: f.silinen,
             })
             .collect()
     }
@@ -714,7 +747,7 @@ impl Inner {
                     let mut st = self.st.lock().unwrap();
                     st.files.insert(
                         fid,
-                        FileState { from, info: info.clone(), sha, durum: "teklif", path: None, alinan: 0, hiz: 0.0, hata: None },
+                        FileState { from, info: info.clone(), sha, durum: "teklif", path: None, alinan: 0, hiz: 0.0, hata: None, silinen: None },
                     );
                     st.order.push(fid);
                 }
@@ -1061,7 +1094,7 @@ impl Inner {
             let (f, size) = {
                 let st = self.st.lock().unwrap();
                 match st.offered.get(&file) {
-                    Some(o) => (o.file.clone(), st.files.get(&file).map_or(0, |f| f.info.boyut)),
+                    Some(d) => (d.clone(), d.boyut()),
                     None => {
                         drop(st);
                         self.net.send(to, KIND_FILE_GONE, &file.to_be_bytes());
@@ -1076,7 +1109,7 @@ impl Inner {
                 for ilk in (s as u64..son).step_by(OKUMA) {
                     let off = ilk * CHUNK as u64;
                     let len = (size - off).min((son - ilk).min(OKUMA as u64) * CHUNK as u64) as usize;
-                    if read_at(&f, &mut blok[..len], off).ok() != Some(len) {
+                    if f.oku(&mut blok[..len], off).is_err() {
                         continue;
                     }
                     for (i, p) in (ilk as u32..).zip(blok[..len].chunks(CHUNK)) {
@@ -1164,7 +1197,7 @@ mod tests {
         let data: Vec<u8> = (0..3_000_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
         std::fs::write(&src, &data).unwrap();
         let t = Instant::now();
-        ca.send_file(&src).unwrap();
+        assert!(ca.send_file(&src, false).is_ok());
         assert!(bekle(|| cb.transfers().iter().any(|t| t.durum == "teklif"), 10));
         let id = u64::from_str_radix(&cb.transfers()[0].id, 16).unwrap();
         cb.download(id).unwrap();
@@ -1179,8 +1212,20 @@ mod tests {
         // Görsel: kendiliğinden iner
         let png = dir.join("resim.png");
         std::fs::write(&png, b"\x89PNG\r\n\x1a\n sahte").unwrap();
-        ca.send_file(&png).unwrap();
+        assert!(ca.send_file(&png, false).is_ok());
         assert!(bekle(|| cb.transfers().iter().filter(|t| t.durum == "tamam").count() == 2, 20));
+
+        // Bilgileri silinerek: karşıya temizlenmişi, genel bir adla gider. Temizlenemeyen gönderilmez.
+        let gif = dir.join("IMG_20261227_193045.gif");
+        let bas = b"GIF89a\x01\0\x01\0\0\0\0";
+        std::fs::write(&gif, [&bas[..], b"\x21\xfe\x05Ankar\0;"].concat()).unwrap();
+        assert!(ca.send_file(&gif, true).is_ok());
+        assert!(matches!(ca.send_file(&png, true), Err(Engel::Temizlenemez)) && matches!(ca.send_file(&src, true), Err(Engel::Temizlenemez)));
+        assert!(bekle(|| cb.transfers().iter().filter(|t| t.durum == "tamam").count() == 3, 20));
+        let p = cb.file_path(u64::from_str_radix(&cb.transfers()[2].id, 16).unwrap()).unwrap();
+        assert!(p.file_name().unwrap().to_string_lossy().starts_with("image-"), "{p:?}");
+        assert_eq!(std::fs::read(&p).unwrap(), [&bas[..], b";"].concat());
+        assert!(ca.transfers()[2].silinen.is_some_and(|s| s.diger) && std::fs::read(&gif).unwrap().len() == 23);
 
         ca.stop();
         cb.stop();

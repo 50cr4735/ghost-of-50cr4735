@@ -118,6 +118,16 @@ pub fn caliyor() -> bool {
     !QUEUE.lock().unwrap().is_empty()
 }
 
+/// Hoparlör kopup yeniden açıldı: yarıda kalan ses ortasından sürmez. Yarısı çalınmadıysa baştan çalınır.
+pub fn kesildi() {
+    bastan(&mut QUEUE.lock().unwrap());
+}
+
+fn bastan(q: &mut Vec<Playing>) {
+    q.retain(|p| p.pos * 2 < p.pcm.len());
+    q.iter_mut().for_each(|p| p.pos = 0);
+}
+
 /// Hoparlör döngüsü yaşadığı sürece tutulur.
 pub struct ActiveGuard(());
 
@@ -168,6 +178,9 @@ pub fn play_standalone(pcm: &[f32], device: Option<&str>) -> Result<(), String> 
             v => v?,
         };
         let mut out = Vec::with_capacity(pcm.len() * rate as usize / 48_000 + 64);
+        if cfg!(target_os = "android") {
+            out.resize(rate as usize * 150 / 1000, 0.0); // yeni açılan akışın ilk anında ses takılır
+        }
         crate::resample::Resampler::new(SR as u32, rate).process(pcm, &mut out);
         // Hoparlör stereo bekler: iki kulağa da aynı ses
         let iki: Vec<f32> = out.iter().flat_map(|v| [*v, *v]).collect();
@@ -362,6 +375,15 @@ fn render(c: Cue) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hoparlör kopunca yarıda kalan ses ortasından sürmez.
+    #[test]
+    fn kopan_hoparlorde_bastan() {
+        let pcm: Arc<[f32]> = vec![0.0; 1000].into();
+        let mut q: Vec<Playing> = [0, 499, 500, 900].map(|pos| Playing { pcm: pcm.clone(), pos }).into();
+        bastan(&mut q);
+        assert_eq!(q.iter().map(|p| p.pos).collect::<Vec<_>>(), [0, 0]);
+    }
 
     #[test]
     fn hepsi_uretilir_ve_kirpmaz() {

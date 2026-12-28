@@ -97,9 +97,9 @@ fn is_parcacigi(w: u32, h: u32, fps: u32) -> usize {
 }
 
 impl Tanim {
-    /// `kaynak`tan kodlanmış akışa giden bölüm. Kodlayıcının adı `kod` olur.
-    fn tarif(&self, w: u32, h: u32, fps: u32, kbps: u32, anahtar_arasi: u32) -> String {
-        let mut a: Vec<(&str, String)> = self.ayar.iter().map(|(k, v)| (*k, v.to_string())).collect();
+    /// `kaynak`tan kodlanmış akışa giden bölüm. Kodlayıcının adı `kod` olur. `kamera`: görüntü ekranın değil kameranın.
+    fn tarif(&self, w: u32, h: u32, fps: u32, kbps: u32, anahtar_arasi: u32, kamera: bool) -> String {
+        let mut a: Vec<(&str, String)> = self.ayar.iter().map(|(k, v)| (*k, if kamera && *k == "usage-type" { "camera" } else { v }.to_string())).collect();
         if let Some(p) = self.parcacik {
             a.push((p, is_parcacigi(w, h, fps).to_string()));
         }
@@ -162,7 +162,7 @@ pub fn kodlanabilen() -> Vec<Bicim> {
 /// Kayıt için H.264 bölümü (`kaynak`tan sonra gelir)
 pub(super) fn h264_tarifi(w: u32, h: u32, fps: u32, kbps: u32) -> Result<String, String> {
     let (t, _) = calisan().iter().find(|(_, b)| *b == Bicim::H264).ok_or(H264_YOK)?;
-    Ok(t.tarif(w, h, fps, kbps, fps * 2))
+    Ok(t.tarif(w, h, fps, kbps, fps * 2, false))
 }
 
 const H264_YOK: &str = "H.264 kodlayıcı bulunamadı (paket adı: gstreamer1.0-plugins-bad)";
@@ -187,9 +187,18 @@ pub struct HwEncoder {
 impl HwEncoder {
     /// Tercih sırasındaki ilk çalışan kodlayıcıyla `giris` boyutundaki kareleri `cikis` boyutunda kodlar.
     pub fn yeni(bicim: Bicim, giris: (u32, u32), cikis: (u32, u32), fps: u32, kbps: u32) -> Result<HwEncoder, String> {
+        HwEncoder::sec(bicim, giris, cikis, fps, kbps, false)
+    }
+
+    /// Kamera görüntüsü için H.264 kodlayıcı (kareler `nv12` ile verilir)
+    pub(super) fn kamera(giris: (u32, u32), cikis: (u32, u32), fps: u32, kbps: u32) -> Result<HwEncoder, String> {
+        HwEncoder::sec(Bicim::H264, giris, cikis, fps, kbps, true)
+    }
+
+    fn sec(bicim: Bicim, giris: (u32, u32), cikis: (u32, u32), fps: u32, kbps: u32, kamera: bool) -> Result<HwEncoder, String> {
         let mut hata = None;
         for t in adaylar(bicim) {
-            match HwEncoder::dene(t, giris, cikis, fps, kbps) {
+            match HwEncoder::dene(t, giris, cikis, fps, kbps, kamera) {
                 Ok(e) => return Ok(e),
                 Err(e) => {
                     if std::env::var_os("GOS_GST").is_some() {
@@ -205,14 +214,14 @@ impl HwEncoder {
         Err(hata.unwrap_or_else(|| if bicim == Bicim::H264 { H264_YOK.into() } else { format!("Ekran kartın {} kodlayamıyor", bicim.ad()) }))
     }
 
-    fn dene(t: &'static Tanim, giris: (u32, u32), (w, h): (u32, u32), fps: u32, kbps: u32) -> Result<HwEncoder, String> {
+    fn dene(t: &'static Tanim, giris: (u32, u32), (w, h): (u32, u32), fps: u32, kbps: u32, kamera: bool) -> Result<HwEncoder, String> {
         let cikti = match t.bicim {
             Bicim::H264 => "video/x-h264,stream-format=byte-stream,alignment=au",
             Bicim::Hevc => "video/x-h265,stream-format=byte-stream,alignment=au",
             Bicim::Av1 => "video/x-av1,stream-format=obu-stream,alignment=tu",
         };
         // Anahtar kareler istendikçe üretilir; düzenli olanlar seyrektir.
-        let tarif = format!("{} ! {} ! {cikti} ! appsink name=cikis sync=false", kaynak(giris.0, giris.1, fps), t.tarif(w, h, fps, kbps, fps * 300));
+        let tarif = format!("{} ! {} ! {cikti} ! appsink name=cikis sync=false", kaynak(giris.0, giris.1, fps), t.tarif(w, h, fps, kbps, fps * 300, kamera));
         let boru = Boru::kur(&tarif, &["giris", "kod", "cikis"])?;
         boru.oynat()?;
         let mut e = HwEncoder {
@@ -297,10 +306,19 @@ impl HwEncoder {
 
     pub(super) fn ham(&mut self, bgrx: &[u8], ts_ms: u64, anahtar: bool) -> Result<(), String> {
         let kare = self.renk.cevir(bgrx, self.giris.0, self.giris.1)?;
+        self.yolla(anahtar, |b, sure| b.ver_kare("giris", &kare, ts_ms * 1_000_000, sure))
+    }
+
+    /// `giris` boyutunda NV12 kare verir.
+    pub(super) fn nv12(&mut self, kare: &[u8], ts_ms: u64, anahtar: bool) -> Result<(), String> {
+        self.yolla(anahtar, |b, sure| b.ver("giris", kare, ts_ms * 1_000_000, sure))
+    }
+
+    fn yolla(&mut self, anahtar: bool, ver: impl FnOnce(&Boru, u64) -> Result<(), String>) -> Result<(), String> {
         if anahtar {
             self.boru.anahtar_iste("cikis");
         }
-        self.boru.ver_kare("giris", &kare, ts_ms * 1_000_000, 1_000_000_000 / self.fps as u64)?;
+        ver(&self.boru, 1_000_000_000 / self.fps as u64)?;
         self.verilen += 1;
         self.ilk.get_or_insert_with(Instant::now);
         Ok(())
@@ -331,7 +349,7 @@ mod tests {
         println!("biçimler {:?}, H.264: {:?}", kodlanabilen(), list_encoders());
         let mut calisan = 0;
         for t in KODLAYICILAR.iter().filter(|t| gst::var(t.oge)) {
-            let mut e = match HwEncoder::dene(t, (en, boy), (en, boy), fps, 8000) {
+            let mut e = match HwEncoder::dene(t, (en, boy), (en, boy), fps, 8000, false) {
                 Ok(e) => e,
                 Err(h) => {
                     println!("{}: {h}", t.oge);

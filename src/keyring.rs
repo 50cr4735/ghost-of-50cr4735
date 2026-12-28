@@ -66,8 +66,8 @@ pub struct Keyring {
     cur: Own,
     next: Option<Own>,
     rotate_every: Duration,
-    /// Karşı tarafların gönderici anahtarları: anahtar no → (şifre, son kullanım)
-    known: HashMap<[u8; 4], (ChaCha20Poly1305, Instant)>,
+    /// Karşı tarafların gönderici anahtarları: anahtar no → (şifre, son kullanım, sahibinin açık anahtarı)
+    known: HashMap<[u8; 4], (ChaCha20Poly1305, Instant, [u8; 32])>,
     /// Duyurduğumuz anahtarın (numarası `sarili_no`) kişilere sarılmış hâli: kişi → (açık anahtarı, sarma).
     /// Anahtar değişene dek aynı kalır; ping saniyede dört kez hazırlanır, X25519 her seferinde hesaplanmasın.
     sarili: HashMap<u64, ([u8; 32], [u8; WRAP_LEN])>,
@@ -102,7 +102,7 @@ impl Keyring {
             allow_self,
         };
         if allow_self {
-            k.known.insert(k.cur.id, (k.cur.cipher.clone(), Instant::now()));
+            k.known.insert(k.cur.id, (k.cur.cipher.clone(), Instant::now(), public));
         }
         k
     }
@@ -127,7 +127,7 @@ impl Keyring {
         } else if self.next.is_none() && now - self.cur.since >= self.rotate_every {
             let n = Own::new();
             if self.allow_self {
-                self.known.insert(n.id, (n.cipher.clone(), now));
+                self.known.insert(n.id, (n.cipher.clone(), now, self.public));
             }
             self.next = Some(n);
         }
@@ -146,15 +146,26 @@ impl Keyring {
         out.extend_from_slice(&ct);
     }
 
-    pub fn open(&mut self, data: &[u8]) -> Option<Vec<u8>> {
+    /// Kendi gönderici anahtarımız hemen yenilenir: odadan çıkarılan kişi bundan sonrasını çözemez.
+    pub fn yenile(&mut self) {
+        self.next = Some(Own::new());
+    }
+
+    /// Bu kişinin gönderici anahtarları silinir: paketleri artık açılmaz.
+    pub fn unut(&mut self, sahip: &[u8; 32]) {
+        self.known.retain(|_, k| k.2 != *sahip);
+    }
+
+    /// Çözülen veri ve gönderenin geçici açık anahtarı
+    pub fn open(&mut self, data: &[u8]) -> Option<(Vec<u8>, [u8; 32])> {
         if data.len() < 12 + 16 {
             return None;
         }
         let id: [u8; 4] = data[..4].try_into().unwrap();
-        let (cipher, last) = self.known.get_mut(&id)?;
+        let (cipher, last, sahip) = self.known.get_mut(&id)?;
         let p = cipher.decrypt(Nonce::from_slice(&data[..12]), &data[12..]).ok()?;
         *last = Instant::now();
-        Some(p)
+        Some((p, *sahip))
     }
 
     /// İki kişi arasındaki sarma anahtarı (yön başına ayrı).
@@ -213,8 +224,8 @@ impl Keyring {
             return false;
         };
         let now = Instant::now();
-        self.known.retain(|_, (_, last)| now - *last < FORGET_AFTER);
-        self.known.insert(id, (ChaCha20Poly1305::new(Key::from_slice(&key)), now));
+        self.known.retain(|_, k| now - k.1 < FORGET_AFTER);
+        self.known.insert(id, (ChaCha20Poly1305::new(Key::from_slice(&key)), now, *from_pub));
         key.zeroize();
         true
     }
@@ -253,7 +264,7 @@ mod tests {
         // a → b anahtarını sarar, b öğrenir
         let w = a.wrap_for(2, &b.public()).unwrap();
         assert!(b.learn(2, &a.public(), &w));
-        assert_eq!(b.open(&p).as_deref(), Some(&b"merhaba"[..]));
+        assert_eq!(b.open(&p), Some((b"merhaba".to_vec(), a.public())));
         // Başkası (aynı oda anahtarı, farklı geçici anahtar) çözemez
         let mut c = Keyring::new(&rk, false, false);
         assert!(!c.learn(2, &a.public(), &w));
@@ -264,6 +275,11 @@ mod tests {
         assert!(w2 != w && c.learn(2, &a.public(), &w2) && c.open(&p).is_some());
         // Kimliği tutmayan sarma reddedilir
         assert!(!c.learn(3, &a.public(), &w));
+        // Odadan çıkarılanın anahtarı unutulur; bizimki de yenilenir
+        c.unut(&a.public());
+        assert!(c.open(&p).is_none());
+        a.yenile();
+        assert!(a.wrap_for(2, &b.public()).unwrap()[8..12] != w[8..12]);
         // Güvenlik kodu iki tarafta aynı, üçüncü kişiyle farklı
         assert_eq!(a.safety_code(&b.public()), b.safety_code(&a.public()));
         assert_ne!(a.safety_code(&b.public()), a.safety_code(&c.public()));
@@ -288,6 +304,6 @@ mod tests {
         let mut q = Vec::new();
         a.seal(b"z", &mut q);
         assert_ne!(&q[..4], &first);
-        assert_eq!(b.open(&q).as_deref(), Some(&b"z"[..]));
+        assert_eq!(b.open(&q).unwrap().0, b"z");
     }
 }

@@ -93,7 +93,8 @@ class Goruntu(private val ekran: IzleActivity, private val sayfa: WebView) : Sur
         while (true) {
             val b = Cozucu.bul(Cozucu.TURLER[tur], en, boy) ?: return null
             try {
-                return Cozucu(b, tur, en, boy, yuzey, ::cizildi, ::boyutlandi)
+                // İlk kare gelmeden yeri hazırlanır; yoksa bir an ekrana yayılmış görünür
+                return Cozucu(b, tur, en, boy, yuzey, ::cizildi, ::boyutlandi).also { boyutlandi(en, boy) }
             } catch (e: Exception) {
                 android.util.Log.w("GOS", "Çözücü açılamadı (${b.name}): ${e.message}")
                 Cozucu.bozuklar.add(b.name)
