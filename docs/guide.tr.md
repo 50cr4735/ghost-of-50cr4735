@@ -104,7 +104,7 @@ Bu soru doğrudan GitHub'a gider, yani GitHub IP adresini görebilir. İstemiyor
 2. **Dilini seç** ve **Devam et**'e bas.
 3. **Modunu seç:** hız ve kalite için *Normal*, [gizlilik](#ghost) için *Ghost*. Buluşabilmek için herkesin aynı modu seçmesi gerekir. Üstteki mod logosuna tıklayınca o modun nasıl çalıştığını okursun; **← Geri** seni bu seçime döndürür.
 
-Sol üstteki çark **ayarları** açar: sesler ve müzik, güncellemeler, doğrudan aramalar, kısayollar, [sohbet geçmişi](#chat) ve [verilerin](#data).
+Sol üstteki çark **ayarları** açar: sesler ve müzik, güncellemeler, doğrudan aramalar, kısayollar, [ekran görüntüsü ve kayıt](#shots), [kameran](#video), [sohbet geçmişi](#history) ve [verilerin](#data).
 
 **Pencereyi kapatmak GOS'u kapatmaz.** Saatin yanında simge olarak kalır (Windows gizlediyse **^** okunun altında), arkadaşların sana ulaşmaya devam eder, süren görüşme de kesilmez. Pencereyi geri getirmek için simgeye tıkla. GOS'u kapatmak için simgeye sağ tıklayıp **Çıkış**'ı seç.
 
@@ -153,6 +153,8 @@ Bir ad ve parolayla buluşmanın iki yolu vardır, ikisi de en fazla 8 kişilikt
 
 Sen çıkınca oda herkes için kapanır. Yeniden kurarsan diğerleri kendiliğinden bağlanır.
 
+**Aynı ad ve parolayla kurulmuş bir oda zaten varsa** GOS ikincisini açmaz ve bunu sana söyler; içeri girmek için **Odaya katıl**'a basarsın. İki oda yine de aynı anda açılmışsa boş olan kendiliğinden kapanır. İkisinde de insan varsa ikisi de açık kalır.
+
 Bilmekte fayda var:
 
 - Farklı bir parola yazan kişi başka bir yere girer; birbirinizi hiç fark etmezsiniz. Ad ve parola aynı olsa bile bir buluşma noktası ile kurulan bir oda birbirinden ayrıdır.
@@ -178,11 +180,26 @@ Ekip, oda adı ve parola olmadan birbirini çaldırabilen, en fazla 8 kişilik s
 - Davet kodunu bilen herkes katılabilir ve üyeler çıkarılamaz. Kod yanlış ellere geçerse yeni bir ekip kur.
 - Ghost modunda ekip yoktur; oradayken çevrimdışı görünürsün.
 
+### <a id="teamchat"></a>Ekip sohbeti
+
+<p align="center">
+<img src="img/tr/w-teamchat.webp" width="400" alt="Tepkiler, sesli mesaj ve çıkartmayla ekip sohbeti">
+</p>
+
+Yazışmak için görüşmede olmanız gerekmez. Ekibe tıkla ve **Ekip sohbeti**'ni aç: yazdıklarını, görüşmede olsun olmasın ekipteki herkes görür. GOS'u o an kapalı olanlar, açınca okur.
+
+- Yazı, emoji, [sesli mesaj, çıkartma ve tepki](#stickers) gönderebilirsin. **Dosyalar ve görseller** görüşme ister, yalnızca o görüşmedekilere gider.
+- Ekip görüşmesindeki **Sohbet** sekmesi de aynı sohbettir.
+- Yeni mesajda bildirim görürsün. Sohbetin üstündeki **zil** bu ekibin bildirimlerini susturur.
+- **Ekibe sonradan katılan biri,** o katılmadan yazılmış son mesajları da görebilir.
+- **2.8.0'dan eski sürümler** ekip sohbetini göstermez. Kimin güncellemesi gerektiği sohbetin üstünde yazar.
+- Mesajlar buluşma sunucularından geçer, ama yalnızca ekibinizin açabileceği biçimde şifrelidir ([ayrıntılar](technical.tr.md#teamchat)).
+
 ## <a id="direct"></a>Doğrudan aramalar
 
 <p align="center">
 <img src="img/tr/w-direct.webp" width="400" alt="GOS kimliğin, aranacak kimlik alanı ve kişilerinle Doğrudan sekmesi">
-<img src="img/tr/w-message.webp" width="400" alt="Bir kişiyle yazışma, son mesaj iletilmiş">
+<img src="img/tr/w-message.webp" width="400" alt="Bir kişiyle yazışma: yazı, tepki, iletilmiş bir sesli mesaj ve çıkartma">
 </p>
 
 <p align="center">
@@ -196,7 +213,7 @@ Ekip, oda adı ve parola olmadan birbirini çaldırabilen, en fazla 8 kişilik s
 3. Onda adın ve görselinle birlikte zil çalar. Reddederse *Aramanı reddetti* yazar. 30 saniye cevap gelmezse onda cevapsız arama görünür.
 
 - **Kişiler:** *+ Kişi ekle* bir kimliği istediğin adla kaydeder. O kişi seni aradığında da bu adı görürsün.
-- **Mesajlar:** birine aramadan da yazabilirsin. Mesaj, ikinizde de GOS açık olana kadar senin cihazında bekler; ulaşınca *✓ iletildi* yazar. Hiçbir sunucuda saklanmaz.
+- **Mesajlar:** birine aramadan da yazabilir, [sesli mesaj ya da çıkartma](#stickers) gönderebilirsin. Mesaj, ikinizde de GOS açık olana kadar senin cihazında bekler; ulaşınca *✓ iletildi* yazar. Hiçbir sunucuda saklanmaz.
 - **Son aramalar** son 30 aramayı listeler.
 - **Ulaşılabilir olmak:** kimliğini kopyalayana ya da birini arayana kadar GOS, doğrudan aramalar için buluşma sunucularına hiç bağlanmaz. Ondan sonra zil çalabilsin diye bağlı kalır. İstemiyorsan ayarlardan *Doğrudan aramaları al*'ı kapat; sen yine arayabilirsin.
 
@@ -217,9 +234,9 @@ Ekip, oda adı ve parola olmadan birbirini çaldırabilen, en fazla 8 kişilik s
 Bilmekte fayda var:
 
 - **Kameran yalnızca sen açınca çalışır.** Pencereyi kapatınca kameran da kapanır, konuşma sürer.
-- **Kalite:** en fazla 720p 30 FPS. Arada sunucu olmadığı için görüntün her izleyene ayrı gider ve kalabalıkta küçülür. Yükleme bir izleyicide en çok 1,8 Mbps, iki ya da üç kişide kişi başına 1 Mbps, daha kalabalıkta 400–600 kbps'dir.
+- **Kalite:** kameranın, hattının ve ekran kartının yettiği kadar, en fazla 1080p 60 FPS. Arada sunucu olmadığı için görüntün her izleyene ayrı gider ve kalabalıkta küçülür. Yükleme bir izleyicide en çok 6 Mbps, iki kişide kişi başına 3 Mbps, üç kişide 1,8 Mbps, daha kalabalıkta 0,7–1 Mbps'dir. Daha azını istersen *Ayarlar → Görüntülü arama*'da *Kameramın en yüksek kalitesi*'ni düşür.
 - **Önce sesin gelir:** hat daralınca görüntü küçülür, konuşma değil.
-- **İki tarafta da 2.7.0 ya da daha yenisi gerekir.** Daha eski bir sürümde arama sesli olarak çalar ve görüntü görünmez.
+- **İki tarafta da 2.7.0 ya da daha yenisi gerekir.** Daha eski bir sürümde arama sesli olarak çalar ve görüntü görünmez. 1080p için ikinizde de 2.8.0 olmalı; 2.7 sürümlerine en fazla 720p 30 FPS gider.
 - **Doğrudan bağlantı yoksa görüntü de yoktur;** ses yine gider.
 - **Telefonda** başka uygulamaya geçince ya da ekran kilitlenince kameran durur, dönünce kendiliğinden açılır. Ses hiç kesilmez.
 - **Ghost modunda** görüntü küçüktür ve kameran açılmadan önce sorulur ([nedeni](#ghost)).
@@ -235,6 +252,23 @@ Bilmekte fayda var:
 - **Dosya göndermek:** ataşa tıkla, dosyaları pencereye sürükle ya da bir görseli **Ctrl+V** ile yapıştır. Her dosya 8 GB'a kadar olabilir.
 - **Dosya almak:** 25 MB'a kadar görseller kendiliğinden görünür. Geri kalanına *İndir*'e basarak sen karar verirsin. Dosyalar `İndirilenler\Ghost of 50cr4735` klasörüne kaydedilir.
 - **Güvenlik:** bir dosya ancak bozulmadan ulaştıysa kaydedilir. Programlar (`.exe`, `.bat` vb.) sohbetten açılmaz, yalnızca klasörlerinde gösterilir.
+
+### <a id="stickers"></a>Sesli mesajlar, emojiler ve çıkartmalar
+
+<p align="center">
+<img src="img/tr/w-stickers.webp" width="400" alt="Üstte kendi çıkartmaların, altta GOS çıkartmalarıyla çıkartma paneli">
+<img src="img/tr/w-maker.webp" width="400" alt="Bir resimden çıkartma yapma: şekil, yakınlaştırma, yazı ve ses">
+</p>
+
+Bunlar görüşmedeki sohbette, ekip sohbetinde ve kişilerine yazarken aynı çalışır.
+
+- **Sesli mesaj:** mesaj kutusu boşken sağdaki mikrofona bas, konuş, sonra gönder ya da önce dinle. Basılı tutarsan bırakınca gider, sola kaydırırsan silinir. Bir mesaj en çok 5 dakikadır. Gürültü bastırma ve seçtiğin ses efekti ona da uygulanır. Görüşmedeysen kayıt sırasında diğerleri seni duymaz.
+- **Dinlemek:** çizgide bir yere tıklayarak oraya atlar, 1×, 1,5× ya da 2× hızda çalarsın.
+- **Emojiler:** gülen yüz düğmesi hepsini açar; aramak için adını yaz.
+- **Tepki bırakmak:** bilgisayarda fareyi mesajın üzerine getirip gülen yüze bas ya da mesaja sağ tıkla, telefonda mesaja basılı tut. Bir mesajda herkesin bir tepkisi olur; aynı emojiye yeniden basınca geri alınır.
+- **Çıkartmalar:** GOS'un hayaletleri hazır gelir, kimisi ses de çıkarır. **Çıkartma yap** ile kendininkini hazırlarsın: bir resim, bir GIF ya da bir videonun en çok 6 saniyesi; kare, yuvarlak ya da olduğu gibi, istersen yazıyla ve sesle. Ses videodan, bir ses dosyasından ya da mikrofonundan gelebilir.
+- **Beğendiğin bir çıkartmayı** mesajın menüsündeki *Çıkartmalarıma ekle* ile kendine alırsın.
+- Karşındakinde de **2.8.0 ya da daha yenisi** olmalı. Daha eski sürümler sesli mesajları ve kendi yaptığın çıkartmaları düzgün göstermez.
 
 ### <a id="metadata"></a>Dosya bilgilerini silmek
 
@@ -285,7 +319,13 @@ Tek bir izleyicinin istediği en yüksek yükleme hızı:
 
 ### <a id="shots"></a>Ekran görüntüsü ve kayıt
 
-Görüşme sırasında **F12** ekran görüntüsü alır, **F10** kaydı başlatır ve bitirir: MP4, en fazla 1080p 60 FPS, bilgisayarın sesiyle ama görüşmedeki sesler olmadan. Ardından köşede açılan küçük pencere sonucu sohbete gönderir ya da siler. Bir şey seçmezsen silinir.
+<p align="center">
+<img src="img/tr/w-capture.webp" width="400" alt="Ekran görüntüsü, video kaydı ve kamera ayarları: çözünürlük, dosya türü, kare hızı ve kalite">
+</p>
+
+Görüşme sırasında **F12** ekran görüntüsü alır, **F10** kaydı başlatır ve bitirir: MP4, bilgisayarın sesiyle ama görüşmedeki sesler olmadan. Ardından köşede açılan küçük pencere sonucu sohbete gönderir ya da siler. Bir şey seçmezsen silinir.
+
+Kaliteyi *Ayarlar*'dan seçersin. **Ekran görüntüsü** için çözünürlüğü (ekranınkinden 720p'ye kadar) ve dosya türünü: kayıpsız PNG ya da daha küçük JPEG. **Video kaydı** için çözünürlüğü (ekranınkinden 480p'ye kadar), 60 ya da 30 FPS'yi, kaliteyi ve sesin kaydedilip edilmeyeceğini. Baştan 1080p 60 FPS seçilidir; altında bir dakikalık kaydın en çok ne kadar yer tutacağı yazar.
 
 Gönderdiklerin `GOS.exe`'nin yanındaki `Kayıtlar` klasöründe de durur. GOS oraya yazamıyorsa *Resimler* ya da *Videolar* klasöründedir. Ghost modunda görüşme bitince silinir.
 

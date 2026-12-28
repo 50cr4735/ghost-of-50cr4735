@@ -85,6 +85,7 @@ Get together with <b>up to 8 people</b> under a name and a password. At a <b>Mee
 
 - **Your room, your rules:** mute someone for everyone, remove them or lock the room.
 - **Ring the whole team at once.** It rings even while GOS is only sitting in the notification area.
+- **The team chat is always open:** everyone can write, in a call or not. Whoever has GOS closed reads it later.
 - **Everyone gets their own volume slider,** and GOS remembers where you left it.
 - **No direct path between two of you?** Another member of the room passes the sound on automatically.
 
@@ -99,7 +100,7 @@ Everyone has a <b>GOS ID</b> that works like a phone number. Give it to people y
 </p>
 
 - **Rings like a phone.** On the computer a small window appears in the corner and leaves the keyboard to your game. On Android the call comes up even on the lock screen.
-- **Messages wait for you.** They arrive as soon as both of you have GOS open.
+- **Messages wait for you.** Text, voice message or sticker: it arrives as soon as both of you have GOS open.
 - **Do not disturb** keeps things quiet and lists the calls you missed.
 
 <h2 align="center"><a id="video"></a>Video calls</h2>
@@ -113,7 +114,7 @@ Turn on your camera and let your friends see you: in a direct call, a room or a 
 </p>
 
 - **Answer with or without camera:** when a video call comes in, the choice is yours. Your camera never turns on unless you want it to.
-- **Up to 720p at 30 FPS.** When the line gets tight or more people join, the picture shrinks by itself before the conversation suffers.
+- **Up to 1080p at 60 FPS.** When the line gets tight or more people join, the picture shrinks by itself before the conversation suffers.
 - **On the computer and on the phone:** switch between front and back camera with one tap, or go full screen.
 
 <h2 align="center"><a id="screen"></a>Screen sharing</h2>
@@ -128,18 +129,23 @@ Share a whole screen or a single window in up to <b>4K at 120 FPS</b>, with the 
 
 - **H.264, HEVC or AV1:** you choose, and the bit rate adapts to your connection by itself.
 - **Your voice comes first.** When the line gets tight, the picture gives way, not the conversation.
-- **F12 takes a screenshot, F10 records the screen,** even in the middle of a game. One click sends the result to the chat.
+- **F12 takes a screenshot, F10 records the screen,** even in the middle of a game. You choose the resolution and quality, and one click sends the result to the chat.
 
 <h2 align="center"><a id="chat"></a>Chat and files</h2>
 
 <p align="center">
-Write, drop in pictures and send files of <b>up to 8 GB</b>. They go directly to your friends, without being uploaded anywhere first.
+Write, leave a <b>voice message</b>, send a sticker or react with an emoji. Pictures and files of <b>up to 8 GB</b> go directly to your friends, without being uploaded anywhere first.
 </p>
 
 <p align="center">
 <img src="docs/img/en/chat.webp" width="100%" alt="The chat on the computer and on the phone, with a picture and a video file being downloaded">
 </p>
 
+<p align="center">
+<img src="docs/img/en/stickers.webp" width="100%" alt="The team chat with a voice message, the sticker panel on the phone, and the window for making a sticker">
+</p>
+
+- **Make your own stickers** from a picture, a GIF or a video, with text and sound if you like.
 - **Hidden details stay with you.** If you like, GOS takes the location, device and date out of a file before it is sent. In Ghost mode this is on from the start.
 - **Pictures show up right in the chat.** Paste them with Ctrl+V or drag files into the window.
 - **What arrives is exactly what was sent:** every file is checked with SHA-256.
@@ -190,7 +196,7 @@ For when nobody should know who is talking to whom. In Ghost mode <b>everything 
 | **Who sees your IP address** | the people in the call and the meeting servers | **nobody** |
 | **Sound delay (round trip)** | about 20–80 ms | about 300–700 ms |
 | **Screen sharing** | up to 4K at 120 FPS | 720p at 30 FPS |
-| **Video calls** | up to 720p at 30 FPS | up to 360p at 15 FPS |
+| **Video calls** | up to 1080p at 60 FPS | up to 360p at 15 FPS |
 | **What can be seen from outside** | that you are sending more or less data | the same steady stream, whether you talk or not |
 | **Chat history** | on your device, if you want it | never saved |
 
@@ -199,7 +205,7 @@ What Ghost can't do: people still recognise your voice, and your face if you tur
 <h2 align="center"><a id="how"></a>How it works</h2>
 
 <p align="center">
-GOS has no servers of its own. In Normal mode, public meeting servers only help your devices find each other; they can't read names, messages or sound. After that your devices talk to each other directly.
+GOS has no servers of its own. In Normal mode, public meeting servers help your devices find each other and carry what you write outside a call, encrypted; they can't read names, messages or sound. In a call, your devices talk to each other directly.
 </p>
 
 <p align="center">

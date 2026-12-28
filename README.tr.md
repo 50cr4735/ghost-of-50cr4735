@@ -85,6 +85,7 @@ Bir ad ve parolayla <b>8 kişiye kadar</b> bir araya gelin. <b>Buluşma Noktası
 
 - **Kurduğun oda senin elinde:** birini herkes için susturabilir, odadan çıkarabilir ya da odayı kilitleyebilirsin.
 - **Bütün ekibi bir kerede çaldır.** GOS yalnızca simge alanında dururken de çalar.
+- **Ekip sohbeti hep açık:** görüşmede olsun olmasın herkes yazar. GOS'u kapalı olanlar, açınca okur.
 - **Herkesin ses kaydırıcısı ayrıdır,** GOS bıraktığın yeri hatırlar.
 - **İki kişi doğrudan bağlanamıyor mu?** Sesi odadaki başka biri kendiliğinden aktarır.
 
@@ -99,7 +100,7 @@ Herkesin telefon numarası gibi çalışan bir <b>GOS kimliği</b> vardır. Kend
 </p>
 
 - **Telefon gibi çalar.** Bilgisayarda köşede küçük bir pencere açılır ve klavyeyi oyununa bırakır. Android'de arama kilit ekranında bile görünür.
-- **Mesajlar seni bekler.** İkinizde de GOS açık olduğu anda ulaşır.
+- **Mesajlar seni bekler.** Yazı, sesli mesaj ya da çıkartma, ikinizde de GOS açık olduğu anda ulaşır.
 - **Rahatsız etme** açıkken hiçbir şey çalmaz, cevapsız aramalar listelenir.
 
 <h2 align="center"><a id="video"></a>Görüntülü arama</h2>
@@ -113,7 +114,7 @@ Kameranı aç, arkadaşların seni görsün: doğrudan aramada, odada ya da ekip
 </p>
 
 - **Kamerayla ya da kamerasız aç:** görüntülü arama geldiğinde seçim senin. Sen istemeden kameran açılmaz.
-- **720p 30 FPS'ye kadar.** Hat daralınca ya da kalabalık artınca görüntü kendiliğinden küçülür, konuşman etkilenmez.
+- **1080p 60 FPS'ye kadar.** Hat daralınca ya da kalabalık artınca görüntü kendiliğinden küçülür, konuşman etkilenmez.
 - **Bilgisayarda da telefonda da:** ön ve arka kamera arasında tek dokunuşla geç, görüntüyü tam ekran yap.
 
 <h2 align="center"><a id="screen"></a>Ekran paylaşımı</h2>
@@ -128,18 +129,23 @@ Bütün ekranını ya da tek bir pencereyi <b>4K 120 FPS</b>'ye kadar, bilgisaya
 
 - **H.264, HEVC ya da AV1:** seçim senin; bit hızı bağlantına kendiliğinden uyar.
 - **Önce sesin gelir.** Hat daralınca görüntü kısılır, konuşma değil.
-- **F12 ekran görüntüsü alır, F10 ekranı kaydeder;** oyunun ortasında bile. Sonucu tek tıkla sohbete gönderirsin.
+- **F12 ekran görüntüsü alır, F10 ekranı kaydeder;** oyunun ortasında bile. Çözünürlüğü ve kaliteyi sen seçer, sonucu tek tıkla sohbete gönderirsin.
 
 <h2 align="center"><a id="chat"></a>Sohbet ve dosyalar</h2>
 
 <p align="center">
-Yaz, görsel ekle, <b>8 GB'a kadar</b> dosya gönder. Hepsi önce bir yere yüklenmeden doğrudan arkadaşlarına gider.
+Yaz, <b>sesli mesaj</b> bırak, çıkartma gönder, mesajlara emojiyle tepki ver. Görseller ve <b>8 GB'a kadar</b> dosyalar önce bir yere yüklenmeden doğrudan arkadaşlarına gider.
 </p>
 
 <p align="center">
 <img src="docs/img/tr/chat.webp" width="100%" alt="Bilgisayarda ve telefonda sohbet, bir görsel ve inmekte olan bir video dosyası">
 </p>
 
+<p align="center">
+<img src="docs/img/tr/stickers.webp" width="100%" alt="Sesli mesajlı ekip sohbeti, telefonda çıkartma paneli ve çıkartma yapma penceresi">
+</p>
+
+- **Kendi çıkartmanı yap:** bir resimden, GIF'ten ya da videodan; istersen üstüne yazı ve ses ekle.
 - **Gizli bilgiler sende kalsın.** İstersen GOS konum, cihaz ve tarih gibi bilgileri dosyadan gönderilmeden önce siler. Ghost modunda bu baştan açıktır.
 - **Görseller sohbette hemen görünür.** Ctrl+V ile yapıştır ya da dosyaları pencereye sürükle.
 - **Ne gönderildiyse o ulaşır:** her dosya SHA-256 ile doğrulanır.
@@ -190,7 +196,7 @@ Kimin kiminle konuştuğunu kimsenin bilmemesi gerektiğinde. Ghost modunda <b>h
 | **IP adresini kim görür** | görüşmedekiler ve buluşma sunucuları | **kimse** |
 | **Ses gecikmesi (gidiş dönüş)** | yaklaşık 20–80 ms | yaklaşık 300–700 ms |
 | **Ekran paylaşımı** | 4K 120 FPS'ye kadar | 720p 30 FPS |
-| **Görüntülü arama** | 720p 30 FPS'ye kadar | 360p 15 FPS'ye kadar |
+| **Görüntülü arama** | 1080p 60 FPS'ye kadar | 360p 15 FPS'ye kadar |
 | **Dışarıdan ne anlaşılır** | az ya da çok veri gönderdiğin | konuşsan da sussan da aynı düzenli akış |
 | **Sohbet geçmişi** | istersen kendi cihazında | asla kaydedilmez |
 
@@ -199,7 +205,7 @@ Ghost'un yapamadıkları: seni sesinden, kameranı açarsan yüzünden de tanıy
 <h2 align="center"><a id="how"></a>Nasıl çalışıyor?</h2>
 
 <p align="center">
-GOS'un kendi sunucusu yoktur. Normal modda herkese açık buluşma sunucuları yalnızca cihazlarınızın birbirini bulmasını sağlar; adları, mesajları ve sesi okuyamaz. Sonrasında cihazlarınız birbiriyle doğrudan konuşur.
+GOS'un kendi sunucusu yoktur. Normal modda herkese açık buluşma sunucuları cihazlarınızın birbirini bulmasını sağlar, görüşme dışında yazdıklarınızı da şifreli olarak taşır; adları, mesajları ve sesi okuyamaz. Görüşmede cihazlarınız birbiriyle doğrudan konuşur.
 </p>
 
 <p align="center">

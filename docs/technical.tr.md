@@ -133,6 +133,7 @@ Oda adı + paroladan (Argon2id) bir anahtar, ondan da odanın gizli **.onion adr
 - **Kapı:** cihazlar yalnızca imzalı listedekilerin paketlerini kabul eder. Parolayı bilen ama içeri alınmamış biri kimseyi duyamaz, kimse de onu duymaz. Her üye bu görüşmeye özel geçici anahtarıyla birlikte yazılır; çıkarılan kişi başka birinin kimliğiyle geri giremez.
 - **Susturma,** susturulanın iyi niyetine bağlı değildir. Diğerlerinin hepsi o sesi karışıma katmaz, susturulanın kendi GOS'u da onun yerine sessizlik gönderir.
 - **Kuran kişinin bağlantısı koparsa** konuşma 45 saniyeye kadar sürer. Sonra oda kapanmış sayılır ve yeniden kurulana kadar herkes kapıda bekler.
+- **Aynı ad ve parolayla ikinci bir oda** açılmadan önce GOS, orada bir kuran var mı diye bakar: Normal modda onun duyurularına, Ghost modunda odanın Tor adresine. İki oda yine de doğarsa, örneğin birinin interneti o sırada kopuksa, kuranlar birbirinin imzalı durumunu görür ve boş olan oda kapanır; ikisi de boşsa biri. Kurulalı 20 saniye olmuş ve içinde başkası olan bir oda hiç kapanmaz; parolayı bilen biri onu bu yolla kapattıramaz.
 - **Ghost modunda** paketlerin hepsi zaten kuran kişinin cihazından geçer, bu yüzden çıkarılan kişinin bağlantısını o kapatır. Kuranın anahtarını herkes Tor üzerinden doğrudan ondan alır.
 - **Sınırı:** çıkarılan kişi parolayı bildiği için, oda kilitli değilse yeni biri gibi geri gelebilir. Bunu istemiyorsan odayı kilitle ya da başka bir parolayla buluşun.
 - Ayrıntılar: `src/yonet.rs`.
@@ -140,6 +141,15 @@ Oda adı + paroladan (Argon2id) bir anahtar, ondan da odanın gizli **.onion adr
 ### Ekipler
 
 Ekip mesajları odalarla aynı herkese açık MQTT sunucularını kullanır. Davet kodunda rastgele 256 bitlik bir anahtar vardır; konu adı, mesaj anahtarı ve ekip görüşmesinin anahtarları ondan türetilir. Her mesaj şifrelenir ve gönderenin kendi Ed25519 anahtarıyla imzalanır; bir üye bile başkasının adına çaldıramaz. Sunucular ekip adını, üyeleri ve kimin kimi çaldırdığını okuyamaz; ama IP adresini ve bağlı olduğun zamanları görür. Anahtarlar yalnızca bilgisayarında, [veri dosyanda](#data) durur. Ekibin yoksa ve GOS kimliğini kimseyle paylaşmadıysan ([Doğrudan aramalar](guide.tr.md#direct)) GOS görüşmeler dışında bu sunuculara bağlanmaz.
+
+### <a id="teamchat"></a>Ekip sohbeti
+
+Ekip sohbeti de aynı herkese açık MQTT sunucularından geçer. Her mesajı yazan imzalar, sonra mesaj ekip anahtarıyla şifrelenir.
+
+- **Çevrimdışı olanlar:** her üye son mesajlarını (en çok 8 KB, 14 gün) sunucuda şifreli bir liste olarak bırakır; sonradan bağlanan bunları alır. Her mesaj, yazanının bir önceki mesajının zamanını taşır. Arada eksik kaldıysa GOS bunu anlar ve çevrimiçi üyelerden ister. Mesaj imzalı olduğu için onu kimin ilettiği önemsizdir.
+- **Sesli mesajlar ve çıkartmalar** 16 KB'lık şifreli parçalarla gider ve SHA-256 ile denetlenir. Doğrudan mesajlarda da böyledir.
+- **Sunucular** ne yazıları ne adları okuyabilir. Gördükleri: IP adresin, ne zaman ve ne kadar veri gönderdiğin.
+- Ayrıntılar: `src/ekip/sohbet.rs`, `src/parca.rs`.
 
 ### Doğrudan aramalar
 
@@ -152,6 +162,12 @@ Aramalar odalar ve ekiplerle aynı herkese açık MQTT sunucularını kullanır.
 ## <a id="chat"></a>Sohbet ve dosyalar
 
 Mesajlar ses paketleriyle aynı şifreli UDP yolundan gider. Her mesaj onaylanır, onay gelmezse 600 ms'de bir yeniden gönderilir (30 sn'ye kadar), çift gelenler ayıklanır. Dosyayı **alan taraf ister**: parçalar (1150 bayt) bir pencere içinde istenir, kayıplar yeniden istenir. Pencere TCP gibi büyüyüp küçülür ve gecikme artmaya başlayınca (LEDBAT benzeri) yavaşlar. Böylece büyük bir dosya inerken bile konuşmalar takılmaz. %10 kayıplı test ağında 3 MB ~3 saniyede iner. Gönderen dosyayı diskten okur, belleğe almaz.
+
+### Sesli mesajlar, çıkartmalar ve emojiler
+
+- **Sesli mesaj**, görüşmedeki sesinle aynı yoldan kaydedilir; gürültü bastırma ve ses efekti de buna dahildir. Sonuç, 24 kbps'lik sıradan bir Ogg/Opus dosyasıdır; bir dakikası yaklaşık 180 KB tutar. Çalarken görüşmenin hoparlör yolundan geçer, bu yüzden yankı engelleme onu karşıya geri yollamaz. Hızlı çalınca ses incelmez.
+- **Çıkartma**, en uzun kenarı 512 piksel olan bir WebP'dir; hareketliyse saniyede 12 kare gösterir. Sesi aynı dosyada, ayrı bir parçada (`GOSs`) durur; başka programlar bunu atlayıp yalnızca resmi gösterir. GOS'un kendi çıkartmaları ve sesleri kodla üretilmiştir.
+- **Emojileri** sistemin yazı tipi çizer, bu yüzden her sistemde biraz farklı görünürler; Windows'un yazı tipinde ülke bayrakları yoktur. GOS listeyi ve beş dildeki adlarını taşır (Unicode CLDR).
 
 ### Dosya bilgilerini silmek
 
@@ -191,16 +207,16 @@ Intel Iris Xe grafikli bir dizüstünde ölçüldü: 120 FPS'de 1920×1080 eksik
 
 Kameranın ekran paylaşımının yanında kendi kanalı vardır ve aynı yoldan gider: eşit aralıklarla gönderilen küçük parçalar, kayıp bildirimleri, yeniden isteme. Ses her zaman önce gelir.
 
-1. **Yakalama:** Windows'ta Media Foundation, Linux'ta GStreamer üzerinden V4L2, Android'de Camera2; 30 FPS, Ghost odalarında 15.
-2. **Kodlama:** her cihaz çözebildiği için hep H.264. İşi ekran kartı ya da telefonun video çipi yapar, uygunu yoksa işlemci.
-3. **Uyarlama:** izleyen herkese ayrı bir kopya gider, bu yüzden kopya başına sınır izleyen sayısına bağlıdır: bir kişide 1,8 Mbps, 2–3 kişide 1 Mbps, 4–5 kişide 600 kbps, daha kalabalıkta 400 kbps. Ghost odalarında bir kişide 400, daha fazlasında 250 kbps. Görüntünün boyu hızı izler: 900 kbps'den itibaren 720p, 420'den itibaren 480p, 200'den itibaren 360p, altında 240p.
+1. **Yakalama:** Windows'ta Media Foundation, Linux'ta GStreamer üzerinden V4L2, Android'de Camera2; 60 FPS'ye kadar, Ghost odalarında 15. Çoğu USB kamera görüntüyü MJPG olarak verir; GOS yalnızca göndereceği kareleri çözer.
+2. **Kodlama:** her cihaz çözebildiği için hep H.264. İşi ekran kartı ya da telefonun video çipi yapar. Uygunu yoksa işlemci yapar ve görüntü en fazla 720p 30 FPS olur.
+3. **Uyarlama:** izleyen herkese ayrı bir kopya gider, bu yüzden kopya başına sınır izleyen sayısına bağlıdır: bir kişide 6 Mbps, iki kişide 3 Mbps, üç kişide 1,8 Mbps, 4–5 kişide 1 Mbps, daha kalabalıkta 700 kbps. Ghost odalarında bir kişide 400, daha fazlasında 250 kbps. Görüntünün boyu hızı izler: 3,8 Mbps'den itibaren 1080p 60 FPS, 2 Mbps'den itibaren 1080p 30 FPS, 900 kbps'den itibaren 720p, 420'den itibaren 480p, 200'den itibaren 360p, altında 240p. İzleyen, penceresinin boyunu ve yetişemediğini bildirir; ona gerekenden büyüğü gönderilmez. Yetişemediyse bir süre sonra bir üst boy yeniden denenir.
 4. **Gösterme:** görüntülü görüşme penceresi hepsini WebCodecs ile çözer. Linux'ta GStreamer çözer, GOS kendisi çizer.
 
 - **Görüntü yalnızca bakana gider:** görüntülü görüşme penceresi açık olanlara gönderilir. Kimseye gerekmiyorsa kodlanmaz bile.
 - **Doğrudan aramanın çalma mesajında** aramanın görüntülü olduğu yazar. Eski sürümler bunu yok sayar ve her zamanki gibi çalar.
 - **Pencereyi kapatınca kameran kapanır.** Android'de GOS ekranda değilken de durur, çünkü sistem kamerayı arkadaki uygulamalara bırakmaz.
 
-Aynı bilgisayardaki iki kopya arasında, deneme görüntüsüyle ölçüldü: pencere yaklaşık 0,4 saniyede açılır, ilk görüntü *Gör*'e bastıktan yaklaşık 1,5 saniye sonra gelir ve iki yön de 30 FPS'de akar.
+Aynı bilgisayardaki iki kopya arasında, kamera yerine bir deneme kaydıyla ölçüldü: pencere yaklaşık 0,4 saniyede açılır, ilk görüntü *Gör*'e bastıktan yaklaşık 1,5 saniye sonra gelir, 1080p 60 FPS'ye yaklaşık 6 saniyede çıkılır.
 
 ## <a id="voices"></a>Ses efektleri
 
@@ -401,7 +417,9 @@ Ses geri çağrıları kilitsiz halka tamponlar kullanır; ağ ya da kodlayıcı
 | `room.rs`, `signal.rs` | odalar ve birbirini bulma; üç sunucuyu aynı anda kullanan küçük bir MQTT istemcisi |
 | `yonet.rs` | kurulan odalar: imzalı durum, kapı, susturma, çıkarma ve kilitleme |
 | `ekip.rs`, `hat.rs` | ekipler ve doğrudan aramalar: davet kodları, GOS kimlikleri, şifreli çaldırma |
+| `ekip/sohbet.rs`, `parca.rs` | ekip sohbeti; sesli mesajları ve çıkartmaları görüşme olmadan parça parça gönderme |
 | `chat.rs`, `gecmis.rs` | mesajlar, dosya aktarımı ve şifreli sohbet geçmişi |
+| `sesli.rs`, `cikartma.rs` | sesli mesajlar ve çıkartma dosyaları |
 | `temiz/` | resim, video, ses ve belgelerdeki gizli bilgileri ayıklar |
 | `crypto.rs`, `keyring.rs` | paroladan anahtara, görüşmeye özel anahtarlar, güvenlik kodu |
 | `kasa.rs` | şifreli veri dosyası: dışa ve içe aktarma, üzerine yazarak silme |
@@ -444,13 +462,13 @@ Ses geri çağrıları kilitsiz halka tamponlar kullanır; ağ ya da kodlayıcı
 
 | Dosya | Ne yapar |
 |---|---|
-| `ui/` | arayüz; çeviriler `i18n.js` içinde, izleme penceresi `izle.*`, görüntülü görüşme `kamera.*` |
+| `ui/` | arayüz; çeviriler `i18n.js` içinde, sohbetler `sohbet.js`, çıkartmalar `cikartma*.js`, emojiler `emoji/`, izleme penceresi `izle.*`, görüntülü görüşme `kamera.*` |
 | `src/lib.rs` | pencereler, bildirim alanı ve arayüz komutları |
 | `src/veri.rs`, `src/gecmis.rs` | kullanıcının veri dosyası ve sohbet geçmişi |
-| `src/ekip.rs`, `src/dm.rs` | çalma penceresi, kişiler ve mesajlar |
+| `src/ekip.rs`, `src/yazisma.rs` | çalma penceresi, kişiler, mesajlar, sesli mesajlar ve çıkartmalar |
 | `src/yayin.rs`, `src/halka.rs`, `src/sahne.rs` | ekran paylaşımı; kareleri izleme penceresine verir (Windows) ya da çizer (Linux) |
 | `src/kamera.rs`, `src/duvar.rs` | görüntülü arama: kendi kameran ve herkesin görüntüsü; Linux'ta `duvar.rs` çizer |
-| `src/anlik.rs`, `src/kisayol_*.rs` | ekran görüntüsü ve kayıt, kısayollarıyla |
+| `src/anlik.rs`, `src/anlik_ayar.rs`, `src/kisayol_*.rs` | ekran görüntüsü ve kayıt, ayarları ve kısayollarıyla |
 | `src/guncelle.rs`, `src/imza.rs`, `src/sponsor.rs` | güncellemeler, imza denetimi, imzalı sponsor listesi |
 | `src/aises.rs`, `src/destek.rs` | AI sesleri ve RVC'nin ek dosyaları |
 | `src/otobaslat.rs`, `src/uyku.rs`, `src/cizim.rs` | sistemle başlama, bildirim alanındayken uyutma, Linux'ta OpenGL'siz çizim |
@@ -476,6 +494,7 @@ Ses geri çağrıları kilitsiz halka tamponlar kullanır; ağ ya da kodlayıcı
 | `fon_muzigi.py` | fon müziğini besteler |
 | `gurultu_modeli.py` | gürültü bastırma modelini GOS'un kendi biçimine çevirir (`src/dfn3ll.bin`) |
 | `rvc*.py`, `rmvpenet.py` | RVC'nin ağlarını hazırlar |
+| `emoji_listesi.py` | emoji listesini ve adlarını Unicode'un verisinden hazırlar |
 
 `yamalar/rdrand`, Arti'nin kullandığı küçük bir kitaplığın yerine geçer. Aslı, Linux çekirdeği eski olan telefonlarda Ghost odası kurulurken GOS'u kapatıyordu.
 
@@ -488,3 +507,5 @@ Uygulama sponsor listesini parşömen açılınca bu deponun `sponsorlar/` klas�
 GOS'un kendisi [MIT lisansıyla](../LICENSE) yayımlanır.
 
 Kullanılan üçüncü taraf bileşenlerin kendi lisansları vardır; gürültü bastırma için gömülü DeepFilterNet3'ün lisansları [`lisanslar/`](../lisanslar) klasöründedir. AI ses motoru, Project Beatrice'in MIT lisanslı eğitim aracındaki ağların sıfırdan yazılmış hâlidir (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`). RVC ağı, MIT lisanslı RVC projesindekinin yeniden yazımıdır; isteğe bağlı RVC desteğinde ONNX Runtime ve ContentVec (MIT), RMVPE (Apache-2.0) ile Microsoft DirectML, Linux'ta onun yerine ONNX Runtime'ın WebGPU eklentisi (MIT) bulunur (lisansları `lisanslar/` klasöründe ve indirilen pakettedir).
+
+Emoji listesi ve adları Unicode'un verisinden gelir; lisansı [`gui/ui/emoji/LICENSE.txt`](../gui/ui/emoji/LICENSE.txt) dosyasındadır.

@@ -85,6 +85,7 @@ Trefft euch mit <b>bis zu 8 Personen</b> unter einem Namen und einem Passwort. A
 
 - **Dein Raum, deine Regeln:** Du kannst jemanden für alle stummschalten, entfernen oder den Raum sperren.
 - **Das ganze Team auf einmal anrufen.** Es klingelt auch, wenn GOS nur im Infobereich läuft.
+- **Der Team-Chat ist immer offen:** Alle können schreiben, ob im Gespräch oder nicht. Wer GOS gerade geschlossen hat, liest es später.
 - **Jede Person hat ihren eigenen Lautstärkeregler,** und GOS merkt sich die Einstellung.
 - **Kein direkter Weg zwischen zwei von euch?** Ein anderes Mitglied im Raum leitet den Ton automatisch weiter.
 
@@ -99,7 +100,7 @@ Jeder hat eine <b>GOS-ID</b>, die wie eine Telefonnummer funktioniert. Gib deine
 </p>
 
 - **Klingelt wie ein Telefon.** Am Computer erscheint ein kleines Fenster in der Ecke und lässt die Tastatur deinem Spiel. Auf Android siehst du den Anruf sogar auf dem Sperrbildschirm.
-- **Nachrichten warten auf dich.** Sie kommen an, sobald ihr beide GOS geöffnet habt.
+- **Nachrichten warten auf dich.** Ob Text, Sprachnachricht oder Sticker: Sie kommen an, sobald ihr beide GOS geöffnet habt.
 - **„Nicht stören“** hält alles still und listet verpasste Anrufe auf.
 
 <h2 align="center"><a id="video"></a>Videoanrufe</h2>
@@ -113,7 +114,7 @@ Schalte deine Kamera ein, und deine Freunde sehen dich: im direkten Anruf, im Ra
 </p>
 
 - **Mit oder ohne Kamera antworten:** Kommt ein Videoanruf, hast du die Wahl. Deine Kamera geht nie an, ohne dass du es willst.
-- **Bis zu 720p mit 30 FPS.** Wird die Leitung eng oder kommen mehr Leute dazu, wird das Bild von selbst kleiner, bevor das Gespräch leidet.
+- **Bis zu 1080p mit 60 FPS.** Wird die Leitung eng oder kommen mehr Leute dazu, wird das Bild von selbst kleiner, bevor das Gespräch leidet.
 - **Am Computer und auf dem Handy:** Wechsle mit einem Tipp zwischen Front- und Rückkamera oder geh ins Vollbild.
 
 <h2 align="center"><a id="screen"></a>Bildschirmfreigabe</h2>
@@ -128,18 +129,23 @@ Teile den ganzen Bildschirm oder ein einzelnes Fenster mit bis zu <b>4K und 120 
 
 - **H.264, HEVC oder AV1:** Du wählst, die Bitrate passt sich von selbst an deine Verbindung an.
 - **Deine Stimme hat Vorrang.** Wird die Leitung eng, gibt das Bild nach, nicht das Gespräch.
-- **F12 macht einen Screenshot, F10 nimmt den Bildschirm auf,** auch mitten im Spiel. Ein Klick schickt das Ergebnis in den Chat.
+- **F12 macht einen Screenshot, F10 nimmt den Bildschirm auf,** auch mitten im Spiel. Auflösung und Qualität bestimmst du, und ein Klick schickt das Ergebnis in den Chat.
 
 <h2 align="center"><a id="chat"></a>Chat und Dateien</h2>
 
 <p align="center">
-Schreib, füge Bilder ein und verschicke Dateien mit <b>bis zu 8 GB</b>. Sie gehen direkt an deine Freunde, ohne vorher irgendwo hochgeladen zu werden.
+Schreib, hinterlass eine <b>Sprachnachricht</b>, schick einen Sticker oder reagiere mit einem Emoji. Bilder und Dateien mit <b>bis zu 8 GB</b> gehen direkt an deine Freunde, ohne vorher irgendwo hochgeladen zu werden.
 </p>
 
 <p align="center">
 <img src="docs/img/de/chat.webp" width="100%" alt="Der Chat am Computer und auf dem Handy, mit einem Bild und einem Video, das gerade geladen wird">
 </p>
 
+<p align="center">
+<img src="docs/img/de/stickers.webp" width="100%" alt="Der Team-Chat mit einer Sprachnachricht, die Sticker-Auswahl auf dem Handy und das Fenster zum Erstellen eines Stickers">
+</p>
+
+- **Mach deine eigenen Sticker** aus einem Bild, einem GIF oder einem Video, auf Wunsch mit Text und Ton.
 - **Versteckte Angaben bleiben bei dir.** Wenn du möchtest, entfernt GOS Ort, Gerät und Datum aus einer Datei, bevor sie verschickt wird. Im Ghost-Modus ist das von Anfang an eingeschaltet.
 - **Bilder erscheinen gleich im Chat.** Füge sie mit Strg+V ein oder zieh Dateien ins Fenster.
 - **Es kommt genau das an, was gesendet wurde:** Jede Datei wird mit SHA-256 geprüft.
@@ -190,7 +196,7 @@ Für Gespräche, bei denen niemand wissen soll, wer mit wem spricht. Im Ghost-Mo
 | **Wer deine IP-Adresse sieht** | die Leute im Gespräch und die Treffpunkt-Server | **niemand** |
 | **Tonverzögerung (hin und zurück)** | etwa 20–80 ms | etwa 300–700 ms |
 | **Bildschirmfreigabe** | bis 4K mit 120 FPS | 720p mit 30 FPS |
-| **Videoanrufe** | bis 720p mit 30 FPS | bis 360p mit 15 FPS |
+| **Videoanrufe** | bis 1080p mit 60 FPS | bis 360p mit 15 FPS |
 | **Was man von außen erkennt** | dass du mehr oder weniger Daten sendest | denselben gleichmäßigen Datenstrom, ob du sprichst oder nicht |
 | **Chatverlauf** | auf deinem Gerät, wenn du willst | wird nie gespeichert |
 
@@ -199,7 +205,7 @@ Was Ghost nicht kann: Deine Stimme erkennt man trotzdem, dein Gesicht auch, wenn
 <h2 align="center"><a id="how"></a>So funktioniert es</h2>
 
 <p align="center">
-GOS hat keine eigenen Server. Im Normal-Modus helfen öffentliche Treffpunkt-Server euren Geräten nur, einander zu finden; Namen, Nachrichten und Ton können sie nicht lesen. Danach sprechen eure Geräte direkt miteinander.
+GOS hat keine eigenen Server. Im Normal-Modus helfen öffentliche Treffpunkt-Server euren Geräten, einander zu finden, und befördern verschlüsselt, was ihr außerhalb eines Gesprächs schreibt; Namen, Nachrichten und Ton können sie nicht lesen. Im Gespräch sprechen eure Geräte direkt miteinander.
 </p>
 
 <p align="center">

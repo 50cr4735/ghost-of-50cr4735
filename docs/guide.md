@@ -104,7 +104,7 @@ This question goes straight to GitHub, so GitHub can see your IP address. If you
 2. **Choose your language** and press **Continue**.
 3. **Choose your mode:** *Normal* for speed and quality, *Ghost* for [privacy](#ghost). To meet, everyone has to choose the same mode. Clicking the mode's logo at the top explains how it works, and **← Back** brings you back to this choice.
 
-The gear at the top left opens the **settings**: sounds and music, updates, direct calls, shortcuts, [chat history](#chat) and [your data](#data).
+The gear at the top left opens the **settings**: sounds and music, updates, direct calls, shortcuts, [screenshots and recordings](#shots), [your camera](#video), [chat history](#history) and [your data](#data).
 
 **Closing the window doesn't end GOS.** It stays next to the clock as an icon (under the **^** arrow if Windows hides it), your friends can still reach you, and a call simply goes on. Click the icon to bring the window back. Right-click it and choose **Quit** to end GOS.
 
@@ -153,6 +153,8 @@ There are two ways to meet under a name and a password, both for up to 8 people:
 
 When you leave, the room closes for everyone. If you create it again, the others reconnect by themselves.
 
+**If a room with the same name and password already exists,** GOS doesn't open a second one and tells you so; press **Join room** to get in. If two were opened at the same moment anyway, the empty one closes by itself. If there are people in both, both stay open.
+
 Good to know:
 
 - Someone who types a different password ends up somewhere else, and you don't notice anything of each other. A meeting point and a created room are separate too, even with the same name and password.
@@ -178,11 +180,26 @@ A team is a fixed group of up to 8 people who can ring each other without a room
 - Anyone who has the invite code can join, and members can't be removed. If the code gets into the wrong hands, create a new team.
 - There are no teams in Ghost mode. You appear offline there.
 
+### <a id="teamchat"></a>Team chat
+
+<p align="center">
+<img src="img/en/w-teamchat.webp" width="400" alt="The team chat with reactions, a voice message and a sticker">
+</p>
+
+You don't have to be in a call to write to each other. Click the team and open **Team chat**: everyone in the team sees what you write, in a call or not. Whoever has GOS closed at the moment reads it after opening it.
+
+- You can send text, emojis, [voice messages, stickers and reactions](#stickers). **Files and pictures** need a call and only go to the people in it.
+- The **Chat** tab in a team call is the same chat.
+- New messages show a notification. The **bell** at the top of the chat mutes them for this team.
+- **Someone who joins the team later** may also see the last messages written before that.
+- **Versions older than 2.8.0** don't show the team chat. The top of the chat says who needs to update.
+- The messages travel through the meeting servers, but encrypted so that only your team can open them ([details](technical.md#teamchat)).
+
 ## <a id="direct"></a>Direct calls
 
 <p align="center">
 <img src="img/en/w-direct.webp" width="400" alt="The Direct tab with your GOS ID, the field for the ID to call and your contacts">
-<img src="img/en/w-message.webp" width="400" alt="A conversation with a contact, the last message is delivered">
+<img src="img/en/w-message.webp" width="400" alt="A conversation with a contact: text, a reaction, a delivered voice message and a sticker">
 </p>
 
 <p align="center">
@@ -196,7 +213,7 @@ Your **GOS ID** works like a phone number, for example `GH5T-2K7M-R4PX-9CVB`. Yo
 3. It rings on their side, with your name and picture. If they decline, you see *Declined your call*. After 30 seconds without an answer, they find a missed call.
 
 - **Contacts:** *+ Add contact* saves an ID under any name you like. That name also appears when this person calls you.
-- **Messages:** you can write to someone without calling. The message waits on your device until both of you have GOS open, and then shows *✓ delivered*. It is never stored on a server.
+- **Messages:** you can write to someone without calling, or send a [voice message or a sticker](#stickers). The message waits on your device until both of you have GOS open, and then shows *✓ delivered*. It is never stored on a server.
 - **Recent calls** lists the last 30 calls.
 - **Being reachable:** until you copy your ID or call someone for the first time, GOS doesn't connect to the meeting servers for direct calls. From then on it stays connected so that it can ring. If you don't want that, turn off *Receive direct calls* in the settings. You can still call others.
 
@@ -217,9 +234,9 @@ Your **GOS ID** works like a phone number, for example `GH5T-2K7M-R4PX-9CVB`. Yo
 Good to know:
 
 - **Your camera only runs when you turn it on.** Closing the window turns it off, and the conversation goes on.
-- **Quality:** up to 720p at 30 FPS. There is no server in between, so your picture is sent to each viewer separately and gets smaller when there are many. The upload is at most 1.8 Mbps for one viewer, 1 Mbps each for two or three, and 400–600 kbps each for more.
+- **Quality:** as much as your camera, your line and your graphics card can manage, up to 1080p at 60 FPS. There is no server in between, so your picture is sent to each viewer separately and gets smaller when there are many. The upload is at most 6 Mbps for one viewer, 3 Mbps each for two, 1.8 Mbps each for three, and 0.7–1 Mbps each for more. If you want less, lower *Highest quality of my camera* under *Settings → Video calls*.
 - **Your voice comes first:** when the line gets tight, the picture shrinks, not the conversation.
-- **Both sides need version 2.7.0 or newer.** On an older version, it rings as a voice call and shows no picture.
+- **Both sides need version 2.7.0 or newer.** On an older version, it rings as a voice call and shows no picture. For 1080p you both need 2.8.0; versions 2.7 are sent up to 720p at 30 FPS.
 - **No direct connection, no picture.** The sound still gets through.
 - **On the phone,** your camera pauses when you switch to another app or the screen locks, and turns on again by itself when you come back. The sound never stops.
 - **In Ghost mode** the picture is small, and GOS asks before your camera turns on ([here's why](#ghost)).
@@ -235,6 +252,23 @@ Good to know:
 - **Sending files:** use the paper clip, drag files into the window or paste a picture with **Ctrl+V**. Each file can be up to 8 GB.
 - **Receiving files:** pictures up to 25 MB appear on their own. For everything else, you decide by pressing *Download*. Files are saved in `Downloads\Ghost of 50cr4735`.
 - **Safety:** a file is only saved if it arrived undamaged. Programs (`.exe`, `.bat` and so on) aren't opened from the chat, only shown in their folder.
+
+### <a id="stickers"></a>Voice messages, emojis and stickers
+
+<p align="center">
+<img src="img/en/w-stickers.webp" width="400" alt="The sticker panel with your own stickers on top and the GOS stickers below">
+<img src="img/en/w-maker.webp" width="400" alt="Making a sticker from a picture: shape, zoom, text and sound">
+</p>
+
+These work the same way in the chat of a call, in the team chat and when you write to your contacts.
+
+- **Voice message:** while the text box is empty, press the microphone on the right and speak, then send it or listen to it first. If you hold the button, it is sent when you let go, and sliding to the left deletes it. A message can be up to 5 minutes long. Noise suppression and your voice effect apply here too. During a call, the others don't hear you while you record.
+- **Listening:** click anywhere on the line to jump there, and play at 1×, 1.5× or 2× speed.
+- **Emojis:** the smiley button opens all of them; type a name to search.
+- **Reacting:** on the computer, move the mouse over a message and press the smiley, or right-click the message; on the phone, hold the message. Everyone has one reaction per message, and pressing the same emoji again takes it back.
+- **Stickers:** GOS comes with its own ghosts, some of them with sound. With **Make a sticker** you create your own from a picture, a GIF or up to 6 seconds of a video: square, round or in full, with text and sound if you like. The sound can come from the video, from a sound file or from your microphone.
+- **If you like a sticker** someone sent, keep it with *Add to my stickers* in the message's menu.
+- The other person needs **version 2.8.0 or newer** too. Older versions don't show voice messages and the stickers you made properly.
 
 ### <a id="metadata"></a>Removing file metadata
 
@@ -285,7 +319,13 @@ This is the most upload that one viewer needs:
 
 ### <a id="shots"></a>Screenshots and recordings
 
-During a call, **F12** takes a screenshot, and **F10** starts and stops a recording: MP4, up to 1080p at 60 FPS, with the computer's sound but without the voices from the call. A small window in the corner then sends the result to the chat or deletes it. If you don't choose anything, it's deleted.
+<p align="center">
+<img src="img/en/w-capture.webp" width="400" alt="The settings for screenshots, video recordings and the camera: resolution, file type, frame rate and quality">
+</p>
+
+During a call, **F12** takes a screenshot, and **F10** starts and stops a recording: MP4, with the computer's sound but without the voices from the call. A small window in the corner then sends the result to the chat or deletes it. If you don't choose anything, it's deleted.
+
+You choose the quality in the *settings*. For a **screenshot**, that is the resolution (from your screen's own down to 720p) and the file type: lossless PNG or a smaller JPEG. For a **recording**, it is the resolution (from your screen's own down to 480p), 60 or 30 FPS, the quality and whether the sound is recorded. It is set to 1080p at 60 FPS at first; below, you can read how much space one minute takes at most.
 
 What you send is also kept in the `Kayıtlar` folder next to `GOS.exe`. If GOS can't write there, it's under *Pictures* or *Videos*. In Ghost mode it's deleted after the call.
 

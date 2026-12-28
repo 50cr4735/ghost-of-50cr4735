@@ -104,7 +104,7 @@ Diese Anfrage geht direkt an GitHub, GitHub kann also deine IP-Adresse sehen. M�
 2. **Wähle deine Sprache** und klicke auf **Weiter**.
 3. **Wähle deinen Modus:** *Normal* für Tempo und Qualität, *Ghost* für [Privatsphäre](#ghost). Um euch zu treffen, müssen alle denselben Modus wählen. Ein Klick auf das Logo oben erklärt, wie der Modus funktioniert; mit **← Zurück** kommst du wieder zu dieser Auswahl.
 
-Das Zahnrad oben links öffnet die **Einstellungen**: Töne und Musik, Updates, direkte Anrufe, Tastenkürzel, [Chatverlauf](#chat) und [deine Daten](#data).
+Das Zahnrad oben links öffnet die **Einstellungen**: Töne und Musik, Updates, direkte Anrufe, Tastenkürzel, [Bildschirmfotos und Aufnahmen](#shots), [deine Kamera](#video), [Chatverlauf](#history) und [deine Daten](#data).
 
 **Das Fenster zu schließen beendet GOS nicht.** Es bleibt als Symbol neben der Uhr (unter dem Pfeil **^**, falls Windows es versteckt), du bist weiter erreichbar, und ein laufendes Gespräch geht einfach weiter. Ein Klick auf das Symbol holt das Fenster zurück. Zum Beenden klickst du es mit der rechten Maustaste an und wählst **Beenden**.
 
@@ -153,6 +153,8 @@ Es gibt zwei Arten, sich mit Name und Passwort zu treffen, beide für bis zu 8 P
 
 Gehst du, schließt sich der Raum für alle. Erstellst du ihn wieder, verbinden sich die anderen von selbst.
 
+**Gibt es schon einen Raum mit demselben Namen und Passwort,** öffnet GOS keinen zweiten und sagt es dir; mit **Raum beitreten** kommst du hinein. Wurden trotzdem zwei im selben Moment geöffnet, schließt sich der leere von selbst. Sind in beiden Leute, bleiben beide offen.
+
 Gut zu wissen:
 
 - Wer ein anderes Passwort eingibt, landet woanders, und ihr bemerkt voneinander nichts. Auch ein Treffpunkt und ein erstellter Raum sind getrennt, selbst bei gleichem Namen und Passwort.
@@ -178,11 +180,26 @@ Ein Team ist eine feste Gruppe von bis zu 8 Personen, die sich ohne Raumnamen un
 - Wer den Einladungscode kennt, kann beitreten, und Mitglieder lassen sich nicht entfernen. Gerät der Code in falsche Hände, gründe ein neues Team.
 - Im Ghost-Modus gibt es keine Teams. Du erscheinst dort als offline.
 
+### <a id="teamchat"></a>Team-Chat
+
+<p align="center">
+<img src="img/de/w-teamchat.webp" width="400" alt="Der Team-Chat mit Reaktionen, einer Sprachnachricht und einem Sticker">
+</p>
+
+Zum Schreiben müsst ihr nicht im Gespräch sein. Klick auf das Team und öffne den **Team-Chat**: Was du schreibst, sehen alle im Team, ob im Gespräch oder nicht. Wer GOS gerade geschlossen hat, liest es nach dem Öffnen.
+
+- Du kannst Text, Emojis, [Sprachnachrichten, Sticker und Reaktionen](#stickers) schicken. **Dateien und Bilder** brauchen ein Gespräch und gehen nur an die Personen darin.
+- Der Reiter **Chat** im Team-Gespräch zeigt denselben Chat.
+- Bei neuen Nachrichten erscheint eine Benachrichtigung. Die **Glocke** oben im Chat schaltet sie für dieses Team stumm.
+- **Wer dem Team später beitritt,** kann auch die letzten Nachrichten von davor sehen.
+- **Versionen vor 2.8.0** zeigen den Team-Chat nicht an. Oben im Chat steht, wer noch aktualisieren muss.
+- Die Nachrichten laufen über die Treffpunkt-Server, aber so verschlüsselt, dass nur euer Team sie öffnen kann ([Details](technical.de.md#teamchat)).
+
 ## <a id="direct"></a>Direkte Anrufe
 
 <p align="center">
 <img src="img/de/w-direct.webp" width="400" alt="Der Reiter Direkt mit deiner GOS-ID, dem Feld für die anzurufende ID und deinen Kontakten">
-<img src="img/de/w-message.webp" width="400" alt="Eine Unterhaltung mit einem Kontakt, die letzte Nachricht ist zugestellt">
+<img src="img/de/w-message.webp" width="400" alt="Eine Unterhaltung mit einem Kontakt: Text, eine Reaktion, eine zugestellte Sprachnachricht und ein Sticker">
 </p>
 
 <p align="center">
@@ -196,7 +213,7 @@ Deine **GOS-ID** funktioniert wie eine Telefonnummer, zum Beispiel `GH5T-2K7M-R4
 3. Bei ihr klingelt es, mit deinem Namen und Bild. Lehnt sie ab, siehst du *Hat deinen Anruf abgelehnt*. Nach 30 Sekunden ohne Antwort sieht sie einen verpassten Anruf.
 
 - **Kontakte:** *+ Kontakt hinzufügen* speichert eine ID unter einem Namen deiner Wahl. Diesen Namen siehst du auch, wenn die Person dich anruft.
-- **Nachrichten:** Du kannst jemandem schreiben, ohne anzurufen. Die Nachricht wartet auf deinem Gerät, bis ihr beide GOS geöffnet habt; dann steht dort *✓ zugestellt*. Sie wird nie auf einem Server gespeichert.
+- **Nachrichten:** Du kannst jemandem schreiben, ohne anzurufen, oder eine [Sprachnachricht oder einen Sticker](#stickers) schicken. Die Nachricht wartet auf deinem Gerät, bis ihr beide GOS geöffnet habt; dann steht dort *✓ zugestellt*. Sie wird nie auf einem Server gespeichert.
 - **Letzte Anrufe** zeigt die letzten 30 Anrufe.
 - **Erreichbar sein:** Bis du deine ID kopierst oder zum ersten Mal jemanden anrufst, verbindet sich GOS für direkte Anrufe gar nicht mit den Treffpunkt-Servern. Danach bleibt es verbunden, damit es klingeln kann. Möchtest du das nicht, schalte in den Einstellungen *Direkte Anrufe empfangen* aus. Andere anrufen kannst du trotzdem.
 
@@ -217,9 +234,9 @@ Deine **GOS-ID** funktioniert wie eine Telefonnummer, zum Beispiel `GH5T-2K7M-R4
 Gut zu wissen:
 
 - **Deine Kamera läuft nur, wenn du sie einschaltest.** Schließt du das Fenster, geht sie aus, das Gespräch läuft weiter.
-- **Qualität:** bis zu 720p mit 30 FPS. Weil kein Server dazwischen ist, geht dein Bild an jeden Zuschauer einzeln und wird bei vielen kleiner. Der Upload liegt bei höchstens 1,8 Mbps für eine Person, je 1 Mbps bei zwei oder drei und je 400–600 kbps bei mehr.
+- **Qualität:** so viel, wie deine Kamera, deine Leitung und deine Grafikkarte schaffen, höchstens 1080p mit 60 FPS. Weil kein Server dazwischen ist, geht dein Bild an jeden Zuschauer einzeln und wird bei vielen kleiner. Der Upload liegt bei höchstens 6 Mbps für eine Person, je 3 Mbps bei zwei, je 1,8 Mbps bei drei und je 0,7–1 Mbps bei mehr. Möchtest du weniger, senke *Höchste Qualität meiner Kamera* unter *Einstellungen → Videoanrufe*.
 - **Deine Stimme hat Vorrang:** Wird die Leitung eng, schrumpft das Bild, nicht das Gespräch.
-- **Beide Seiten brauchen Version 2.7.0 oder neuer.** Mit einer älteren klingelt es als normaler Anruf, und es gibt kein Bild.
+- **Beide Seiten brauchen Version 2.7.0 oder neuer.** Mit einer älteren klingelt es als normaler Anruf, und es gibt kein Bild. Für 1080p braucht ihr beide 2.8.0; an die Versionen 2.7 gehen höchstens 720p mit 30 FPS.
 - **Ohne direkte Verbindung kein Bild.** Der Ton kommt trotzdem an.
 - **Auf dem Handy** pausiert deine Kamera, wenn du die App wechselst oder der Bildschirm gesperrt wird, und geht von selbst wieder an, wenn du zurückkommst. Der Ton läuft immer weiter.
 - **Im Ghost-Modus** ist das Bild klein, und GOS fragt, bevor deine Kamera angeht ([warum](#ghost)).
@@ -235,6 +252,23 @@ Gut zu wissen:
 - **Dateien senden:** mit der Büroklammer, durch Ziehen in das Fenster oder bei Bildern mit **Strg+V**. Jede Datei darf bis zu 8 GB groß sein.
 - **Dateien empfangen:** Bilder bis 25 MB erscheinen von selbst. Bei allem anderen entscheidest du mit *Herunterladen*. Gespeichert wird in `Downloads\Ghost of 50cr4735`.
 - **Sicherheit:** Eine Datei wird nur gespeichert, wenn sie unbeschädigt angekommen ist. Programme (`.exe`, `.bat` usw.) öffnet der Chat nicht, er zeigt sie nur in ihrem Ordner.
+
+### <a id="stickers"></a>Sprachnachrichten, Emojis und Sticker
+
+<p align="center">
+<img src="img/de/w-stickers.webp" width="400" alt="Die Sticker-Auswahl: oben deine eigenen, darunter die Sticker von GOS">
+<img src="img/de/w-maker.webp" width="400" alt="Einen Sticker aus einem Bild erstellen: Form, Zoom, Text und Ton">
+</p>
+
+Das alles funktioniert im Chat eines Gesprächs, im Team-Chat und beim Schreiben mit deinen Kontakten gleich.
+
+- **Sprachnachricht:** Solange das Textfeld leer ist, drück rechts auf das Mikrofon und sprich; dann schickst du sie ab oder hörst sie dir vorher an. Hältst du die Taste gedrückt, wird sie beim Loslassen gesendet, und eine Bewegung nach links löscht sie. Eine Nachricht darf bis zu 5 Minuten lang sein. Geräuschunterdrückung und dein Stimmeffekt wirken auch hier. Im Gespräch hören dich die anderen während der Aufnahme nicht.
+- **Anhören:** Mit einem Klick auf die Linie springst du an diese Stelle, und du kannst mit 1×, 1,5× oder 2× Tempo abspielen.
+- **Emojis:** Die Smiley-Taste öffnet alle; zum Suchen tippst du einen Namen.
+- **Reagieren:** Am Computer fährst du mit der Maus über eine Nachricht und klickst auf den Smiley oder klickst die Nachricht mit rechts an, auf dem Handy hältst du sie gedrückt. Jede Person hat eine Reaktion pro Nachricht; dasselbe Emoji noch einmal nimmt sie zurück.
+- **Sticker:** GOS bringt eigene Geister mit, manche mit Ton. Mit **Sticker erstellen** machst du deine eigenen aus einem Bild, einem GIF oder bis zu 6 Sekunden Video: quadratisch, rund oder ganz, auf Wunsch mit Text und Ton. Der Ton kommt aus dem Video, aus einer Tondatei oder von deinem Mikrofon.
+- **Gefällt dir ein Sticker,** den jemand geschickt hat, behältst du ihn mit *Zu meinen Stickern hinzufügen* im Menü der Nachricht.
+- Auch die andere Person braucht **Version 2.8.0 oder neuer.** Ältere Versionen zeigen Sprachnachrichten und deine eigenen Sticker nicht richtig an.
 
 ### <a id="metadata"></a>Datei-Metadaten entfernen
 
@@ -285,7 +319,13 @@ So viel Upload braucht ein Zuschauer höchstens:
 
 ### <a id="shots"></a>Bildschirmfotos und Aufnahmen
 
-Im Gespräch macht **F12** ein Bildschirmfoto, und **F10** startet und beendet eine Aufnahme: MP4, bis 1080p mit 60 FPS, mit dem Computerton, aber ohne die Stimmen aus dem Gespräch. Ein kleines Fenster in der Ecke schickt das Ergebnis dann in den Chat oder löscht es. Wählst du nichts, wird es gelöscht.
+<p align="center">
+<img src="img/de/w-capture.webp" width="400" alt="Die Einstellungen für Bildschirmfotos, Aufnahmen und Kamera: Auflösung, Dateityp, Bildrate und Qualität">
+</p>
+
+Im Gespräch macht **F12** ein Bildschirmfoto, und **F10** startet und beendet eine Aufnahme: MP4, mit dem Computerton, aber ohne die Stimmen aus dem Gespräch. Ein kleines Fenster in der Ecke schickt das Ergebnis dann in den Chat oder löscht es. Wählst du nichts, wird es gelöscht.
+
+Die Qualität bestimmst du in den *Einstellungen*. Beim **Bildschirmfoto** sind das die Auflösung (von der deines Bildschirms bis 720p) und der Dateityp: verlustfreies PNG oder ein kleineres JPEG. Bei der **Aufnahme** sind es die Auflösung (von der deines Bildschirms bis 480p), 60 oder 30 FPS, die Qualität und ob der Ton aufgenommen wird. Anfangs sind 1080p mit 60 FPS eingestellt; darunter steht, wie viel Platz eine Minute höchstens braucht.
 
 Was du verschickst, bleibt auch im Ordner `Kayıtlar` neben `GOS.exe` liegen. Kann GOS dort nicht schreiben, findest du es unter *Bilder* oder *Videos*. Im Ghost-Modus wird es nach dem Gespräch gelöscht.
 

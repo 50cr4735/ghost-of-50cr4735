@@ -133,6 +133,7 @@ Aus Raumname + Passwort wird ein Schlüssel abgeleitet (Argon2id), und aus diese
 - **Die Tür:** Geräte nehmen nur Pakete von Leuten an, die auf der signierten Liste stehen. Wer das Passwort kennt, aber nicht eingelassen wurde, hört nichts und wird nicht gehört. Jedes Mitglied steht dort mit seinem temporären Schlüssel für dieses Gespräch, deshalb kommt eine entfernte Person nicht unter fremder ID wieder herein.
 - **Das Stummschalten** hängt nicht vom guten Willen der Person ab. Alle anderen lassen diese Stimme aus der Mischung, und ihr eigenes GOS sendet stattdessen Stille.
 - **Fällt der Ersteller aus,** läuft das Gespräch bis zu 45 Sekunden weiter. Danach gilt der Raum als geschlossen, und alle warten vor der Tür, bis er wieder erstellt wird.
+- **Bevor ein zweiter Raum mit demselben Namen und Passwort** aufgeht, schaut GOS nach, ob dort schon jemand einen leitet: im Normal-Modus an dessen Ankündigungen, im Ghost-Modus an der Tor-Adresse des Raums. Entstehen trotzdem zwei, etwa weil jemand in dem Moment offline war, sehen die Ersteller den signierten Zustand des jeweils anderen, und der leere Raum schließt sich; sind beide leer, einer von ihnen. Ein Raum, der seit 20 Sekunden offen ist und in dem noch jemand ist, schließt sich so nie. Niemand, der das Passwort kennt, kann ihn auf diesem Weg beenden.
 - **Im Ghost-Modus** laufen ohnehin alle Pakete über das Gerät des Erstellers, deshalb schließt es die Verbindung einer entfernten Person. Den Schlüssel bekommen alle über Tor direkt von ihm.
 - **Die Grenze:** Solange der Raum nicht gesperrt ist, kann eine entfernte Person als jemand Neues zurückkommen, denn sie kennt das Passwort. Sperre den Raum oder trefft euch unter einem anderen Passwort, wenn sie draußen bleiben soll.
 - Details: `src/yonet.rs`.
@@ -140,6 +141,15 @@ Aus Raumname + Passwort wird ein Schlüssel abgeleitet (Argon2id), und aus diese
 ### Teams
 
 Teamnachrichten laufen über dieselben öffentlichen MQTT-Server wie Räume. Der Einladungscode enthält einen zufälligen 256-Bit-Schlüssel; daraus werden Topic-Name, Nachrichtenschlüssel und die Schlüssel des Teamgesprächs abgeleitet. Jede Nachricht ist verschlüsselt und zusätzlich mit dem eigenen Ed25519-Schlüssel des Absenders signiert; auch ein Mitglied kann also nicht im Namen eines anderen anrufen. Die Server können weder Teamname noch Mitglieder lesen noch wer wen anruft, sehen aber deine IP-Adresse und wann du verbunden bist. Die Schlüssel liegen nur auf deinem Computer, in deiner [Datendatei](#data). Ohne Team und ohne geteilte GOS-ID (siehe [Direkte Anrufe](guide.de.md#direct)) verbindet sich GOS außerhalb von Anrufen nicht mit diesen Servern.
+
+### <a id="teamchat"></a>Team-Chat
+
+Der Team-Chat läuft über dieselben öffentlichen MQTT-Server. Wer eine Nachricht schreibt, signiert sie; danach wird sie mit dem Schlüssel des Teams verschlüsselt.
+
+- **Wer offline ist:** Jedes Mitglied hinterlässt seine letzten Nachrichten (bis zu 8 KB, 14 Tage) als verschlüsselte Liste auf dem Server, und wer sich später verbindet, holt sie ab. Jede Nachricht trägt die Zeit der vorigen Nachricht derselben Person. Fehlt dazwischen etwas, merkt GOS das und fragt die Mitglieder, die online sind. Weil Nachrichten signiert sind, ist es egal, wer sie weitergibt.
+- **Sprachnachrichten und Sticker** gehen in verschlüsselten Stücken von 16 KB und werden mit SHA-256 geprüft. Bei direkten Nachrichten ist es genauso.
+- **Die Server** können weder Texte noch Namen lesen. Was sie sehen: deine IP-Adresse, wann du etwas sendest und wie viel.
+- Einzelheiten: `src/ekip/sohbet.rs`, `src/parca.rs`.
 
 ### Direkte Anrufe
 
@@ -152,6 +162,12 @@ Zwei Personen können sich auch über einen Code verbinden, der eine IP-Adresse 
 ## <a id="chat"></a>Chat und Dateien
 
 Nachrichten reisen über denselben verschlüsselten UDP-Weg wie das Audio. Jede Nachricht wird bestätigt; ohne Bestätigung wird sie alle 600 ms erneut gesendet (bis zu 30 s), und Duplikate werden herausgefiltert. Bei Dateien **zieht der Empfänger**: Teile (1150 Byte) werden innerhalb eines Fensters angefordert, verlorene Teile erneut angefordert. Das Fenster wächst und schrumpft wie bei TCP und bremst, sobald die Latenz zu steigen beginnt (ähnlich LEDBAT), damit Gespräche auch beim Laden einer großen Datei nicht stocken. In einem Testnetz mit 10 % Verlust kommt eine 3-MB-Datei in ~3 Sekunden an. Der Sender liest die Datei von der Festplatte und lädt sie nicht in den Arbeitsspeicher.
+
+### Sprachnachrichten, Sticker und Emojis
+
+- **Eine Sprachnachricht** wird auf demselben Weg aufgenommen wie deine Stimme im Gespräch, samt Geräuschunterdrückung und Stimmeffekt. Heraus kommt eine gewöhnliche Ogg/Opus-Datei mit 24 kbps; eine Minute braucht etwa 180 KB. Abgespielt wird sie über den Lautsprecherweg des Gesprächs, deshalb schickt die Echounterdrückung sie nicht an die anderen zurück. Schneller abgespielt klingt die Stimme nicht höher.
+- **Ein Sticker** ist ein WebP mit höchstens 512 Pixeln an der längeren Seite; bewegte zeigen 12 Bilder pro Sekunde. Der Ton steckt in derselben Datei in einem eigenen Abschnitt (`GOSs`), den andere Programme überspringen; sie zeigen nur das Bild. GOS' eigene Sticker und ihre Töne sind vom Code erzeugt.
+- **Emojis** zeichnet die Schriftart des Systems, deshalb sehen sie überall etwas anders aus; in der von Windows fehlen die Länderflaggen. GOS bringt die Liste und die Namen in fünf Sprachen mit (Unicode CLDR).
 
 ### Datei-Metadaten entfernen
 
@@ -191,16 +207,16 @@ Gemessen auf einem Laptop mit Intel Iris Xe: 1920×1080 mit 120 FPS kommt vollst
 
 Die Kamera hat neben der Bildschirmfreigabe einen eigenen Kanal und wird genauso verschickt: in kleinen Teilen in gleichmäßigen Abständen, mit Verlustmeldungen und erneutem Anfordern, und immer erst nach der Stimme.
 
-1. **Aufnehmen:** Media Foundation unter Windows, V4L2 über GStreamer unter Linux und Camera2 auf Android, mit 30 FPS, in Ghost-Räumen mit 15.
-2. **Kodieren:** immer H.264, weil jedes Gerät es dekodieren kann. Die Grafikkarte oder der Videochip des Handys übernimmt die Arbeit, und wenn es keinen passenden gibt, der Prozessor.
-3. **Anpassen:** Jeder Zuschauer bekommt eine eigene Kopie, deshalb hängt die Grenze pro Kopie von ihrer Zahl ab: 1,8 Mbps bei einer Person, 1 Mbps bei 2 oder 3, 600 kbps bei 4 oder 5 und 400 kbps bei mehr. In Ghost-Räumen sind es 400 kbps bei einer Person und 250 bei mehr. Die Bildgröße richtet sich nach der Rate: 720p ab 900 kbps, 480p ab 420, 360p ab 200 und darunter 240p.
+1. **Aufnehmen:** Media Foundation unter Windows, V4L2 über GStreamer unter Linux und Camera2 auf Android, mit bis zu 60 FPS, in Ghost-Räumen mit 15. Die meisten USB-Kameras liefern MJPG; GOS dekodiert nur die Bilder, die es auch sendet.
+2. **Kodieren:** immer H.264, weil jedes Gerät es dekodieren kann. Die Grafikkarte oder der Videochip des Handys übernimmt die Arbeit. Gibt es keinen passenden, macht es der Prozessor, dann mit höchstens 720p und 30 FPS.
+3. **Anpassen:** Jeder Zuschauer bekommt eine eigene Kopie, deshalb hängt die Grenze pro Kopie von ihrer Zahl ab: 6 Mbps bei einer Person, 3 Mbps bei zwei, 1,8 Mbps bei drei, 1 Mbps bei 4 oder 5 und 700 kbps bei mehr. In Ghost-Räumen sind es 400 kbps bei einer Person und 250 bei mehr. Die Bildgröße richtet sich nach der Rate: 1080p mit 60 FPS ab 3,8 Mbps, 1080p mit 30 FPS ab 2 Mbps, 720p ab 900 kbps, 480p ab 420, 360p ab 200 und darunter 240p. Zuschauer melden die Größe ihres Fensters und ob sie mitkommen, und bekommen nie mehr, als sie brauchen. Kam einer nicht mit, wird die nächstgrößere Stufe nach einer Weile wieder versucht.
 4. **Anzeigen:** Das Videofenster dekodiert alle Bilder mit WebCodecs. Unter Linux dekodiert GStreamer, und GOS zeichnet sie selbst.
 
 - **Das Bild bekommt nur, wer hinsieht:** Es geht nur an Leute, deren Videofenster offen ist. Braucht es niemand, wird es nicht einmal kodiert.
 - **In der Klingelnachricht** eines direkten Anrufs steht, dass es ein Videoanruf ist. Ältere Versionen übergehen das und klingeln wie immer.
 - **Schließt du das Fenster, geht deine Kamera aus.** Auf Android stoppt sie auch, solange GOS nicht auf dem Bildschirm ist, weil das System sie Apps im Hintergrund nicht überlässt.
 
-Gemessen zwischen zwei Kopien auf einem Computer mit einem Testbild: Das Fenster öffnet sich in etwa 0,4 s, das erste Bild kommt etwa 1,5 s nach *Ansehen*, und beide Richtungen laufen mit 30 FPS.
+Gemessen zwischen zwei Kopien auf einem Computer, mit einer Testaufnahme anstelle der Kamera: Das Fenster öffnet sich in etwa 0,4 s, das erste Bild kommt etwa 1,5 s nach *Ansehen*, und nach etwa 6 s sind 1080p mit 60 FPS erreicht.
 
 ## <a id="voices"></a>Stimmeffekte
 
@@ -403,7 +419,9 @@ Die Audio-Callbacks arbeiten mit sperrfreien Ringpuffern. So stockt der Ton nich
 | `room.rs`, `signal.rs` | Räume und wie man sich findet, mit einem kleinen MQTT-Client, der drei Server gleichzeitig nutzt |
 | `yonet.rs` | erstellte Räume: signierter Zustand, Tür, Stummschalten, Entfernen und Sperren |
 | `ekip.rs`, `hat.rs` | Teams und direkte Anrufe: Einladungscodes, GOS-IDs, verschlüsseltes Klingeln |
+| `ekip/sohbet.rs`, `parca.rs` | der Team-Chat; Sprachnachrichten und Sticker stückweise ohne Gespräch senden |
 | `chat.rs`, `gecmis.rs` | Nachrichten, Dateiübertragung und der verschlüsselte Chatverlauf |
+| `sesli.rs`, `cikartma.rs` | Sprachnachrichten und Sticker-Dateien |
 | `temiz/` | entfernt die Metadaten aus Bildern, Videos, Tondateien und Dokumenten |
 | `crypto.rs`, `keyring.rs` | vom Passwort zum Schlüssel, Schlüssel für jedes Gespräch, Sicherheitscode |
 | `kasa.rs` | die verschlüsselte Datendatei: Export, Import, Löschen durch Überschreiben |
@@ -446,13 +464,13 @@ Die Audio-Callbacks arbeiten mit sperrfreien Ringpuffern. So stockt der Ton nich
 
 | Datei | Was sie tut |
 |---|---|
-| `ui/` | die Oberfläche; `i18n.js` enthält die Übersetzungen, `izle.*` ist das Zuschauerfenster, `kamera.*` der Videoanruf |
+| `ui/` | die Oberfläche; `i18n.js` enthält die Übersetzungen, `sohbet.js` die Chats, `cikartma*.js` die Sticker, `emoji/` die Emojis, `izle.*` ist das Zuschauerfenster, `kamera.*` der Videoanruf |
 | `src/lib.rs` | Fenster, Infobereich und die Befehle für die Oberfläche |
 | `src/veri.rs`, `src/gecmis.rs` | Datendatei und Chatverlauf |
-| `src/ekip.rs`, `src/dm.rs` | Klingelfenster, Kontakte und Nachrichten |
+| `src/ekip.rs`, `src/yazisma.rs` | Klingelfenster, Kontakte, Nachrichten, Sprachnachrichten und Sticker |
 | `src/yayin.rs`, `src/halka.rs`, `src/sahne.rs` | Bildschirmfreigabe; reicht Frames an das Zuschauerfenster weiter (Windows) oder zeichnet sie (Linux) |
 | `src/kamera.rs`, `src/duvar.rs` | Videoanrufe: deine Kamera und die Bilder aller; unter Linux zeichnet `duvar.rs` sie |
-| `src/anlik.rs`, `src/kisayol_*.rs` | Bildschirmfotos und Aufnahmen mit ihren Tastenkürzeln |
+| `src/anlik.rs`, `src/anlik_ayar.rs`, `src/kisayol_*.rs` | Bildschirmfotos und Aufnahmen mit ihren Einstellungen und Tastenkürzeln |
 | `src/guncelle.rs`, `src/imza.rs`, `src/sponsor.rs` | Updates, Signaturprüfung, signierte Sponsorenliste |
 | `src/aises.rs`, `src/destek.rs` | KI-Stimmen und die Zusatzdateien für RVC |
 | `src/otobaslat.rs`, `src/uyku.rs`, `src/cizim.rs` | Start mit dem System, Anhalten im Infobereich, Zeichnen unter Linux ohne OpenGL |
@@ -478,6 +496,7 @@ Die Audio-Callbacks arbeiten mit sperrfreien Ringpuffern. So stockt der Ton nich
 | `fon_muzigi.py` | komponiert die Hintergrundmusik |
 | `gurultu_modeli.py` | wandelt das Modell der Rauschunterdrückung in das GOS-eigene Format um (`src/dfn3ll.bin`) |
 | `rvc*.py`, `rmvpenet.py` | bereiten die Netze für RVC vor |
+| `emoji_listesi.py` | erstellt die Emoji-Liste und ihre Namen aus den Daten von Unicode |
 
 `yamalar/rdrand` ersetzt eine kleine Bibliothek, die Arti verwendet. Das Original ließ GOS auf Handys mit altem Linux-Kernel abstürzen, wenn jemand einen Ghost-Raum erstellte.
 
@@ -490,3 +509,5 @@ Die App lädt die Sponsorenliste aus dem Ordner `sponsorlar/` dieses Repositorys
 GOS selbst steht unter der [MIT-Lizenz](../LICENSE).
 
 Komponenten Dritter haben ihre eigenen Lizenzen; die Lizenzen der eingebetteten DeepFilterNet3-Rauschunterdrückung liegen im Ordner [`lisanslar/`](../lisanslar). Die KI-Stimmen-Engine ist eine eigene Umsetzung der Netze aus dem MIT-lizenzierten Trainer von Project Beatrice (`lisanslar/Beatrice-Trainer-LICENSE-MIT.txt`). Das RVC-Netz ist eine Neufassung des Netzes aus dem MIT-lizenzierten RVC-Projekt; die optionale RVC-Unterstützung enthält ONNX Runtime und ContentVec (MIT), RMVPE (Apache-2.0) sowie Microsoft DirectML, unter Linux stattdessen das WebGPU-Plugin von ONNX Runtime (MIT) (Lizenzen in `lisanslar/` und im Download).
+
+Die Emoji-Liste und die Namen stammen aus den Daten von Unicode; deren Lizenz liegt in [`gui/ui/emoji/LICENSE.txt`](../gui/ui/emoji/LICENSE.txt).
