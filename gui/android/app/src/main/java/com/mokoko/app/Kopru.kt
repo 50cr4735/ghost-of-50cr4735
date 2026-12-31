@@ -13,6 +13,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -154,7 +155,7 @@ object Kopru {
         "dosya_ac" -> dosyaAc(File(v.getString("yol")))
         "tara" -> MediaScannerConnection.scanFile(uyg, arrayOf(v.getString("yol")), null, null)
         "klasor_ac" -> klasorAc()
-        "adres_ac" -> baslat(Intent(Intent.ACTION_VIEW, Uri.parse(v.getString("adres"))))
+        "adres_ac" -> adresAc(v.getString("adres"))
         "pano" -> pano(v.getString("metin"))
         "http" -> http(v)
         "izle_kapat" -> arayuzde { izle?.finish() }
@@ -332,6 +333,19 @@ object Kopru {
             baslat(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS))
         }
     }
+
+    /**
+     * Adresi tarayıcıda açar. Güncelleme dosyası, tarayıcının sekmelerine girmeyen geçici pencerede ("Custom Tab") iner: sıradan sekme
+     * geride boş kalır, tarayıcı da yeniden açıldığında aynı dosyayı bir daha indirmeyi sorar. Pencere ayrı görevdedir; yoksa kurulumdan
+     * sonra son uygulamalarda GOS'un yerine o çıkar. Seçici, araya GitHub uygulaması girmesin diye.
+     */
+    private fun adresAc(adres: String) = baslat(Intent(Intent.ACTION_VIEW, Uri.parse(adres)).apply {
+        if (adres.endsWith(".apk")) {
+            selector = Intent(Intent.ACTION_VIEW, Uri.parse("http:")).addCategory(Intent.CATEGORY_BROWSABLE)
+            putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    })
 
     private fun baslat(i: Intent) {
         val a: Activity? = ana
