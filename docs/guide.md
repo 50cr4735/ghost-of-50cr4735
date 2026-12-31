@@ -68,7 +68,7 @@ It updates itself like the Windows version. On Ubuntu, Debian and Linux Mint you
 <img src="img/en/android.webp" width="100%" alt="Five phones showing a call, the voice effects, the contacts, Ghost mode and the start screen">
 </p>
 
-Open the project page on your phone, download **[GOS.apk](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk)** and tap the file. Android asks once whether your browser may install apps, and Play Protect may warn you because GOS isn't in the Play Store.
+Open the project page on your phone, download **[GOS.apk](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk)** and tap the file. Chrome says of every APK that it might be harmful and asks you to confirm. Android asks once whether your browser may install apps. Play Protect may warn you too, because GOS isn't in the Play Store.
 
 Allow what GOS asks for at the first start, so that calls reach you on time:
 
@@ -88,7 +88,7 @@ A few things are different from the computer:
 
 ### Updates
 
-When GOS opens, it asks GitHub whether there is a newer version and shows a notice at the top. *Update* downloads and installs it, *Later* hides the notice until the next start. If you are in a call, the restart waits until it's over. GOS only installs files that carry the developer's signature ([how that works](technical.md#releases)).
+When GOS opens, it asks GitHub whether there is a newer version and shows a notice at the top. *Update* downloads and installs it, *Later* hides the notice until the next start. If you are in a call, the restart waits until it's over. GOS only installs files that carry the developer's signature ([how that works](technical.md#releases)). On the phone it checks the signature and opens the download in your browser; tap the downloaded `GOS.apk` and confirm the update. Your messages and settings stay.
 
 This question goes straight to GitHub, so GitHub can see your IP address. If you don't want that, turn off *Check for updates at startup* in the settings and press *Check for updates* whenever it suits you.
 
@@ -100,7 +100,7 @@ This question goes straight to GitHub, so GitHub can see your IP address. If you
 <img src="img/en/w-settings.webp" width="270" alt="The settings with switches for sounds, music, updates and direct calls and the F12 and F10 shortcuts">
 </p>
 
-1. **Type your name.** Click the circle next to it to choose a picture. The people in your calls see both. Your device makes the picture smaller first and removes hidden details such as where a photo was taken.
+1. **Type your name.** Click the circle next to it to choose a picture. The people in your calls and teams see both, and so does anyone you message or call directly. Your device makes the picture smaller first and removes hidden details such as where a photo was taken.
 2. **Choose your language** and press **Continue**.
 3. **Choose your mode:** *Normal* for speed and quality, *Ghost* for [privacy](#ghost). To meet, everyone has to choose the same mode. Clicking the mode's logo at the top explains how it works, and **← Back** brings you back to this choice.
 
@@ -249,6 +249,7 @@ Good to know:
 </p>
 
 - **Enter** sends, **Shift+Enter** starts a new line. As soon as your message has arrived, you see *✓ delivered*.
+- **Who wrote it:** next to the messages you see the author's picture, or their initials if they don't have one. Team chats, direct messages and the history show it too. In direct messages you both need version 2.9.0 or newer for this.
 - **Sending files:** use the paper clip, drag files into the window or paste a picture with **Ctrl+V**. Each file can be up to 8 GB.
 - **Receiving files:** pictures up to 25 MB appear on their own. For everything else, you decide by pressing *Download*. Files are saved in `Downloads\Ghost of 50cr4735`.
 - **Safety:** a file is only saved if it arrived undamaged. Programs (`.exe`, `.bat` and so on) aren't opened from the chat, only shown in their folder.

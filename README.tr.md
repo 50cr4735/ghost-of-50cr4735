@@ -281,7 +281,7 @@ Tepsi simgesi için AppIndicator desteği gerekir (GNOME'da "AppIndicator and KS
 <details>
 <summary><b>Android: Play Store olmadan kurmak</b></summary>
 
-Android bir kez tarayıcının uygulama kurmasına izin verip vermediğini sorar. GOS Play Store'da olmadığı için Play Protect de uyarabilir. Kurduktan sonra bildirimlere ve kısıtlamasız pil kullanımına izin ver; yoksa aramalar geç gelebilir ya da hiç gelmeyebilir.
+Android bir kez tarayıcının uygulama kurmasına izin verip vermediğini sorar. GOS Play Store'da olmadığı için Play Protect de uyarabilir. Play Protect ya da banka uygulaman 2.8.0 veya daha eski bir sürüm için uyardıysa yeni dosyayı bu sayfadan indirip eskisinin üzerine kur; mesajların kalır. Kurduktan sonra bildirimlere ve kısıtlamasız pil kullanımına izin ver; yoksa aramalar geç gelebilir ya da hiç gelmeyebilir.
 
 </details>
 

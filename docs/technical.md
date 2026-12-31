@@ -155,6 +155,8 @@ The team chat travels through the same public MQTT servers. The author signs eve
 
 Calls use the same public MQTT servers as rooms and teams. Each ID has its own topic, derived from the ID with SHA-256; your public key (X25519) waits there for callers. The ringing message is encrypted with a key that only the two of you can compute (X25519 + XChaCha20-Poly1305) and carries your name, picture and a random 256-bit key for the call. The voice then flows directly between the two computers with the usual encryption. The servers can't read names, pictures or the call key, but they see your IP address, when you're online and that someone wrote to your topic.
 
+**Your picture** goes only to people you message, call or answer directly, encrypted inside that message. Their app replies with the hash of the picture it has, so the same one is never sent twice.
+
 ### Without a server
 
 Two people can also connect with a code that contains an IP address and a port. GOS learns both from public STUN servers (Google, Cloudflare, Nextcloud), which only tell a device its own address; sound never passes through them. Once both codes are entered, the two apps send packets to each other at the same time, so both routers treat the connection as started from inside and let it through (**UDP hole punching**). This doesn't work if both sides are behind a symmetric NAT, which uses a different port for every destination.
@@ -315,7 +317,7 @@ This creates `gui/android/app/build/outputs/apk/release/app-release.apk`. You ne
 
 ## <a id="releases"></a>Updates and releases
 
-**How GOS updates itself:** it asks GitHub for the latest release, downloads the file for your system over HTTPS and only from this repository, and checks its size, its type and the developer's **Ed25519 signature**. Then it replaces itself and restarts. Nothing is installed without a valid signature.
+**How GOS updates itself:** it asks GitHub for the latest release, downloads the file for your system over HTTPS and only from this repository, and checks its size, its type and the developer's **Ed25519 signature**. Then it replaces itself and restarts. Nothing is installed without a valid signature. **On Android** GOS itself installs nothing and doesn't ask for permission to: it checks the signature against the SHA-256 that GitHub reports for the file and opens the download in the browser. Android then asks you to confirm the installation.
 
 The signing key exists only on the developer's computer, not on GitHub. Even someone who takes over the GitHub account can't get an update installed. The signature also covers the version number, so an old file can't pass as a new one. Only the very first download isn't covered by this check. For that one, compare the SHA-256 checksum in the release notes.
 

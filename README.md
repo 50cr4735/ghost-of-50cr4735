@@ -281,7 +281,7 @@ The tray icon needs AppIndicator support (on GNOME: the "AppIndicator and KStatu
 <details>
 <summary><b>Android: installing without the Play Store</b></summary>
 
-Android asks once whether your browser may install apps, and Play Protect may warn you because GOS isn't in the Play Store. After installing, allow notifications and battery use without restrictions; otherwise calls may arrive late or not at all.
+Android asks once whether your browser may install apps, and Play Protect may warn you because GOS isn't in the Play Store. If Play Protect or your banking app complained about version 2.8.0 or older, download the new file from this page and install it over the old one; your messages stay. After installing, allow notifications and battery use without restrictions; otherwise calls may arrive late or not at all.
 
 </details>
 

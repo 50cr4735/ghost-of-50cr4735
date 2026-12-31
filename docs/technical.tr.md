@@ -155,6 +155,8 @@ Ekip sohbeti de aynı herkese açık MQTT sunucularından geçer. Her mesajı ya
 
 Aramalar odalar ve ekiplerle aynı herkese açık MQTT sunucularını kullanır. Her kimliğin, kimlikten SHA-256 ile türetilen kendi konusu vardır; açık anahtarın (X25519) arayanlar için orada bekler. Çalma mesajı yalnızca ikinizin hesaplayabildiği bir anahtarla şifrelenir (X25519 + XChaCha20-Poly1305) ve adını, görselini ve görüşme için rastgele 256 bitlik bir anahtarı taşır. Ses sonra her zamanki şifrelemeyle doğrudan iki bilgisayar arasında akar. Sunucular adları, görselleri ve görüşme anahtarını okuyamaz; ama IP adresini, ne zaman çevrimiçi olduğunu ve konuna birinin yazdığını görür.
 
+**Görselin** yalnızca doğrudan yazdığın, aradığın ya da çağrısını açtığın kişiye, o mesajın içinde şifreli gider. Karşı taraf elindeki görselin özetini söyler, bu yüzden aynısı ikinci kez gönderilmez.
+
 ### Sunucusuz bağlantı
 
 İki kişi, içinde IP adresi ve port olan bir kodla da bağlanabilir. GOS ikisini de herkese açık STUN sunucularından (Google, Cloudflare, Nextcloud) öğrenir. Bu sunucular bir cihaza yalnızca kendi adresini söyler, ses onlardan hiç geçmez. İki kod da girilince iki uygulama aynı anda birbirine paket gönderir; böylece iki modem de bağlantıyı içeriden başlamış sayar ve geçirir (**UDP hole punching**). İki taraf da simetrik NAT arkasındaysa bu yöntem işe yaramaz, çünkü simetrik NAT her hedef için ayrı bir port kullanır.
@@ -315,7 +317,7 @@ Bu komut `gui/android/app/build/outputs/apk/release/app-release.apk` dosyasını
 
 ## <a id="releases"></a>Güncellemeler ve sürümler
 
-**GOS kendini nasıl günceller:** GitHub'a son sürümü sorar, sistemine uygun dosyayı HTTPS ile ve yalnızca bu depodan indirir; boyutunu, türünü ve geliştiricinin **Ed25519 imzasını** denetler. Sonra kendini yeni dosyayla değiştirip yeniden başlar. Geçerli bir imza yoksa hiçbir şey kurulmaz.
+**GOS kendini nasıl günceller:** GitHub'a son sürümü sorar, sistemine uygun dosyayı HTTPS ile ve yalnızca bu depodan indirir; boyutunu, türünü ve geliştiricinin **Ed25519 imzasını** denetler. Sonra kendini yeni dosyayla değiştirip yeniden başlar. Geçerli bir imza yoksa hiçbir şey kurulmaz. **Android'de** GOS'un kendisi hiçbir şey kurmaz, bunun için izin de istemez: imzayı, GitHub'ın dosya için bildirdiği SHA-256 özetiyle denetler ve indirmeyi tarayıcıda açar. Kurulumu sana Android sorar.
 
 İmza anahtarı yalnızca geliştiricinin bilgisayarındadır, GitHub'da değil. GitHub hesabını ele geçiren biri bile bir güncelleme kurduramaz. İmza sürüm numarasını da kapsar; eski bir dosya yeni sürüm gibi gösterilemez. Bu denetim yalnızca ilk indirmeyi kapsamaz. Onun için sürüm notlarındaki SHA-256 özetini karşılaştır.
 

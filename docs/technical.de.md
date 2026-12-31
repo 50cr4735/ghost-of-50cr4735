@@ -155,6 +155,8 @@ Der Team-Chat läuft über dieselben öffentlichen MQTT-Server. Wer eine Nachric
 
 Anrufe nutzen dieselben öffentlichen MQTT-Server wie Räume und Teams. Jede ID hat ein eigenes Topic, das per SHA-256 aus der ID abgeleitet wird; dort wartet dein öffentlicher Schlüssel (X25519) auf Anrufer. Die Klingelnachricht ist mit einem Schlüssel verschlüsselt, den nur ihr beide berechnen könnt (X25519 + XChaCha20-Poly1305), und enthält deinen Namen, dein Bild und einen zufälligen 256-Bit-Schlüssel für das Gespräch. Die Stimme fließt danach wie gewohnt verschlüsselt direkt zwischen den beiden Computern. Die Server können Namen, Bilder und den Gesprächsschlüssel nicht lesen, sehen aber deine IP-Adresse, wann du online bist und dass jemand in dein Topic geschrieben hat.
 
+**Dein Bild** geht nur an Personen, denen du direkt schreibst, die du anrufst oder deren Anruf du annimmst, verschlüsselt in genau dieser Nachricht. Die Gegenseite nennt die Prüfsumme des Bildes, das sie schon hat; dasselbe Bild wird nie zweimal gesendet.
+
 ### Ganz ohne Server
 
 Zwei Personen können sich auch über einen Code verbinden, der eine IP-Adresse und einen Port enthält. GOS erfährt beides von öffentlichen STUN-Servern (Google, Cloudflare, Nextcloud). Sie teilen einem Gerät nur seine eigene Adresse mit, Ton läuft nie über sie. Sind beide Codes eingegeben, schicken sich die zwei Apps gleichzeitig Pakete. So hält jeder der beiden Router die Verbindung für eine, die von innen begonnen wurde, und lässt sie durch (**UDP-Hole-Punching**). Das klappt nicht, wenn beide Seiten hinter einem symmetrischen NAT sitzen, denn das verwendet für jedes Ziel einen anderen Port.
@@ -315,7 +317,7 @@ Das erzeugt `gui/android/app/build/outputs/apk/release/app-release.apk`. Du brau
 
 ## <a id="releases"></a>Updates und Versionen
 
-**So aktualisiert sich GOS:** Es fragt GitHub nach der neuesten Version, lädt die Datei für dein System über HTTPS und nur aus diesem Repository und prüft Größe, Typ und die **Ed25519-Signatur** des Entwicklers. Danach ersetzt es sich selbst und startet neu. Ohne gültige Signatur wird nichts installiert.
+**So aktualisiert sich GOS:** Es fragt GitHub nach der neuesten Version, lädt die Datei für dein System über HTTPS und nur aus diesem Repository und prüft Größe, Typ und die **Ed25519-Signatur** des Entwicklers. Danach ersetzt es sich selbst und startet neu. Ohne gültige Signatur wird nichts installiert. **Auf Android** installiert GOS selbst nichts und verlangt auch keine Berechtigung dafür: Es prüft die Signatur anhand der SHA-256-Prüfsumme, die GitHub für die Datei angibt, und öffnet den Download im Browser. Android bittet dich dann, die Installation zu bestätigen.
 
 Der Signaturschlüssel liegt nur auf dem Computer des Entwicklers, nicht auf GitHub. Selbst wer das GitHub-Konto übernimmt, kann kein Update einschleusen. Die Signatur umfasst auch die Versionsnummer, eine alte Datei kann also nicht als neue durchgehen. Nur den allerersten Download deckt diese Prüfung nicht ab. Vergleiche dafür die SHA-256-Prüfsumme in den Versionshinweisen.
 

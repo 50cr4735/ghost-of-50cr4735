@@ -68,7 +68,7 @@ Es aktualisiert sich selbst, genau wie die Windows-Version. Unter Ubuntu, Debian
 <img src="img/de/android.webp" width="100%" alt="Fünf Handys mit Anruf, Stimmeffekten, Kontakten, Ghost-Modus und Startbildschirm">
 </p>
 
-Öffne die Projektseite auf dem Handy, lade **[GOS.apk](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk)** herunter und tippe auf die Datei. Android fragt einmal, ob dein Browser Apps installieren darf. Weil GOS nicht im Play Store ist, kann auch Play Protect warnen.
+Öffne die Projektseite auf dem Handy, lade **[GOS.apk](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk)** herunter und tippe auf die Datei. Chrome weist bei jeder APK darauf hin, dass sie schädlich sein könnte, und fragt nach. Android fragt einmal, ob dein Browser Apps installieren darf. Weil GOS nicht im Play Store ist, kann auch Play Protect warnen.
 
 Erlaube beim ersten Start, worum GOS dich bittet, damit Anrufe rechtzeitig ankommen:
 
@@ -88,7 +88,7 @@ Einiges ist anders als am Computer:
 
 ### Updates
 
-Beim Öffnen fragt GOS bei GitHub nach einer neueren Version und zeigt oben einen Hinweis. *Aktualisieren* lädt sie herunter und installiert sie, *Später* blendet den Hinweis bis zum nächsten Start aus. Bist du gerade im Gespräch, wartet der Neustart bis zum Ende. GOS installiert nur Dateien mit der Signatur des Entwicklers ([so funktioniert das](technical.de.md#releases)).
+Beim Öffnen fragt GOS bei GitHub nach einer neueren Version und zeigt oben einen Hinweis. *Aktualisieren* lädt sie herunter und installiert sie, *Später* blendet den Hinweis bis zum nächsten Start aus. Bist du gerade im Gespräch, wartet der Neustart bis zum Ende. GOS installiert nur Dateien mit der Signatur des Entwicklers ([so funktioniert das](technical.de.md#releases)). Auf dem Handy prüft es die Signatur und öffnet den Download in deinem Browser; tippe auf die geladene `GOS.apk` und bestätige das Update. Deine Nachrichten und Einstellungen bleiben erhalten.
 
 Diese Anfrage geht direkt an GitHub, GitHub kann also deine IP-Adresse sehen. Möchtest du das nicht, schalte in den Einstellungen *Beim Start nach Updates suchen* aus und klicke auf *Nach Updates suchen*, wann es dir passt.
 
@@ -100,7 +100,7 @@ Diese Anfrage geht direkt an GitHub, GitHub kann also deine IP-Adresse sehen. M�
 <img src="img/de/w-settings.webp" width="270" alt="Die Einstellungen mit Schaltern für Töne, Musik, Updates und direkte Anrufe sowie den Tastenkürzeln F12 und F10">
 </p>
 
-1. **Gib deinen Namen ein.** Mit einem Klick auf den Kreis daneben wählst du ein Bild. Beides sehen die Leute in deinen Gesprächen. Dein Gerät verkleinert das Bild vorher und entfernt versteckte Angaben, etwa wo ein Foto aufgenommen wurde.
+1. **Gib deinen Namen ein.** Mit einem Klick auf den Kreis daneben wählst du ein Bild. Beides sehen die Leute in deinen Gesprächen und Teams und alle, denen du direkt schreibst oder die du direkt anrufst. Dein Gerät verkleinert das Bild vorher und entfernt versteckte Angaben, etwa wo ein Foto aufgenommen wurde.
 2. **Wähle deine Sprache** und klicke auf **Weiter**.
 3. **Wähle deinen Modus:** *Normal* für Tempo und Qualität, *Ghost* für [Privatsphäre](#ghost). Um euch zu treffen, müssen alle denselben Modus wählen. Ein Klick auf das Logo oben erklärt, wie der Modus funktioniert; mit **← Zurück** kommst du wieder zu dieser Auswahl.
 
@@ -249,6 +249,7 @@ Gut zu wissen:
 </p>
 
 - **Enter** sendet, **Umschalt+Enter** beginnt eine neue Zeile. Sobald deine Nachricht angekommen ist, siehst du *✓ zugestellt*.
+- **Wer schreibt:** Neben den Nachrichten siehst du das Bild der Person oder, falls sie keins hat, ihre Initialen. So ist es auch im Team-Chat, bei direkten Nachrichten und im Verlauf. Bei direkten Nachrichten braucht ihr dafür beide Version 2.9.0 oder neuer.
 - **Dateien senden:** mit der Büroklammer, durch Ziehen in das Fenster oder bei Bildern mit **Strg+V**. Jede Datei darf bis zu 8 GB groß sein.
 - **Dateien empfangen:** Bilder bis 25 MB erscheinen von selbst. Bei allem anderen entscheidest du mit *Herunterladen*. Gespeichert wird in `Downloads\Ghost of 50cr4735`.
 - **Sicherheit:** Eine Datei wird nur gespeichert, wenn sie unbeschädigt angekommen ist. Programme (`.exe`, `.bat` usw.) öffnet der Chat nicht, er zeigt sie nur in ihrem Ordner.

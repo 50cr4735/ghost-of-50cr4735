@@ -68,7 +68,7 @@ Windows sürümü gibi kendini günceller. Ubuntu, Debian ve Linux Mint'te bunun
 <img src="img/tr/android.webp" width="100%" alt="Görüşmeyi, ses efektlerini, kişileri, Ghost modunu ve giriş ekranını gösteren beş telefon">
 </p>
 
-Proje sayfasını telefonunda aç, **[GOS.apk](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk)** dosyasını indir ve üzerine dokun. Android bir kez tarayıcının uygulama kurmasına izin verip vermediğini sorar. GOS Play Store'da olmadığı için Play Protect de uyarabilir.
+Proje sayfasını telefonunda aç, **[GOS.apk](https://github.com/50cr4735/ghost-of-50cr4735/releases/latest/download/GOS.apk)** dosyasını indir ve üzerine dokun. Chrome her APK için dosyanın zararlı olabileceğini söyleyip onay ister. Android de bir kez tarayıcının uygulama kurmasına izin verip vermediğini sorar. GOS Play Store'da olmadığı için Play Protect de uyarabilir.
 
 Aramaların sana zamanında ulaşması için GOS'un ilk açılışta istediği izinleri ver:
 
@@ -88,7 +88,7 @@ Bilgisayardan farklı olanlar:
 
 ### Güncellemeler
 
-GOS açılınca GitHub'a yeni bir sürüm olup olmadığını sorar ve varsa üstte haber verir. *Güncelle* indirip kurar, *Daha sonra* bildirimi bir sonraki açılışa kadar gizler. Görüşmedeysen yeniden başlatma görüşmenin bitmesini bekler. GOS yalnızca geliştiricinin imzasını taşıyan dosyaları kurar ([nasıl çalıştığı](technical.tr.md#releases)).
+GOS açılınca GitHub'a yeni bir sürüm olup olmadığını sorar ve varsa üstte haber verir. *Güncelle* indirip kurar, *Daha sonra* bildirimi bir sonraki açılışa kadar gizler. Görüşmedeysen yeniden başlatma görüşmenin bitmesini bekler. GOS yalnızca geliştiricinin imzasını taşıyan dosyaları kurar ([nasıl çalıştığı](technical.tr.md#releases)). Telefonda imzayı denetler ve indirmeyi tarayıcında açar; inen `GOS.apk`'ya dokunup güncellemeyi onaylarsın. Mesajların ve ayarların kalır.
 
 Bu soru doğrudan GitHub'a gider, yani GitHub IP adresini görebilir. İstemiyorsan ayarlardan *Açılışta güncelleme denetimi*'ni kapat, canın istediğinde *Güncellemeleri denetle*'ye bas.
 
@@ -100,7 +100,7 @@ Bu soru doğrudan GitHub'a gider, yani GitHub IP adresini görebilir. İstemiyor
 <img src="img/tr/w-settings.webp" width="270" alt="Sesler, müzik, güncellemeler ve doğrudan aramalar için düğmeler ile F12 ve F10 kısayollarının olduğu ayarlar">
 </p>
 
-1. **Adını yaz.** Yanındaki daireye tıklarsan bir görsel seçebilirsin. İkisini de görüşmendeki kişiler görür. Görsel önce kendi cihazında küçültülür; fotoğrafın çekildiği yer gibi gizli bilgiler silinir.
+1. **Adını yaz.** Yanındaki daireye tıklarsan bir görsel seçebilirsin. İkisini de görüşmendekiler, ekibindekiler ve doğrudan yazdığın ya da aradığın kişiler görür. Görsel önce kendi cihazında küçültülür; fotoğrafın çekildiği yer gibi gizli bilgiler silinir.
 2. **Dilini seç** ve **Devam et**'e bas.
 3. **Modunu seç:** hız ve kalite için *Normal*, [gizlilik](#ghost) için *Ghost*. Buluşabilmek için herkesin aynı modu seçmesi gerekir. Üstteki mod logosuna tıklayınca o modun nasıl çalıştığını okursun; **← Geri** seni bu seçime döndürür.
 
@@ -249,6 +249,7 @@ Bilmekte fayda var:
 </p>
 
 - **Enter** gönderir, **Shift+Enter** yeni satıra geçer. Mesajın ulaşınca *✓ iletildi* yazar.
+- **Kim yazdı:** mesajların yanında yazanın görseli durur, görseli yoksa adının baş harfleri. Ekip sohbetinde, doğrudan mesajlarda ve geçmişte de böyledir. Doğrudan mesajlarda bunun için iki tarafta da 2.9.0 ya da daha yenisi gerekir.
 - **Dosya göndermek:** ataşa tıkla, dosyaları pencereye sürükle ya da bir görseli **Ctrl+V** ile yapıştır. Her dosya 8 GB'a kadar olabilir.
 - **Dosya almak:** 25 MB'a kadar görseller kendiliğinden görünür. Geri kalanına *İndir*'e basarak sen karar verirsin. Dosyalar `İndirilenler\Ghost of 50cr4735` klasörüne kaydedilir.
 - **Güvenlik:** bir dosya ancak bozulmadan ulaştıysa kaydedilir. Programlar (`.exe`, `.bat` vb.) sohbetten açılmaz, yalnızca klasörlerinde gösterilir.

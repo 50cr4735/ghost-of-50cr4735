@@ -281,7 +281,7 @@ Das Symbol im Infobereich braucht AppIndicator-Unterstützung (unter GNOME die E
 <details>
 <summary><b>Android: ohne Play Store installieren</b></summary>
 
-Android fragt einmal, ob dein Browser Apps installieren darf. Weil GOS nicht im Play Store ist, kann auch Play Protect warnen. Erlaube nach der Installation Benachrichtigungen und die uneingeschränkte Akkunutzung; sonst kommen Anrufe womöglich verspätet oder gar nicht an.
+Android fragt einmal, ob dein Browser Apps installieren darf. Weil GOS nicht im Play Store ist, kann auch Play Protect warnen. Hat Play Protect oder deine Banking-App vor Version 2.8.0 oder einer älteren gewarnt, lade die neue Datei von dieser Seite und installiere sie über die alte; deine Nachrichten bleiben erhalten. Erlaube nach der Installation Benachrichtigungen und die uneingeschränkte Akkunutzung; sonst kommen Anrufe womöglich verspätet oder gar nicht an.
 
 </details>
 
