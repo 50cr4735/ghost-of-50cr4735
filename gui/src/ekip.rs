@@ -156,6 +156,14 @@ impl Yonetici {
         kabul
     }
 
+    /// Doğrudan mesajlaşılan kişinin fotoğrafı geldi. `kaydet` ile aynı kilitle: o sırada yazılan eski liste onu silmesin.
+    fn foto(&self, no: &str, ozet: &str, veri: &[u8]) {
+        let _t = self.tercih.lock().unwrap();
+        if let Err(e) = crate::veri::foto_koy(no, ozet, veri) {
+            eprintln!("Fotoğraf saklanamadı: {e}");
+        }
+    }
+
     fn bildir(&self, x: Bildirim) {
         let mut b = self.bildirim.lock().unwrap();
         if b.len() < 20 {
@@ -226,6 +234,7 @@ fn ekransiz_olay(y: &Yonetici, o: Olay) {
         Olay::YaziTepki { no, ad, benim, m, e, an } => yazisma::hat_tepki(None, &no, &ad, benim, m, e, an),
         Olay::SohbetTepki { ekip, ekip_ad, tepki } => yazisma::ekip_tepki(None, &ekip, &ekip_ad, tepki),
         Olay::SohbetEk { ekip, ozet, veri } => yazisma::ekip_ek(None, &ekip, &ozet, &veri),
+        Olay::Foto { no, ozet, veri } => y.foto(&no, &ozet, &veri),
         Olay::Iletildi { .. } => yazisma::sakli_temizle(&y.hat),
         Olay::Liste | Olay::Katildi { .. } | Olay::Ayrildi { .. } => {}
     }
@@ -271,6 +280,8 @@ fn kur(isle: impl Fn(&Yonetici, Olay) + Send + 'static) -> Arc<Yonetici> {
     let gorsel = (!d.gorsel.is_empty()).then(|| Arc::new(d.gorsel.clone()));
     ekipler.ben(&d.ad, d.rahatsiz);
     ekipler.gorsel(gorsel.clone());
+    // İçeriği burada olmayan fotoğraf (sohbetsiz bir yedekten gelen) kişiden yeniden gelsin
+    d.hat.fotolar.retain(|no, ozet| crate::veri::foto_var(no, ozet));
     let hat = Hat::new(std::mem::take(&mut d.hat), Arc::new(move |o| drop(tx2.send(o))));
     hat.ben(&d.ad, gorsel);
     let y = Arc::new(Yonetici {
@@ -361,6 +372,7 @@ fn olay(app: &AppHandle, y: &Yonetici, o: Olay) {
         Olay::YaziTepki { no, ad, benim, m, e, an } => return yazisma::hat_tepki(Some(app), &no, &ad, benim, m, e, an),
         Olay::SohbetTepki { ekip, ekip_ad, tepki } => return yazisma::ekip_tepki(Some(app), &ekip, &ekip_ad, tepki),
         Olay::SohbetEk { ekip, ozet, veri } => return yazisma::ekip_ek(Some(app), &ekip, &ozet, &veri),
+        Olay::Foto { no, ozet, veri } => y.foto(&no, &ozet, &veri),
         Olay::Iletildi { .. } => yazisma::sakli_temizle(&y.hat),
         Olay::CalanBitti { cevapsiz: false } => pencere_kapat(app, y),
         #[cfg(target_os = "android")]
@@ -684,7 +696,8 @@ pub fn ekip_durum(app: AppHandle) -> Result<Durum, String> {
     let gelen = y.hat.gelen().or_else(|| y.ekipler.gelen()).filter(|_| !crate::android::bildirim_acik());
     #[cfg(desktop)]
     let gelen = None;
-    Ok(Durum { ekipler: y.ekipler.liste(), hat: y.hat.durum(), hat_gir, hat_goruntu, rahatsiz, girilecek, bildirimler, gelen })
+    let hat = HatDurum { fotolar: crate::veri::foto_ozetleri(), ..y.hat.durum() }; // sayfa, içeriği elimizde olanları istesin
+    Ok(Durum { ekipler: y.ekipler.liste(), hat, hat_gir, hat_goruntu, rahatsiz, girilecek, bildirimler, gelen })
 }
 
 #[tauri::command]
@@ -826,6 +839,12 @@ pub async fn hat_paylasildi(app: AppHandle) -> Result<(), String> {
         Ok(())
     })
     .await
+}
+
+/// Doğrudan mesajlaşılan ya da aranan kişinin fotoğrafı (WebP)
+#[tauri::command]
+pub async fn hat_foto(no: String) -> Result<Response, String> {
+    blocking(move || crate::veri::foto_oku(&no).map(Response::new).ok_or_else(|| "Görsel yok".into())).await
 }
 
 #[tauri::command]

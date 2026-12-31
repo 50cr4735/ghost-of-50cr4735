@@ -6,9 +6,8 @@
 //! İmzalar depodaki `imzalar/v<sürüm>.sig` dosyalarıdır; `gui/examples/imzala.rs` üretir.
 
 use ed25519_dalek::{Signature, VerifyingKey};
+#[cfg(desktop)]
 use sha2::{Digest, Sha256};
-use std::io::Read;
-use std::path::Path;
 
 /// Geliştiricinin açık anahtarı (gizli değildir).
 pub const ACIK_ANAHTAR: &str = include_str!("imza_acik_anahtar.txt");
@@ -29,7 +28,10 @@ pub fn hex_coz<const N: usize>(s: &str) -> Option<[u8; N]> {
     Some(b)
 }
 
-pub fn dosya_ozeti(yol: &Path) -> std::io::Result<[u8; 32]> {
+/// İndirilen dosyanın özeti (telefonda dosyayı tarayıcı indirir; özeti GitHub söyler)
+#[cfg(desktop)]
+pub fn dosya_ozeti(yol: &std::path::Path) -> std::io::Result<[u8; 32]> {
+    use std::io::Read;
     let mut f = std::fs::File::open(yol)?;
     let mut h = Sha256::new();
     let mut b = vec![0u8; 1 << 16];

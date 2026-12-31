@@ -467,6 +467,8 @@ pub enum Olay {
     YaziTepki { no: String, ad: String, benim: bool, m: u64, e: String, an: u64 },
     /// Gönderdiğimiz doğrudan mesaj karşıya ulaştı
     Iletildi { no: String, z: u64 },
+    /// Doğrudan mesajlaşılan ya da aranan kişinin fotoğrafı geldi
+    Foto { no: String, ozet: String, veri: Arc<Vec<u8>> },
     /// Ekip sohbetine mesaj geldi (başka cihazda yazdığımız da olabilir). `yeni`: ilk kez görülüyor, haber verilmeli
     Sohbet { ekip: String, ekip_ad: String, satir: Satir, yeni: bool },
     SohbetTepki { ekip: String, ekip_ad: String, tepki: Tepki },

@@ -28,5 +28,16 @@ class YenidenActivity : Activity() {
         fun ac(c: Context) = c.startActivity(
             Intent(c, YenidenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra(ESKI, Process.myPid())
         )
+
+        /**
+         * Görüntülü görüşme ve yayın izleme ekranları yaşayan sürecin pencereleridir; `super.onCreate`ten önce çağırırlar.
+         * Süreç öldüyse (telefonun belleği azalınca olur) Android, "son uygulamalar"dan dönülünce en üstte kalan ekranı kendi
+         * başına yeniden kurar; uygulama o ekranın içinde, verisiz başlardı. Onun yerine baştan, ana ekranla açılır.
+         */
+        fun yetim(a: Activity) {
+            if (Kopru.ekranAcildi) return
+            ac(a)
+            Process.killProcess(Process.myPid())
+        }
     }
 }

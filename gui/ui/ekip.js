@@ -3,11 +3,43 @@
 // app.js'ten önce yüklenir; `ekipBasla()` onun sonunda çağrılır.
 "use strict";
 
+/** Başkalarının fotoğrafları: anahtar → { ozet, url }. Özeti değişen, arka uçtan (`al`) yeniden istenir; gelince `geldi()`. */
+class Fotolar {
+  constructor(al, geldi) { Object.assign(this, { al, geldi, m: new Map() }); }
+  /** Adresi; fotoğrafı yoksa ya da daha gelmediyse null. Yenisi gelene dek eskisi görünür. */
+  url(k, ozet) {
+    let g = this.m.get(k);
+    if (!ozet) {
+      if (g) { this.m.delete(k); this.birak(g); }
+      return null;
+    }
+    if (!g) this.m.set(k, (g = { ozet: null, url: null }));
+    if (g.ozet !== ozet) {
+      g.ozet = ozet;
+      this.al(k).then((b) => {
+        if (this.m.get(k) !== g || g.ozet !== ozet) return;
+        this.birak({ url: g.url });
+        g.url = URL.createObjectURL(new Blob([b], { type: "image/webp" }));
+        this.geldi();
+      }).catch(() => setTimeout(() => { if (g.ozet === ozet) g.ozet = null; }, 5000)); // bir sonraki çizimde yeniden denenir
+    }
+    return g.url;
+  }
+  birak({ url }) { if (url) setTimeout(() => URL.revokeObjectURL(url), 3000); } // ekrandaki resimler önce yenisine geçsin
+  temizle() {
+    this.m.forEach(this.birak);
+    this.m.clear();
+  }
+}
+
 function store_ekip() { return window.ayar.get("ekipAcik", null); }
 const ek = {
   d: { ekipler: [], rahatsiz: false },
   cizilen: "", // son çizilenin özeti: aynı şeyi yeniden kurma
-  gorsel: new Map(), // "<ekip>/<üye>" → { ozet, url }
+  gorsel: new Fotolar((k) => { // "<ekip>/<üye>"
+    const [id, uye] = k.split("/");
+    return invoke("ekip_gorsel", { id, uye });
+  }, () => { ek.cizilen = ""; ekipCiz(); sohbet.fotolar(); }),
   acik: store_ekip(), // listede açık duran ekip ("": hiçbiri, null: henüz seçilmedi)
   giris: null, // kabul edilen çağrının görüşmesine giriş (söz)
   onay: null, // "Ayrıl"a bir kez basılan ekip
@@ -75,28 +107,7 @@ async function ekipCal(id, uye) {
   try { await invoke("ekip_cal", { id, uye: uye || null }); } catch (e) { toast(String(e), "warn"); }
 }
 
-function ekipGorseli(e, u) {
-  if (u.ben) return gorselim.url || null;
-  const k = e.id + "/" + u.id;
-  let g = ek.gorsel.get(k);
-  if (!u.gorsel) {
-    if (g) { if (g.url) URL.revokeObjectURL(g.url); ek.gorsel.delete(k); }
-    return null;
-  }
-  if (!g) ek.gorsel.set(k, (g = { ozet: "", url: null }));
-  if (g.ozet !== u.gorsel) {
-    g.ozet = u.gorsel;
-    const bu = u.gorsel;
-    invoke("ekip_gorsel", { id: e.id, uye: u.id }).then((b) => {
-      if (ek.gorsel.get(k) !== g || g.ozet !== bu) return;
-      if (g.url) URL.revokeObjectURL(g.url);
-      g.url = URL.createObjectURL(new Blob([b], { type: "image/webp" }));
-      ek.cizilen = "";
-      ekipCiz();
-    }).catch(() => {});
-  }
-  return g.url;
-}
+const ekipGorseli = (e, u) => (u.ben ? gorselim.url || null : ek.gorsel.url(e.id + "/" + u.id, u.gorsel));
 
 function ekipSatir(e, u) {
   const li = el("li", "person uye" + (u.ben ? " me" : ""));

@@ -1,10 +1,12 @@
 //! Sohbet geçmişi, uygulama tarafı: görüşme sürerken yazma ve arayüz komutları. Ghost'ta hiç kullanılmaz.
 
 use crate::yazisma::Goster;
-use crate::{blocking, veri, AppState};
+use crate::{blocking, ekip, veri, AppState};
 use mokoko::chat::{Chat, Olan};
 use mokoko::gecmis::{Konusma, Ozet, Satir};
+use mokoko::portre::Portre;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use tauri::ipc::Response;
@@ -18,22 +20,39 @@ pub struct Kayitci {
     is: JoinHandle<()>,
 }
 
-/// `gizli`: konuşmayı tanıtan bilgi (oda adı + parola ya da ekip kimliği); diske yazılmaz.
-pub fn basla(c: &Chat, tur: &str, ad: &str, gizli: &str) -> Option<Kayitci> {
+/// `gizli`: konuşmayı tanıtan bilgi (oda adı + parola ya da ekip kimliği); diske yazılmaz. `portre`: yazanların fotoğrafları
+pub fn basla(c: &Chat, portre: &Arc<Portre>, tur: &str, ad: &str, gizli: &str) -> Option<Kayitci> {
     let g = veri::gecmis();
     let id = g.kimlik(tur, gizli);
     let bas = g.oku(&id).map_or(0, |(_, s)| s.len());
     let k = Konusma { tur: tur.into(), ad: ad.into() };
     let (tx, rx) = mpsc::channel::<Olan>();
-    let id2 = id.clone();
+    let (id2, portre) = (id.clone(), portre.clone());
     // Ayrı iş parçacığı: büyük dosya kopyalamak sohbeti ve sesi bekletmesin.
     let is = std::thread::Builder::new()
         .name("gos-gecmis".into())
         .spawn(move || {
+            // Yazanlar (kimden → saklanan fotoğrafı). Fotoğraf ilk mesajdan sonra da inebilir ya da değişebilir: her mesajda ve
+            // sonda yeniden bakılır. Doğrudan aramada gerekmez, kişinin fotoğrafı zaten saklanır (`veri::foto_koy`).
+            let mut yazanlar = HashMap::<String, Option<Arc<Vec<u8>>>>::new();
+            let fotolar = |y: &mut HashMap<String, Option<Arc<Vec<u8>>>>| {
+                for (kimden, eski) in y {
+                    let Some(yeni) = u64::from_str_radix(kimden, 16).ok().and_then(|id| portre.gorsel(id)) else { continue };
+                    if !eski.as_ref().is_some_and(|e| Arc::ptr_eq(e, &yeni)) && g.foto(&id2, kimden, &yeni).is_ok() {
+                        *eski = Some(yeni);
+                    }
+                }
+            };
             for o in rx {
                 let a = veri::gecmis_ayar_al();
                 if !a.kaydet(&k.tur) {
                     continue;
+                }
+                if let Some(m) = if let Olan::Mesaj(m, _) = &o { Some(m) } else { None }.filter(|m| !m.benim && k.tur != "hat") {
+                    if !g.var(&id2) {
+                        yazanlar.clear(); // konuşma görüşme sırasında silinmiş
+                    }
+                    yazanlar.entry(m.kimden.clone()).or_default();
                 }
                 let sonuc = match o {
                     Olan::Mesaj(m, yol) => g.mesaj(&id2, &k, Satir::from(&m)).and_then(|_| match (&m.dosya, yol) {
@@ -49,7 +68,9 @@ pub fn basla(c: &Chat, tur: &str, ad: &str, gizli: &str) -> Option<Kayitci> {
                 if let Err(e) = sonuc {
                     eprintln!("Sohbet geçmişi yazılamadı: {e}");
                 }
+                fotolar(&mut yazanlar);
             }
+            fotolar(&mut yazanlar);
         })
         .ok()?;
     let tx = Mutex::new(tx);
@@ -73,6 +94,10 @@ pub struct Sayfa {
     mesajlar: Vec<Goster>,
     /// Bu sayfadan önce kalan mesaj sayısı
     once: usize,
+    /// Yazanların saklanan fotoğrafları (kimden → kopyası)
+    fotolar: HashMap<String, String>,
+    /// Konuşma bir ekibin ya da fotoğrafı olan bir kişininse kimliği
+    kim: Option<String>,
 }
 
 const SAYFA: usize = 100;
@@ -85,10 +110,18 @@ pub async fn gecmis_oku(app: AppHandle, id: Option<String>, once: Option<usize>)
             Some(i) => (i, usize::MAX),
             None => app.state::<AppState>().inner.lock().unwrap().kayitci.as_ref().map(|k| (k.id.clone(), k.bas)).ok_or("Görüşme yok")?,
         };
-        let (k, mut m) = veri::gecmis().oku(&id)?;
+        let (k, mut m, mut fotolar) = veri::gecmis().oku_fotolu(&id)?;
         m.truncate(once.unwrap_or(son).min(son));
         let once = m.len().saturating_sub(SAYFA);
-        Ok(Sayfa { id, tur: k.tur, ad: k.ad, mesajlar: m.split_off(once).into_iter().map(Into::into).collect(), once })
+        let m = m.split_off(once);
+        fotolar.retain(|kimden, _| m.iter().any(|s| s.kimden == *kimden));
+        let bu = |x: &String| veri::gecmis().kimlik(&k.tur, x) == id;
+        let kim = match k.tur.as_str() {
+            "ekip" => ekip::ekip_tut(&app)?.liste().into_iter().map(|e| e.id).find(bu),
+            "hat" => ekip::hat_tut(&app)?.durum().fotolar.into_keys().find(bu),
+            _ => None,
+        };
+        Ok(Sayfa { id, tur: k.tur, ad: k.ad, mesajlar: m.into_iter().map(Into::into).collect(), once, fotolar, kim })
     })
     .await
 }

@@ -47,7 +47,7 @@ object Kopru {
     val arayuz = Handler(Looper.getMainLooper())
 
     @Volatile var ana: MainActivity? = null
-    /** Ana ekran bu süreçte bir kez olsun açıldı (bkz. Kurucu.kt) */
+    /** Ana ekran bu süreçte bir kez olsun açıldı (bkz. `yetim`, YenidenActivity.kt) */
     @Volatile var ekranAcildi = false
     @Volatile var izle: IzleActivity? = null
     @Volatile var kamera: KameraActivity? = null
@@ -157,7 +157,6 @@ object Kopru {
         "adres_ac" -> baslat(Intent(Intent.ACTION_VIEW, Uri.parse(v.getString("adres"))))
         "pano" -> pano(v.getString("metin"))
         "http" -> http(v)
-        "apk_kur" -> apkKur(File(v.getString("yol")))
         "izle_kapat" -> arayuzde { izle?.finish() }
         "bugun" -> java.time.LocalDate.now().toString()
         "simdi" -> java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", java.util.Locale.ROOT))
@@ -400,12 +399,6 @@ object Kopru {
     }
 
     // ── Uygulama ─────────────────────────────────────────────────────────────
-
-    /** Önceki kurulumun penceresi kapatılmadan bırakıldıysa (CLEAR_TASK olmadan) soru yerine o öne gelirdi. */
-    private fun apkKur(f: File) = baslat(
-        Intent(Intent.ACTION_VIEW).setDataAndType(paylas(f), "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-    )
 
     /**
      * Pil kısıtlaması kaldırılmış mı? Uygulama bunu kendisi kaldıramaz: `iste` ise Android'in onay penceresi açılır ve

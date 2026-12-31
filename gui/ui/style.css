@@ -143,6 +143,7 @@ input[type="text"], input:not([type]), input[type="password"], select {
 input.mono { font-family: var(--mono); font-size: 14.5px; }
 input::placeholder { color: var(--faint); }
 input:placeholder-shown { text-overflow: ellipsis; }
+textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(var(--a1) / .14); }
 input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 3px rgb(var(--d1) / .12); }
 
@@ -362,7 +363,7 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .ai-baslik { text-align: center; font-size: 13px; font-weight: 600; color: var(--text); }
 .ai-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
 .fx.ai { position: relative; }
-.fx.ai > span:last-of-type { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
+.fx.ai > span:last-of-type { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding: 0 2px; }
 .fx.ai img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
 .fx.ai.acik { color: var(--text); border-color: var(--border-strong); }
 .fx.ai i { position: absolute; top: 4px; right: 6px; font-style: normal; font-size: 11px; color: var(--accent); }
@@ -462,6 +463,7 @@ html:not(.android)::-webkit-scrollbar-track, html:not(.android) ::-webkit-scroll
 .ek-cagir { display: grid; gap: 8px; }
 .ek-dugmeler { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .ek-dugmeler .btn { height: 42px; padding: 0 8px; font-size: 13px; }
+.ek-dugmeler .btn.tam { grid-column: 1 / -1; }
 .ek-dugmeler .btn svg, .uye .btn svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; }
 .ek-alt { display: flex; flex-wrap: wrap; justify-content: space-between; margin: -2px -8px -6px; }
 .ek-alt .btn { padding: 0 8px; gap: 6px; }
@@ -531,8 +533,12 @@ body.sohbette { display: flex; flex-direction: column; height: auto; min-height:
 .chat-empty { margin: auto 0; text-align: center; color: var(--faint); font-size: 13px; padding: 0 12px; }
 .chat-empty small { display: block; margin-top: 12px; font-size: 11.5px; }
 @media (max-height: 680px) { .chat-empty small { display: none; } }
-.msg { display: flex; flex-direction: column; align-items: flex-start; max-width: 86%; }
-.msg.mine { align-self: flex-end; align-items: flex-end; }
+.msg { position: relative; display: flex; flex-direction: column; align-items: flex-start; max-width: 92%; padding-left: 40px; }
+.msg.mine { align-self: flex-end; align-items: flex-end; padding: 0 40px 0 0; }
+.msg:has(.file) { max-width: 100%; } /* inen dosyanın hızı da sığsın */
+/* Yazanın fotoğrafı; arka arkaya yazdıkları aynı hizada kalır */
+.m-foto { position: absolute; top: 4px; left: 0; width: 32px; height: 32px; border: 0; font-size: 12px; font-weight: 700; color: #071311; background: hsl(var(--h, 170) 55% 62%); }
+.mine > .m-foto { left: auto; right: 0; }
 .msg .meta { display: flex; gap: 6px; align-items: baseline; font-size: 11.5px; color: var(--faint); margin: 4px 6px 2px; }
 .msg .meta b { color: hsl(var(--h, 170) 60% var(--ad-l)); font-weight: 600; font-size: 12px; }
 .msg.cont .meta { display: none; }
@@ -948,6 +954,7 @@ button.mod-simge { padding: 0; border: 0; cursor: pointer; transition: box-shado
 .gh-link { display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 5px 11px 5px 8px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 12px; }
 .gh-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.android .gh-link span { white-space: normal; overflow-wrap: anywhere; } /* çok büyük yazıda ikinci satıra geçer */
 .gh-link:hover { color: var(--text); border-color: rgb(var(--a1) / .35); }
 .gh-link svg { width: 15px; height: 15px; fill: currentColor; stroke: none; }
 .intro-ver { flex: none; font-size: 11.5px; color: var(--faint); }
@@ -1103,8 +1110,8 @@ body.intro-acik { overflow: hidden; }
 .ys-ust b { display: block; font-size: 14.5px; }
 .ys-ust p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
 .ys-ust p[data-kind="err"] { color: var(--danger-text); }
-.ys-btn { display: flex; align-items: center; gap: 8px; }
-.ys-btn .btn { height: 36px; padding: 0 18px; font-size: 13px; }
+.ys-btn { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.ys-btn .btn { height: 36px; padding: 0 18px; font-size: 13px; white-space: nowrap; }
 .ys-btn .btn.link { padding: 0 8px; }
 .ys-btn .btn.link:first-child { margin-right: auto; }
 
@@ -1414,7 +1421,6 @@ html:not(.android) .yalniz-tel, .android .yalniz-pc, .android .yalniz-win { disp
 .android :is(#davet, #bekle, #y-baslat, #ia-al, #bildirim-ac, #baslatma-ac, #gp-temizle .btn, .ua-ikili .btn, .ek-dugmeler .btn) { height: auto; min-height: 40px; padding-block: 4px; line-height: 1.25; }
 .android #gecmis-serit-sil { height: auto; line-height: 1.25; }
 .android #kisiler .p-state { white-space: normal; }
-.android .msg:has(.file) { max-width: 94%; } /* inen dosyanın hızı da sığsın */
 .android .msgs { user-select: none; } /* basılı tutunca kutusu açılır (sohbet.js), "Kopyala" bütün mesajı alır */
 /* Yazışma telefonda bütün ekranı kaplar: klavye açılınca da mesajlara yer kalsın */
 .android .uyg-ayar.yz-pencere { width: 100vw; max-width: none; height: 100%; max-height: none; margin: 0; padding: 10px 12px; border: 0; border-radius: 0; }

@@ -7,7 +7,22 @@ const HAT_ARAMA = {
   mesgul: "Başka bir çağrıda", cevapsiz: "Cevap vermedi", ulasilamiyor: "Ulaşılamıyor", baglanamadi: "Bağlantı kurulamadı",
 };
 const HAT_TUR = { giden: "Giden arama", gelen: "Gelen arama", cevapsiz: "Cevapsız arama" };
-const hat = { d: null, cizilen: "" };
+const hat = {
+  d: null, cizilen: "",
+  foto: new Fotolar((no) => invoke("hat_foto", { no }), () => { hat.cizilen = rh.cizilen = ""; hatCiz(hat.d); sohbet.fotolar(); }),
+};
+/** Kişinin fotoğrafı; mesajıyla ya da çağrısıyla gelir (src/hat.rs). Yoksa null */
+const hatFoto = (no) => hat.foto.url(no, hat.d?.fotolar?.[no]);
+
+/** Listelerde kişinin yuvarlağı: fotoğrafı, yoksa adının baş harfleri */
+function hatAvatar(no, ad) {
+  const av = el("div", "avatar"), bos = () => putRaw(av, ad ? initials(ad) : "#");
+  av.setAttribute("translate", "no");
+  av.style.setProperty("--h", hue(ad || no));
+  bos();
+  setAvatar(av, hatFoto(no), bos);
+  return av;
+}
 
 function hatHata(m) {
   const h = $("hat-hata");
@@ -79,10 +94,6 @@ function hatSatir(g) {
   if (kayitli) g = { ...g, ad: kayitli };
   const kacan = g.tur === "cevapsiz";
   const li = el("li", "person hat-oge" + (kacan ? " kacan" : ""));
-  const av = el("div", "avatar");
-  av.setAttribute("translate", "no");
-  av.style.setProperty("--h", hue(g.ad || g.no));
-  av.textContent = g.ad ? initials(g.ad) : "#";
   const info = el("div", "p-info");
   const ad = el("div", "p-name", g.ad || g.no);
   ad.setAttribute("translate", "no");
@@ -110,7 +121,7 @@ function hatSatir(g) {
   v.dataset.k = `video/${g.no}/${g.z}`;
   v.disabled = b.disabled;
   dug.append(v, b);
-  li.append(av, info, dug);
+  li.append(hatAvatar(g.no, g.ad), info, dug);
   return li;
 }
 

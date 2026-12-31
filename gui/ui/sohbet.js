@@ -322,16 +322,20 @@ const sohbet = (() => {
   // ── Mesaj listesi ────────────────────────────────────────────
   const mesajAn = (m) => m.geldi ?? m.zaman; // yazanın saati yanlışsa bize ulaştığı an
   const ayniGun = (a, b) => new Date(mesajAn(a)).toDateString() === new Date(mesajAn(b)).toDateString();
-  const devamMi = (once, m) => !!once && once.kimden === m.kimden && mesajAn(m) - mesajAn(once) < 120000 && ayniGun(once, m);
+  const yazan = (m) => (m.benim ? "" : m.kimden);
+  const devamMi = (once, m) => !!once && yazan(once) === yazan(m) && mesajAn(m) - mesajAn(once) < 120000 && ayniGun(once, m);
   const anahtar = (m) => m.kimden + "|" + m.zaman;
 
   /** Bir sohbetin mesajları. Süren görüşmenin kendi satırlarında `m.canli` vardır. `o`:
    *  kaydir: kaydırılan öğe; kaynak(m): içeriğinin yeri (yazisma.rs, Hedef) ya da null; tepki(m): tepki bırakan işlev ya da
-   *  null; dosya(m, akis): dosya kartı; gun(m): önüne gün başlığı konabilir mi; simdi(): eskilerle görüşmenin satırları
+   *  null; foto(m): yazanın fotoğrafının adresi ya da null; dosya(m, akis): dosya kartı; gun(m): önüne gün başlığı konabilir mi; simdi(): eskilerle görüşmenin satırları
    *  arasına "Bu görüşme" konsun mu; kuruldu(k): kutusu yeni kuruldu; iste(m): içeriği henüz inmemiş */
   class Akis {
     constructor(kap, o) {
       Object.assign(this, { kap, o, kaydir: o.kaydir || kap, l: new Map(), s: [], urls: [], no: 0, dahaDugme: null, boy: 0 });
+      // Eski görüşmelerde yazanların saklanan fotoğrafları (kimden → kopyası) ve içerikleri
+      this.kopyalar = {};
+      this.sakli = new Fotolar((kopya) => invoke("gecmis_dosya_bayt", { kopya }), () => this.fotolar());
       // Sağ tık; telefonda basılı tutma
       kap.addEventListener("contextmenu", (e) => {
         const k = this.l.get(e.target.closest(".msg")?.dataset.k);
@@ -350,6 +354,8 @@ const sohbet = (() => {
       this.no++;
       for (const u of this.urls) URL.revokeObjectURL(u);
       this.urls.length = 0;
+      this.sakli.temizle();
+      this.kopyalar = {};
       this.l.clear();
       this.s = [];
       this.dahaDugme = null;
@@ -371,6 +377,7 @@ const sohbet = (() => {
       this.l.set(anahtar(m), k);
       if (!eski) return true;
       k.box.classList.toggle("cont", eski.box.classList.contains("cont"));
+      this.foto(k);
       eski.box.replaceWith(k.box);
       this.s[this.s.indexOf(eski)] = k;
       return false;
@@ -380,9 +387,28 @@ const sohbet = (() => {
       const a = [];
       if (this.o.simdi?.() && once && !once.canli && (!k || k.m.canli)) a.push(el("div", "gun-ayrac simdi", "Bu görüşme"));
       else if (k && this.o.gun(k.m) && (!once || !ayniGun(once, k.m))) a.push(el("div", "gun-ayrac", gunAdi(mesajAn(k.m))));
-      if (k) k.box.classList.toggle("cont", !a.length && devamMi(once, k.m));
+      if (k) {
+        k.box.classList.toggle("cont", !a.length && devamMi(once, k.m));
+        this.foto(k);
+      }
       return a;
     }
+    /** Yazanın fotoğrafı (yoksa adının baş harfleri): arka arkaya yazdıklarının ilkinin yanında */
+    foto(k) {
+      if (k.box.classList.contains("cont")) { k.foto?.remove(); k.foto = null; return; }
+      const { m } = k, bos = () => { if (k.foto) putRaw(k.foto, initials(m.ad)); };
+      if (!k.foto) {
+        k.foto = el("div", "avatar m-foto");
+        k.foto.setAttribute("translate", "no");
+        k.foto.setAttribute("aria-hidden", "true");
+        k.foto.style.setProperty("--h", hue(m.ad));
+        bos();
+        k.box.prepend(k.foto);
+      }
+      const kopya = this.kopyalar[m.kimden];
+      setAvatar(k.foto, m.benim ? gorselim.url : this.o.foto(m) || this.sakli.url(kopya, kopya), bos);
+    }
+    fotolar() { for (const k of this.s) this.foto(k); }
     /** Listeyi sıradan yeniden dizer; kutular aynı kalır (çalan ses, inen dosya). */
     diz() {
       const p = this.dahaDugme ? [this.dahaDugme] : [];
@@ -423,8 +449,9 @@ const sohbet = (() => {
       this.diz();
       this.asagi();
     }
-    /** Daha eski bir sayfa. `dahasi`: ondan da eskileri getiren işlev (yoksa null) */
-    basa(mesajlar, dahasi) {
+    /** Daha eski bir sayfa. `dahasi`: ondan da eskileri getiren işlev (yoksa null); `fotolar`: kimden → saklanan kopyası */
+    basa(mesajlar, dahasi, fotolar) {
+      Object.assign(this.kopyalar, fotolar);
       const y = this.kaydir, yer = y.scrollHeight - y.scrollTop, sonda = this.sonda();
       this.dahaDugme = null;
       if (dahasi) {
@@ -441,7 +468,8 @@ const sohbet = (() => {
       if (sonda) this.asagi(); else y.scrollTop = y.scrollHeight - yer; // okunan yer ekranda sabit kalsın
     }
     /** Yeniden okunan son sayfa: eksikler eklenir, tepkiler güncellenir. Eldekilerle ortak mesajı yoksa arada boşluk kalırdı: false. */
-    yenile(mesajlar) {
+    yenile(mesajlar, fotolar) {
+      Object.assign(this.kopyalar, fotolar);
       if (this.s.length && mesajlar.length && !mesajlar.some((m) => this.l.has(anahtar(m)))) return false;
       const sonda = this.sonda(), ust = this.kaydir.scrollTop;
       this.yerlestir(mesajlar);
@@ -1058,7 +1086,25 @@ const sohbet = (() => {
   /** Yazışmanın bir sayfasını okuyup listenin başına koyar. */
   async function yazismaSayfa(akis, hedef, gecerli) {
     const s = await invoke("yazisma_oku", { hedef, once: akis.ilk ? [akis.ilk.kimden, akis.ilk.zaman] : null });
-    if (gecerli()) akis.basa(s.mesajlar, s.dahasi ? (g) => yazismaSayfa(akis, hedef, g) : null);
+    if (gecerli()) akis.basa(s.mesajlar, s.dahasi ? (g) => yazismaSayfa(akis, hedef, g) : null, s.fotolar);
+  }
+
+  /** Yazışmada (`h` null olabilir) mesajı yazanın fotoğrafı: doğrudan mesajlarda karşıdaki kişi, ekipte o üye */
+  function yazanFotosu(h, m) {
+    if (h?.tur === "hat") return hatFoto(h.kim);
+    const e = ekibi(h), u = e?.uyeler.find((x) => x.id === m.kimden);
+    return u ? ekipGorseli(e, u) : null;
+  }
+  /** Birinin fotoğrafı geldi ya da değişti. */
+  function fotolar() {
+    for (const a of [yz.akis, chat.akis, gz.akis]) a?.fotolar();
+    if (yz.hedef) yazismaFoto();
+  }
+  function yazismaFoto() {
+    const h = yz.hedef, av = $("yz-avatar"), url = h.tur === "hat" ? hatFoto(h.kim) : null, bos = () => putRaw(av, initials(yazismaAdi(h)));
+    av.style.setProperty("--h", hue(yazismaAdi(h)));
+    if (!url) bos();
+    setAvatar(av, url, bos);
   }
 
   async function yazismaAc(hedef) {
@@ -1118,7 +1164,7 @@ const sohbet = (() => {
   function yazismaCiz() {
     const h = yz.hedef;
     if (!h) return;
-    const not = $("yz-not"), av = $("yz-avatar"), ad = yazismaAdi(h);
+    const not = $("yz-not"), ad = yazismaAdi(h);
     let alt = h.kim, uyari = "";
     if (h.tur === "ekip") {
       const e = ekibi(h);
@@ -1140,8 +1186,7 @@ const sohbet = (() => {
       $("yz-ara").disabled = $("yz-goruntulu").disabled = inCall && !!room?.hat;
       if (hat.d?.eski.includes(h.kim)) uyari = "Karşındaki eski bir GOS sürümü kullanıyor: sesli mesajların ve kendi yaptığın çıkartmalar onda açılmaz.";
     }
-    putRaw(av, initials(ad));
-    av.style.setProperty("--h", hue(ad));
+    yazismaFoto();
     putRaw($("yz-ad"), ad);
     putRaw($("yz-alt"), alt);
     $("yz-alt").classList.toggle("mono", h.tur === "hat");
@@ -1200,7 +1245,7 @@ const sohbet = (() => {
       const no = akis.no;
       invoke("yazisma_oku", { hedef, once: null }).then((s) => {
         if (no !== akis.no) return;
-        if (!akis.yenile(s.mesajlar)) return akis === yz.akis ? yazismaYukle() : gecmisGoster();
+        if (!akis.yenile(s.mesajlar, s.fotolar)) return akis === yz.akis ? yazismaYukle() : gecmisGoster();
         if (akis === yz.akis) setHidden($("yz-bos"), akis.s.length > 0);
         tikle(akis, hedef);
       }).catch(() => {});
@@ -1225,6 +1270,7 @@ const sohbet = (() => {
   function durumDegisti() {
     if (gorunmuyor()) return;
     yazismaCiz();
+    fotolar();
     const simdiki = inCall ? gorusmeYazismasi() : null;
     if (simdiki) tikle(chat.akis, simdiki);
     // Görüşmedeyken ekip ve kişi listeleri görünmez: bekleyen mesajlar tek satırda
@@ -1246,6 +1292,7 @@ const sohbet = (() => {
       kaydir: $("yz-mesajlar"),
       gun: () => true,
       kaynak: () => yz.hedef,
+      foto: (m) => yazanFotosu(yz.hedef, m),
       tepki: (m) => yazismaTepki(yz.hedef, m),
       dosya: (m, a) => saklananDosya(m, a.urls),
     });
@@ -1279,7 +1326,7 @@ const sohbet = (() => {
 
   return {
     basla, Akis, Yazar, GORUSME, birak, bosalt, yazismaAc, yazismaSayfa, yazismaTepki, gorusmeYazismasi, gorunenSoyle, yenile, tikle, ozet, bildir,
-    durumDegisti,
+    durumDegisti, yazanFotosu, fotolar,
     /** Telefonun geri tuşu: açık kutu, panel ya da süren kayıt kapanır. */
     geri: () => ucanKapat() || panelKapat() || (kayit.hal !== "yok" && (kayitBitir("at"), true)),
   };

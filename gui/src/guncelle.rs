@@ -2,16 +2,21 @@
 //! çalışan exe'nin yerine koyar ve uygulamayı yeniden başlatır.
 //!
 //! İstekler Windows'un kendi `curl.exe`'siyle yapılır (Windows 10 1803 ve sonrası; ek kütüphane yok).
-//! Android'de istekleri sistemin kendi HTTP istemcisi yapar; indirilen APK, imzası doğrulanınca Android'in kurucusuna verilir.
 //! GitHub'a uygulama açılınca (ayarlardan kapatılabilir) ve "Güncellemeleri denetle"ye basınca gidilir;
 //! indirme ve kurma yalnızca kullanıcı "Güncelle"ye basınca yapılır.
 //! İndirilen exe, geliştiricinin çevrimdışı anahtarıyla imzalanmamışsa kurulmaz (bkz. `imza.rs`).
+//!
+//! Android'de APK'yı tarayıcı indirir, kullanıcı ona dokunup kurar: uygulama kurma izni isteyen uygulamaları Google Play
+//! Protect zararlı sanabiliyor. Tarayıcı açılmadan önce imza, GitHub'ın bildirdiği özetle doğrulanır.
 
 use serde::Serialize;
+#[cfg(desktop)]
 use std::path::{Path, PathBuf};
 #[cfg(desktop)]
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
+#[cfg(desktop)]
+use std::sync::OnceLock;
 use tauri::{AppHandle, Manager};
 
 const SAYFA: &str = "https://github.com/50cr4735/ghost-of-50cr4735/releases";
@@ -73,6 +78,7 @@ pub struct Denetim {
     imzali: bool,
 }
 
+#[cfg(desktop)]
 #[derive(Serialize, Clone)]
 pub struct Ilerleme {
     /// "yok" | "iniyor" | "bekliyor" (görüşmenin bitmesini) | "bitti" | "hata"
@@ -82,17 +88,19 @@ pub struct Ilerleme {
     hata: Option<String>,
 }
 
+#[derive(Clone)]
 struct Bekleyen {
     adres: String,
-    boyut: u64,
     surum: String,
+    #[cfg(desktop)]
+    boyut: u64,
+    /// Dosyanın GitHub'ın bildirdiği SHA-256'sı
+    #[cfg(target_os = "android")]
+    ozet: [u8; 32],
 }
 
-/// Android: indirilip doğrulanmış, kurucuya verilmiş sürüm. Kullanıcı Android'in penceresinde vazgeçerse
-/// aynı dosya yeniden indirilmeden bir daha sunulur.
-#[cfg(target_os = "android")]
-static INDIRILMIS: Mutex<Option<String>> = Mutex::new(None);
 static BEKLEYEN: Mutex<Option<Bekleyen>> = Mutex::new(None);
+#[cfg(desktop)]
 static ILERLEME: Mutex<Ilerleme> = Mutex::new(Ilerleme { durum: "yok", inen: 0, toplam: 0, hata: None });
 
 /// Yerel denemede (`GHOST50_GUNCELLEME_TEST`) dosyanın adresi
@@ -150,11 +158,6 @@ fn dosyaya_indir(adres: &str, hedef: &Path) -> bool {
     curl().args(["-f", "--max-time", "1800", "-o"]).arg(hedef).arg(adres).status().is_ok_and(|s| s.success())
 }
 
-#[cfg(target_os = "android")]
-fn dosyaya_indir(adres: &str, hedef: &Path) -> bool {
-    hedef.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && crate::android::http(adres, hedef, 1800, None, "") == Ok(200)
-}
-
 /// "1.2.3" → [1, 2, 3] ("v" öneki ve "-beta" gibi ekler yok sayılır).
 fn parcalar(s: &str) -> Vec<u64> {
     s.trim().trim_start_matches(['v', 'V']).split(['-', '+']).next().unwrap_or("")
@@ -189,16 +192,23 @@ fn denetle() -> Result<Denetim, String> {
     let varlik = v["assets"].as_array().and_then(|a| {
         a.iter().find(|x| x["name"].as_str() == Some(VARLIK)).and_then(|x| {
             let adres = x["browser_download_url"].as_str()?;
+            // Özeti bildirilmeyen dosyanın imzası denetlenemez: sürümler sayfası açılır.
+            #[cfg(target_os = "android")]
+            let ozet = crate::imza::hex_coz::<32>(x["digest"].as_str()?.strip_prefix("sha256:")?)?;
             adres.starts_with(&k.indirme).then(|| Bekleyen {
                 adres: adres.to_string(),
-                boyut: x["size"].as_u64().unwrap_or(0),
                 surum: son.clone(),
+                #[cfg(desktop)]
+                boyut: x["size"].as_u64().unwrap_or(0),
+                #[cfg(target_os = "android")]
+                ozet,
             })
         })
     });
-    let indirilebilir = yeni && varlik.is_some() && kurulabilir();
-    *BEKLEYEN.lock().unwrap() = if yeni { varlik } else { None };
-    let imzali = indirilebilir && imza_al(&son).is_ok();
+    let varlik = varlik.filter(|_| yeni && kurulabilir());
+    let indirilebilir = varlik.is_some();
+    let imzali = varlik.as_ref().is_some_and(|b| imza_denetle(b).is_ok());
+    *BEKLEYEN.lock().unwrap() = varlik;
     Ok(Denetim {
         simdiki: SURUM,
         son: Some(son),
@@ -226,21 +236,19 @@ pub fn guncelleme_sayfasi() -> Result<(), String> {
 }
 
 /// Uygulamanın kendi dosyası. Windows, dosyanın adı çalışırken değişirse `current_exe`'de eski adı söylemeyi sürdürür.
+#[cfg(desktop)]
 static KENDI: OnceLock<PathBuf> = OnceLock::new();
 
 /// Linux'ta AppImage çalışırken `current_exe` paketin geçici bağlama noktasını söyler; asıl dosya `$APPIMAGE`'dır.
+#[cfg(desktop)]
 pub(crate) fn kendi_yolum() -> std::io::Result<PathBuf> {
     if let Some(p) = KENDI.get() {
         return Ok(p.clone());
     }
-    // Android'de uygulamanın dosyası değişmez; indirilen APK buraya konur, kurmayı Android yapar.
-    #[cfg(target_os = "android")]
-    return Ok(std::env::temp_dir().join("guncelleme").join(VARLIK));
     #[cfg(target_os = "linux")]
     if let Some(p) = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file()) {
         return Ok(p);
     }
-    #[cfg(desktop)]
     std::env::current_exe()
 }
 
@@ -276,11 +284,13 @@ pub fn eski_adi_duzelt() {
 }
 
 /// `GOS.exe` → `GOS.exe.yeni` (AppImage'da `GOS-x86_64.AppImage.yeni`)
+#[cfg(desktop)]
 fn ekle(exe: &Path, ek: &str) -> PathBuf {
     let mut s = exe.as_os_str().to_os_string();
     s.push(ek);
     PathBuf::from(s)
 }
+#[cfg(desktop)]
 fn yeni_yol(exe: &Path) -> PathBuf {
     ekle(exe, ".yeni")
 }
@@ -289,6 +299,7 @@ fn eski_yol(exe: &Path) -> PathBuf {
     ekle(exe, ".eski")
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 pub fn guncelleme_ilerleme() -> Ilerleme {
     let mut p = ILERLEME.lock().unwrap().clone();
@@ -300,55 +311,57 @@ pub fn guncelleme_ilerleme() -> Ilerleme {
     p
 }
 
+#[cfg(desktop)]
 fn ilerleme(durum: &'static str, toplam: u64, hata: Option<String>) {
     *ILERLEME.lock().unwrap() = Ilerleme { durum, inen: 0, toplam, hata };
 }
 
+fn gorusmede(app: &AppHandle) -> Result<(), String> {
+    let var = app.state::<crate::AppState>().inner.lock().unwrap().engine.is_some();
+    if var { Err("Görüşme sürerken güncellenemez".into()) } else { Ok(()) }
+}
+
+/// İmzası doğrulanan APK'yı tarayıcıda indirir; kurmayı kullanıcı, inen dosyaya dokunarak yapar.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn guncelle(app: AppHandle) -> Result<(), String> {
+    gorusmede(&app)?;
+    crate::blocking(|| {
+        let b = BEKLEYEN.lock().unwrap().clone().ok_or("Önce güncellemeleri denetle")?;
+        imza_denetle(&b)?;
+        crate::sistemde_ac(&b.adres)
+    })
+    .await
+}
+
 /// İndirip yerine koyar ve yeniden başlatır (arka planda; durum `guncelleme_ilerleme` ile izlenir).
+#[cfg(desktop)]
 #[tauri::command]
 pub fn guncelle(app: AppHandle) -> Result<(), String> {
-    if app.state::<crate::AppState>().inner.lock().unwrap().engine.is_some() {
-        return Err("Görüşme sürerken güncellenemez".into());
-    }
+    gorusmede(&app)?;
     if matches!(ILERLEME.lock().unwrap().durum, "iniyor" | "bekliyor") {
         return Ok(());
     }
     let b = BEKLEYEN.lock().unwrap().take().ok_or("Önce güncellemeleri denetle")?;
     ilerleme("iniyor", b.boyut, None);
-    std::thread::spawn(move || match hazir(&b).map_or_else(|| indir_ve_kur(&b), Ok) {
+    std::thread::spawn(move || match indir_ve_kur(&b) {
         Ok(exe) => {
             // İndirme sürerken bir görüşmeye girildiyse onu kesme: bitince yeniden başlat.
-            while app.state::<crate::AppState>().inner.lock().unwrap().engine.is_some() {
+            while gorusmede(&app).is_err() {
                 ilerleme("bekliyor", b.boyut, None);
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
-            #[cfg(target_os = "android")]
-            {
-                // Kurucu yalnızca açılır, sonucu bildirilmez: "Kurulumu aç" düğmesi yeniden açabilsin.
-                let boyut = b.boyut;
-                *INDIRILMIS.lock().unwrap() = Some(b.surum.clone());
-                *BEKLEYEN.lock().unwrap() = Some(b);
-                ilerleme("bitti", boyut, None);
-                if let Err(e) = crate::android::cagir("apk_kur", serde_json::json!({ "yol": exe.to_string_lossy() })) {
-                    eprintln!("Kurucu açılamadı: {e}");
-                    ilerleme("hata", boyut, Some("Android'in uygulama kurucusu açılamadı".into()));
-                }
-            }
-            #[cfg(desktop)]
             ilerleme("bitti", b.boyut, None);
-            #[cfg(desktop)]
-            {
-                std::thread::sleep(std::time::Duration::from_millis(700));
-                // Yeni exe, bu süreç kapanana kadar bekleyip açılır (tek kopya kuralı yüzünden).
-                // Temiz ortamla: yoksa yeni AppImage, eskisinin kitaplık yollarını devralır.
-                let mut c = crate::sistem_komutu(&exe);
-                c.args(["--bekle", &std::process::id().to_string()]);
-                if std::env::args().any(|a| a == "--coklu") {
-                    c.arg("--coklu");
-                }
-                let _ = c.spawn();
-                crate::cik(&app);
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            // Yeni exe, bu süreç kapanana kadar bekleyip açılır (tek kopya kuralı yüzünden).
+            // Temiz ortamla: yoksa yeni AppImage, eskisinin kitaplık yollarını devralır.
+            let mut c = crate::sistem_komutu(&exe);
+            c.args(["--bekle", &std::process::id().to_string()]);
+            if std::env::args().any(|a| a == "--coklu") {
+                c.arg("--coklu");
             }
+            let _ = c.spawn();
+            crate::cik(&app);
         }
         Err(e) => {
             ilerleme("hata", b.boyut, Some(e));
@@ -370,19 +383,20 @@ fn imza_al(surum: &str) -> Result<String, String> {
     }
 }
 
-/// Bu sürüm daha önce indirilip doğrulandıysa dosyası (Android sıkışınca geçici klasörü silebilir).
+/// İmzası yayımlanmış ve GitHub'daki dosyanın özetini tutuyor mu
 #[cfg(target_os = "android")]
-fn hazir(b: &Bekleyen) -> Option<PathBuf> {
-    let ayni = INDIRILMIS.lock().unwrap().as_deref() == Some(b.surum.as_str());
-    kendi_yolum().ok().filter(|p| ayni && p.is_file())
+fn imza_denetle(b: &Bekleyen) -> Result<(), String> {
+    let gecerli = crate::imza::dogrula(crate::imza::ACIK_ANAHTAR, &imza_al(&b.surum)?, &b.surum, &b.ozet);
+    if gecerli { Ok(()) } else { Err("Güncellemenin imzası geçersiz, kurulmadı".into()) }
 }
 
-/// Bilgisayarda kurulan güncelleme hemen açılır, bekleyen olmaz.
+/// İmzası yayımlanmış mı? Dosya inince doğrulanır (`indir_ve_kur`).
 #[cfg(desktop)]
-fn hazir(_b: &Bekleyen) -> Option<PathBuf> {
-    None
+fn imza_denetle(b: &Bekleyen) -> Result<(), String> {
+    imza_al(&b.surum).map(drop)
 }
 
+#[cfg(desktop)]
 fn indir_ve_kur(b: &Bekleyen) -> Result<PathBuf, String> {
     let exe = kendi_yolum().map_err(|e| e.to_string())?;
     let yeni = yeni_yol(&exe);
@@ -393,13 +407,11 @@ fn indir_ve_kur(b: &Bekleyen) -> Result<PathBuf, String> {
         let _ = std::fs::remove_file(&yeni);
         return Err("Güncelleme indirilemedi".into());
     }
-    // Basit doğrulama: boyut GitHub'ın söylediğiyle aynı ve dosya bir program (Windows'ta MZ, Linux'ta ELF, Android'de APK).
+    // Basit doğrulama: boyut GitHub'ın söylediğiyle aynı ve dosya bir program (Windows'ta MZ, Linux'ta ELF).
     #[cfg(windows)]
     const BAS: &[u8] = b"MZ";
     #[cfg(target_os = "linux")]
     const BAS: &[u8] = b"\x7fELF";
-    #[cfg(target_os = "android")]
-    const BAS: &[u8] = b"PK\x03\x04";
     let boyut = std::fs::metadata(&yeni).map(|m| m.len()).unwrap_or(0);
     let mut bas = [0u8; BAS.len()];
     let program = std::fs::File::open(&yeni).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut bas)).is_ok() && bas == BAS;
@@ -422,17 +434,13 @@ fn indir_ve_kur(b: &Bekleyen) -> Result<PathBuf, String> {
         }
     }
     // Çalışan exe silinemez ama adı değiştirilebilir: eskisi kenara, yenisi yerine.
-    #[cfg(desktop)]
     let eski = eski_yol(&exe);
-    #[cfg(desktop)]
     let _ = std::fs::remove_file(&eski);
-    #[cfg(desktop)]
     if std::fs::rename(&exe, &eski).is_err() {
         let _ = std::fs::remove_file(&yeni);
         return Err("Uygulama dosyası değiştirilemedi (bu klasöre yazma izni yok)".into());
     }
     if std::fs::rename(&yeni, &exe).is_err() {
-        #[cfg(desktop)]
         let _ = std::fs::rename(&eski, &exe);
         let _ = std::fs::remove_file(&yeni);
         return Err("Uygulama dosyası değiştirilemedi (bu klasöre yazma izni yok)".into());
@@ -440,9 +448,12 @@ fn indir_ve_kur(b: &Bekleyen) -> Result<PathBuf, String> {
     Ok(exe)
 }
 
-/// Açılışta: önceki güncellemeden kalan dosyaları siler. (Android'de hepsi geçici klasördedir, orası zaten temizlenir.)
+/// Açılışta: önceki güncellemeden kalan dosyaları siler.
 #[cfg(target_os = "android")]
-pub fn artiklari_sil() {}
+pub fn artiklari_sil() {
+    // 2.8.0 ve öncesi, APK'yı kendisi indirirdi
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join("guncelleme"));
+}
 
 #[cfg(desktop)]
 pub fn artiklari_sil() {

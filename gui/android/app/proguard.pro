@@ -1,3 +1,5 @@
+# Kaynak açık: adlar gizlenmez, virüs tarayıcıları da uygulamanın ne yaptığını görebilir.
+-dontobfuscate
 # Rust, Kopru'yu adıyla bulur ve çağırır.
 -keep class com.mokoko.app.Kopru {
   native <methods>;

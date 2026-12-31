@@ -472,10 +472,11 @@ async fn baglan(app: AppHandle, hedef: String, sifre: String, ayarlar: Ayarlar) 
         let gecici = gecici_klasor("ozel");
         let c = sesler::sohbet(Chat::start(eng.net(), chat::default_dir(), gecici.clone()));
         g.gecici = Some(gecici);
+        let portre = Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone()));
         // Kodla görüşmede kişiyi tanıtan kalıcı bir bilgi yok: hepsi tek konuşmada toplanır.
-        g.kayitci = gecmis::basla(&c, "kod", "", "");
+        g.kayitci = gecmis::basla(&c, &portre, "kod", "", "");
         g.chat = Some(Arc::new(c));
-        g.portre = Some(Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone())));
+        g.portre = Some(portre);
         st.yayin.lock().unwrap().baslat(&eng);
         kamera::baslat(&st.kamera, &eng, false);
         g.engine = Some(Arc::new(eng));
@@ -739,15 +740,16 @@ fn odaya_gir(app: &AppHandle, oda: &str, sifre: &str, ad: &str, ayarlar: Ayarlar
         let (a, id) = (app.clone(), id.clone());
         c.set_on_ekip(Some(Arc::new(move |p| ekip::ekip_tut(&a).is_ok_and(|e| e.sohbet_paket(&id, p)))));
     }
+    let portre = Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone()));
     g.kayitci = match &ozel {
-        Some((tur, id)) => gecmis::basla(&c, tur, &room.name, id),
+        Some((tur, id)) => gecmis::basla(&c, &portre, tur, &room.name, id),
         None => {
             let tur = if yonet.is_some() { "kurulan" } else { "oda" };
-            gecmis::basla(&c, tur, &room.name, &format!("{}\0{sifre}", mokoko::crypto::normalize_room(oda)))
+            gecmis::basla(&c, &portre, tur, &room.name, &format!("{}\0{sifre}", mokoko::crypto::normalize_room(oda)))
         }
     };
     g.chat = Some(Arc::new(c));
-    g.portre = Some(Arc::new(Portre::start(eng.net(), st.gorselim.lock().unwrap().clone())));
+    g.portre = Some(portre);
     st.yayin.lock().unwrap().baslat(&eng);
     kamera::baslat(&st.kamera, &eng, false);
     if matches!(ozel, Some(("hat", _))) {
@@ -2091,6 +2093,7 @@ pub fn calis() {
             sesler::sohbet_gorunuyor,
             guncelle::surum,
             guncelle::guncelleme_denetle,
+            #[cfg(desktop)]
             guncelle::guncelleme_ilerleme,
             guncelle::guncelleme_sayfasi,
             guncelle::guncelle,
@@ -2138,6 +2141,7 @@ pub fn calis() {
             ekip::hat_al,
             ekip::hat_paylasildi,
             ekip::hat_goruldu,
+            ekip::hat_foto,
             ekip::hat_gecmis_sil,
             ekip::ekip_durum,
             ekip::ekip_kur,

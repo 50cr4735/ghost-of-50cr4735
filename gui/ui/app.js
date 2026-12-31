@@ -470,7 +470,7 @@ function setRowName(row, ad, etiket = ad) {
 /** Yuvarlağa kişinin görselini koyar; görsel yoksa (ya da açılamazsa) `bos()` eski içeriği geri koyar. */
 function setAvatar(av, url, bos) {
   const img = av.querySelector("img");
-  if (!url) { if (img) bos(); return; }
+  if (!url || kotuGorsel.has(url)) { if (img) bos(); return; }
   if (img) { if (img.src !== url) img.src = url; return; }
   const yeni = document.createElement("img");
   yeni.alt = "";
@@ -480,34 +480,15 @@ function setAvatar(av, url, bos) {
 }
 const kotuGorsel = new Set();
 
-// Görüşmedekilerin görselleri: kimlik → { ozet, url }. Özet değişince arka uçtan yeniden alınır.
-const gorseller = new Map();
-function kisiGorseli(k) {
-  let g = gorseller.get(k.id);
-  if (!k.gorsel) {
-    if (g) { if (g.url) URL.revokeObjectURL(g.url); gorseller.delete(k.id); }
-    return null;
-  }
-  if (!g) gorseller.set(k.id, (g = { ozet: "", url: null }));
-  if (g.ozet !== k.gorsel) {
-    g.ozet = k.gorsel;
-    const bu = k.gorsel;
-    invoke("kisi_gorsel", { id: k.id }).then((b) => {
-      if (gorseller.get(k.id) !== g || g.ozet !== bu) return;
-      const eski = g.url;
-      g.url = URL.createObjectURL(new Blob([b], { type: "image/webp" }));
-      imza = null; // hemen yeniden çizilsin
-      schedule(0);
-      if (eski) setTimeout(() => URL.revokeObjectURL(eski), 3000);
-    }).catch(() => { if (g.ozet === bu) g.ozet = ""; });
-  }
-  return g.url && !kotuGorsel.has(g.url) ? g.url : null;
-}
-function gorselleriBirak() {
-  for (const g of gorseller.values()) if (g.url) URL.revokeObjectURL(g.url);
-  gorseller.clear();
-  kotuGorsel.clear();
-}
+// Görüşmedekilerin görselleri. Ayrılanınki de görüşme bitene dek durur: yazdıkları ekranda kalıyor.
+const gorseller = new Fotolar((id) => invoke("kisi_gorsel", { id }), () => {
+  imza = null; // hemen yeniden çizilsin
+  schedule(0);
+  sohbet.fotolar();
+});
+const kisiGorseli = (k) => gorseller.url(k.id, k.gorsel);
+/** Görüşmede yazan birinin görseli. Sayfa sonradan yeniden açıldıysa ayrılmış olanınki de arka uçtan istenir. */
+const yazanGorseli = (id) => gorseller.url(id, gorseller.m.get(id)?.ozet || (rows.has(id) ? null : "ayrildi"));
 
 const DURUM_METNI = { baglaniyor: "Bağlanıyor…", bagli: "Bağlı", aktarmali: "Bağlı", koptu: "Bağlantı koptu" };
 
@@ -566,7 +547,7 @@ function renderPeople(d) {
     r.av.classList.toggle("talking", (k.durum === "bagli" || k.durum === "aktarmali") && r.meter > 0.45);
   }
   for (const [id, r] of rows) {
-    if (!seen.has(id)) { r.li.remove(); rows.delete(id); if (id !== "ben") kisiGorseli({ id }); }
+    if (!seen.has(id)) { r.li.remove(); rows.delete(id); }
   }
   put(ui.odaSayi, `${d.kisiler.length + 1}/${room.hat ? 2 : d.en_fazla}`);
   setHidden(ui.yalniz, d.kisiler.length > 0 || !!(room.ekip || room.hat) || kapida(d) || !!oda?.kilitli);
@@ -593,7 +574,8 @@ const kapida = (d) => !!d.kurulan && !d.kurulan.benim && !d.kisiler.length;
 function clearPeople() {
   for (const r of rows.values()) r.li.remove();
   rows.clear();
-  gorselleriBirak();
+  gorseller.temizle();
+  kotuGorsel.clear();
   setAvatar(ui.avatar, null, avatarBos);
 }
 
@@ -608,6 +590,7 @@ function chatKur() {
     simdi: () => !sohbet.gorusmeYazismasi(),
     gun: (m) => !m.canli || !!sohbet.gorusmeYazismasi(),
     kaynak: (m) => (m.canli ? sohbet.GORUSME : sohbet.gorusmeYazismasi() || (m.kopya ? { tur: "gecmis", kim: m.kopya } : null)),
+    foto: (m) => (m.canli && yazanGorseli(m.kimden)) || sohbet.yazanFotosu(sohbet.gorusmeYazismasi(), m),
     tepki: (m) => {
       if (m.canli) return (e) => invoke("yazisma_tepki", { hedef: sohbet.GORUSME, kimden: m.kimden, zaman: m.zaman, benim: m.benim, ekip: false, e }).then(pollChat);
       const h = sohbet.gorusmeYazismasi();
@@ -660,11 +643,12 @@ function resetChat() {
   setCallTab(false);
 }
 
+/** "1,2 GB": sayı ile birimi satır sonunda ayrılmaz. */
 function fmtSize(b) {
   const u = ["B", "KB", "MB", "GB"];
   let i = 0;
   while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
-  return (i ? b.toLocaleString(i18n.locale(), { maximumFractionDigits: b < 10 ? 1 : 0 }) : b) + " " + u[i];
+  return (i ? b.toLocaleString(i18n.locale(), { maximumFractionDigits: b < 10 ? 1 : 0 }) : b) + "\u00a0" + u[i];
 }
 const fmtClock = (ms) => new Date(ms).toLocaleTimeString(i18n.locale(), { hour: "2-digit", minute: "2-digit" });
 
@@ -742,7 +726,7 @@ function updateFile(a) {
   }
   let sub = fmtSize(f.boyut);
   if (a.durum === "iniyor") {
-    sub = `${fmtSize(a.alinan)} / ${fmtSize(f.boyut)}` + (a.hiz > 0 ? ` · ${fmtSize(a.hiz)}/sn` : "");
+    sub = `${fmtSize(a.alinan)} / ${fmtSize(f.boyut)}` + (a.hiz > 0 ? ` · ${fmtSize(a.hiz)}/\u2060sn` : "");
     meter(x.fill, f.boyut ? a.alinan / f.boyut : 1);
   } else if (a.durum === "hata") {
     sub = a.hata || "Hata";
@@ -2034,6 +2018,7 @@ function syncGorsel() {
   setHidden(img, !var_);
   setHidden($("g-gorsel-sil"), !var_);
   $("marka-gorsel").src = gorselim.url || "img/marka.png";
+  sohbet.fotolar();
   const ham = var_ ? Uint8Array.from(atob(gorselim.url.split(",")[1] || ""), (c) => c.charCodeAt(0)) : new Uint8Array(0);
   ekipGorselim();
   return invoke("gorselim", ham);
@@ -2444,7 +2429,7 @@ async function gunDenetle(oto = false) {
       // İmzası henüz yayımlanmamış sürüm kurulamaz: onu kendiliğinden duyurma.
       if (oto && d.indirilebilir && d.imzali) {
         put(ys.baslik, `Yeni sürüm var: ${d.son}`);
-        ysYaz(ANDROID ? `Sende ${d.simdiki} yüklü. Güncellersen indirilir; kurmak için Android senden onay ister.`
+        ysYaz(ANDROID ? `Sende ${d.simdiki} yüklü. Güncellersen yeni sürüm tarayıcında iner; tarayıcı ve Android bunun için onay ister.`
           : `Sende ${d.simdiki} yüklü. Güncellersen indirilir ve uygulama yeniden başlar.`);
         ys.bekliyor = true;
         gunKartGoster();
@@ -2475,6 +2460,14 @@ async function gunKur() {
   } catch (e) {
     return gunHata(e);
   }
+  if (ANDROID) { // dosyayı tarayıcı indirir (gui/src/guncelle.rs); inmediyse yeniden açılabilsin
+    const s = "GOS.apk tarayıcında iniyor. İnince ona dokunup güncellemeyi onayla; mesajların ve ayarların kalır.";
+    gunYaz(s, "ok");
+    ysYaz(s);
+    gunBtn("guncelle", "Yeniden indir", true);
+    put($("ys-guncelle").firstElementChild, "Yeniden indir");
+    return;
+  }
   setHidden(gun.btn, true);
   setHidden(ys.dugmeler, true);
   setHidden(ys.cubuk, false);
@@ -2488,20 +2481,13 @@ async function gunKur() {
       ysYaz(`İndiriliyor… ${i18n.pct(yuzde)}`);
       meter(ys.cubuk.firstElementChild, yuzde / 100);
     } else if (p.durum === "bekliyor") {
-      const s = ANDROID ? "Güncelleme hazır; görüşme bitince kurulacak" : "Güncelleme hazır; görüşme bitince yeniden başlayacak";
+      const s = "Güncelleme hazır; görüşme bitince yeniden başlayacak";
       gunYaz(s, "ok");
       ysYaz(s);
     } else if (p.durum === "bitti") {
       clearInterval(gunTimer);
-      const s = ANDROID ? "İndirildi. Android'in açtığı pencerede güncellemeyi onayla." : "Güncellendi, yeniden başlatılıyor…";
-      gunYaz(s, "ok");
-      ysYaz(s);
-      if (ANDROID) { // o pencerede vazgeçilebilir: yeniden açılabilsin (dosya bir daha inmez)
-        gunBtn("guncelle", "Kurulumu aç", true);
-        setHidden(ys.cubuk, true);
-        setHidden(ys.dugmeler, false);
-        put($("ys-guncelle").firstElementChild, "Kurulumu aç");
-      }
+      gunYaz("Güncellendi, yeniden başlatılıyor…", "ok");
+      ysYaz("Güncellendi, yeniden başlatılıyor…");
     } else if (p.durum === "hata") {
       clearInterval(gunTimer);
       gunHata(p.hata || "");

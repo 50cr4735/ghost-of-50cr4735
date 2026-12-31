@@ -29,7 +29,9 @@ const EN_GENIS: u32 = 512;
 const DUYURU_ARA: Duration = Duration::from_secs(3);
 /// Bir görsel bu kadar sürede inmezse sıra başkasına geçer, sonra yeniden denenir.
 const VAZGEC: Duration = Duration::from_secs(45);
-/// Bağlantısı kopan kişinin görseli bu kadar saklanır.
+/// Ayrılan kişinin görseli görüşme bitene dek durur (yazdıkları ekranda kalıyor); en çok bu kadar kişininki.
+const KISI_EN_COK: usize = 64;
+/// Görseli inmemiş kişi ayrıldıktan bu kadar sonra unutulur.
 const SAKLA: Duration = Duration::from_secs(120);
 
 type Ozet = [u8; 8];
@@ -277,7 +279,11 @@ impl Ic {
                     p.extend_from_slice(&n.to_be_bytes());
                     paketler.push((kisiler.iter().copied().collect(), p));
                 }
-                st.kisiler.retain(|_, k| now - k.son < SAKLA);
+                st.kisiler.retain(|_, k| k.hazir.is_some() || now - k.son < SAKLA);
+                while st.kisiler.len() > KISI_EN_COK.max(kisiler.len()) {
+                    let Some(eski) = st.kisiler.iter().filter(|(id, _)| !kisiler.contains(id)).min_by_key(|(_, k)| k.son).map(|(id, _)| *id) else { break };
+                    st.kisiler.remove(&eski);
+                }
 
                 if let Some(i) = &mut st.inen {
                     match st.kisiler.get_mut(&i.kimden) {

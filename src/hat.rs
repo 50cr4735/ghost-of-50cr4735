@@ -15,6 +15,9 @@
 //! Sesli mesaj ve çıkartmanın içeriğini alan taraf parça parça ister (`Iste`, `Parca`; bkz. `parca`); mesaj ancak içeriği
 //! tamamlanınca gösterilir ve "aldım" denir.
 //!
+//! **Fotoğraf:** kullanıcının küçük görseli yalnızca kendisinin yazdığı, aradığı ya da çağrısını açtığı kişilere, o
+//! mesajın içinde (şifreli) gider. Alan taraf "aldım" derken elindekinin özetini söyler; aynı fotoğraf bir daha gitmez.
+//!
 //! Arayan rastgele bir görüşme anahtarı üretir ve hemen o anahtarın odasına girer (`ekip_keys(..).oda`); açan kişi aynı
 //! odaya gelir. Ses ve görüntü bu sunuculardan geçmez; görüşmenin kendi anahtarları her zamanki gibi ayrıca kurulur.
 
@@ -28,7 +31,7 @@ use crate::saat::An;
 use crate::signal::Signal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -60,8 +63,9 @@ const GECMIS_EN_COK: usize = 30;
 const GORSEL_KAC: u32 = 3;
 /// Mesajın en büyük boyutu
 const MESAJ_EN_COK: usize = PARCA + 1024;
-/// Anahtar duyurusunun sonunda: tepkiyi, sesli mesajı ve çıkartmayı bilen sürüm. Eskiler hiçbir şey yazmaz (0).
-const SURUM: u8 = 1;
+/// Anahtar duyurusunun sonunda, neleri bildiğimiz: 1 tepki, sesli mesaj ve çıkartma; 2 ayrıca mesajla gelen fotoğraf.
+/// Eskiler hiçbir şey yazmaz (0).
+const SURUM: u8 = 2;
 /// Ulaşmayan tepki bu kadar beklenir
 const TEPKI_BEKLE_MS: u64 = 7 * 86_400_000;
 /// Aynı anda en çok bu kadar mesajın eki indirilir; üst üste bu kadar yanıtsız kalan, gönderen yineleyene dek bekler.
@@ -143,6 +147,11 @@ fn konu_of(no: &No) -> String {
     format!("g50/h1/{}", hex(&h[..16]))
 }
 
+/// Fotoğrafın özeti: aynısı yeniden gönderilmesin, değişince fark edilsin
+fn foto_ozeti(b: &[u8]) -> String {
+    hex(&Sha256::digest(b)[..8])
+}
+
 /// İki kişinin mesaj anahtarı (iki yönde de aynı)
 fn ortak(sk: &StaticSecret, ben: &[u8; 32], o: &[u8; 32]) -> [u8; 32] {
     let s = sk.diffie_hellman(&PublicKey::from(*o));
@@ -201,6 +210,12 @@ pub struct Kayit {
     /// Son alınan mesajlar ("gönderen kimliği:zaman"): yeniden gelirse yalnızca "aldım" denir
     #[serde(default)]
     alinan: VecDeque<String>,
+    /// Kişilerin fotoğrafları (kimlik → özet); içeriklerini çağıran taraf saklar (`Olay::Foto`)
+    #[serde(default)]
+    pub fotolar: BTreeMap<String, String>,
+    /// Bizim hangi fotoğrafımız onlarda (kimlik → özet; boş: yok)
+    #[serde(default)]
+    fotom: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -253,20 +268,52 @@ pub struct Bekleyen {
 
 // ── Mesajlar ───────────────────────────────────────────────────────────────
 
+/// `f`: gönderenin fotoğrafının özeti (yoksa boş; 2.8.0 ve öncesi yazmaz). Alıcıda yoksa içeriği JSON'dan sonra gelir.
+/// "Aldım"da: gönderenin bizdeki fotoğrafı
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 enum Mesaj {
     /// `k`: görüşme anahtarı (hex), `v`: görüntülü (2.6.3 ve öncesi bilmez, sesli çalar)
-    Cal { z: u64, c: String, ad: String, k: String, #[serde(default, skip_serializing_if = "std::ops::Not::not")] v: bool },
+    Cal {
+        z: u64,
+        c: String,
+        ad: String,
+        k: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        v: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        f: Option<String>,
+    },
     Iptal { z: u64, c: String },
     /// `ad`: açanın adı (arayan kimi aradığını görsün)
-    Yanit { z: u64, c: String, y: Yanit, #[serde(default)] ad: String },
+    Yanit {
+        z: u64,
+        c: String,
+        y: Yanit,
+        #[serde(default)]
+        ad: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        f: Option<String>,
+    },
     /// Doğrudan mesaj. `c`: yazıldığı an (ms, ondalık); `z` her gönderimde yenilenir.
-    Yazi { z: u64, c: String, ad: String, #[serde(flatten)] i: Icerik },
+    Yazi {
+        z: u64,
+        c: String,
+        ad: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        f: Option<String>,
+        #[serde(flatten)]
+        i: Icerik,
+    },
     /// `c`: bırakıldığı an (ms, ondalık)
     Tepki { z: u64, c: String, #[serde(flatten)] tepki: Tepki },
     /// Mesaj ya da tepki alındı (`c`: onun `c`si)
-    Aldim { z: u64, c: String },
+    Aldim {
+        z: u64,
+        c: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        f: Option<String>,
+    },
     /// Mesajın ekinden istenen parçalar. `c`: ekin özetinin başı
     Iste { z: u64, c: String, p: Vec<u16> },
     /// Ekin bir parçası; içeriği JSON'dan sonra gelir
@@ -329,7 +376,8 @@ struct Durum {
     konu: String,
     k: Kayit,
     ad: String,
-    gorsel: Option<Arc<Vec<u8>>>,
+    /// Fotoğrafımız ve özeti
+    gorsel: Option<(String, Arc<Vec<u8>>)>,
     /// Normal moddayız (Ghost'ta hiçbir yere bağlanılmaz)
     normal: bool,
     giden: Option<Giden>,
@@ -373,6 +421,8 @@ pub struct HatDurum {
     pub bekleyen: Vec<Bekleyen>,
     /// Sesli mesajı ve çıkartmayı bilmeyen eski bir sürüm kullananlar
     pub eski: Vec<String>,
+    /// Fotoğrafı olanlar: kimlik → özeti
+    pub fotolar: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -507,7 +557,7 @@ impl Hat {
     pub fn ben(&self, ad: &str, gorsel: Option<Arc<Vec<u8>>>) {
         let mut st = self.ic.st.lock().unwrap();
         st.ad = clip_name(ad, 40);
-        st.gorsel = gorsel.filter(|g| g.len() <= GORSEL_EN_COK);
+        st.gorsel = gorsel.filter(|g| g.len() <= GORSEL_EN_COK).map(|g| (foto_ozeti(&g), g));
     }
 
     pub fn rahatsiz(&self, r: bool) {
@@ -672,7 +722,10 @@ impl Hat {
     }
 
     pub fn gecmis_sil(&self) {
-        self.ic.st.lock().unwrap().k.gecmis.clear();
+        let mut st = self.ic.st.lock().unwrap();
+        st.k.gecmis.clear();
+        st.foto_ele();
+        drop(st);
         (self.ic.olay)(Olay::Kaydet);
         (self.ic.olay)(Olay::Liste);
     }
@@ -708,7 +761,10 @@ impl Hat {
     /// Rehberden siler (mesajları ve son aramaları kalır).
     pub fn kisi_sil(&self, metin: &str) {
         let Some(no) = no_oku(metin).map(|n| no_yaz(&n)) else { return };
-        self.ic.st.lock().unwrap().k.kisiler.retain(|k| k.no != no);
+        let mut st = self.ic.st.lock().unwrap();
+        st.k.kisiler.retain(|k| k.no != no);
+        st.foto_ele();
+        drop(st);
         (self.ic.olay)(Olay::Kaydet);
         (self.ic.olay)(Olay::Liste);
     }
@@ -789,6 +845,7 @@ impl Hat {
         let mut st = self.ic.st.lock().unwrap();
         st.k.sohbetler.retain(|s| s.no != no);
         st.k.kutu.retain(|t| t.no != no);
+        st.foto_ele();
         drop(st);
         (self.ic.olay)(Olay::Kaydet);
         (self.ic.olay)(Olay::Liste);
@@ -862,7 +919,41 @@ impl Durum {
             sohbetler: self.k.sohbetler.clone(),
             bekleyen: self.k.kutu.iter().filter(|t| t.tepki.is_none()).map(|t| Bekleyen { no: t.no.clone(), z: t.z }).collect(),
             eski: self.pkler.iter().filter(|(_, (_, s))| *s == Some(0)).map(|(no, _)| no_yaz(no)).filter(|no| self.k.sohbetler.iter().any(|s| s.no == *no)).collect(),
+            fotolar: self.k.fotolar.clone(),
         }
+    }
+
+    /// Fotoğrafımızın özeti (yoksa boş) ve içeriği
+    fn fotografim(&self) -> (String, Option<Arc<Vec<u8>>>) {
+        self.gorsel.as_ref().map(|(o, g)| (o.clone(), Some(g.clone()))).unwrap_or_default()
+    }
+
+    /// Mesajla gelen fotoğraf (`f`: özeti, `veri`: gelmişse içeriği) kişinin eskisinin yerine geçer.
+    fn foto_geldi(&mut self, no: &No, f: Option<&str>, veri: Option<&[u8]>, olaylar: &mut Vec<Olay>) {
+        let no = no_yaz(no);
+        if f == Some("") {
+            if self.k.fotolar.remove(&no).is_some() {
+                olaylar.push(Olay::Kaydet);
+            }
+            return;
+        }
+        let Some(g) = veri.filter(|g| g.len() <= GORSEL_EN_COK && crate::portre::webp_boyut(g).is_some()) else { return };
+        let ozet = foto_ozeti(g);
+        if f.is_none_or(|f| f == ozet) && self.k.fotolar.get(&no) != Some(&ozet) {
+            self.k.fotolar.insert(no.clone(), ozet.clone());
+            olaylar.extend([Olay::Foto { no, ozet, veri: Arc::new(g.to_vec()) }, Olay::Kaydet]);
+        }
+    }
+
+    /// Artık hiçbir listede olmayan kişilerin fotoğrafı da kalmaz.
+    fn foto_ele(&mut self) {
+        let k = &mut self.k;
+        let mut kalan: HashSet<String> = k.kisiler.iter().map(|x| &x.no).chain(k.sohbetler.iter().map(|x| &x.no)).chain(k.gecmis.iter().map(|x| &x.no)).cloned().collect();
+        // Şu an çalan, konuşulan ya da sesli mesajı inen daha listede olmayabilir
+        let simdi = [self.gelen.as_ref().map(|g| g.no), self.giden.as_ref().map(|g| g.no), self.acilan.as_ref().map(|a| no_of(&a.1))];
+        kalan.extend(simdi.into_iter().flatten().chain(self.inen.iter().map(|(g, _)| no_of(&g.pk))).map(|n| no_yaz(&n)));
+        k.fotolar.retain(|n, _| kalan.contains(n));
+        k.fotom.retain(|n, _| kalan.contains(n));
     }
 
     fn kisi_adi(&self, no: &No) -> Option<String> {
@@ -887,7 +978,10 @@ impl Durum {
             s.okunmamis = s.okunmamis.saturating_add(1);
         }
         self.k.sohbetler.sort_by(|a, b| b.z.cmp(&a.z));
-        self.k.sohbetler.truncate(KISI_EN_COK);
+        if self.k.sohbetler.len() > KISI_EN_COK {
+            self.k.sohbetler.truncate(KISI_EN_COK);
+            self.foto_ele();
+        }
     }
 
     fn anahtar(&mut self, o: &[u8; 32]) -> [u8; 32] {
@@ -925,13 +1019,22 @@ impl Durum {
                 self.eski.pop_front();
             }
         }
-        self.muhurle(kime, &Mesaj::Yanit { z: unix_ms(), c: c.into(), y, ad: ad.into() }, None)
+        // Çağrısını açtığımız kişi bizi fotoğrafımızla görür
+        let (f, foto) = if y == Yanit::Acti { self.fotografim() } else { Default::default() };
+        let m = Mesaj::Yanit { z: unix_ms(), c: c.into(), y, ad: ad.into(), f: (y == Yanit::Acti).then_some(f) };
+        self.muhurle(kime, &m, foto.as_deref().map(Vec::as_slice))
+    }
+
+    /// "Aldım": gönderenin bizdeki fotoğrafının özetiyle
+    fn aldim(&mut self, pk: &[u8; 32], c: String) -> Giden2 {
+        let f = self.k.fotolar.get(&no_yaz(&no_of(pk))).cloned().unwrap_or_default();
+        self.muhurle(pk, &Mesaj::Aldim { z: unix_ms(), c, f: Some(f) }, None)
     }
 
     /// Mesaj (ekiyle birlikte) tamam: gösterilir ve "aldım" denir.
     fn yazi_geldi(&mut self, g: GelenYazi, veri: Option<Arc<Vec<u8>>>, giden: &mut Vec<Giden2>, olaylar: &mut Vec<Olay>) {
         let (no, Ok(z)) = (no_of(&g.pk), g.c.parse::<u64>()) else { return };
-        giden.push(self.muhurle(&g.pk, &Mesaj::Aldim { z: unix_ms(), c: g.c.clone() }, None));
+        giden.push(self.aldim(&g.pk, g.c.clone()));
         self.alindi(&no, &g.c);
         let (kendi, yaz) = (clip_name(&g.ad, 40), no_yaz(&no));
         self.sohbete(&yaz, &kendi, z, true);
@@ -967,7 +1070,7 @@ impl Durum {
         | Mesaj::Yanit { z, c, .. }
         | Mesaj::Yazi { z, c, .. }
         | Mesaj::Tepki { z, c, .. }
-        | Mesaj::Aldim { z, c }
+        | Mesaj::Aldim { z, c, .. }
         | Mesaj::Iste { z, c, .. }
         | Mesaj::Parca { z, c, .. }) = &m;
         if unix_ms().abs_diff(*z) > TAZE_MS || c.len() > 32 {
@@ -976,14 +1079,19 @@ impl Durum {
         let no = no_of(&pk);
         let now = An::simdi();
         let benim = self.ad.clone();
+        if let Mesaj::Yazi { f, .. } | Mesaj::Cal { f, .. } = &m {
+            self.foto_geldi(&no, f.as_deref(), ek, olaylar);
+        }
         match m {
             Mesaj::Yazi { c, .. } | Mesaj::Tepki { c, .. } if self.k.alinan.contains(&format!("{}:{c}", no_yaz(&no))) => {
-                giden.push(self.muhurle(&pk, &Mesaj::Aldim { z: unix_ms(), c }, None)); // önceki yanıtımız kaybolmuş
+                giden.push(self.aldim(&pk, c)); // önceki yanıtımız kaybolmuş
             }
-            Mesaj::Yazi { c, ad, i, .. } => {
-                self.pkler.entry(no).or_insert((pk, None));
+            Mesaj::Yazi { c, ad, f, i, .. } => {
+                // Fotoğrafını (yoksa boş) bildiren en az 2. sürümdür: ilk yanıtımız, duyurusu gelmeden de fotoğrafımızı taşır
+                let surum = &mut self.pkler.entry(no).or_insert((pk, None)).1;
+                *surum = (*surum).max(f.map(|_| 2));
                 let Some(i) = i.suz() else {
-                    return giden.push(self.muhurle(&pk, &Mesaj::Aldim { z: unix_ms(), c }, None));
+                    return giden.push(self.aldim(&pk, c));
                 };
                 if let Some(n) = self.inen.iter().position(|(g, _)| g.pk == pk && g.c == c) {
                     if i.ek.is_some() {
@@ -1011,7 +1119,7 @@ impl Durum {
             }
             Mesaj::Tepki { c, tepki: t, .. } => {
                 let Ok(an) = c.parse::<u64>() else { return };
-                giden.push(self.muhurle(&pk, &Mesaj::Aldim { z: unix_ms(), c: c.clone() }, None));
+                giden.push(self.aldim(&pk, c.clone()));
                 self.alindi(&no, &c);
                 if crate::chat::tepki_gecerli(&t.e) {
                     let yaz = no_yaz(&no);
@@ -1037,11 +1145,14 @@ impl Durum {
                     }
                 }
             }
-            Mesaj::Aldim { c, .. } => {
+            Mesaj::Aldim { c, f, .. } => {
                 let (Ok(zm), yaz) = (c.parse::<u64>(), no_yaz(&no)) else { return };
                 let once = self.k.kutu.len();
                 self.k.kutu.retain(|t| !(t.no == yaz && t.z == zm));
                 if self.k.kutu.len() != once {
+                    if let Some(f) = f.filter(|f| f.len() <= 16) {
+                        self.k.fotom.insert(yaz.clone(), f);
+                    }
                     olaylar.extend([Olay::Iletildi { no: yaz, z: zm }, Olay::Kaydet]);
                 }
             }
@@ -1110,9 +1221,13 @@ impl Durum {
                     self.eski.pop_front();
                 }
             }
-            Mesaj::Yanit { c, y, ad, .. } => {
+            Mesaj::Yanit { c, y, ad, f, .. } => {
+                if !self.giden.as_ref().is_some_and(|a| a.c == c && a.pk == Some(pk) && a.bitti.is_none()) {
+                    return;
+                }
+                self.foto_geldi(&no, f.as_deref(), ek, olaylar);
                 let rehber = self.kisi_adi(&no);
-                let Some(a) = self.giden.as_mut().filter(|a| a.c == c && a.pk == Some(pk) && a.bitti.is_none()) else { return };
+                let Some(a) = self.giden.as_mut() else { return };
                 let ad = rehber.unwrap_or_else(|| clip_name(&ad, 40));
                 if !ad.is_empty() {
                     a.ad = ad;
@@ -1138,6 +1253,7 @@ impl Durum {
         self.k.gecmis.push(GecmisOge { no: no_yaz(no), ad: clip_name(ad, 40), z: unix_ms(), tur, yeni });
         let fazla = self.k.gecmis.len().saturating_sub(GECMIS_EN_COK);
         self.k.gecmis.drain(..fazla);
+        self.foto_ele();
     }
 }
 
@@ -1193,7 +1309,14 @@ impl Ic {
                             st.k_yayinla = true; // biri sildi ya da üstüne yazdı
                         }
                     }
-                    "m" => st.mesaj(veri, &mut giden, &mut olaylar, &mut istekler),
+                    "m" => {
+                        st.mesaj(veri, &mut giden, &mut olaylar, &mut istekler);
+                        // Hiçbir listeye girmeyen göndericinin (geçersiz ya da eski bir mesaj) fotoğrafı saklanmaz
+                        if olaylar.iter().any(|o| matches!(o, Olay::Foto { .. })) {
+                            st.foto_ele();
+                            olaylar.retain(|o| !matches!(o, Olay::Foto { no, .. } if !st.k.fotolar.contains_key(no)));
+                        }
+                    }
                     _ => {}
                 }
             } else if sub == "k" {
@@ -1335,9 +1458,12 @@ impl Ic {
         }
         let now = An::simdi();
         let ad = st.ad.clone();
+        let (ozet, foto) = st.fotografim();
         let arkada = st.arkada;
         let mut vade = None;
         let mut gidecek = Vec::new();
+        // Fotoğraf, onu bilmeyen kişiye giden ilk mesajla
+        let mut fotolu = HashSet::new();
         for i in 0..st.k.kutu.len() {
             let t = &st.k.kutu[i];
             // Alıcının anahtarı gelince uyandırılırız.
@@ -1361,9 +1487,11 @@ impl Ic {
             let (z, c) = (unix_ms(), t.z.to_string());
             let m = match &t.tepki {
                 Some(x) => Mesaj::Tepki { z, c, tepki: x.clone() },
-                None => Mesaj::Yazi { z, c, ad: ad.clone(), i: t.i.clone() },
+                None => Mesaj::Yazi { z, c, ad: ad.clone(), f: Some(ozet.clone()), i: t.i.clone() },
             };
-            gidecek.push(st.muhurle(&pk, &m, None));
+            let gerek = t.tepki.is_none() && surum.is_some_and(|s| s >= 2) && st.k.fotom.get(&t.no) != Some(&ozet);
+            let g = foto.as_deref().filter(|_| gerek && fotolu.insert(pk)).map(Vec::as_slice);
+            gidecek.push(st.muhurle(&pk, &m, g));
             let t = &mut st.k.kutu[i];
             t.son = Some(now);
             t.kac += 1;
@@ -1429,7 +1557,7 @@ impl Ic {
                 // Bizim aramamız
                 let mut sonuc: Option<(AramaDurum, bool)> = None; // (durum, vazgeç mesajı gitsin mi)
                 let ad = st.ad.clone();
-                let gorsel = st.gorsel.clone();
+                let (ozet, gorsel) = st.fotografim();
                 if let Some(a) = st.giden.as_ref() {
                     if let Some(b) = a.bitti {
                         if now - b >= SONUC_SURE {
@@ -1444,7 +1572,7 @@ impl Ic {
                     } else if let Some(pk) = a.pk.filter(|_| a.son.is_none_or(|s| now - s >= CAL_ARA)) {
                         let (c, k, kac, v) = (a.c.clone(), hex(&a.anahtar), a.kac, a.goruntulu);
                         let g = gorsel.as_deref().map(|v| v.as_slice()).filter(|_| kac < GORSEL_KAC);
-                        let m = st.muhurle(&pk, &Mesaj::Cal { z: unix_ms(), c, ad, k, v }, g);
+                        let m = st.muhurle(&pk, &Mesaj::Cal { z: unix_ms(), c, ad, k, v, f: Some(ozet) }, g);
                         let a = st.giden.as_mut().unwrap();
                         a.sinyal.yayinla(&m.0, &m.1, false);
                         a.son = Some(now);
@@ -1909,11 +2037,12 @@ mod tests {
             t: String,
             metin: String,
         }
-        let m = Mesaj::Yazi { z: 1, c: "1".into(), ad: "A".into(), i: Icerik::cikartma("selam", "👋").unwrap() };
+        let m = Mesaj::Yazi { z: 1, c: "1".into(), ad: "A".into(), f: Some("ab".into()), i: Icerik::cikartma("selam", "👋").unwrap() };
         let e: Eski = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
         assert_eq!((e.t.as_str(), e.metin.as_str()), ("yazi", "👋"));
         let m: Mesaj = serde_json::from_str(r#"{"t":"yazi","z":1,"c":"1","ad":"A","metin":"selam"}"#).unwrap();
-        assert!(matches!(m, Mesaj::Yazi { i, .. } if i == yazi("selam")));
+        assert!(matches!(m, Mesaj::Yazi { i, f: None, .. } if i == yazi("selam")));
+        assert!(matches!(serde_json::from_str(r#"{"t":"aldim","z":1,"c":"1"}"#).unwrap(), Mesaj::Aldim { f: None, .. }));
         let t = Mesaj::Tepki { z: 1, c: "2".into(), tepki: Tepki { m: 5, benim: true, e: "👍".into() } };
         let s = serde_json::to_string(&t).unwrap();
         assert_eq!(s, r#"{"t":"tepki","z":1,"c":"2","m":5,"benim":true,"e":"👍"}"#);
@@ -1943,12 +2072,128 @@ mod tests {
         karsi.stop();
     }
 
+    /// Yazana verilen ilk yanıt, onun anahtar duyurusu hiç gelmese de fotoğrafımızı taşır: sürümü mesajından anlaşılır.
+    #[test]
+    fn ilk_yanitta_fotograf() {
+        crate::signal::sahte::baslat();
+        let mut foto = vec![3; 4000];
+        foto[..30].copy_from_slice(b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0\x5f\0\0\x5f\0\0");
+        let foto = Arc::new(foto);
+        for (f, kac) in [(Some(String::new()), 1), (None, 0)] {
+            let (a, b) = (Arc::new(Hat::new(Kayit::default(), olaylar().0)), Hat::new(Kayit::default(), olaylar().0));
+            b.ben("Barış", Some(foto.clone()));
+            b.normal(true);
+            // A yalnızca dinler, kendini duyurmaz
+            let konu = konu_of(&no_oku(&a.no()).unwrap());
+            let karsi = {
+                let (a, konu) = (a.clone(), konu.clone());
+                Signal::start(konu.clone(), Arc::new(move |sub, veri| a.ic.gelen(&konu, sub, veri)))
+            };
+            assert!(bekle(5, || karsi.connected() == 3));
+            let (konu, pk) = {
+                let st = b.ic.st.lock().unwrap();
+                (st.konu.clone(), st.pk)
+            };
+            let m = Mesaj::Yazi { z: unix_ms(), c: "5".into(), ad: "Ayla".into(), f: f.clone(), i: yazi("selam") };
+            let m = a.ic.st.lock().unwrap().muhurle(&pk, &m, None);
+            b.ic.gelen(&konu, "m", &m.1);
+            b.yaz(&a.no(), yazi("sana da")).unwrap();
+            assert!(bekle(8, || a.durum().sohbetler.len() == 1), "yanıt gelmedi");
+            assert_eq!(a.durum().fotolar.len(), kac, "{f:?}");
+            b.stop();
+            karsi.stop();
+        }
+    }
+
     /// Görüntülü aramayı bilmeyen eski sürümle: onun çağrısı sesli çalar, bizim sesli çağrımız eskisiyle aynı görünür.
     #[test]
     fn eski_surum_cagrisi() {
         let m: Mesaj = serde_json::from_str(r#"{"t":"cal","z":1,"c":"x","ad":"A","k":"00"}"#).unwrap();
-        assert!(matches!(m, Mesaj::Cal { v: false, .. }));
+        assert!(matches!(m, Mesaj::Cal { v: false, f: None, .. }));
         assert!(!serde_json::to_string(&m).unwrap().contains("\"v\""));
+    }
+
+    /// Yerel sunucularla: fotoğraf ilk mesajla gider, aynısı yinelenmez; değişince ve kaldırılınca karşıda da değişir.
+    /// Arayanınki çağrıyla, açanınki yanıtla gelir. Hiçbir listede kalmayan kişinin fotoğrafı unutulur.
+    #[test]
+    fn yerel_fotograf() {
+        crate::signal::sahte::baslat();
+        let gelen: Arc<Mutex<Vec<Olay>>> = Arc::default();
+        let kulak = |g: &Arc<Mutex<Vec<Olay>>>| -> OlayFn {
+            let g = g.clone();
+            Arc::new(move |o| g.lock().unwrap().push(o))
+        };
+        let gelen_a: Arc<Mutex<Vec<Olay>>> = Arc::default();
+        let (a, b) = (Hat::new(Kayit::default(), kulak(&gelen_a)), Hat::new(Kayit::default(), kulak(&gelen)));
+        let foto = |n: usize, t: u8| {
+            let mut v = vec![t; n];
+            v[..30].copy_from_slice(b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0\x5f\0\0\x5f\0\0");
+            Arc::new(v)
+        };
+        let (f1, f2, fb) = (foto(GORSEL_EN_COK, 1), foto(3000, 2), foto(4000, 3));
+        a.ben("Ayla", Some(f1.clone()));
+        b.ben("Barış", Some(fb.clone()));
+        for h in [&a, &b] {
+            h.etkinlestir();
+            h.normal(true);
+        }
+        assert!(bekle(5, || a.ic.bagli() == 3 && b.ic.bagli() == 3));
+        let fotolar = |g: &Arc<Mutex<Vec<Olay>>>| -> Vec<Arc<Vec<u8>>> {
+            g.lock().unwrap().iter().filter_map(|o| if let Olay::Foto { veri, .. } = o { Some(veri.clone()) } else { None }).collect()
+        };
+        let yaz = |m: &str| {
+            a.yaz(&b.no(), yazi(m)).unwrap();
+            assert!(bekle(8, || a.durum().bekleyen.is_empty()), "{m}: ulaşmadı");
+        };
+        // En uzun yazıyla en büyük fotoğraf tek mesaja sığar
+        yaz(&"\u{1F44B}".repeat(2000));
+        assert!(bekle(5, || fotolar(&gelen) == [f1.clone()]), "ilk mesajla");
+        assert_eq!(b.durum().fotolar, BTreeMap::from([(a.no(), foto_ozeti(&f1))]));
+        assert!(fotolar(&gelen_a).is_empty() && a.durum().fotolar.is_empty(), "B yazmadan onunki gelmez");
+        assert_eq!(a.ic.st.lock().unwrap().k.fotom.get(&b.no()), Some(&foto_ozeti(&f1)), "karşıda olduğu bilinir");
+        yaz("bir daha");
+        a.ben("Ayla", Some(f2.clone()));
+        yaz("yenisi");
+        assert!(bekle(5, || fotolar(&gelen) == [f1.clone(), f2.clone()]));
+        a.ben("Ayla", None);
+        yaz("kaldırdım");
+        assert!(bekle(5, || b.durum().fotolar.is_empty()));
+        a.ben("Ayla", Some(f2.clone()));
+
+        // Arama: arayanınki çalarken, açanınki açınca gelir
+        a.ara(&b.no(), false).unwrap();
+        assert!(bekle(5, || b.gelen().is_some_and(|g| g.gorsel.is_some())));
+        assert!(bekle(5, || b.durum().fotolar.len() == 1));
+        assert!(bekle(5, || a.durum().arama.is_some_and(|x| x.durum == AramaDurum::Caliyor)));
+        assert!(a.durum().fotolar.is_empty(), "açmadan gelmez");
+        b.yanitla(&b.gelen().unwrap().cagri, true).unwrap();
+        assert!(bekle(5, || fotolar(&gelen_a) == [fb.clone()]));
+        a.gorusme(false);
+        assert!(bekle(5, || b.arayan_vazgecti()));
+
+        // Başka hiçbir listede kalmayan kişi
+        b.gecmis_sil();
+        assert_eq!(b.durum().fotolar.len(), 1, "yazışması duruyor");
+        b.sohbet_sil(&a.no());
+        assert!(b.durum().fotolar.is_empty());
+        // Saklanan içeriği kaybolmuşsa yeniden istenmiş olur: "aldım" boş özetle gider
+        yaz("yeniden");
+        assert!(bekle(5, || fotolar(&gelen).len() == 4), "{}", fotolar(&gelen).len());
+        // Geçersiz bir mesajla gelen fotoğraf hiç saklanmaz
+        b.gecmis_sil();
+        b.sohbet_sil(&a.no());
+        let (konu, pk) = {
+            let st = b.ic.st.lock().unwrap();
+            (st.konu.clone(), st.pk)
+        };
+        let mesaj = |metin: &str| Mesaj::Yazi { z: unix_ms(), c: "7".into(), ad: "Ayla".into(), f: None, i: Icerik { metin: metin.into(), ..Default::default() } };
+        for (metin, kac) in [("", 0), ("geçerli", 1)] {
+            let m = a.ic.st.lock().unwrap().muhurle(&pk, &mesaj(metin), Some(&f2));
+            b.ic.gelen(&konu, "m", &m.1);
+            assert_eq!((b.durum().fotolar.len(), fotolar(&gelen).len()), (kac, 4 + kac), "{metin:?}");
+        }
+        a.stop();
+        b.stop();
     }
 
     /// Gerçek sunucularla: A, B'yi arar; B açar, ikisi aynı odanın anahtarlarını alır. Sonra reddetme,

@@ -11,7 +11,7 @@ use mokoko::gecmis::{Konusma, Satir};
 use mokoko::parca::{Ek, Icerik};
 use mokoko::{cikartma, sesli};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{Request, Response};
 use tauri::{AppHandle, Emitter, Manager};
@@ -137,7 +137,12 @@ fn tepki_sakla(tur: &str, kim: &str, ad: &str, t: &Tepki) {
 
 /// Yazışmanın bütün mesajları, eskiden yeniye
 fn satirlar(tur: &str, kim: &str) -> Vec<Satir> {
-    let mut m = veri::gecmis().oku(&veri::gecmis().kimlik(tur, kim)).map(|(_, m)| m).unwrap_or_default();
+    satirlar_fotolu(tur, kim).0
+}
+
+/// `satirlar` gibi; görüşmelerde yazanların saklanan fotoğraflarıyla birlikte (kimden → kopyası)
+fn satirlar_fotolu(tur: &str, kim: &str) -> (Vec<Satir>, HashMap<String, String>) {
+    let (mut m, fotolar) = veri::gecmis().oku_fotolu(&veri::gecmis().kimlik(tur, kim)).map(|(_, m, f)| (m, f)).unwrap_or_default();
     if let Some(b) = BELLEK.lock().unwrap().get(&(tur.to_string(), kim.to_string())) {
         let sirala = tur == "ekip" || !m.is_empty();
         m.extend(b.iter().cloned());
@@ -145,7 +150,7 @@ fn satirlar(tur: &str, kim: &str) -> Vec<Satir> {
             m.sort_by_key(Satir::sira);
         }
     }
-    m
+    (m, fotolar)
 }
 
 fn onbellege(id: &str, v: &Arc<Vec<u8>>) {
@@ -351,6 +356,8 @@ pub struct Yazisma {
     mesajlar: Vec<Goster>,
     /// Daha eskileri var
     dahasi: bool,
+    /// Ekip görüşmelerinde dosya gönderenlerin saklanan fotoğrafları (kimden → kopyası)
+    fotolar: HashMap<String, String>,
 }
 
 /// Yazışma, eskiden yeniye. `once`: yalnızca bu mesajdan (yazanı, zamanı) öncekiler
@@ -358,13 +365,15 @@ pub struct Yazisma {
 pub async fn yazisma_oku(hedef: Hedef, once: Option<(String, u64)>) -> Result<Yazisma, String> {
     blocking(move || {
         let (tur, kim) = hedef.yazisma()?;
-        let mut m = satirlar(tur, &kim);
+        let (mut m, mut fotolar) = satirlar_fotolu(tur, &kim);
         if let Some((kimden, zaman)) = once {
             let n = m.iter().position(|s| s.kimden == kimden && s.zaman == zaman).unwrap_or(0);
             m.truncate(n);
         }
         let kalan = m.len().saturating_sub(SAYFA);
-        Ok(Yazisma { mesajlar: m.split_off(kalan).into_iter().map(Into::into).collect(), dahasi: kalan > 0 })
+        let m = m.split_off(kalan);
+        fotolar.retain(|kimden, _| m.iter().any(|s| s.kimden == *kimden));
+        Ok(Yazisma { mesajlar: m.into_iter().map(Into::into).collect(), dahasi: kalan > 0, fotolar })
     })
     .await
 }

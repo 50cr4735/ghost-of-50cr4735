@@ -9,7 +9,7 @@ use crate::kasa::{self, hex, karala_sil, Okuyucu, Yazici};
 use crate::keyring::random_bytes;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -104,6 +104,23 @@ enum Kayit {
     Kopya { dosya: String, kopya: String },
     /// Daha önce yazılmış bir mesaja bırakılan (ya da geri alınan) tepki
     Tepki(Tepki),
+    /// Yazanlardan birinin fotoğrafı; aynısı bu konuşmada bir kez saklanır
+    Foto { kimden: String, ozet: String, kopya: String },
+}
+
+/// Okunmuş konuşma
+struct Okunan {
+    konusma: Konusma,
+    satirlar: Vec<Satir>,
+    /// Yazanların fotoğrafları: kimden → (özeti, kopyası)
+    fotolar: BTreeMap<String, (String, String)>,
+}
+
+impl Okunan {
+    /// Kullandığı dosya kopyaları
+    fn kopyalar(&self) -> HashSet<String> {
+        self.satirlar.iter().filter_map(|m| m.kopya.as_ref()).chain(self.fotolar.values().map(|f| &f.1)).cloned().collect()
+    }
 }
 
 /// Listede görünen konuşma
@@ -166,7 +183,7 @@ impl Gecmis {
     /// Yazılmış bir mesaja tepki. Konuşma saklanmıyorsa tepkisi de saklanmaz.
     pub fn tepki(&self, id: &str, k: &Konusma, t: &Tepki) -> io::Result<()> {
         let _g = self.kilit.lock().unwrap();
-        if self.yol(id, "g").exists() { self.ekle(id, k, Kayit::Tepki(t.clone())) } else { Ok(()) }
+        if self.var(id) { self.ekle(id, k, Kayit::Tepki(t.clone())) } else { Ok(()) }
     }
 
     /// Mesajı yazılmış bir dosyanın içeriğini saklar.
@@ -199,7 +216,7 @@ impl Gecmis {
         // Büyük dosya kopyalanırken kilit tutulmaz. Bu arada konuşma silindiyse kopya da silinir.
         let kopya = self.kopyala(kaynak)?;
         let _g = self.kilit.lock().unwrap();
-        let satirlar = self.oku_ic(id).map(|(_, s)| s).unwrap_or_default();
+        let satirlar = self.oku_ic(id).map(|o| o.satirlar).unwrap_or_default();
         let ayni: Vec<bool> = satirlar.iter().filter(|m| m.dosya.as_ref().is_some_and(|d| d.id == dosya)).map(|m| m.kopya.is_some()).collect();
         let sonuc = if ayni.contains(&true) {
             self.birak(&kopya);
@@ -215,6 +232,34 @@ impl Gecmis {
         sonuc
     }
 
+    /// Konuşmada yazan birinin fotoğrafını saklar. Konuşma saklanmıyorsa fotoğrafı da saklanmaz.
+    pub fn foto(&self, id: &str, kimden: &str, veri: &[u8]) -> io::Result<()> {
+        let ozet = hex(&Sha256::digest(veri)[..8]);
+        let _g = self.kilit.lock().unwrap();
+        let Some(o) = self.oku_ic(id) else { return Ok(()) };
+        let eski = o.fotolar.get(kimden);
+        if eski.is_some_and(|f| f.0 == ozet) {
+            return Ok(());
+        }
+        let var = o.fotolar.values().find(|f| f.0 == ozet).map(|f| f.1.clone());
+        let kopya = var.clone().map_or_else(|| self.kopyala(&mut &veri[..]), Ok)?;
+        self.ekle(id, &o.konusma, Kayit::Foto { kimden: kimden.into(), ozet, kopya: kopya.clone() }).inspect_err(|_| {
+            if var.is_none() {
+                self.birak(&kopya);
+            }
+        })?;
+        // Yerine yenisi gelenin kopyası, başkası da kullanmıyorsa kalmaz.
+        if let Some((_, k)) = eski.filter(|e| o.fotolar.values().filter(|f| f.1 == e.1).count() == 1) {
+            self.birak(k);
+        }
+        Ok(())
+    }
+
+    /// Bu konuşma saklanıyor mu
+    pub fn var(&self, id: &str) -> bool {
+        self.yol(id, "g").exists()
+    }
+
     /// Konuşmalardan bağımsız bir içerik saklar (ör. kullanıcının çıkartması); `dosya_oku` ile okunur.
     pub fn koy(&self, veri: &[u8]) -> io::Result<String> {
         self.kopyala(&mut &veri[..])
@@ -227,9 +272,9 @@ impl Gecmis {
         }
     }
 
-    fn oku_ic(&self, id: &str) -> Option<(Konusma, Vec<Satir>)> {
+    fn oku_ic(&self, id: &str) -> Option<Okunan> {
         let b = std::fs::read(self.yol(id, "g")).ok()?;
-        let (mut bas, mut satir) = (None, Vec::<Satir>::new());
+        let (mut bas, mut satir, mut fotolar) = (None, Vec::<Satir>::new(), BTreeMap::new());
         // Dosya kimliği → kopyası. Aynı içerik (ör. aynı çıkartma) birkaç mesajda geçebilir.
         let mut kopyalar = HashMap::<String, String>::new();
         // Tepki, mesajından önce gelmiş olabilir.
@@ -255,6 +300,7 @@ impl Gecmis {
                 }
                 Some(Kayit::Kopya { dosya, kopya }) => drop(kopyalar.insert(dosya, kopya)),
                 Some(Kayit::Tepki(t)) => tepkiler.push(t),
+                Some(Kayit::Foto { kimden, ozet, kopya }) => drop(fotolar.insert(kimden, (ozet, kopya))),
                 None => {}
             }
         }
@@ -266,26 +312,32 @@ impl Gecmis {
                 }
             }
         }
+        let duruyor = |k: &String| gecerli_ad(&format!("{k}.d")) && self.yol(k, "d").exists();
         for s in &mut satir {
             if s.kopya.is_none() {
                 s.kopya = s.dosya.as_ref().and_then(|d| kopyalar.get(&d.id).cloned());
             }
-            if s.kopya.as_ref().is_some_and(|k| !gecerli_ad(&format!("{k}.d")) || !self.yol(k, "d").exists()) {
-                s.kopya = None;
-            }
+            s.kopya = s.kopya.take().filter(duruyor);
         }
-        let bas = bas?;
-        if bas.tur == "ekip" {
+        fotolar.retain(|_, f| duruyor(&f.1));
+        let konusma: Konusma = bas?;
+        if konusma.tur == "ekip" {
             satir.sort_by_key(Satir::sira); // geç ulaşan eski mesajlar
         }
-        Some((bas, satir))
+        Some(Okunan { konusma, satirlar: satir, fotolar })
     }
 
     /// Konuşmanın bütün mesajları (eskiden yeniye)
     pub fn oku(&self, id: &str) -> Result<(Konusma, Vec<Satir>), String> {
+        self.oku_fotolu(id).map(|(k, s, _)| (k, s))
+    }
+
+    /// `oku` gibi; yazanların saklanan fotoğraflarıyla birlikte (kimden → kopyası)
+    pub fn oku_fotolu(&self, id: &str) -> Result<(Konusma, Vec<Satir>, HashMap<String, String>), String> {
         gecerli_kimlik(id)?;
         let _g = self.kilit.lock().unwrap();
-        self.oku_ic(id).ok_or_else(|| "Konuşma bulunamadı".into())
+        let o = self.oku_ic(id).ok_or("Konuşma bulunamadı")?;
+        Ok((o.konusma, o.satirlar, o.fotolar.into_iter().map(|(k, f)| (k, f.1)).collect()))
     }
 
     /// Klasördeki geçmiş dosyaları (dışa aktarma için)
@@ -306,9 +358,9 @@ impl Gecmis {
             .konusmalar()
             .into_iter()
             .filter_map(|id| {
-                let (k, s) = self.oku_ic(&id)?;
-                let boyut = boy(self.yol(&id, "g")) + s.iter().filter_map(|m| m.kopya.as_ref()).collect::<HashSet<_>>().into_iter().map(|c| boy(self.yol(c, "d"))).sum::<u64>();
-                Some(Ozet { son: s.last().map_or(0, Satir::sira), adet: s.len(), tur: k.tur, ad: k.ad, id, boyut })
+                let o = self.oku_ic(&id)?;
+                let boyut = boy(self.yol(&id, "g")) + o.kopyalar().iter().map(|c| boy(self.yol(c, "d"))).sum::<u64>();
+                Some(Ozet { son: o.satirlar.last().map_or(0, Satir::sira), adet: o.satirlar.len(), tur: o.konusma.tur, ad: o.konusma.ad, id, boyut })
             })
             .collect();
         v.sort_by_key(|o| std::cmp::Reverse(o.son));
@@ -333,8 +385,8 @@ impl Gecmis {
         gecerli_kimlik(id)?;
         let _g = self.kilit.lock().unwrap();
         let mut tamam = true;
-        for c in self.oku_ic(id).map(|(_, s)| s).unwrap_or_default().iter().filter_map(|m| m.kopya.as_ref()) {
-            tamam &= self.sil_dosya(&self.yol(c, "d"));
+        for c in self.oku_ic(id).map(|o| o.kopyalar()).unwrap_or_default() {
+            tamam &= self.sil_dosya(&self.yol(&c, "d"));
         }
         Self::sonuc(self.sil_dosya(&self.yol(id, "g")) && tamam)
     }
@@ -362,26 +414,32 @@ impl Gecmis {
     pub fn buda(&self, once: u64) {
         let _g = self.kilit.lock().unwrap();
         for id in self.konusmalar() {
-            let Some((k, s)) = self.oku_ic(&id) else { continue };
-            if s.iter().all(|m| m.sira() >= once) {
+            let Some(mut o) = self.oku_ic(&id) else { continue };
+            if o.satirlar.iter().all(|m| m.sira() >= once) {
                 continue;
             }
-            let (kalan, giden): (Vec<_>, Vec<_>) = s.into_iter().partition(|m| m.sira() >= once);
-            let kullanilan: HashSet<String> = kalan.iter().filter_map(|m| m.kopya.clone()).collect();
+            let eski = o.kopyalar();
+            o.satirlar.retain(|m| m.sira() >= once);
+            let yazanlar: HashSet<&String> = o.satirlar.iter().map(|m| &m.kimden).collect();
+            o.fotolar.retain(|k, _| yazanlar.contains(k));
+            let kalan = o.kopyalar();
             let yol = self.yol(&id, "g");
-            if kalan.is_empty() {
+            if o.satirlar.is_empty() {
                 self.sil_dosya(&yol);
             } else {
-                let mut b = self.cerceve(&id, &Kayit::Bas(k));
-                for m in kalan {
+                let mut b = self.cerceve(&id, &Kayit::Bas(o.konusma));
+                for m in o.satirlar {
                     b.extend(self.cerceve(&id, &Kayit::Mesaj(m)));
+                }
+                for (kimden, (ozet, kopya)) in o.fotolar {
+                    b.extend(self.cerceve(&id, &Kayit::Foto { kimden, ozet, kopya }));
                 }
                 let yeni = self.dir.join(format!("{id}.yeni"));
                 if std::fs::write(&yeni, b).is_err() || !self.sil_dosya(&yol) || std::fs::rename(&yeni, &yol).is_err() {
                     continue;
                 }
             }
-            for c in giden.iter().filter_map(|m| m.kopya.as_ref()).filter(|c| !kullanilan.contains(*c)) {
+            for c in eski.difference(&kalan) {
                 self.sil_dosya(&self.yol(c, "d"));
             }
         }
@@ -417,6 +475,46 @@ mod tests {
             dosya: dosya.map(|d| DosyaBilgi { id: d.into(), ad: "resim.png".into(), boyut: 5, mime: "image/png".into(), gorsel: true, ozel: None }),
             ..Satir::yeni("00000000000000ff", "Ayla", false, zaman)
         }
+    }
+
+    /// Yazanların fotoğrafları: aynısı bir kez saklanır, değişenin eskisi silinir; mesajı kalmayanınki budanır.
+    #[test]
+    fn fotograflar() {
+        let k = crate::kasa::tests::klasor("gecmis-foto");
+        let g = Gecmis::new(k.join("GOS-history"), [7; 32]);
+        let id = g.kimlik("oda", "1");
+        let konu = Konusma { tur: "oda".into(), ad: "Oda".into() };
+        g.foto(&id, "a", b"foto").unwrap();
+        assert!(!g.var(&id) && g.dosyalar().is_empty(), "saklanmayan konuşmanın fotoğrafı da saklanmaz");
+        let yazan = |k: &str, z: u64| Satir { kimden: k.into(), ..satir(z, Some("x"), None) };
+        for (kim, z) in [("a", 10), ("b", 20), ("c", 30)] {
+            g.mesaj(&id, &konu, yazan(kim, z)).unwrap();
+        }
+        // "b" ile "c": aynı kişinin iki görüşmedeki kimliği
+        for (kim, f) in [("a", b"foto-a"), ("b", b"foto-b"), ("c", b"foto-b"), ("a", b"foto-a")] {
+            g.foto(&id, kim, f).unwrap();
+        }
+        assert_eq!(g.dosyalar().len(), 3);
+        let oku = |kim: &str| {
+            let mut b = vec![];
+            g.dosya_oku(g.oku_fotolu(&id).unwrap().2.get(kim)?, &mut b).unwrap();
+            Some(b)
+        };
+        assert_eq!((oku("a").unwrap(), oku("c").unwrap(), oku("d")), (b"foto-a".to_vec(), b"foto-b".to_vec(), None));
+        g.foto(&id, "a", b"yeni-a").unwrap();
+        g.foto(&id, "b", b"yeni-b").unwrap();
+        assert_eq!((oku("a").unwrap(), oku("b").unwrap(), oku("c").unwrap()), (b"yeni-a".to_vec(), b"yeni-b".to_vec(), b"foto-b".to_vec()));
+        assert_eq!(g.dosyalar().len(), 4, "a'nın eskisi gitti, b'ninki c'de duruyor");
+        assert!(g.liste()[0].boyut > g.dosyalar().iter().map(|p| p.metadata().unwrap().len()).max().unwrap());
+        g.buda(20);
+        assert_eq!((oku("a"), oku("b").unwrap(), g.dosyalar().len()), (None, b"yeni-b".to_vec(), 3));
+        g.temizle(true, &HashSet::new()).unwrap();
+        assert!(oku("b").is_none() && g.oku(&id).unwrap().1.len() == 2);
+        g.foto(&id, "b", b"yeni-b").unwrap();
+        assert!(oku("b").is_some());
+        g.sil(&id).unwrap();
+        assert!(g.dosyalar().is_empty());
+        let _ = std::fs::remove_dir_all(k);
     }
 
     #[test]

@@ -16,6 +16,7 @@ class KameraActivity : IzinliActivity() {
     private var istendi = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        YenidenActivity.yetim(this)
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) return super.finish() // Android ekranı kendi başına yeniden kurdu: penceresi yok
         Kopru.kamera = this

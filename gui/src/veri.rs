@@ -84,6 +84,9 @@ struct Icerik {
     gecmis_anahtar: String,
     #[serde(default)]
     saklilar: Vec<Sakli>,
+    /// Doğrudan mesajlaşılanların fotoğrafları: GOS kimliği → (özeti, kopyası). Kopyalar `saklilar`ınki gibi durur.
+    #[serde(default)]
+    fotolar: BTreeMap<String, (String, String)>,
 }
 
 /// Geçmişten bağımsız saklanan içerik: kullanıcının çıkartması ya da ulaşmayı bekleyen sesli mesaj, çıkartma.
@@ -479,7 +482,39 @@ pub fn cikartma_birak(id: &str, bekleyen: &[String]) {
 
 /// Geçmiş silinirken kalacak kopyalar
 pub fn korunan() -> HashSet<String> {
-    ic().icerik.saklilar.iter().map(|s| s.kopya.clone()).collect()
+    let i = ic();
+    i.icerik.saklilar.iter().map(|s| &s.kopya).chain(i.icerik.fotolar.values().map(|f| &f.1)).cloned().collect()
+}
+
+// ── Kişilerin fotoğrafları (doğrudan mesajlar) ───────────────────────────────
+
+/// Kişinin fotoğrafını eskisinin yerine saklar. Kimlerinkinin kalacağını `hat::Kayit::fotolar` söyler (`ekip_yaz`).
+pub fn foto_koy(no: &str, ozet: &str, icerik: &[u8]) -> Result<(), String> {
+    let kopya = gecmis().koy(icerik).map_err(|e| format!("Dosya kaydedilemedi: {e}"))?;
+    let mut i = ic();
+    let eski = i.icerik.fotolar.insert(no.into(), (ozet.into(), kopya));
+    i.kirli = true;
+    veri().cv.notify_all();
+    drop(i);
+    if let Some((_, k)) = eski {
+        gecmis().birak(&k);
+    }
+    Ok(())
+}
+
+pub fn foto_oku(no: &str) -> Option<Vec<u8>> {
+    let kopya = ic().icerik.fotolar.get(no)?.1.clone();
+    let mut b = Vec::new();
+    gecmis().dosya_oku(&kopya, &mut b).ok().map(|_| b)
+}
+
+/// Fotoğrafı olanlar: kimlik → özeti
+pub fn foto_ozetleri() -> BTreeMap<String, String> {
+    ic().icerik.fotolar.iter().map(|(no, f)| (no.clone(), f.0.clone())).collect()
+}
+
+pub fn foto_var(no: &str, ozet: &str) -> bool {
+    ic().icerik.fotolar.get(no).is_some_and(|f| f.0 == ozet && gecmis().dosya_boyu(&f.1) > 0)
 }
 
 pub fn ekip_al() -> ekip::Dosya {
@@ -488,9 +523,14 @@ pub fn ekip_al() -> ekip::Dosya {
 
 pub fn ekip_yaz(d: ekip::Dosya) -> Result<(), String> {
     let mut i = ic();
+    let (kalan, giden) = std::mem::take(&mut i.icerik.fotolar).into_iter().partition(|(no, f)| d.hat.fotolar.get(no) == Some(&f.0));
+    i.icerik.fotolar = kalan;
     i.icerik.ekip = d;
     i.kirli = true;
-    yaz(&mut i)
+    let sonuc = yaz(&mut i);
+    drop(i);
+    BTreeMap::values(&giden).for_each(|f| gecmis().birak(&f.1));
+    sonuc
 }
 
 /// Sayı olarak saklanan bir ayar
@@ -613,9 +653,10 @@ fn disa_aktar(hedef: &Path, parola: &str, sohbet: bool) -> Result<(), String> {
     }
     let mut icerik = ic().icerik.clone();
     if !sohbet {
-        // Sohbet ve çıkartmalar yedekte yoksa anahtarı da girmez.
+        // Sohbet, çıkartmalar ve fotoğraflar yedekte yoksa anahtarı da girmez.
         icerik.gecmis_anahtar.clear();
         icerik.saklilar.clear();
+        icerik.fotolar.clear();
     }
     let icerik = serde_json::to_vec(&icerik).map_err(|e| e.to_string())?;
     kasa::disa_aktar(hedef, parola, &icerik, &if sohbet { v.gecmis.dosyalar() } else { vec![] })
@@ -660,9 +701,10 @@ fn ice_aktar(yol: &Path, parola: &str) -> Result<(), String> {
         let mut yeni: Icerik = serde_json::from_slice(&json).map_err(|_| "Bu yedek okunamadı (GOS'un daha yeni bir sürümüyle oluşturulmuş olabilir)".to_string())?;
         let mut i = ic();
         if !sohbet || unhex::<32>(&yeni.gecmis_anahtar).is_none() {
-            // Yedekte sohbet yok: buradaki geçmiş, çıkartmalar ve anahtarı kalır.
+            // Yedekte sohbet yok: buradaki geçmiş, çıkartmalar, fotoğraflar ve anahtarı kalır.
             yeni.gecmis_anahtar = i.icerik.gecmis_anahtar.clone();
             yeni.saklilar = i.icerik.saklilar.clone();
+            yeni.fotolar = i.icerik.fotolar.clone();
         }
         let mut d = i.dosya.take().ok_or("Bilgilerin kaydedilemiyor: veri dosyası açılamadı")?;
         let yazildi = serde_json::to_vec(&yeni).map_err(|e| e.to_string()).and_then(|b| d.yaz(&b).map_err(|e| e.to_string()));
@@ -954,6 +996,18 @@ mod tests {
         assert_eq!((cikartmalar().len(), sakli_oku(&kisa("c")).is_some()), (1, true), "hâlâ gönderiliyor");
         sakli_temizle(&[]);
         assert_eq!(korunan().len(), 1);
+
+        // Kişilerin fotoğrafları: yenisi eskisinin yerine geçer, listeden çıkanınki silinir
+        for (no, ozet, foto) in [("A", "1", "eski"), ("A", "2", "yeni"), ("B", "3", "b")] {
+            foto_koy(no, ozet, foto.as_bytes()).unwrap();
+        }
+        assert_eq!((foto_oku("A").unwrap(), korunan().len(), gecmis().dosyalar().len()), (b"yeni".to_vec(), 3, 4));
+        assert!(foto_var("A", "2") && !foto_var("A", "1") && !foto_var("C", "2"));
+        assert_eq!(foto_ozetleri(), BTreeMap::from([("A".into(), "2".into()), ("B".into(), "3".into())]));
+        let mut d = ekip_al();
+        d.hat.fotolar.insert("A".into(), "2".into());
+        ekip_yaz(d).unwrap();
+        assert!(foto_var("A", "2") && foto_oku("B").is_none() && gecmis().dosyalar().len() == 3);
         let yedek = kok.join("yedek.gos");
         assert!(disa_aktar(&yerel.join(DOSYA), "parola-123", true).is_err(), "kendi dosyasının üstüne yazmamalı");
         disa_aktar(&yedek, "parola-123", true).unwrap();
@@ -969,7 +1023,7 @@ mod tests {
         let a = ac_ya_da_kur(&yerel).unwrap();
         assert!(!a.yeni);
         assert_eq!(a.icerik.ayarlar["oda"], "gizli-oda");
-        assert_eq!(a.icerik.saklilar.len(), 1);
+        assert_eq!((a.icerik.saklilar.len(), a.icerik.fotolar.len()), (1, 1));
         let mut b = vec![];
         gecmis().dosya_oku(&a.icerik.saklilar[0].kopya, &mut b).unwrap();
         assert_eq!(b, b"cikartma");

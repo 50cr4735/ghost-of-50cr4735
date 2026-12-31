@@ -25,9 +25,6 @@ function rehberListe(d) {
 
 function kisiSatir(x) {
   const li = el("li", "person hat-oge kisi-oge");
-  const av = el("div", "avatar", initials(x.ad));
-  av.setAttribute("translate", "no");
-  av.style.setProperty("--h", hue(x.ad));
   const info = el("div", "p-info");
   const ad = el("div", "p-name");
   const adYazi = el("span", "", x.ad);
@@ -59,12 +56,12 @@ function kisiSatir(x) {
     : iconBtn("i-user", "Rehbere kaydet", () => kisiPencere({ no: x.no, ad: x.s ? x.s.ad : "" }, false));
   duz.dataset.k = "duz/" + x.no;
   dug.append(mesaj, ara, video, duz);
-  li.append(av, info, dug);
+  li.append(hatAvatar(x.no, x.ad), info, dug);
   return li;
 }
 
 function rehberCiz(d) {
-  const ozet = JSON.stringify([d.kisiler, d.sohbetler, i18n.lang, inCall && room && room.hat]);
+  const ozet = JSON.stringify([d.kisiler, d.sohbetler, d.fotolar, i18n.lang, inCall && room && room.hat]);
   if (ozet !== rh.cizilen) {
     rh.cizilen = ozet;
     const liste = rehberListe(d);

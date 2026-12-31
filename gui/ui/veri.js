@@ -7,6 +7,7 @@ const gz = {
   jeton: 0, // görüşme ya da açık konuşma değişince artar: geç gelen yanıtlar yok sayılır
   akis: null, // geçmiş penceresindeki mesajlar (sohbet.js, Akis)
   acik: null, // geçmiş penceresinde açık konuşmanın kimliği
+  hedef: null, // o konuşma bir ekibin ya da kişininse yazışması (sohbet.js)
 };
 const GECMIS_AD = { ekip: "Ekip", oda: "Buluşma Noktası", kurulan: "Oda", hat: "Doğrudan arama" };
 const gecmisTur = (o) => GECMIS_AD[o.tur] || "Bire bir";
@@ -84,7 +85,9 @@ function saklananDosya(m, urls) {
 /** Geçmişin bir sayfasını listenin başına koyar. `id` null: süren görüşmenin, başlamadan önceki mesajları */
 async function eskiSayfa(akis, id, once, gecerli) {
   const s = await invoke("gecmis_oku", { id, once });
-  if (gecerli()) akis.basa(s.mesajlar, s.once ? (g) => eskiSayfa(akis, id, s.once, g) : null);
+  if (!gecerli()) return;
+  if (akis === gz.akis) gz.hedef = s.kim ? { tur: s.tur, kim: s.kim } : null;
+  akis.basa(s.mesajlar, s.once ? (g) => eskiSayfa(akis, id, s.once, g) : null, s.fotolar);
 }
 
 // ── Görüşmede: önceki mesajlar ───────────────────────────────
@@ -265,6 +268,7 @@ async function veriBasla() {
     kaydir: $("gp-mesajlar"),
     gun: () => true,
     kaynak: (m) => (m.kopya ? { tur: "gecmis", kim: m.kopya } : null),
+    foto: (m) => sohbet.yazanFotosu(gz.hedef, m),
     tepki: () => null,
     dosya: (m, a) => saklananDosya(m, a.urls),
   });
