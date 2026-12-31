@@ -156,9 +156,20 @@ struct Bant {
     kuyruk: f32,
     /// Süzgeçten geriye kalan yankının tahmine oranı
     sizinti: f32,
+    /// Daha pes bandlardaki yankı: hoparlör bozulması tizde harmonik üretir
+    alt: f32,
+    /// Kalan ses yankı tahminine ne kadar benziyor (0–1)
+    benzer: f32,
     /// Sabit oda gürültüsü
     taban: f32,
     kazanc: f32,
+}
+
+impl Bant {
+    /// Kalan sesteki yankının en çok ne kadar güçlü olabileceği. `kat`: güvenlik payı, `tutmaz`: bkz. `Yanki::sapma`
+    fn yanki(&self, kat: f32, tutmaz: f32) -> f32 {
+        (kat * self.sizinti.max(0.002).max(tutmaz) * self.kuyruk + 0.004 * self.alt).max((self.benzer - 0.25).max(0.0) / 0.75 * self.ee)
+    }
 }
 
 pub struct Yanki {
@@ -187,6 +198,10 @@ pub struct Yanki {
     sap: [f32; 2],
     etkin_say: u32,
     baskin: bool,
+    /// Kalan ses, beklenen yankının ne kadar üstünde (log2, bandların ortalaması; yumuşatılmış)
+    fazla: f32,
+    /// Yakında biri konuşuyor mu (0 = yalnızca yankı var, bastırıcı sert; 1 = konuşuyor, yumuşak)
+    yakinda: f32,
     /// Sıradaki kısıtlanacak parça grubunun başı (bkz. `KISIT`)
     sira: usize,
     t: Vec<f32>,
@@ -214,7 +229,7 @@ impl Yanki {
                 })
                 .collect(),
             bant: vec![
-                Bant { ee: 0.0, yy: 0.0, le: 0.0, ly: 0.0, lc: C::default(), kuyruk: 0.0, sizinti: 1.0, taban: 1e9, kazanc: 1.0 };
+                Bant { ee: 0.0, yy: 0.0, le: 0.0, ly: 0.0, lc: C::default(), kuyruk: 0.0, sizinti: 1.0, alt: 0.0, benzer: 0.0, taban: 1e9, kazanc: 1.0 };
                 sinir.len()
             ],
             sinir,
@@ -229,6 +244,8 @@ impl Yanki {
             sap: [0.0; 2],
             etkin_say: 0,
             baskin: false,
+            fazla: 0.0,
+            yakinda: 0.0,
             sira: 0,
             t: vec![0.0; N],
             f1: vec![C::default(); K],
@@ -402,8 +419,9 @@ impl Yanki {
             self.fft.ileri(&mut self.t, cikis);
         }
         let tutmaz = ((self.sapma - 0.3) / 0.7).max(0.0);
-        let mut alt = 0.0; // daha pes bandlardaki yankı: hoparlör bozulması tizde harmonik üretir
-        let (mut yakin, mut say) = (0f32, 0f32);
+        let mut alt = 0.0;
+        let (mut yakin, mut fazla, mut say) = (0f32, 0f32, 0f32);
+        let (mut benzer, mut yankili) = (0f32, 0f32);
         for (b, &(a, z)) in self.bant.iter_mut().zip(&self.sinir) {
             let (mut ee, mut yy, mut c) = (1e-9f32, 0f32, C::default());
             for (e, y) in self.f2[a..z].iter().zip(&self.f1[a..z]) {
@@ -428,22 +446,40 @@ impl Yanki {
                     b.sizinti += 0.003 * (oran - b.sizinti);
                 }
             }
-            let benzer = (b.lc.norm_sqr() / (b.le * b.ly + 1e-12)).min(1.0);
-            let r = (6.0 * b.sizinti.max(0.002).max(tutmaz) * b.kuyruk + 0.004 * alt).max((benzer - 0.25).max(0.0) / 0.75 * b.ee);
+            b.benzer = (b.lc.norm_sqr() / (b.le * b.ly + 1e-12)).min(1.0);
+            b.alt = alt;
             alt = 0.8 * alt + b.kuyruk;
-            let g = (1.0 - r / b.ee).max(EN_AZ);
-            // 300–4000 Hz'de yankıyla açıklanamayan pay (her band eşit ağırlıklı)
-            if a >= 6 && a < 80 && b.ee > 4.0 * b.taban {
-                yakin += g;
-                say += 1.0;
+            // 300–4000 Hz'de (her band eşit ağırlıklı) yankıyla açıklanamayan pay ve kalan sesin beklenen yankıya oranı
+            if a >= 6 && a < 80 {
+                if b.ee > 4.0 * b.taban {
+                    yakin += (1.0 - b.yanki(6.0, tutmaz) / b.ee).max(EN_AZ);
+                    fazla += (b.ee / (b.sizinti.max(0.002).max(tutmaz) * b.kuyruk + 0.0007 * b.alt + b.taban)).log2().clamp(0.0, 8.0);
+                    say += 1.0;
+                }
+                if b.yy > 4.0 * b.taban {
+                    benzer += b.benzer;
+                    yankili += 1.0;
+                }
             }
+        }
+        // Yakında konuşan var mı? Yalnız yankı varken kalan ses beklenenin üstüne çıkmaz. Çıkıyorsa ve yankı tahminine
+        // benzemiyorsa o konuşan yakındadır (telefon yer değiştirdiğinde de çıkar, ama kalan ses tahmine benzer).
+        self.fazla += 0.4 * (if say > 0.0 { fazla / say } else { 0.0 } - self.fazla);
+        let (benzer, esik) = (benzer / yankili.max(1.0), 0.15 - 0.07 * self.sapma);
+        let hedef = ((self.fazla - 0.5) / 0.7).clamp(0.0, 1.0) * (1.0 - (benzer - esik) / 0.08).clamp(0.0, 1.0);
+        self.yakinda = hedef.max(self.yakinda - if benzer > esik { 0.3 } else { 0.02 }); // hece aralarında yarım saniye sürer
+        if self.sapma > 0.5 && benzer > 0.08 {
+            self.bant.iter_mut().for_each(|b| b.sizinti = b.sizinti.max(0.3)); // yol değişti; gerçek orana hızla iner
+        }
+        for b in &mut self.bant {
+            let g = (1.0 - b.yanki(6.0 - 4.5 * self.yakinda, tutmaz * (1.0 - self.yakinda)) / b.ee).max(EN_AZ);
             b.kazanc = if g < b.kazanc { g } else { b.kazanc + 0.6 * (g - b.kazanc) };
         }
         // Yakında konuşan yoksa (seslerin çoğu yankıyla açıklanıyorsa) bütün bandları birlikte kıs: tek tük
         // bandlardan sızan parçalar "kuş cıvıltısı" gibi duyulur.
         let pay = if say > 0.0 { yakin / say } else { 1.0 };
         self.baskin = self.kullan && pay < 0.15;
-        let ek = if self.kullan { ((pay - 0.1) / 0.4).clamp(EN_AZ, 1.0) } else { 1.0 };
+        let ek = if self.kullan { ((pay - 0.1) / 0.4).clamp(EN_AZ, 1.0).max(self.yakinda) } else { 1.0 };
         if !self.kullan {
             self.bant.iter_mut().for_each(|b| b.kazanc = 1.0);
         }
@@ -889,6 +925,34 @@ mod tests {
             assert!(db < -30.0);
             assert!(snr > 8.0);
         }
+    }
+
+    /// İkisi birden konuşurken yakındakinin sesi, yankı ondan güçlü ve hoparlör bozuk çalsa da yutulmamalı; susunca yankı
+    /// yine silinmeli.
+    #[test]
+    fn yakindaki_yutulmaz() {
+        let n = 48_000 * 20;
+        let uzak = ses(n, 2, 2.1);
+        let bozuk: Vec<f32> = uzak.iter().map(|x| 0.5 * x + 0.5 * (6.0 * x).tanh() / 3.0).collect();
+        let yanki = oda(&bozuk, 1440);
+        let mut yakin: Vec<f32> = ses(n, 1, 1.3).iter().map(|x| 0.15 * x).collect();
+        // 8. saniyeden sonra 2 sn konuşur, 2 sn susar
+        yakin.iter_mut().enumerate().filter(|(i, _)| i / 96_000 < 4 || i / 96_000 % 2 == 1).for_each(|(_, x)| *x = 0.0);
+        let mik: Vec<f32> = yanki.iter().zip(&yakin).map(|(a, b)| a + b).collect();
+        let (c, _) = calistir(&mik, &uzak);
+        let (mut ses, mut yutulan, mut sus) = (0, 0, [0f32; 2]);
+        for i in (96_000 * 4..n - ADIM - GECIKME).step_by(ADIM) {
+            let (y, c) = (enerji(&yakin[i..i + ADIM]), enerji(&c[i + GECIKME..i + GECIKME + ADIM]));
+            if y > 1e-4 * ADIM as f32 {
+                ses += 1;
+                yutulan += (c < 0.03 * y) as u32; // 15 dB'den çok kısılmış
+            } else if i / 96_000 % 2 == 1 {
+                sus = [sus[0] + c, sus[1] + enerji(&mik[i..i + ADIM])];
+            }
+        }
+        let (pay, db) = (yutulan as f32 / ses as f32, 10.0 * (sus[0] / sus[1]).log10());
+        println!("yutulan {:.0}% ({ses} parça), susunca yankı {db:.1} dB, güç farkı {:.1} dB", pay * 100.0, 10.0 * (enerji(&yanki) / enerji(&yakin)).log10());
+        assert!(ses > 50 && pay < 0.1 && db < -30.0); // yumuşamadan önce %37'si yutuluyordu
     }
 
     /// Gerçek ses kartı: 30 sn boyunca (hoparlöre sessizlik verilir, mikrofon verisi atılır) iki cihazın saat farkı
